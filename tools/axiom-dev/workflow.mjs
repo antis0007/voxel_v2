@@ -18,7 +18,7 @@ import { parityWorkProgress } from "./parity-work.mjs";
 import { containsRecoveryWindows, missingSourceStep, recoverWorkflowSourceCandidate } from "./workflow-source.mjs";
 import { assertMissionCommit, publishMissionCommit, sharedSourceRevision, sourceConflict } from "./parity-snapshot.mjs";
 import { checkWorkflowCompile, assertWorkflowCompileMatches } from "./workflow-compile.mjs";
-import { providerLimitText } from "./parity-provider.mjs";
+import { openaiEnabled, providerLimitText } from "./parity-provider.mjs";
 
 // Opt-in persistent board intake. Existing mission checks and publication remain authoritative.
 const autonomyFile = path.join(state, "autonomous-board.json");
@@ -264,7 +264,7 @@ function cleanSteps(steps, { discover = false, allowed } = {}) {
 }
 
 function cleanSettings(input) {
-  const { provider = input.model ? "codex" : "auto", model = "", publication = "automatic",
+  const { provider = input.model && openaiEnabled() ? "codex" : "auto", model = "", publication = "automatic",
     checks = publication === "automatic" ? "compile" : "syntax",
     maxAttempts = 12, maxMinutes = 30 } = input;
   if (!["auto", "codex", "claude", "ollama", "lmstudio"].includes(provider) || typeof model !== "string"

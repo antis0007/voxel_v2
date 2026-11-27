@@ -1,9 +1,19 @@
-// Parity swarm: N concurrent headless Claude Code agents, each implementing one ledger row
+// Parity swarm: N concurrent headless coding agents, each implementing one ledger row
 // end to end (investigate, edit, cargo check) in the shared tree, plus a live supervisor UI.
+//
+// - Writer lane (--provider auto|claude|google, default auto): Claude Code is the writer. When a Claude limit
+//   (5-hour, weekly, out of credits) arrives, --provider auto switches the whole ladder to the Google lane
+//   instead of pausing: the Antigravity CLI (agy), a headless agent with its own tool names, given the same
+//   prompts and tiers and a settings allow-list that permits only the swarm check, read-only git and the read-only
+//   CLIs (tools/Cargo/.git/.claude/scripts writes are denied). Model ids come from `agy models` (Neon for builders
+//   and designs, Hydrogen for scouts); --google-model / --google-model-cheap pin them. agy bills the subscription,
+//   so the lane's cost is 0 and only tokens are recorded. --provider claude never leaves Claude; --provider google
+//   starts there. An agy limit still pauses the swarm (no second writer to fall back to).
 //
 //   node tools/axiom-dev/swarm.mjs [--workers 3] [--family f] [--port 4377] [--max-rows 0]
 //        [--sonnet sonnet] [--opus opus] [--haiku haiku] [--fable fable] [--fable-rows id,id|none] [--no-scout] [--explore-turns 15] [--reopen] [--ready-only]
-//        [--timeout-min 25] [--dry] [--start-paused] [--budget-usd 0] [--checkpoint-every 8] [--no-context]
+//        [--profile lean|max] [--timeout-min 25] [--dry] [--start-paused] [--budget-usd 0] [--checkpoint-every 8] [--no-context]
+//        [--provider auto|claude|google] [--google-model id] [--google-model-cheap id]
 // - Context: each row gets context-cli evidence from its likely files (no model) in the scout and
 //   builder prompts. UI: live Settings (agents, cap, family, toggles), per-row Log/Diff/Retry/Park,
 //   Do next / Park on the queue, Lessons and Parked tabs; settings persist only for this process.
@@ -34,6 +44,15 @@
 //   docs and its own knowledge, inside the project rules. Designs are saved under <state>/designs and handed to
 //   the builder. --design-model m (default: the opus model), --decide-max N designs an hour (default 24),
 //   --no-design-epics leaves epics to the owner, --no-decide turns the stage off.
+// - Observability feeder (swarm-feeder.mjs feedOps): landed rows whose proof pass ended on "no engine op observes it"
+//   are grouped by source file into ENG-ARCH-OBS* rows that add the missing read-only op to the dev engine. When
+//   such a row lands, the proof pass of the rows it was written for reopens once, with the new op named in the
+//   prompt. Runs only when nothing else can start, at most 6 rows an hour (--ops-per-hour). --no-ops-feed: off.
+// - Cross-vendor review (google-provider.mjs), on by default (--no-cross-review turns it off): the diff of each landed
+//   determinism-, layout- or save-sensitive row (the Fable and owner tiers; --cross-review-all for every row) goes to
+//   a Google model as a read-only second opinion, --cross-batch (4) rows per call because each call carries ~10k tokens
+//   of CLI overhead against 20 calls a day. Advisory: findings go to <state>/reviews.md and the row's result, totals to
+//   state.google, never back into an agent. No retry on a limit; unconfigured costs nothing.
 // UI: http://127.0.0.1:<port>
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -48,7 +67,8 @@ const ENGINE_OPS = engineOps(root);
 import { createBrain } from "./swarm-brain.mjs";
 import { APP, killChecks, runCheck, runTables, settleOnce, treeKill, validPackage } from "./swarm-check.mjs";
 import { planView } from "./swarm-plan.mjs";
-import { PERF_IDS, ensureOwnerRows, ensurePerfRows, feedChores, feedPerf, perfNextAt } from "./swarm-feeder.mjs";
+import { PERF_IDS, appendInitiativeRows, initiativePrompt, ensureOwnerRows, ensurePerfRows, feedChores, feedOps, feedPerf, isOpsRow, opsBacklog, opsSettle, perfNextAt } from "./swarm-feeder.mjs";
+import { agyPath, googleBlocked, reviewDiff } from "./google-provider.mjs";
 import { DESIGN_VERSION, createDesignStore, designNote, designPrompt, designTargets, noteOf, ownerKey, parseDesign } from "./swarm-design.mjs";
 
 const argv = process.argv.slice(2);
@@ -56,13 +76,34 @@ const opt = (name, fallback) => { const i = argv.indexOf("--" + name); return i 
 const flag = name => argv.includes("--" + name);
 const family = opt("family");
 if (family && !(family in FAMILIES)) { console.error("Unknown family " + family); process.exit(2); }
-const cfg = { workers: Math.min(16, Math.max(1, Number(opt("workers", 5)))), port: Number(opt("port", 4377)),
-  maxRows: Number(opt("max-rows", 0)), timeoutMs: Number(opt("timeout-min", 25)) * 60_000,
-  sonnet: opt("sonnet", "sonnet"), opus: opt("opus", "opus"), haiku: opt("haiku", "haiku"), family: family ?? "all",
+// --profile max (owner 2026-11-22): spend the plan's usage window on the strongest models instead of the cheap
+// ladder. Builders start on opus/medium and escalate once to fable/high; scouts run on sonnet, designs and the
+// initiative lead on fable/high; more workers and a looser hourly cadence. The provider's usage limit is the
+// governor (pauseForLimit sleeps to the stated reset and resumes; a Fable weekly limit parks only Fable rows), so
+// there is no dollar cap unless --budget-usd is given. Profile values beat saved Settings like flags do, and a max
+// run never writes them back, so a later lean start keeps the owner's saved cap. Default: lean (the old ladder).
+// Without --profile, settings.json "profile" decides, so a graceful restart (AxiomSwarm.cmd loop) can switch it.
+const savedProfile = (() => { try {
+  const sdir = opt("state-dir") ? path.resolve(opt("state-dir")) : path.join(root, "target", "axiom-dev", "swarm");
+  return JSON.parse(readFileSync(path.join(sdir, "settings.json"), "utf8")).profile;
+} catch { return undefined; } })();
+const MAX = opt("profile", savedProfile ?? "lean") === "max";
+const pdef = (name, lean, max) => opt(name, MAX ? max : lean);
+const PROFILE_KEYS = new Set(MAX ? ["workers", "budget", "breaker", "decideMax", "exploreTurns", "budgetWindowH", "proofPerHour"] : []);
+const cfg = { workers: Math.min(16, Math.max(1, Number(pdef("workers", 5, 8)))), port: Number(opt("port", 4377)),
+  maxRows: Number(opt("max-rows", 0)), timeoutMs: Number(pdef("timeout-min", 25, 40)) * 60_000,
+  sonnet: opt("sonnet", "sonnet"), opus: opt("opus", "opus"), haiku: opt("haiku", "haiku"), fable: opt("fable", "fable"), family: family ?? "all",
   scout: !flag("no-scout"), readyOnly: flag("ready-only"), budget: Number(opt("budget-usd", 0)),
-  checkpointEvery: Number(opt("checkpoint-every", 8)), context: !flag("no-context"), prove: !flag("no-prove"), proveBatch: Number(opt("prove-batch", 3)), breaker: Number(opt("breaker", 6)), exploreTurns: Number(opt("explore-turns", 15)), wire: !flag("no-wire"), maxCont: Number(opt("max-cont", 4)), maxContDry: Number(opt("max-cont-dry", 8)), familyFallback: !flag("no-family-fallback"),
-  chores: !flag("no-chores"), perfFeed: !flag("no-perf-feed"), decide: !flag("no-decide"), decideMax: Number(opt("decide-max", 24)), designEpics: !flag("no-design-epics"), designParallel: 3, proofPerHour: Number(opt("proof-per-hour", 12)), proofDebt: Number(opt("proof-debt", 40)),
-  budgetWindowH: Math.max(0, Number(opt("budget-window-h", 0)) || 0) };
+  checkpointEvery: Number(opt("checkpoint-every", 8)), context: !flag("no-context"), prove: !flag("no-prove"), proveBatch: Number(opt("prove-batch", 3)), breaker: Number(pdef("breaker", 6, 10)), exploreTurns: Number(pdef("explore-turns", 15, 25)), wire: !flag("no-wire"), maxCont: Number(opt("max-cont", 4)), maxContDry: Number(opt("max-cont-dry", 8)), familyFallback: !flag("no-family-fallback"),
+  chores: !flag("no-chores"), perfFeed: !flag("no-perf-feed"), decide: !flag("no-decide"), decideMax: Number(pdef("decide-max", 24, 48)), designEpics: !flag("no-design-epics"), designParallel: MAX ? 4 : 3, proofPerHour: Number(pdef("proof-per-hour", 12, 24)), opsPerHour: Number(pdef("ops-per-hour", 6, 12)), proofDebt: Number(opt("proof-debt", 40)),
+  budgetWindowH: Math.max(0, Number(opt("budget-window-h", 0)) || 0), profile: MAX ? "max" : "lean",
+  provider: String(opt("provider", "auto")).toLowerCase(), googleModel: opt("google-model", "gemini-4-neon-medium"),
+  googleModelCheap: opt("google-model-cheap", "gemini-4-hydrogen-low"),
+  // agy's own Claude models (Antigravity quota, not the Claude plan): used while Gemini is capped. "none" disables.
+  googleFallback: String(opt("google-fallback", "claude-sonnet-5-5-medium")).replace(/^none$/i, ""),
+  googleFallbackCheap: String(opt("google-fallback-cheap", "claude-sonnet-5-5-low")).replace(/^none$/i, "") };
+if (!["auto", "claude", "google"].includes(cfg.provider)) { console.error("Unknown --provider " + cfg.provider + " (auto|claude|google)"); process.exit(2); }
+if (cfg.provider === "google" && !agyPath()) { console.error("--provider google needs the Antigravity CLI: install it or set AXIOM_AGY_PATH"); process.exit(2); }
 // Live settings outlive a restart: a value changed in Settings is reloaded unless its flag is on the command line.
 // Each key names the flag that overrides it.
 const SETTING_FLAGS = { workers: "workers", family: "family", budget: "budget-usd", scout: "no-scout", readyOnly: "ready-only", context: "no-context",
@@ -71,7 +112,12 @@ const SETTING_FLAGS = { workers: "workers", family: "family", budget: "budget-us
 // Cost ladder (history: failed runs cost as much as successes, and turns drive cost because every
 // turn re-reads context). A haiku scout triages first; the builder starts cheap with a tight turn
 // cap; ONE escalation to opus, only for failures a stronger model can fix.
-const tiers = [
+const tiers = MAX ? [
+  // Max profile: landed opus runs took 21-28 turns, so 40 bounds only the tail; one fable/high escalation
+  // (--no-escalate drops it) for failures a stronger model can fix.
+  { name: "opus·medium", model: cfg.opus, effort: "medium", maxTurns: 40, budget: 2.5 },
+  ...(flag("no-escalate") ? [] : [{ name: "fable·high", model: cfg.fable, effort: "high", maxTurns: 60, budget: 5 }]),
+] : [
   // Caps bound the tail only: sonnet runs average 8.8 turns, landed opus runs 21-28.
   { name: "sonnet·low", model: cfg.sonnet, effort: "low", maxTurns: 24, budget: 0.5 },
   // Opus escalation landed 0 of 3 (2026-11-18); opt in with --escalate.
@@ -82,9 +128,9 @@ const tiers = [
 // stays on the cheap ladder. --fable-rows id,id replaces the list; --fable-rows none turns it off.
 // Owner 2026-11-18: Fable only for determinism/thread-safety rows; capped low so a row costs <= $1.2.
 const FABLE_DEFAULT = "ENG-SIM-16,ENG-SIM-11,ENG-JOB-10";
-cfg.fable = opt("fable", "fable");
 cfg.fableRows = new Set(String(opt("fable-rows", FABLE_DEFAULT)).split(",").map(s => s.trim()).filter(s => s && s !== "none"));
-const fableTier = { name: "fable·low", model: cfg.fable, effort: "low", maxTurns: 25, budget: 1.2 };
+const fableTier = MAX ? { name: "fable·medium", model: cfg.fable, effort: "medium", maxTurns: 45, budget: 3 }
+  : { name: "fable·low", model: cfg.fable, effort: "low", maxTurns: 25, budget: 1.2 };
 // Owner-system rows (ENG-OWN-*, swarm-feeder ensureOwnerRows) build a whole subsystem from a design: owner
 // 2026-11-19 asked for the most capable model there, so they run on Fable at medium effort with room to finish.
 // --no-owner-fable sends owner rows down the cheap sonnet ladder instead (2026-11-20: owner rows were ~95% of spend).
@@ -92,7 +138,8 @@ cfg.ownerFable = !flag("no-owner-fable");
 const isOwnerRow = id => cfg.ownerFable && /^ENG-OWN-/.test(id);
 // exploreTurns: a subsystem build reads its design and several owner files before the first edit; the 15-call
 // cap (tool calls, and Fable issues them in parallel) stopped all 9 owner rows on 2026-11-19 within 35 s.
-const ownerTier = { name: "fable·owner", model: cfg.fable, effort: "medium", maxTurns: 60, budget: 4, exploreTurns: 45 };
+const ownerTier = MAX ? { name: "fable·owner", model: cfg.fable, effort: "high", maxTurns: 80, budget: 8, exploreTurns: 60 }
+  : { name: "fable·owner", model: cfg.fable, effort: "medium", maxTurns: 60, budget: 4, exploreTurns: 45 };
 const isFableRow = id => cfg.fableRows.has(id) || isOwnerRow(id);
 const fableLimited = () => (state?.fableUntil ?? 0) > Date.now();
 cfg.fableRepair = !flag("no-fable-repair");
@@ -102,15 +149,27 @@ const wireTier = { name: "haiku·wire", model: cfg.haiku, effort: "low", maxTurn
 // Data-only rows (the scout names only assets/*.ron files) start on haiku; anything that does not land goes
 // to a normal sonnet run with haiku's report, so the worst case adds ~$0.005. --no-haiku-data turns it off.
 const dataTier = { name: "haiku·data", model: cfg.haiku, effort: "low", maxTurns: 16, budget: 0.2 };
-cfg.haikuData = !flag("no-haiku-data");
+cfg.haikuData = !flag("no-haiku-data") && !MAX;
+cfg.opsFeed = !flag("no-ops-feed");
+cfg.initiative = !flag("no-initiative"); cfg.initiativePerHour = Number(pdef("initiative-per-hour", 1, 8)); cfg.initiativeRows = Number(pdef("initiative-rows", 2, 6));
+// Lean was 3 an hour x 4 rows: over four days (to 2026-11-26) lead-invented ENG-ARCH-IN rows took 84 of 109 M tokens.
+// The Google lane costs about 3.4x the tokens of a Claude row (844k against 248k measured) on a quota that 8 workers
+// emptied in minutes for 2 landed rows, so only --google-workers (1) agy builders run at once; the rest wait.
+cfg.googleWorkers = Math.max(1, Number(opt("google-workers", 1)));
+let googleActive = 0; const googleWaiters = [];
+const googleSlot = () => googleActive < cfg.googleWorkers ? (googleActive++, Promise.resolve()) : new Promise(resolve => googleWaiters.push(resolve));
+const googleRelease = () => { const next = googleWaiters.shift(); if (next) next(); else googleActive--; };
 const dataOnly = files => files?.length > 0 && files.every(f => /^assets\/[\w./-]+\.ron$/.test(f));
 // Haiku wire passes wired 0 of 4 (2026-11-18): sonnet is the default; --wire-model haiku opts back in.
 cfg.wireModel = opt("wire-model", "sonnet") === "haiku" ? "haiku" : "sonnet";
-const scoutTier = { name: "haiku·scout", model: cfg.haiku, effort: "low", maxTurns: 10, budget: 0.15, tools: "Read,Grep,Glob", scout: true };
+cfg.crossReview = flag("no-cross-review") ? "" : flag("cross-review-all") ? "all" : "sensitive"; // on by default: the Google lane is free of Claude spend
+cfg.crossBatch = Number(opt("cross-batch", 4)); // landed rows per Google call (one call carries ~10k tokens of CLI overhead; 20 calls/day)
+const scoutTier = MAX ? { name: "sonnet·scout", model: cfg.sonnet, effort: "low", maxTurns: 12, budget: 0.4, tools: "Read,Grep,Glob", scout: true }
+  : { name: "haiku·scout", model: cfg.haiku, effort: "low", maxTurns: 10, budget: 0.15, tools: "Read,Grep,Glob", scout: true };
 // Design lead: read-only, the strongest judgment in the ladder, because one design steers every build that
 // follows it. The 48 earlier decisions cost $0.044 each on this model; a design reads a little more.
-cfg.designModel = opt("design-model", cfg.opus);
-const designTier = { name: (String(cfg.designModel).match(/[a-z]+/)?.[0] ?? "opus") + "·design", model: cfg.designModel, effort: "medium", maxTurns: 14, budget: 0.8, tools: "Read,Grep,Glob", scout: true };
+cfg.designModel = opt("design-model", MAX ? cfg.fable : cfg.opus);
+const designTier = { name: (String(cfg.designModel).match(/[a-z]+/)?.[0] ?? "opus") + "·design", model: cfg.designModel, effort: MAX ? "high" : "medium", maxTurns: MAX ? 24 : 14, budget: MAX ? 3 : 0.8, tools: "Read,Grep,Glob", scout: true };
 // A stronger model cannot invent a missing spec, owner decision or protocol: those stop at once.
 const designBlock = /\b(spec|design decision|owner decision|needs? (a |an )?(decision|design|approval)|protocol|lore|proper noun)\b/i;
 // Scout needs-design verdicts quote "[design]" owners, which designBlock misses; Requeue used to pay a builder for each.
@@ -127,13 +186,19 @@ const readJson = (file, fallback) => { try { return JSON.parse(readFileSync(file
 {
   const saved = readJson(settingsFile, {});
   for (const [key, flagName] of Object.entries(SETTING_FLAGS)) {
-    if (!(key in saved) || argv.includes("--" + flagName)) continue;
+    if (!(key in saved) || argv.includes("--" + flagName) || PROFILE_KEYS.has(key)) continue;
     const v = saved[key];
     if (key === "family" ? (v === "all" || v in FAMILIES) : typeof v === typeof cfg[key]) cfg[key] = v;
   }
   cfg.workers = Math.min(16, Math.max(1, Number(cfg.workers) || 1));
 }
-const saveSettings = () => { try { writeFileSync(settingsFile, JSON.stringify(Object.fromEntries(Object.keys(SETTING_FLAGS).map(k => [k, cfg[k]])))); } catch { /* best effort */ } };
+// A max-profile run keeps the saved lean values of the keys the profile owns (see PROFILE_KEYS).
+const saveSettings = () => { try {
+  const keep = readJson(settingsFile, {});
+  const out = Object.fromEntries(Object.keys(SETTING_FLAGS).map(k => [k, PROFILE_KEYS.has(k) && k in keep ? keep[k] : cfg[k]]));
+  if (keep.profile) out.profile = keep.profile; // the profile is chosen in the file, never by a run
+  writeFileSync(settingsFile, JSON.stringify(out));
+} catch { /* best effort */ } };
 // The spend cap is cumulative across restarts: totals.cost is this process only, spend.total is every run since
 // the last reset (Settings "reset spend"). A restart used to zero the counter and silently double the cap.
 const spend = { total: 0, since: Date.now(), ...readJson(spendFile, {}) };
@@ -202,7 +267,8 @@ if (allowBump) for (const [id, r] of [...finished]) {
   if (r.status === "blocked" || r.status === "failed") { finished.delete(id); reopened.add(id); reopenedRows.set(id, r); if (/save|bump|migration/i.test(r.summary)) bumpRows.add(id); }
 }
 const history = [...finished.values()].slice(-60).reverse();
-const state = { startedAt: Date.now(), cfg, paused: null, stop: false, workers: [], results: history, totals: { in: 0, out: 0, cost: 0, done: 0, blocked: 0, cached: 0, proven: 0 }, tierStats: {}, spend };
+const state = { startedAt: Date.now(), cfg, paused: null, stop: false, workers: [], results: history, totals: { in: 0, out: 0, cost: 0, done: 0, blocked: 0, cached: 0, proven: 0 }, tierStats: {}, spend,
+  provider: cfg.provider === "google" && agyPath() ? "google" : undefined };
 // A pause outlives a dashboard restart: state.json is never read back, so without this a paused swarm resumed
 // spending as soon as the new code started.
 const keepPausedFile = path.join(dir, "restart-paused.json");
@@ -223,7 +289,11 @@ Object.defineProperty(state, "proof", { enumerable: true, get: () => { try {
     if (r.status === "proven") { n.proven++; continue; }
     if (!/^(building|playable)$/.test(r.status)) continue;
     n.landed++;
-    if (r.scenario || taggedIds().has(r.id)) n.scenario++; else if (r.noProof) n.none++; else n.waiting++;
+    // "Waiting" means a proof pass will really be offered. Chores, parked rows and rows whose one pass is spent
+    // never get one; 2026-11-22 the page showed "Wait for proof 26" for hours and 25 of them were such rows.
+    if (r.scenario || taggedIds().has(r.id)) n.scenario++;
+    else if (r.noProof || parked.has(r.id) || !(needsScenario(r) || needsReproof(r))) n.none++;
+    else n.waiting++;
   }
   return n;
   } catch { return null; } // read before the proof helpers below are initialised (early persist)
@@ -287,8 +357,16 @@ const saveInflight = () => {
   // A provider usage limit outlives the restart too; agents launched before it lifts only fail.
   if (saved?.fableUntil > Date.now()) state.fableUntil = saved.fableUntil;
   if (saved?.resumeAt && saved.resumeAt > Date.now()) {
-    state.paused = "usage limit hit; resumes " + new Date(saved.resumeAt).toLocaleString(); state.resumeAt = saved.resumeAt;
-    setTimeout(() => { if (String(state.paused ?? "").startsWith("usage limit")) { state.paused = null; state.resumeAt = null; } }, Math.max(60_000, saved.resumeAt - Date.now())).unref?.();
+    // A paused Claude window is exactly the case the Google lane exists for: resume on agy now instead of
+    // idling until the reset. Without agy (or with --provider claude) keep the old pause.
+    if (cfg.provider !== "claude" && agyPath()) {
+      cfg.provider = "google"; state.cfg.provider = "google"; state.provider = "google";
+      state.googleSince = Date.now(); state.googleWhy = "Claude limited until " + new Date(saved.resumeAt).toLocaleString();
+      console.log("Claude is limited until " + new Date(saved.resumeAt).toLocaleString() + "; starting on the Google lane (" + cfg.googleModel + ")");
+    } else {
+      state.paused = "usage limit hit; resumes " + new Date(saved.resumeAt).toLocaleString(); state.resumeAt = saved.resumeAt;
+      setTimeout(() => { if (String(state.paused ?? "").startsWith("usage limit")) { state.paused = null; state.resumeAt = null; } }, Math.max(60_000, saved.resumeAt - Date.now())).unref?.();
+    }
   }
   if (n) console.log(`resumed ${n} in-flight row(s) from the last run`);
   // Workers change rows without a persist; a hard kill must still find the row it held.
@@ -350,6 +428,8 @@ for (const d of designs.all()) {
 // programs are denied outright even where a wildcard allow would otherwise match.
 const SAFE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "Bash(cargo check)", "Bash(cargo check -p *)", "Bash(cargo check --message-format short)",
   "Bash(node tools/axiom-dev/swarm-check.mjs)", "Bash(node tools/axiom-dev/swarm-check.mjs *)",
+  // Read-only retrieval (no writes, no child processes): cross-file evidence in one call instead of ~10 lookups.
+  "Bash(node tools/axiom-dev/context-cli.mjs *)", "Bash(node tools/axiom-dev/tools-cli.mjs *)",
   "Bash(git status)", "Bash(git status --short)", "Bash(git diff)", "Bash(git diff --stat)", "Bash(git diff -- *)"];
 // The supervisor imports and spawns tools/axiom-dev/*.mjs (parity-data, context-cli) and git runs
 // .git hooks, so agents may not write any of them. Deny both Edit and Write.
@@ -366,8 +446,12 @@ const childEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 
 // History: ~700 tool calls across 600 logs were permission denials (rg/grep/cd/pipes through Bash, echo >> changes.md).
 // Each one costs a full-context turn and counts toward the no-edit cap, so the exact allowed forms are stated up front.
-const TOOL_RULES = "TOOLS: search with the Grep and Glob tools, read with Read, edit with Edit/Write; paths are relative to the repo root (already the cwd). Bash accepts ONLY these exact forms: `node tools/axiom-dev/swarm-check.mjs [package]` (the compile check: it shares one cargo run with the other agents and prints only errors, or OK; default package is the app), `git status --short`, `git diff -- <path>`. No cd, no pipes, no 2>&1, no &&/;, no cargo/rg/grep/sed/cat/echo/mkdir/python through Bash: everything else is denied or wasted. The check can take several minutes; run it once and wait for it. Every tool result is re-sent on each later turn, so Read with offset/limit around a Grep -n hit (at most 150 lines), never a whole large file, and never re-read a range you already have.";
+const TOOL_RULES = "TOOLS: search with the Grep and Glob tools, read with Read, edit with Edit/Write; paths are relative to the repo root (already the cwd). Bash accepts ONLY these exact forms: `node tools/axiom-dev/swarm-check.mjs [package]` (the compile check: it shares one cargo run with the other agents and prints only errors, or OK; default package is the app), `node tools/axiom-dev/context-cli.mjs 'question' [paths...] [--symbol identifier]` (read-only cross-file evidence, ~6,000 characters: use it once instead of many lookups when a change spans files), `git status --short`, `git diff -- <path>`. No cd, no pipes, no 2>&1, no &&/;, no cargo/rg/grep/sed/cat/echo/mkdir/python through Bash: everything else is denied or wasted. The check can take several minutes; run it once and wait for it. Every tool result is re-sent on each later turn, so Read with offset/limit around a Grep -n hit (at most 150 lines), never a whole large file, and never re-read a range you already have.";
 const SYSTEM = "You are a fast Rust/wgpu voxel-game coding agent in a shared tree. Be terse; no preamble. " + TOOL_RULES + " Rules: no unwrap/expect outside tests; no content tables in Rust (use assets/*.ron); simulation uses fixed steps and seeded hashes, no wall-clock; no new dependencies; player text follows crates/app/src/egui_ui/UI_RULES.md and adds no new proper nouns; host/WGSL structs are one contract.";
+// The Google lane is the same agent contract with agy's own tool names (the CLI has no --system-prompt and no
+// per-tool flags: the shell allow-list travels in a settings file, see AGY_SETTINGS).
+const GOOGLE_TOOL_RULES = "TOOLS: search with grep_search, find_by_name or list_dir; read with view_file or read_file (small ranges, never a whole large file); edit with replace_file_content (one region) or write_to_file (new files only). The shell is OFF except ONE exact command, which must be typed with no arguments at all: `node tools/axiom-dev/swarm-check.mjs` (the compile check; its output is the only build proof). Any other shell command is auto-denied in headless mode and ENDS THE RUN with no result, and so does a shell command that adds a package name or any flag: never do that, and never use the shell to search, read, list, pipe, cd or chain. If you need source evidence, use grep_search once and read_file around the hit instead of a shell command. Writes under tools/, Cargo.toml, Cargo.lock, .cargo/, .claude/, scripts/, .git/ and vendor/ are denied and must never be attempted. Other sessions edit the tree: never revert or reformat, keep unrelated hunks.";
+const GOOGLE_SYSTEM = "You are a fast Rust/wgpu voxel-game coding agent in a shared tree. Be terse; no preamble. " + GOOGLE_TOOL_RULES + " Rules: no unwrap/expect outside tests; no content tables in Rust (use assets/*.ron); simulation uses fixed steps and seeded hashes, no wall-clock; no new dependencies; player text follows crates/app/src/egui_ui/UI_RULES.md and adds no new proper nouns; host/WGSL structs are one contract.";
 // One proof rule for both build prompts (ENGINE_TASK rows never saw the old machine-only rule, so 0 engine rows
 // carried a scenario). Ops come from the workbench's own list; validateScenario rejects anything else at landing.
 const SCENARIO_RULE = `Make it provable: add "scenario":{"steps":[...]} to RESULT (keep RESULT on ONE line). The supervisor stores it, runs it headless in the real engine after the next build (a "reset" runs first) and returns any mismatch to you. Each step is an engine op request plus an optional "expect" {"dotted.path.in.reply.data": value | {"eq|ne|lt|le|gt|ge|has|absent": value}}; "sum:a.b+c.d" adds paths. Ops: ${ENGINE_OPS ? [...ENGINE_OPS].join(", ") : "see tools/axiom-dev/ENGINE_WORKBENCH.md"}. Machines: {"op":"machine_test","position":[0,40,0],"kind":"Crusher","set":{"energy":5000,"input":{"Tin ingots":64}},"ticks":600,"expect":{"end.out.Tin dust":64}}. UNITS: a step's "ticks" are 120 Hz engine steps, but recipe tables (factory-lab-cli recipes Kind, processes.ron) give ticks in 0.25 s factory ticks: set ticks >= recipe ticks x 30 per batch, plus margin (an unfinished batch shows status "Processing" and no "out" key). Other systems: "systems"/"command" to switch the row's world system on, then "inspect" (sections world, civilization, objectives, ...), "residents", "probe", or "replay" {"ticks":N,"sections":[...]} to check that factory/machine stepping is deterministic (expect {"same":true,"restored":true}; it steps and rewinds only factory state, so it cannot prove farming, civ or day-schedule claims). Read tools/axiom-dev/ENGINE_WORKBENCH.md for reply fields before writing expects. HEADLESS RUN (most failed proofs broke these): no window renders, so "perf", frame and "capture" ops reply "No frames measured" and "model" replies "not loaded"; no chunks stream (world.resident_chunks is 0); "inspect" takes at most nine sections; "player" reports feet_m (not position/position_m); expect paths index the reply itself ("same", "end.chemical"), never a "data." prefix; "has" works on strings and arrays only. Expect only values your change produces; at most 12 steps. Omit the key ONLY for pure refactors with no observable effect, and then say "no observable effect" in the summary. Do not write files under tools/.`;
@@ -453,6 +537,14 @@ function estimateCost(model, u) {
 }
 
 function runAgent(worker, row, tier, note, order, ctx = "") {
+  if (cfg.provider === "google" && agyPath()) {
+    if (googleActive >= cfg.googleWorkers) worker.phase = "waiting for the Google lane";
+    return googleSlot().then(() => runGoogleAgent(worker, row, tier, note, order, ctx)).finally(googleRelease);
+  }
+  return runClaudeAgent(worker, row, tier, note, order, ctx);
+}
+
+function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
   return new Promise(resolve => {
     const args = ["-p", "--model", tier.model, "--effort", tier.effort, "--output-format", "stream-json", "--verbose",
       "--no-session-persistence", "--setting-sources", "local", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
@@ -540,6 +632,137 @@ function runAgent(worker, row, tier, note, order, ctx = "") {
     });
     child.stdin.on("error", () => {});
     child.stdin.end(tier.prompt ?? (tier.scout ? scoutPrompt(row, order, ctx) : prompt(row, tier, note, order, ctx)));
+  });
+}
+
+// ---- Google writer lane (Antigravity CLI, agy) ----
+// One entry per tool that can write a file: the tree's protected paths are denied for all of them. agy's tool
+// names differ from Claude Code's, and a deny rule takes the glob syntax its own docs show: command(git pr list).
+const AGY_WRITE_TOOLS = ["write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file", "apply_patch"];
+const AGY_DENY_PATHS = ["tools/**", "Cargo.toml", "Cargo.lock", ".cargo/**", ".claude/**", "scripts/**", ".git/**", "vendor/**",
+  "*.cmd", "*.ps1", "**/*.ps1", "justfile", "rust-toolchain.toml", "**/build.rs", "**/Cargo.toml"];
+const AGY_DENY_ABS = ["tools/**", "Cargo.toml", "Cargo.lock", ".cargo/**", ".claude/**", "scripts/**", ".git/**", "vendor/**"];
+// agy matches the WHOLE command line, so a rule with an argument only matches that exact line. The lane therefore
+// allows the bare compile check (app package: it compiles every crate the app depends on) and read-only git.
+const AGY_ALLOW_CMD = ["command(node tools/axiom-dev/swarm-check.mjs)", "command(git status)",
+  "command(git status --short)", "command(git diff)", "command(git diff --stat)"];
+const AGY_DENY_CMD = ["command(git add)", "command(git commit)", "command(git push)", "command(git checkout)", "command(git reset)",
+  "command(git clean)", "command(git stash)", "command(git restore)", "command(git apply)", "command(git am)", "command(git diff --output)",
+  "command(cargo)", "command(rustc)", "command(node -e)", "command(node --eval)", "command(powershell)", "command(pwsh)",
+  "command(cmd)", "command(curl)", "command(wget)", "command(rm)", "command(del)", "command(rmdir)", "command(move)", "command(ren)",
+  "command(copy)", "command(robocopy)", "command(python)", "command(scripts/)"];
+function agySettings() {
+  const abs = p => path.join(root, p).replaceAll("\\", "/");
+  const denyPaths = [...AGY_DENY_PATHS, ...AGY_DENY_ABS.map(abs)];
+  return JSON.stringify({ permissions: { allow: AGY_ALLOW_CMD,
+    deny: [...AGY_WRITE_TOOLS.flatMap(tool => denyPaths.map(p => `${tool}(${p})`)), ...AGY_DENY_CMD] } });
+}
+// Same contract as runClaudeAgent, spoken by agy: a stream of {event: init|step_update|result} objects, its own
+// tool names, and subscription usage (cost 0). The CLI takes the prompt as one argument, so the system text leads
+// the prompt and the whole line stays under Windows' 32,767-character cap (checked before spawning).
+function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
+  return new Promise(resolve => {
+    const readOnly = !!tier.scout;
+    // The Gemini models share one Antigravity quota; agy's Claude models draw a separate one (verified 2026-11-26:
+    // every gemini-* id returned "Individual quota reached" while claude-sonnet-5-5-low answered). While Gemini is
+    // capped, the lane runs on agy's Claude models instead of pausing the swarm.
+    const geminiCapped = (state.geminiUntil ?? 0) > Date.now();
+    const model = geminiCapped ? (readOnly ? cfg.googleFallbackCheap : cfg.googleFallback) : readOnly ? cfg.googleModelCheap : cfg.googleModel;
+    // The task text names the package form of the check; on this lane only the bare command is permitted.
+    const laneNote = "\n\nGoogle lane: the compile check is exactly `node tools/axiom-dev/swarm-check.mjs` with NO package argument and no flags (the app package compiles every crate). The shell is off otherwise: a denied command ends the run with no result.";
+    const promptText = `${GOOGLE_SYSTEM}\n\n${readOnly ? scoutPrompt(row, order, ctx) : prompt(row, tier, note, order, ctx)}${laneNote}`;
+    if (promptText.length > 24_000) return resolve({ ok: false, code: -1, error: `prompt is ${promptText.length} chars; the agy lane takes at most 24,000`, files: [] });
+    const log = path.join(dir, "logs", `${row.id}-${worker.id}-${Date.now()}.log`);
+    worker.log = path.relative(root, log);
+    const settingsFile = path.join(dir, "agy", `settings-${worker.id}.json`);
+    mkdirSync(path.dirname(settingsFile), { recursive: true });
+    writeFileSync(settingsFile, agySettings());
+    const args = ["-p", promptText, "--output-format", "stream-json", "--model", model, "--disable-slash-commands",
+      "--settings", settingsFile, "--mode", readOnly ? "plan" : "accept-edits",
+      "--print-timeout", Math.ceil((cfg.timeoutMs + 120_000) / 1000) + "s"];
+    if (readOnly) args.push("--sandbox");
+    const child = spawn(agyPath(), args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: childEnv() });
+    // agy's children inherit stdout too, so kill the whole tree and force the pipes shut after exit.
+    const plainKill = child.kill.bind(child);
+    child.kill = () => {
+      if (process.platform === "win32" && child.pid && child.exitCode === null) spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true, stdio: "ignore" });
+      return plainKill();
+    };
+    child.once("exit", () => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 5000).unref());
+    const kill = setTimeout(() => child.kill(), cfg.timeoutMs);
+    worker.child = child; worker.phase = "connecting";
+    let lastEvent = Date.now(), pending = 0, stalled = false, explored = false, denied = 0, turns = 0, linger;
+    logTail(worker, `google lane · ${model} · ${readOnly ? "read-only" : "accept-edits"}`);
+    const touched = new Set();
+    const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    let final = null, err = "", buf = "";
+    const editTool = /^(?:write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|sed_file|apply_patch|edit|apply)$/;
+    const pathOf = p => String(p.Path ?? p.TargetFile ?? p.AbsolutePath ?? p.FilePath ?? p.file_path ?? p.path ?? p.file ?? p.target ?? "");
+    const watchdog = setInterval(() => {
+      const quiet = Date.now() - lastEvent;
+      if (final) return; // finished; the linger timer ends the process
+      if ((!pending && quiet > 90_000) || quiet > 900_000) { stalled = true; logTail(worker, "stalled " + Math.round(quiet / 1000) + "s: reconnecting"); child.kill(); }
+    }, 10_000);
+    child.on("error", e => {
+      clearTimeout(kill); clearInterval(watchdog);
+      resolve({ ok: false, error: e.code === "ENOENT" ? "agy CLI not found" : e.message, files: [] });
+    });
+    child.stderr.setEncoding("utf8").on("data", c => { err = (err + c).slice(-1500); });
+    child.stdout.setEncoding("utf8").on("data", chunk => {
+      appendFileSync(log, chunk);
+      lastEvent = Date.now();
+      buf += chunk;
+      for (let n; (n = buf.indexOf("\n")) >= 0;) {
+        const line = buf.slice(0, n); buf = buf.slice(n + 1);
+        let ev; try { ev = JSON.parse(line); } catch { continue; }
+        if (ev.event === "init") { worker.phase = "running"; continue; }
+        if (ev.event === "result") { final = ev.result; linger ??= setTimeout(() => child.kill(), 3000); continue; }
+        if (ev.event !== "step_update") continue;
+        const s = ev.step_update ?? {};
+        if (s.usage) {
+          usage.input_tokens += s.usage.input_tokens ?? 0;
+          usage.output_tokens += (s.usage.output_tokens ?? 0) + (s.usage.thinking_tokens ?? 0);
+          usage.cache_read_input_tokens += s.usage.cache_read_tokens ?? 0;
+        }
+        if (s.step_type !== "tool") continue;
+        const name = String(s.tool_name ?? ""), p = s.tool_info?.parameters ?? {};
+        if (s.state === "ACTIVE") {
+          worker.turns++; turns++; pending++; worker.phase = "running";
+          const file = pathOf(p);
+          if (editTool.test(name) && file) { touched.add(path.relative(root, file).replaceAll("\\", "/")); logTail(worker, "✎ " + path.basename(file)); }
+          else if (name === "run_command") logTail(worker, "$ " + String(p.CommandLine ?? "").slice(0, 90));
+          else logTail(worker, name + " " + String(file || p.Query || p.Pattern || "").slice(-70));
+          // agy reads in smaller steps than Claude Code (read_file ranges): the cap is wider so a 30-40 turn
+          // investigation still reaches its first edit; a real spiral still stops.
+          if (!readOnly && !explored && turns - denied >= Math.max(tier.exploreTurns ?? cfg.exploreTurns, 40) && !touched.size && !editTool.test(name)) {
+            explored = true; logTail(worker, `no edit after ${worker.turns} turns: stopping`); child.kill();
+          }
+          worker.files = [...touched];
+        } else if (s.state === "DONE" || s.state === "ERROR") {
+          pending = Math.max(0, pending - 1);
+          if (s.state === "ERROR") {
+            denied++; worker.denied = (worker.denied ?? 0) + 1;
+            logTail(worker, "denied: " + String(s.tool_info?.error?.message ?? "").replace(/\s+/g, " ").slice(0, 110));
+          }
+        }
+      }
+    });
+    child.once("close", code => {
+      clearTimeout(kill); clearTimeout(linger); clearInterval(watchdog);
+      if (worker.child === child) worker.child = null;
+      const text = explored ? `RESULT {"status":"blocked","files":[],"summary":"explored ${turns} turns without an edit; owner code not located"}` : String(final?.response ?? "");
+      // agy names its cap "quota"/"resource exhausted"; the supervisor's pause path looks for usage-limit words.
+      const why = String(final?.error ?? final?.response ?? "").slice(0, 300);
+      const quota = !!final && final.status !== "SUCCESS" && /quota|resource.?exhausted|locked out/i.test(why);
+      if (quota && /^gemini/i.test(model) && cfg.googleFallback && !/^gemini/i.test(cfg.googleFallback)) {
+        state.geminiUntil = limitResetAt(why);
+        event(`Gemini quota reached; agy lane runs ${cfg.googleFallback} until ${new Date(state.geminiUntil).toLocaleTimeString()}`);
+        return resolve(runGoogleAgent(worker, row, tier, note, order, ctx));
+      }
+      const failed = !final || final.status === "SUCCESS" ? "" : quota ? `usage limit: agy ${final.status}: ${why}` : `agy ${final.status}: ${why}`;
+      resolve({ ok: !explored && !!final && final.status === "SUCCESS", code, stalled: stalled && !final, explored, noResult: !final && !explored,
+        text, usage, cost: 0, estimated: false, denied, files: [...touched], err, error: failed || (!final && code ? err : ""), google: true, model });
+    });
   });
 }
 
@@ -758,6 +981,23 @@ function retryCandidate(ledger) {
 // has nothing else for a worker (no new, wire or continue work), backfill runs uncapped (idle: true) and does not
 // count against the hour: 2026-11-18 five workers sat idle with 733 rows waiting behind a 12/h cap. The spend
 // cap still bounds it.
+// The op list is read again after agents edit the engine: an observability row adds an op and returns a scenario
+// that uses it in the same RESULT, which the start-up list would reject as "not an engine op".
+let opsNow = { at: Date.now(), ops: ENGINE_OPS };
+const engineOpsNow = () => { if (Date.now() - opsNow.at > 5000) opsNow = { at: Date.now(), ops: engineOps(root) ?? opsNow.ops }; return opsNow.ops; };
+// An observability row landed: the rows it was written for get their proof pass back, once, told which op to use.
+function reopenProofs(opsId, entry) {
+  let n = 0;
+  // Only the rows the builder says its op observes; the rest go back to the feeder for another op.
+  for (const id of opsSettle(root, opsId, [entry.tests, entry.summary, entry.entry].join(" "))) {
+    const r = finished.get(id);
+    if (!r || r.scenario || r.opsReproof || !/^(building|playable)$/.test(r.status ?? "")) continue;
+    const kept = { ...r, proofPass: undefined, noProof: undefined, proofRetried: undefined, reproof: undefined, needsProof: true, opsReproof: opsId, final: true,
+      proofWhy: `no engine op could observe it (${String(r.noProof ?? "").slice(0, 120)}). Since then ${opsId} added an op in ${(entry.files ?? []).slice(0, 3).join(", ")}: ${String(entry.summary ?? "").slice(0, 220)}${entry.entry ? " (" + String(entry.entry).slice(0, 80) + ")" : ""}. Read that op's code for its request and reply fields and use it` };
+    finished.set(id, kept); appendFileSync(resultsFile, JSON.stringify(kept) + "\n"); n++;
+  }
+  if (n) { idleProved = false; event(`${opsId} landed: proof pass reopened for ${n} row(s)`); }
+}
 const proofTier = { name: "sonnet·proof", model: cfg.sonnet, effort: "low", maxTurns: 12, budget: 0.3, tools: "Read,Grep,Glob", scout: true };
 const proofRuns = []; // start times of proof passes, pruned to the last hour
 const proofsThisHour = () => { const cut = Date.now() - 3600_000; while (proofRuns.length && proofRuns[0] < cut) proofRuns.shift(); return proofRuns.length; };
@@ -808,7 +1048,7 @@ ${prior?.proofWhy ? "The last attempt was rejected: " + String(prior.proofWhy).s
 3. Write the smallest scenario that observes the change: switch the system on if needed, act, then assert.
 ${SCENARIO_RULE}
 ${brain.proofNote()}
-If no op can observe it (pure refactor, render-only, or nothing an op reaches), report status "blocked" with why "no_observable" and name the op that is missing in the summary.
+${prior?.opsReproof ? "Engine ops right now: " + [...(engineOpsNow() ?? [])].join(", ") + "." + "\n" : ""}If no op can observe it (pure refactor, render-only, or nothing an op reaches), report status "blocked" with why "no_observable" and name the op that is missing in the summary.
 Last line exactly: RESULT {"status":"building|blocked","files":[],"summary":"<=200 chars: what the scenario checks","scenario":{"steps":[...]},"why":"<only when blocked>"}`;
 }
 async function proofPass(worker, row, next, prior) {
@@ -828,7 +1068,7 @@ async function proofPass(worker, row, next, prior) {
   const whyText = String(parsed?.why ?? "");
   const noObservable = /^\s*no_observable\b/i.test(whyText);
   const whyDetail = whyText.replace(/^\s*no_observable\b[\s:;,-]*/i, "");
-  let bad = parsed?.scenario ? validateScenario(parsed.scenario, ENGINE_OPS) : noObservable ? null : "no scenario returned";
+  let bad = parsed?.scenario ? validateScenario(parsed.scenario, engineOpsNow()) : noObservable ? null : "no scenario returned";
   const kept = { ...prior, needsProof: undefined, final: true, reproof: prior?.proofPass ? true : prior?.reproof };
   if (parsed?.scenario && !bad) {
     try {
@@ -860,6 +1100,13 @@ let resumeTimer;
 // A weekly limit names a date ("resets Nov 23, 2pm"). Read as "no time given" it retried every 30 minutes for
 // days, launching every worker into the same refusal.
 function limitResetAt(message, now = Date.now()) {
+  // agy: "Individual quota reached. ... Resets in 54m39s." (also "1h2m", "40s").
+  const rel = String(message).match(/resets?\s+in\s+((?:\d+\s*[hms]\s*)+)/i);
+  if (rel) {
+    let ms = 0;
+    for (const [, n, u] of rel[1].matchAll(/(\d+)\s*([hms])/gi)) ms += Number(n) * { h: 3_600_000, m: 60_000, s: 1000 }[u.toLowerCase()];
+    if (ms > 0) return now + ms + 30_000;
+  }
   const dated = String(message).match(/resets?\s+(?:on\s+)?([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i);
   const month = dated ? ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(dated[1].slice(0, 3).toLowerCase()) : -1;
   if (month >= 0) {
@@ -881,7 +1128,16 @@ const limit = /weekly limit|usage limit|rate limit|out of credits|credit balance
 // One pause for every kind of run. The scout path used to set the pause with no timer, so a limit that arrived
 // during a scout held the swarm until someone pressed Resume. The timer lifts only a limit pause: a pause the
 // supervisor or the owner set in the meantime stays.
+// --provider auto and a Claude limit: switch the writers to the Google lane and keep going (the row that hit the
+// limit is already back in `retry`, so it is rebuilt on agy). An agy limit has no second lane and still pauses.
 function pauseForLimit(text, where) {
+  if (cfg.provider === "auto" && agyPath()) {
+    cfg.provider = "google"; state.cfg.provider = "google"; state.provider = "google";
+    state.googleSince = Date.now(); state.googleWhy = `${where}: ${String(text).replace(/\s+/g, " ").slice(0, 140)}`;
+    event(`Claude usage limit (${where}); builders switch to the Google lane (${cfg.googleModel}); row retries on agy`);
+    persist();
+    return;
+  }
   const until = limitResetAt(text);
   state.paused = "usage limit hit; resumes " + new Date(until).toLocaleString();
   state.resumeAt = until;
@@ -1100,14 +1356,15 @@ let designTimes = []; // when designs were made (hourly cap)
 let designWaiting = { owner: 0, row: 0, epic: 0 };
 let refilling = null, lastRefill = 0;
 const designsThisHour = () => { const from = Date.now() - 3_600_000; designTimes = designTimes.filter(t => t > from); return designTimes.length; };
-async function designOne(item, ledger) {
+async function designOne(item, ledger, esc = false) {
   if (state.restartPending) return;
   const slot = { id: "design", activity: [], turns: 0, files: [] };
   designing.set(item.key, { kind: item.kind, since: Date.now(), slot }); rev++;
   try {
     const briefText = item.row ? JSON.stringify(briefOf(item.row, ledger)).slice(0, 2200) : "";
     const out = await runAgent(slot, { id: item.key.replace(/[^\w.-]/g, "-"), label: "design" },
-      { ...designTier, prompt: designPrompt({ ...item, brief: briefText }) }, "", "");
+      { ...designTier, ...(esc ? { name: "fable·design", model: cfg.fable, effort: "medium", maxTurns: 24, budget: 2 } : {}),
+        prompt: designPrompt({ ...item, brief: briefText }) + (esc ? "\n\nA first design lead deferred this. The owner has authorised you to decide it: pick the most conservative plain-named design (a mod noun becomes what the thing does), list every choice under ASSUMED. Defer again only for a new dependency or a wire-format change." : "") }, "", "");
     const tokens = (out.usage?.input_tokens ?? 0) + (out.usage?.cache_read_input_tokens ?? 0) + (out.usage?.cache_creation_input_tokens ?? 0);
     state.totals.in += tokens; state.totals.out += out.usage?.output_tokens ?? 0; addCost(out.cost);
     state.totals.cached += out.usage?.cache_read_input_tokens ?? 0;
@@ -1125,6 +1382,10 @@ async function designOne(item, ledger) {
       return 0;
     }
     designTimes.push(Date.now());
+    if (parsed.verdict === "defer" && !esc && cfg.fable && !state.stop) {
+      event(`design ${item.key}: deferred; escalating to ${cfg.fable} with owner authority`);
+      designing.delete(item.key); return await designOne(item, ledger, true);
+    }
     if (parsed.verdict === "defer") {
       designs.save({ ...base, verdict: "defer", text: parsed.text });
       event(`design ${item.key}: left for the owner (${parsed.text.slice(0, 100)})`);
@@ -1183,6 +1444,35 @@ async function designStage() {
   const made = await Promise.all(found.items.map(item => designOne(item, ledger)));
   return made.reduce((a, b) => a + b, 0);
 }
+// Initiative: nothing can start and nothing waits on a design, so the lead picks new work itself (see
+// initiativePrompt in swarm-feeder.mjs) and the picks become rows. Capped per hour; recent labels stop repeats.
+let initiativeTimes = [], initiativeRunning = false, initiativeRound = 0;
+async function initiativeStage() {
+  if (!cfg.initiative || initiativeRunning || state.stop || state.paused || overBudget()) return 0;
+  const from = Date.now() - 3_600_000; initiativeTimes = initiativeTimes.filter(t => t > from);
+  if (initiativeTimes.length >= cfg.initiativePerHour) return 0;
+  initiativeRunning = true; initiativeTimes.push(Date.now());
+  const slot = { id: "initiative", activity: [], turns: 0, files: [] };
+  designing.set("initiative", { kind: "initiative", since: Date.now(), slot }); rev++;
+  try {
+    const ledger = ledgerNow();
+    const recent = ledger.rows.slice(-60).reverse().map(r => `${r.id} ${r.label ?? ""}`);
+    const out = await runAgent(slot, { id: "initiative", label: "initiative" },
+      { ...designTier, name: designTier.name.replace("design", "initiative"), maxTurns: MAX ? 30 : 20, budget: MAX ? 4 : 1.5,
+        // Max profile alternates the product lens with the competitor lens (engine gaps against the big engines).
+        prompt: initiativePrompt({ recent, want: cfg.initiativeRows, lens: MAX && (initiativeRound++ % 2 === 0) ? "competitor" : "product" }) }, "", "");
+    const tokens = (out.usage?.input_tokens ?? 0) + (out.usage?.cache_read_input_tokens ?? 0) + (out.usage?.cache_creation_input_tokens ?? 0);
+    state.totals.in += tokens; state.totals.out += out.usage?.output_tokens ?? 0; addCost(out.cost);
+    state.totals.cached += out.usage?.cache_read_input_tokens ?? 0;
+    if (state.stop) return 0;
+    if (limit.test((out.error || "") + " " + (out.text || ""))) { pauseForLimit(out.error || out.text || "", "initiative"); return 0; }
+    const added = appendInitiativeRows({ root, text: out.text });
+    event(added ? `initiative: the lead chose ${added} new row(s)` : "initiative: the lead gave no usable rows");
+    if (added) ledgerChanged();
+    return added;
+  } catch (e) { event("initiative failed: " + String(e?.message ?? e).slice(0, 120)); return 0; }
+  finally { initiativeRunning = false; designing.delete("initiative"); rev++; peekCache.at = 0; }
+}
 // Measured perf rows: build, bench, write ENG-REN-PF* rows for the worst stages. Runs in the background (a
 // release-fast build plus bench takes many minutes) so designs and chores are not held behind it.
 let perfFeeding = null;
@@ -1205,12 +1495,18 @@ function refill() {
     try {
       lastRefill = Date.now();
       let added = await designStage();
+      if (!added && !designing.size && !pick(true)) added = await initiativeStage();
       if (!added && cfg.perfFeed && !perfFeeding && !designing.size && !pick(true)) startPerfFeed();
       const choreDue = choreScan.added > 0 || Date.now() - choreScan.at >= CHORE_EMPTY_MS;
       if (!added && cfg.chores && choreDue && !designing.size && !pick(true)) {
         added = await feedChores({ root, limit: 8, log: m => event(m) });
         choreScan = { at: Date.now(), added };
         if (added) { ledgerChanged(); event(`feeder: ${added} chore row(s) added from improve-cli`); }
+      }
+      // Last, because it spends builder money: rows that add the engine ops the proof passes asked for.
+      if (!added && cfg.opsFeed && cfg.prove && !designing.size && !pick(true)) {
+        added = feedOps({ root, landed: finished.values(), perHour: cfg.opsPerHour, log: m => event(m) });
+        if (added) { ledgerChanged(); event(`observability feeder: ${added} row(s) added for engine ops the proof passes asked for`); }
       }
     } catch (e) { event("feeder error: " + String(e?.message ?? e).slice(0, 120)); }
     finally { refilling = null; }
@@ -1221,17 +1517,21 @@ function refill() {
 // "516 open rows", which read as a hang; the real state is almost always "everything left needs a design".
 function idleReason() {
   const ledger = ledgerNow();
-  const n = { landed: 0, design: 0, owner: 0, blocked: 0, parked: 0 };
+  const n = { landed: 0, design: 0, epic: 0, owner: 0, blocked: 0, parked: 0 };
   for (const r of filterRows(ledger.rows, { family: familyOf() })) {
     if (r.status === "verified") continue;
     const f = finished.get(r.id);
     if (parked.has(r.id) || r.status === "parked") n.parked++;
+    // Epics the design stage is told to leave alone are the owner's, not "waiting on a design": 2026-11-22 the
+    // page said "4 wait on a design. Nothing is left to design." about four epics held by that switch.
+    else if (r.status === "design" && !designs.decided(r.id) && !f && !cfg.designEpics) n.epic++;
     else if (r.status === "design" && !designs.decided(r.id)) n.design++;
     else if (f?.status === "blocked") { if (isDesignBlock(f)) n.design++; else n.blocked++; }
     else if (f) n.landed++;
     else if (r.readiness.missing.some(o => deadOwners.has(o) && !designs.decided(ownerKey(o)))) n.owner++;
   }
   const parts = [n.landed && `${n.landed} landed and wait for proof or review`, n.design && `${n.design} wait on a design`,
+    n.epic && `${n.epic} epic${n.epic === 1 ? "" : "s"} wait for you because "Design epics" is off in Settings`,
     n.owner && `${n.owner} wait on a parked owner system`, n.blocked && `${n.blocked} blocked`, n.parked && `${n.parked} parked`].filter(Boolean);
   // Every source that can still bring work back, with its time, so a quiet swarm never reads as a hang
   // (2026-11-21: the page said only "design stage is off" while the perf bench sat on its 2 h cooldown).
@@ -1241,12 +1541,16 @@ function idleReason() {
     : designing.size ? `Designing now: ${[...designing.keys()].join(", ")}.`
     : designsThisHour() >= cfg.decideMax ? `The design stage reached its cap of ${cfg.decideMax} an hour and continues as the hour rolls.`
     : waiting || !lastRefill ? "The design stage starts within 30 s."
+    : cfg.initiative ? (initiativeTimes.length >= cfg.initiativePerHour ? `The lead picks new work again as the hour rolls (cap ${cfg.initiativePerHour} an hour).` : "The lead is about to pick new work itself.")
     : "Nothing is left to design.";
   const nextBench = perfNextAt(root);
   const perf = !cfg.perfFeed ? "" : perfFeeding ? "The perf feeder is building and benchmarking to write measured rows."
     : nextBench > Date.now() ? `Next perf bench at ${clock(nextBench)}.` : "The perf bench starts within 30 s.";
   const chores = cfg.chores && choreScan.at && !choreScan.added ? `The chore scan found nothing new at ${clock(choreScan.at)}; next scan ${clock(choreScan.at + CHORE_EMPTY_MS)}.` : "";
-  const stage = state.paused ? "" : [design, perf, chores].filter(Boolean).join(" ");
+  const backlog = cfg.opsFeed && cfg.prove ? opsBacklog({ root, landed: finished.values() }) : null;
+  const ops = !backlog ? "" : backlog.groups ? `${backlog.rows} landed row(s) wait for an engine op that can observe them; the observability feeder writes ${backlog.groups} more row(s) for that, up to ${cfg.opsPerHour} an hour.`
+    : backlog.written ? "Every unprovable row has had its observability row." : "";
+  const stage = state.paused ? "" : [design, perf, chores, ops].filter(Boolean).join(" ");
   return { text: `No row can start: ${parts.join(", ") || "every row in this family is verified"}. ${stage}`.trim(), counts: n };
 }
 async function workLoop(worker) {
@@ -1269,7 +1573,7 @@ async function workLoop(worker) {
     const next = pick();
     // Not awaited. A design takes a minute or two and puts its rows back as it lands; waiting for the whole
     // refill held every idle worker until the slowest design finished.
-    if (!next && (cfg.decide || cfg.chores || cfg.perfFeed) && !state.stop) refill();
+    if (!next && (cfg.decide || cfg.initiative || cfg.chores || cfg.perfFeed || cfg.opsFeed) && !state.stop) refill();
     if (!next && cfg.prove && !active.size && !idleProved) { idleProved = true; if (proofPending().size) checkpoint("idle: proof of landed rows"); }
     if (!next) {
       // An idle rail shows why it is idle, not the tier and files of the row it finished an hour ago.
@@ -1299,6 +1603,9 @@ async function workLoop(worker) {
     const ownerNotes = (row.readiness?.missing ?? []).map(o => designs.get(ownerKey(o)))
       .filter(d => d?.verdict === "decide" && !note.includes(noteOf(d).slice(0, 60))).map(noteOf);
     if (ownerNotes.length) note = `${note} ${ownerNotes.join(" ")}`.trim().slice(0, 2600);
+    // The work order is cut at 3500 characters and builders skipped the covers list at its end (2 of 2 on 2026-11-22),
+    // so every dependent row, or a blind first three, paid for a proof pass the op could not serve.
+    if (isOpsRow(row.id) && !wiring && !continuing) note = `${note} RESULT "tests" must be exactly: covers: <the row ids from the work order that your new op can really observe, space separated>. List no row the op cannot show.`.trim();
     retry.delete(row.id);
     active.set(row.id, { files });
     Object.assign(worker, { status: "working", row: row.id, label: row.label, phase: "context", activity: [], turns: 0, denied: 0, files: [] });
@@ -1322,7 +1629,7 @@ async function workLoop(worker) {
       if (verdict?.verdict === "needs-design" && !/proposal|proposed|undecided|open question|tbd|design decision|owner decision|protocol|lore|proper noun|['"“]/i.test(verdict.evidence ?? "")) verdict.verdict = "build";
       if (verdict?.verdict === "already-implemented" || verdict?.verdict === "needs-design") {
         active.delete(row.id); worker.child = null;
-        const entry = { id: row.id, label: row.label, tier: scoutTier.name, at: Date.now(), ms: Date.now() - worker.startedAt, files: verdict.files ?? [],
+        const entry = { id: row.id, label: row.label, tier: (s.google ? "google·" : "") + scoutTier.name, at: Date.now(), ms: Date.now() - worker.startedAt, files: verdict.files ?? [],
           summary: `scout: ${verdict.evidence || verdict.plan || verdict.verdict}`.slice(0, 240), status: verdict.verdict === "needs-design" ? "blocked" : "already-implemented",
           log: worker.log, tokens: s.usage?.input_tokens ?? 0, cost: rowCost, final: true, why: verdict.verdict === "needs-design" ? "design" : undefined };
         finished.set(row.id, entry);
@@ -1364,7 +1671,7 @@ async function workLoop(worker) {
     state.totals.in += tokens; state.totals.out += out.usage?.output_tokens ?? 0; rowCost += addCost(out.cost);
     state.totals.cached += out.usage?.cache_read_input_tokens ?? 0;
     const parsed = parseResult(out.text);
-    const entry = { id: row.id, label: row.label, tier: tier.name, at: Date.now(), ms: Date.now() - worker.startedAt, files: parsed?.files?.length ? parsed.files : out.files,
+    const entry = { id: row.id, label: row.label, tier: (out.google ? "google·" : "") + tier.name, at: Date.now(), ms: Date.now() - worker.startedAt, files: parsed?.files?.length ? parsed.files : out.files,
       summary: parsed?.summary ?? (out.error || out.text || "no result").toString().slice(0, 240), status: parsed?.status ?? (out.ok ? "building" : "failed"), log: worker.log, tokens, cost: rowCost,
       turns: worker.turns, cached: out.usage?.cache_read_input_tokens ?? 0, out: out.usage?.output_tokens ?? 0,
       wired: parsed?.wired, entry: parsed?.entry, why: parsed?.why, tests: parsed?.tests, estimated: out.estimated || undefined, denied: out.denied || undefined };
@@ -1425,7 +1732,7 @@ async function workLoop(worker) {
         record({ ...entry, status: "blocked", summary: `continue pass ${entry.cont}: ` + entry.summary, final: false });
         // A pass that edited nothing because a peer held the file is not the end of the row (ENG-VOX-10 lost
         // its remaining slices to an ENG-MESH-10 run). It waits 15 minutes and tries again, three times at most.
-        const peerBusy = !entry.files.length && (prior?.contSkips ?? 0) < 3 && /\bpeers?\b|being edited|editing (?:it |this |that |them )?(?:right )?now|another agent|concurrent/i.test(entry.summary ?? "");
+        const peerBusy = !entry.files.length && (prior?.contSkips ?? 0) < 3 && /\bpeers?\b(?!-owned)|being edited|editing (?:it |this |that |them )?(?:right )?now|another agent|concurrent/i.test(entry.summary ?? "");
         const kept = peerBusy ? { ...prior, contAfter: Date.now() + 15 * 60_000, contSkips: (prior?.contSkips ?? 0) + 1 } : { ...prior, cont: cfg.maxCont, contDone: true };
         finished.set(row.id, kept);
         appendFileSync(resultsFile, JSON.stringify({ ...kept, final: true }) + "\n");
@@ -1488,6 +1795,7 @@ async function workLoop(worker) {
         }, wait);
       });
     }
+    if (good && isOpsRow(row.id) && !wiring && !continuing) reopenProofs(row.id, entry);
     if (good) {
       if (wiring) state.totals.wired = (state.totals.wired ?? 0) + 1;
       else if (continuing) state.totals.cont = (state.totals.cont ?? 0) + 1;
@@ -1499,7 +1807,7 @@ async function workLoop(worker) {
       if (!parsed?.scenario && prior?.scenario) entry.scenario = prior.scenario; // a wire/continue pass keeps the row's proof
       let proofWhy = parsed?.scenario ? null : entry.scenario || /no observable effect/i.test(entry.summary ?? "") ? null : "no scenario returned";
       if (parsed?.scenario) {
-        const bad = validateScenario(parsed.scenario, ENGINE_OPS);
+        const bad = validateScenario(parsed.scenario, engineOpsNow());
         if (bad) { proofWhy = bad; event(`${row.id}: scenario not stored (${bad})`); }
         else try {
           const f = scenarioFile(row.id, parsed.scenario, entry.summary);
@@ -1519,6 +1827,7 @@ async function workLoop(worker) {
     } else state.totals.blocked++;
     record(entry);
     persist();
+    if (good) crossReview(row, entry, tier);
     brain.learn(entry).catch(() => {});
     if (good && cfg.checkpointEvery > 0 && sinceCheckpoint >= cfg.checkpointEvery && !state.checkpointing) sinceCheckpoint = 0, checkpoint(`auto: ${cfg.checkpointEvery} rows landed`);
   }
@@ -1734,6 +2043,56 @@ function diffFor(files) {
   const untracked = spawnSync("git", ["ls-files", "--others", "--exclude-standard", "--", ...safe], { cwd: root, encoding: "utf8" }).stdout.trim();
   return (out.stdout || "").slice(0, 120_000) + (untracked ? `\n# untracked (new) files:\n${untracked}\n` : "");
 }
+// Second opinion from another vendor on a landed row. Fire-and-forget: it never delays a worker, and a missing
+// key, a cap or a limit is one event line, not a failure. The diff is the working tree's for the row's files.
+let crossReviewSaid = "";
+// Landed rows wait here until cfg.crossBatch of them (or the 20-minute timer) justify one Google call.
+const crossQueue = [];
+let crossFlushing = false;
+const worst = (a, b) => ["pass", "concern", "block"][Math.max(["pass", "concern", "block"].indexOf(a), ["pass", "concern", "block"].indexOf(b), 0)];
+function crossReview(row, entry, tier) {
+  if (!cfg.crossReview || !entry.files?.length) return;
+  if (cfg.crossReview === "sensitive" && tier.model !== cfg.fable) return;
+  const blocked = googleBlocked();
+  if (blocked) { if (blocked !== crossReviewSaid) event("cross-review skipped: " + (crossReviewSaid = blocked)); return; }
+  crossQueue.push({ row, entry, at: Date.now() });
+  if (crossQueue.length >= cfg.crossBatch) flushCrossReviews();
+}
+function flushCrossReviews() {
+  if (crossFlushing || !crossQueue.length) return;
+  if (googleBlocked()) return;
+  const batch = crossQueue.splice(0, Math.max(1, cfg.crossBatch));
+  crossFlushing = true;
+  const diff = batch.map(b => `# row ${b.row.id}
+${diffFor(b.entry.files).slice(0, 12_000)}`).join(String.fromCharCode(10));
+  const title = batch.map(b => `${b.row.id} ${b.row.label}: ${b.entry.summary ?? ""}`.slice(0, 160)).join(" | ");
+  reviewDiff({ title, diff, purpose: "swarm:" + batch.map(b => b.row.id).join(",").slice(0, 120) }).then(out => {
+    if (!out.ok) { event(`cross-review of ${batch.length} rows ${out.skipped ? "skipped: " + out.skipped : "failed: " + out.error}`); return; }
+    const flat = v => String(v ?? "").replace(/\s+/g, " ").trim();
+    const owns = (b, f) => b.entry.files.some(x => f.file && (x === f.file || x.endsWith(f.file) || f.file.endsWith(x)));
+    const lines = f => `- ${f.severity} ${f.file}${f.line ? ":" + f.line : ""}: ${flat(f.problem)}${f.fix ? " Fix: " + flat(f.fix) : ""}`;
+    let text = "";
+    for (const b of batch) {
+      const mine = out.findings.filter(f => owns(b, f));
+      b.entry.review = { verdict: mine.length ? out.verdict : "pass", findings: mine.length, model: out.model, batch: batch.length };
+      text += `## ${b.row.id} · ${b.entry.review.verdict} · ${out.model} · batch of ${batch.length}
+${mine.map(lines).join(String.fromCharCode(10)) || "- no findings"}
+
+`;
+    }
+    const loose = out.findings.filter(f => !batch.some(b => owns(b, f)));
+    if (loose.length) text += `## unattributed (${batch.map(b => b.row.id).join(", ")})
+${loose.map(lines).join(String.fromCharCode(10))}
+
+`;
+    appendFileSync(path.join(dir, "reviews.md"), `<!-- ${new Date().toISOString().slice(0, 16)}Z ${out.usage.in}+${out.usage.out} tokens, ${batch.length} rows, verdict ${out.verdict} -->
+${text}`);
+    state.google = { calls: (state.google?.calls ?? 0) + 1, rows: (state.google?.rows ?? 0) + batch.length, tokens: (state.google?.tokens ?? 0) + out.usage.in + out.usage.out, findings: (state.google?.findings ?? 0) + out.findings.length, worst: worst(state.google?.worst, out.verdict) };
+    event(`cross-review ${out.verdict}: ${batch.length} rows, ${out.findings.length} findings (reviews.md)`);
+    persist();
+  }).catch(error => event(`cross-review failed: ${String(error.message).slice(0, 100)}`)).finally(() => { crossFlushing = false; });
+}
+setInterval(() => { if (crossQueue.length && Date.now() - crossQueue[0].at > 20 * 60_000) flushCrossReviews(); }, 60_000).unref?.();
 function setWorkers(n) {
   const target = Math.min(16, Math.max(1, n));
   let live = state.workers.filter(w => !w.retire && w.status !== "stopped");
@@ -1975,7 +2334,7 @@ if (flag("dry")) {
     idle: queue.length ? null : idleReason().text }, null, 1));
   process.exit(0);
 }
-server.listen(cfg.port, "127.0.0.1", () => console.log(`swarm ui http://127.0.0.1:${cfg.port}  workers=${cfg.workers} family=${cfg.family}`));
+server.listen(cfg.port, "127.0.0.1", () => console.log(`swarm ui http://127.0.0.1:${cfg.port}  profile=${cfg.profile} workers=${cfg.workers} family=${cfg.family} builder=${tiers.map(t => t.name).join(">")} budget=${cfg.budget || "limit-governed"}`));
 for (let i = 1; i <= cfg.workers; i++) state.workers.push({ id: "w" + i, status: "idle", row: null, activity: [], turns: 0, files: [] });
 setInterval(persist, 5000);
 // Workers sleep while paused and never reach rollSpend(), so the window also rolls (and unpauses) from here.

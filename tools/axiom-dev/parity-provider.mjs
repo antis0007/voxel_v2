@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 // Codex: "usage limit ... try again at ...". Every caller imports this, so a new wording is added in one place.
 export const providerLimitText = /\b(?:rate limit(?:ed)?|usage limit|weekly limit|\d+-hour limit|hit your [\w -]{0,20}limit|limit resets|out of credits|credit balance|HTTP 429)\b/i;
 
+// OpenAI (the Codex CLI) is switched off (owner 2026-11-26). AXIOM_OPENAI=on turns it back on for one process.
+// "auto" then means Claude only; local --oss providers still run through the codex binary and are not affected.
+export const openaiEnabled = () => /^(1|on|true)$/i.test(process.env.AXIOM_OPENAI ?? "");
+
 const sourceTools = fileURLToPath(new URL("./parity-source-tools.mjs", import.meta.url));
 const string = { type: "string" };
 const object = properties => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
@@ -19,6 +23,7 @@ const schema = object({
 export async function runParityProvider({ provider, model, directory, snapshot, prompt, signal, onProgress, onUsage,
   responseSchema = schema, schemaFile, reasoning = "medium", timeoutMs = 8 * 60_000, lookupBudget = 70,
   readJournal, textReview = false }) {
+  if (provider === "codex" && !openaiEnabled()) throw Error("codex is disabled: OpenAI is switched off (set AXIOM_OPENAI=on to use it).");
   const started = Date.now();
   await mkdir(directory, { recursive: true });
   const config = snapshot && { command: process.execPath, args: [sourceTools, snapshot, String(lookupBudget),

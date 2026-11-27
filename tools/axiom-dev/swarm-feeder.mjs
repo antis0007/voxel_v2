@@ -211,6 +211,23 @@ export const perfNextAt = (root, everyMs = PERF_EVERY_MS) => { const at = Number
  * Measure and write up to `limit` perf rows. `isOpen(id)` says a row is not finished yet (its stage waits).
  * Runs at most once per `everyMs`. Resolves to the number of rows added.
  */
+// Calibration against a frame-time target (perf-calibrate.mjs), in the same quiet window and on the same fresh exe
+// as the bench above: which quality cuts would meet 60 fps on the desktop card, and a measured ENG-REN-CAL row when
+// the shipped defaults miss it. No model. Resolves to the number of rows it wrote.
+async function feedCalibration(root, log) {
+  const tool = path.join(root, "tools/axiom-dev/perf-calibrate.mjs");
+  const run = await runTool(process.execPath, [tool, "run", "--class", "desktop", "--scene", "hills-orbit", "--max-runs", "5", "--no-wait"], { cwd: root, timeoutMs: 20 * 60_000 });
+  if (run.code !== 0) { log("perf feeder: calibration failed: " + String(run.out.trim().split("\n").slice(-1)[0] ?? "").slice(0, 160)); return 0; }
+  const fed = await runTool(process.execPath, [tool, "feed", "--limit", "2"], { cwd: root, timeoutMs: 60_000 });
+  const wrote = Number(fed.out.match(/feed: wrote (\d+) row/)?.[1] ?? 0);
+  log(wrote ? `perf feeder: calibration wrote ${wrote} ENG-REN-CAL row(s)` : "perf feeder: calibration found no new miss at shipped defaults");
+  // Landed perf rows sit behind an env switch nobody measured: A/B each once on this exe and write the keep-or-remove row.
+  const judged = await runTool(process.execPath, [tool, "judge", "--limit", "2", "--no-wait"], { cwd: root, timeoutMs: 30 * 60_000 });
+  const verdicts = judged.out.split("\n").filter(l => /judge: ENG-/.test(l)).map(l => l.replace(/^\S+ judge: /, "").trim());
+  for (const v of verdicts) log("perf feeder: " + v.slice(0, 180));
+  return wrote + Number(judged.out.match(/judge: wrote (\d+) row/)?.[1] ?? 0);
+}
+
 export async function feedPerf({ root, limit = 3, everyMs = PERF_EVERY_MS, isOpen = () => false, log = () => {} }) {
   const stateFile = perfStateFile(root);
   const st = readJson(stateFile, { at: 0, next: 1, last: {}, rows: {} });
@@ -261,10 +278,160 @@ export async function feedPerf({ root, limit = 3, everyMs = PERF_EVERY_MS, isOpe
     if (typeof ms === "number" && !picked.some(p => `${p.key}@${p.scene}` === k)) st.last[k] = { ms, date: today, rev: m.rev, row: st.last[k]?.row ?? "none" };
   }
   writeFileSync(stateFile, JSON.stringify(st, null, 1));
-  if (!rows.length) { log("perf feeder: every measured stage is under its floor or has an open row"); return 0; }
+  const calibrated = await feedCalibration(root, log);
+  if (!rows.length) { log("perf feeder: every measured stage is under its floor or has an open row"); return calibrated; }
   const file = path.join(root, autoMatrixPath);
   mkdirSync(path.dirname(file), { recursive: true });
   if (!existsSync(file)) writeFileSync(file, HEADER);
   appendFileSync(file, rows.join(""));
+  return rows.length + calibrated;
+}
+
+// Observability feeder. 2026-11-22: 685 of 714 landed rows ended their one proof pass on "no engine op observes
+// it", so nothing could move them to proven and the swarm idled with every row landed. The proof agent is
+// read-only and can only use ops; this turns its own verdicts into build rows that ADD the missing op, one row
+// per source file with at least `min` unprovable rows. When such a row lands, swarm.mjs reopens the proof pass
+// of the rows it was written for (opsDependents). No model involved here.
+const OPS_ENGINE = "crates/app/src/dev_panel/engine.rs";
+// Frames, UI and meshes do not exist headless: an op cannot observe them, a capture has to.
+const OPS_SKIP = /(^|\/)(render|egui_ui|mesh|shaders?)(\/|\.rs$)|\.wgsl$/;
+const OPS_FORMAT_FAIL = /^(no scenario|scenario must be an object|scenario needs at least one step|scenario asserts nothing|not stored)/;
+// Code nothing calls needs a caller (the wire pass), not an op; a pure refactor has nothing to observe.
+const OPS_DEAD = /no callers?\b|not called|never called|unreferenced|nothing calls|dead code|pure refactor|unwired/i;
+const OPS_ROUNDS = 3;
+const opsStateFile = root => path.join(root, "target/axiom-dev/swarm/ops-feed.json");
+const hash8 = text => { let h = 0x811c9dc5; for (const c of String(text)) { h ^= c.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, "0").toUpperCase(); };
+export const opsRowId = file => "ENG-ARCH-OBS" + hash8(file);
+export const isOpsRow = id => /^ENG-ARCH-OBS[0-9A-F]{8}$/.test(String(id));
+/** Row ids an observability row was written for (their proof pass reopens when it lands). */
+export const opsDependents = (root, id) => readJson(opsStateFile(root), {}).rows?.[id]?.ids ?? [];
+
+/**
+ * Pure: groups unprovable landed rows by the source file they changed. `landed` are final results, `fed` the row
+ * ids an earlier observability row already covers, `taken` the observability row ids that exist.
+ * Returns [{ id, file, ids, needs }] largest group first.
+ */
+export function planOps({ landed, fed = new Set(), taken = new Set(), rounds = new Map(), limit = 3, min = 2 }) {
+  // One op rarely covers every row of a file (2026-11-22: the first row covered 1 of 11), so the rows it did not
+  // cover are grouped again, at most OPS_ROUNDS rows per file.
+  const idOf = file => opsRowId((rounds.get(file) ?? 0) ? `${file}#${rounds.get(file)}` : file);
+  const groups = new Map();
+  for (const r of landed) {
+    if (!r || !/^(building|playable)$/.test(r.status ?? "") || r.scenario || !r.proofPass || !r.noProof) continue;
+    if (/^ENG-ARCH-(C[0-9A-F]|OBS)/.test(r.id) || fed.has(r.id) || OPS_FORMAT_FAIL.test(String(r.noProof)) || OPS_DEAD.test(String(r.noProof))) continue;
+    const file = (r.files ?? []).map(f => String(f).replaceAll("\\", "/")).find(f => /^crates\/[\w./-]+\.rs$/.test(f) && f !== OPS_ENGINE);
+    if (!file || OPS_SKIP.test(file)) continue;
+    if (!groups.has(file)) groups.set(file, []);
+    groups.get(file).push(r);
+  }
+  return [...groups].filter(([file, rows]) => rows.length >= min && (rounds.get(file) ?? 0) < OPS_ROUNDS && !taken.has(idOf(file)))
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).slice(0, limit)
+    .map(([file, rows]) => ({ id: idOf(file), file, ids: rows.map(r => r.id),
+      needs: rows.slice(0, 8).map(r => `${r.id}: ${clean(r.noProof).slice(0, 130)}`) }));
+}
+
+const opsRow = g => {
+  const name = g.file.split("/").pop().replace(/\.rs$/, "");
+  const notes = clean(`${g.ids.length} landed rows changed ${g.file} and cannot be proven, because no headless engine op observes what they changed.`).slice(0, 220)
+    + " Add ONE read-only op to the dev engine (a new arm in the op dispatch of handle, and its name in the operations list of describe: scenarios are checked against that list)"
+    + " that returns, as JSON read from the live World, the state these rows need. Where a row needs an action first (place, set, step), give the op optional request fields for it, or reuse an existing op for the action."
+    + " No change to game behaviour, no new inspect section, reply under 4 KB, no unwrap. What each row said it needs: "
+    + g.needs.map(n => n.replace(/[|`]/g, " ")).join(" ; ").slice(0, 1400)
+    + ". Return a scenario that calls the new op and asserts one field. The summary must name the op, its request fields and its reply fields: the proof passes of those rows read it. In RESULT, the tests field must be exactly the row ids the op can really observe, as covers: ID ID ID (only those rows get a new proof pass; do not list a row the op cannot show)."
+    + ` Files: \`${g.file}\`, \`${OPS_ENGINE}\``;
+  return `| ${g.id}: Headless op that observes ${clean(name).slice(0, 40)} | Swarm observability feeder, from proof verdicts; no source note | tooling: add the engine op the proof passes of ${g.ids.length} landed rows asked for | T02 | S | P1 | builder | M1.5 | R6 | ${notes} |\n`;
+};
+
+/**
+ * Writes up to `limit` observability rows, at most `perHour` an hour. Resolves to nothing: returns the number
+ * added. `landed` is an iterable of final results (swarm.mjs passes finished.values()).
+ */
+export function feedOps({ root, landed, limit = 3, perHour = 6, min = 2, log = () => {} }) {
+  try {
+    const stateFile = opsStateFile(root);
+    const st = readJson(stateFile, {});
+    st.rows ??= {}; st.times = (st.times ?? []).filter(t => t > Date.now() - 3600_000);
+    const room = Math.min(limit, perHour - st.times.length);
+    if (room <= 0) return 0;
+    const file = path.join(root, autoMatrixPath);
+    const have = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const taken = new Set([...Object.keys(st.rows), ...[...have.matchAll(/\| (ENG-ARCH-OBS[0-9A-F]{8}):/g)].map(m => m[1])]);
+    const fed = new Set(Object.values(st.rows).flatMap(r => r.ids ?? [])), rounds = opsRounds(st);
+    const all = [...landed], real = g => existsSync(path.join(root, g.file));
+    // Files with several unprovable rows first; single rows once those are all written.
+    let groups = planOps({ landed: all, fed, taken, rounds, limit: room, min }).filter(real);
+    if (!groups.length && min > 1) groups = planOps({ landed: all, fed, taken, rounds, limit: room, min: 1 }).filter(real);
+    if (!groups.length) return 0;
+    mkdirSync(path.dirname(file), { recursive: true });
+    if (!have) writeFileSync(file, HEADER);
+    appendFileSync(file, groups.map(opsRow).join(""));
+    for (const g of groups) { st.rows[g.id] = { file: g.file, ids: g.ids, at: Date.now() }; st.times.push(Date.now()); }
+    mkdirSync(path.dirname(stateFile), { recursive: true });
+    writeFileSync(stateFile, JSON.stringify(st, null, 1));
+    return groups.length;
+  } catch (error) { log("observability rows not written: " + String(error.message).slice(0, 120)); return 0; }
+}
+const opsRounds = st => { const n = new Map(); for (const r of Object.values(st.rows ?? {})) n.set(r.file, (n.get(r.file) ?? 0) + 1); return n; };
+/**
+ * An observability row landed and named the rows its op covers. Those stay with it; the rest are released, so
+ * the next row for that file can take them. Returns the covered ids (the caller reopens their proof pass).
+ * A report that names none of its rows covers the first three, so a careless RESULT still proves something.
+ */
+export function opsSettle(root, id, text) {
+  const stateFile = opsStateFile(root), st = readJson(stateFile, {}), row = st.rows?.[id];
+  if (!row || row.settled) return row?.ids ?? [];
+  const named = (row.ids ?? []).filter(dep => new RegExp(`(^|[^\\w-])${dep.replace(/[^\w-]/g, "")}($|[^\\w-])`).test(String(text)));
+  row.left = (row.ids ?? []).length; row.ids = named.length ? named : (row.ids ?? []).slice(0, 3); row.settled = true;
+  try { writeFileSync(stateFile, JSON.stringify(st, null, 1)); } catch { /* the next landing settles it */ }
+  return row.ids;
+}
+/** Unprovable rows no observability row covers yet, and the groups still to write (for the idle message). */
+export function opsBacklog({ root, landed }) {
+  const st = readJson(opsStateFile(root), {});
+  const fed = new Set(Object.values(st.rows ?? {}).flatMap(r => r.ids ?? []));
+  const groups = planOps({ landed: [...landed], fed, taken: new Set(Object.keys(st.rows ?? {})), rounds: opsRounds(st), limit: 1e6, min: 1 });
+  return { groups: groups.length, rows: groups.reduce((n, g) => n + g.ids.length, 0), written: Object.keys(st.rows ?? {}).length };
+}
+
+// Initiative: when every row is used up, a lead decides what the game needs next and writes the rows itself.
+// 2026-11-22: the swarm sat idle for hours with "Nothing is left to design" while the game had plenty to build;
+// designs only ever came from rows somebody else wrote. The lead reads the docs and the tree, picks work, and
+// each pick becomes an ENG-ARCH-IN* row the normal pipeline builds.
+export const initiativeRowId = text => "ENG-ARCH-IN" + hash8(String(text).toLowerCase().replace(/\W+/g, " ").trim());
+// Competitor lens (swarm --profile max alternates it with the product lens): engine gaps that decide whether a
+// huge editable voxel world beats the general engines, and the measurement loop agents need to improve on their own.
+const COMPETITOR_LENS = `
+LENS THIS ROUND: close the engine gap to Unreal Engine 5, Unity, Godot and the strongest voxel engines on what decides a huge, editable voxel world: frame time and p95 hitches at long view distance, chunk streaming and meshing throughput, GPU-driven culling and LOD, memory per chunk, simulation scale under a fixed step, deterministic replay, and the developer loop (live probes, profiling, reload of assets/*.ron and WGSL without a restart, headless engine ops that let an agent measure its own change). Read docs/ARCHITECTURE.md and tools/axiom-dev/ENGINE_WORKBENCH.md for what exists. Every pick names the number it moves and the headless op or bench that measures it before and after; if no op can observe it, the pick is to add that read-only op. No rendering rewrites, no new dependencies: one measurable slice each.
+`;
+export function initiativePrompt({ recent = [], want = 4, lens = "product" }) {
+  return `You are the product and engine lead for a voxel game (Rust + wgpu, content in assets/*.ron). The work queue is empty. Nobody will tell you what to do: decide it yourself.${lens === "competitor" ? COMPETITOR_LENS : ""}
+Pick ${want} concrete, player-visible or engine-visible improvements the game needs next, then reply. Read docs/MASTER_PLAN.md, docs/GAME_DESIGN.md, docs/ARCHITECTURE.md, docs/TRACKING.md and the code (use at most 12 lookups) to find real gaps: systems that exist as unwired helpers, features the docs promise that the tree lacks, rough edges in the first hour of play, missing content in assets/*.ron, tooling gaps.
+Rules: each pick is ONE slice a builder finishes in under 300 changed lines in at most 3 files, wired to a caller so a player or an engine op can observe it. Name real files in the tree. Plain descriptive names only, no new lore or proper nouns. No new dependencies, no wire-format change; new behaviour sits behind a world rule, preference or switch that defaults to the old path. Do not repeat these recent rows:
+${recent.slice(0, 40).map(l => "- " + String(l).slice(0, 90)).join("\n")}
+Reply with exactly ${want} lines and nothing else, each: ROW: <short label> | <area: what changes in one sentence> | <detailed work order: files, symbols, numbers, the switch, the caller that reaches it, what to observe. Files: \`path\`, \`path\`>`;
+}
+/** Parse the lead's ROW lines into matrix rows; skips ids already present. */
+export function initiativeRows(text, have = "") {
+  const rows = [];
+  for (const line of String(text ?? "").replace(/\r/g, "").split("\n")) {
+    const m = line.trim().replace(/^[-*\d.)\s]+/, "").match(/^\**ROW\**:\s*(.+)$/);
+    if (!m) continue;
+    const [label, area, notes] = m[1].split("|").map(clean);
+    if (!label || !area || !notes || notes.length < 60 || !/`[^`]+`/.test(m[1])) continue;
+    const id = initiativeRowId(label);
+    if (have.includes(id + ":") || rows.some(r => r.id === id)) continue;
+    const notesOut = String(m[1].split("|").slice(2).join(" ")).replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 900);
+    rows.push({ id, line: `| ${id}: ${label} | Swarm initiative; chosen by the lead, no source note | ${area} | T05 | M | P1 | builder | M1.5 | R6 | ${notesOut} |\n` });
+  }
+  return rows;
+}
+export function appendInitiativeRows({ root, text }) {
+  const file = path.join(root, autoMatrixPath);
+  const have = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const rows = initiativeRows(text, have);
+  if (!rows.length) return 0;
+  mkdirSync(path.dirname(file), { recursive: true });
+  if (!have) writeFileSync(file, HEADER);
+  appendFileSync(file, rows.map(r => r.line).join(""));
   return rows.length;
 }

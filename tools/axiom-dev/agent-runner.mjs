@@ -12,7 +12,7 @@ import { decisions, proposeNext, improvementLanes as lanes } from "./agent-decis
 import { decisionBundles } from "./agent-bundles.mjs";
 import { assertRegressionFresh, candidateCheck, verifyRegression } from "./agent-checks.mjs";
 import { acquireAgentLane, assertAgentLane, releaseAgentLane } from "./agent-lane.mjs";
-import { providerLimitText, runParityProvider } from "./parity-provider.mjs";
+import { openaiEnabled, providerLimitText, runParityProvider } from "./parity-provider.mjs";
 import { autonomousWorkStyle, focusedReviewStyle } from "./agent-prompts.mjs";
 
 let job, improvement;
@@ -486,7 +486,7 @@ export function providerResetAt(message, now = Date.now()) {
   }
   return now + 30 * 60_000;
 }
-const providerOrder = scope => scope.provider === "auto" ? ["claude", "codex"] : [scope.provider];
+const providerOrder = scope => scope.provider === "auto" ? (openaiEnabled() ? ["claude", "codex"] : ["claude"]) : [scope.provider];
 
 async function runPass(current, scope, directory, input, schemaName = "schema.json") {
   if (scope.context) assertContextFresh(scope.context);

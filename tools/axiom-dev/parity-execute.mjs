@@ -6,7 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { cleanProposal, canAssist, prepareProposal, verificationSource } from "./agent-contract.mjs";
 import { loadScenarios, runScenarios } from "./factory-lab.mjs";
-import { runParityProvider } from "./parity-provider.mjs";
+import { openaiEnabled, runParityProvider } from "./parity-provider.mjs";
 import { autonomousWorkStyle, focusedReviewStyle } from "./agent-prompts.mjs";
 import { captureSnapshot, checkedInputs, digest, nativeCheckInput, publishCommit, sourceConflict } from "./parity-snapshot.mjs";
 import { publishBundle } from "./agent-bundles.mjs";
@@ -123,7 +123,7 @@ export async function stageParityProposal(snapshot, changes, proposal, signal) {
 }
 
 export async function reviewPassingChecks(job, order, source, directory, results, changes, used, signal, phase) {
-  const remaining = ["codex", "claude"].filter(name => !used.has(name));
+  const remaining = (openaiEnabled() ? ["codex", "claude"] : ["claude"]).filter(name => !used.has(name));
   while (remaining.length) {
     const provider = remaining[0];
     if (job.attempts - job.providers.length < remaining.length) throw Error("Both reviewers did not complete within the configured AI budget.");
@@ -319,7 +319,7 @@ export async function executeParity(job, order, directory, { signal, phase, save
       const conflict = await checkSource();
       signal.throwIfAborted();
       if (conflict) return phase("Source changed", "Shared input changed during the run: " + conflict + ".");
-      const provider = job.provider === "auto" ? (attempt % 2 ? "codex" : "claude") : job.provider;
+      const provider = job.provider === "auto" ? (attempt % 2 && openaiEnabled() ? "codex" : "claude") : job.provider;
       job.attempt = attempt + 1;
       job.providers.push(provider);
       job.lookups = 0;

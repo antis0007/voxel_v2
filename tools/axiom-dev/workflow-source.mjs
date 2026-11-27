@@ -2,7 +2,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canAssist, cleanProposal, maxExcerpt, maxSources, verificationSource } from "./agent-contract.mjs";
 import { verifyCandidate } from "./agent-evidence.mjs";
-import { providerLimitText, runParityProvider } from "./parity-provider.mjs";
+import { openaiEnabled, providerLimitText, runParityProvider } from "./parity-provider.mjs";
 import { autonomousWorkStyle } from "./agent-prompts.mjs";
 import { captureSnapshot } from "./parity-snapshot.mjs";
 import { ensureDirectory, read, state } from "./workspace.mjs";
@@ -97,7 +97,7 @@ async function recoverInSnapshot(directory, mission, step, signal, id, onUsage) 
   try { result = await runParityProvider(request); }
   catch (error) {
     signal.throwIfAborted();
-    if (selected !== "auto" || !(providerLimitText.test(error.message)
+    if (selected !== "auto" || !openaiEnabled() || !(providerLimitText.test(error.message)
         || /\b(?:temporarily unavailable|service unavailable|ENOENT|HTTP 503)\b/i.test(error.message))) throw error;
     provider = "codex";
     try {
