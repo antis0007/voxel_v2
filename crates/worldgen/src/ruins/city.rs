@@ -313,7 +313,8 @@ impl CityWing {
         };
         Vec3::new(
             self.centre.x + self.facing * side * bay * 1.65,
-            floor as f32 * STOREY + v.max(0.4) + 0.25,
+            // Authored designs choose their own storey height; generated wings keep 4 m.
+            floor as f32 * if self.authored { self.wing.h } else { STOREY } + v.max(0.4) + 0.25,
             self.centre.y + self.facing * depth,
         )
     }
@@ -599,8 +600,9 @@ fn place_wing(
         return false;
     };
     let failure = roll(seed, 739, 10);
+    // Authored designs stay intact so the designer reviews what they drew.
     let collapse =
-        (landmarks && storeys >= 3 && (failure < 0.27 || purpose == Use::Offices && storeys >= 20))
+        (authored.is_none() && landmarks && storeys >= 3 && (failure < 0.27 || purpose == Use::Offices && storeys >= 20))
             .then(|| Collapse {
                 side: if roll(seed, 739, 11) < 0.5 { -1.0 } else { 1.0 },
                 height: ((storeys as f32 * (0.42 + failure * 0.23)).floor() * STOREY).max(8.0),
@@ -615,13 +617,6 @@ fn place_wing(
         roof_clearance,
         authored: authored.is_some(),
     };
-    if authored.is_some() {
-        ground.reserve(lo, hi);
-        layout
-            .parts
-            .push(Part::new(Shape::CityWing(Box::new(wing))).lift(elevation));
-        return true;
-    }
     let primary = wing.cache(0, 1.0, v) + Vec3::Y * elevation;
     if !landmarks || purpose != Use::Apartments || failure > 0.42 {
         layout.role_caches.push((primary, purpose.loot()));
