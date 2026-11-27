@@ -1,0 +1,32 @@
+VXPLAN 2
+# A ground-floor shop with a stock room and washroom; two flats stacked above.
+role Apartments
+size 6 4
+bay 4
+height 4
+floors 3
+roof Hip
+windows Panes
+age 0.08
+seed 424242
+palette WeatheredBricks DressedStone WeatheredBricks DressedStone RoofTiles WindowGlass
+stairs 4 1
+room Shop 0 0 4 2
+room Passage 4 0 6 4
+room Store 0 2 2 4
+room Bathroom 2 2 4 4
+door X 4 0
+door Z 0 2
+door X 4 2
+entrance Front 1
+entrance Front 5
+floor 1
+room Living 0 0 4 2
+room Passage 4 0 6 4
+room Kitchen 0 2 2 4
+room Bedroom 2 2 4 3
+room Bathroom 2 3 4 4
+door X 4 0
+door Z 0 2
+door X 4 2
+door X 4 3

@@ -21,7 +21,17 @@ fn main() -> Result<()> {
     io::stdin()
         .take(MAX_PLAN_BYTES as u64 + 1)
         .read_to_string(&mut source)?;
-    let design = Design::parse(&source)?;
+    let design = match Design::parse(&source) {
+        Ok(design) => design,
+        // The editor shows a broken plan as one issue instead of a failed request.
+        Err(error) if operation == "inspect" => {
+            let message = format!("{error:#}").replace('\\', "/").replace('"', "'");
+            let json = format!("{{\"rooms\":[],\"issues\":[{{\"severity\":\"error\",\"floor\":0,\"room\":null,\"message\":\"{message}\"}}]}}");
+            io::stdout().lock().write_all(json.as_bytes())?;
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
     let output = match operation.as_str() {
         "bake" => design.blueprint(scale)?,
         "inspect" => design.inspect(scale)?.into_bytes(),

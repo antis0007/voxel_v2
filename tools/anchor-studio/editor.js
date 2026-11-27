@@ -1,8 +1,21 @@
-import { roles, roomTypes, colors, materials, template, roomAt, putRoom, fillGaps,
-    validDoor, validStair, resize, autoDoors, autoStairs, mirror, serialize, parse, decodeBlueprint } from "./design.js";
+import { setCatalog, roles, roomTypes, materials, roofs, windowStyles, stylePalette, template, effectivePlan, hasSection,
+    ensureSection, removeSection, roomAt, putRoom, fillGaps, validDoor, validStair, trimOpenings, resize, autoDoors,
+    autoStairs, mirror, serialize, parse, decodeBlueprint } from "./design.js";
 import { Viewport } from "./viewport.js";
 
 const $ = id => document.getElementById(id);
+try {
+    const response = await fetch("/api/catalog");
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).error ?? "The catalog request failed.");
+    setCatalog(await response.json());
+} catch (error) {
+    const note = "Could not load the building catalog: " + error.message.replace(/^Error:\s*/, "") + " Restart Anchor Studio and reload.";
+    $("compile").classList.add("error");
+    $("compile").textContent = note;
+    $("notice").textContent = note;
+    for (const control of document.querySelectorAll("button, input, select")) control.disabled = true;
+    throw error;
+}
 const buttons = [...document.querySelectorAll("[data-tool]")];
 const roomNames = Object.keys(roomTypes);
 const styleNames = { SteepHip:"Steep hip", Apartments:"Apartments", Clinic:"Clinic",
@@ -15,7 +28,9 @@ const hints = {
     entrance:"Click an outside wall to add or remove an entrance.",
     stairs:"Click the first bay of a clear 2 × 2 area inside one room.",
     erase:"Click a room to empty its bays. Undo restores it.",
+    upperEntrance:"Entrances are on the ground floor. Switch to Ground to edit them.",
 };
+const floorName = n => n === 0 ? "Ground" : "Floor " + n;
 const layout = $("plan");
 const canvas = $("view");
 const ctx = layout.getContext("2d");
@@ -32,9 +47,10 @@ try {
     }
 } catch { /* A stale browser draft can be ignored. */ }
 const past = [], future = [];
-let selected = -1, tool = "select", rectangle = null, gesture = null, editing3d = false;
+let selected = -1, floor = 0, tool = "select", rectangle = null, gesture = null, editing3d = false;
 let model = null, lastBaked = "", timer, request = 0, cutBeforeEdit = 0;
 let saved = "", savedName = "", fitNext = true;
+let inspection = null, lastInspected = "", inspectError = "";
 
 function options(element, values) {
     element.replaceChildren(...values.map(value => new Option(label(value), value)));
@@ -43,8 +59,8 @@ function options(element, values) {
 options($("role"),roles);
 options($("selected-role"),roomNames);
 options($("brush-role"),roomNames);
-options($("roof"),["Flat","Gable","Hip","SteepHip","Lean","Glass"]);
-options($("windows"),["None","Panes","Slits","Glazed"]);
+options($("roof"),roofs);
+options($("windows"),windowStyles);
 const palette = ["Walls","Frames","Base","Floor","Roof","Glass"].map((name,i) => {
     const item = document.createElement("label"), select = document.createElement("select");
     item.textContent = name;
@@ -73,6 +89,19 @@ function change(edit, refit = false) {
     refresh(refit);
 }
 
+// Edits the selected floor's plan. An upper floor without its own plan gets a copy of the inherited one first;
+// if the edit leaves that copy unchanged the copy is dropped again.
+function planChange(edit) {
+    change(d => {
+        const made = ensureSection(d,floor);
+        edit(d,effectivePlan(d,floor));
+        trimOpenings(d);
+        if (made && planKey(effectivePlan(d,floor))===planKey(effectivePlan(d,floor-1))) removeSection(d,floor);
+    });
+}
+const planKey = ({rooms,doors}) => JSON.stringify([rooms,doors]);
+function plan() { return effectivePlan(state.design,floor); }
+
 function history(from,to) {
     if (!from.length) return;
     to.push(state);
@@ -83,11 +112,29 @@ function history(from,to) {
 
 function setDesign(design,name) {
     selected = -1;
+    floor = 0;
     change(() => { state.design=design; state.name=name; },true);
+}
+
+function showFloors() {
+    const d=state.design, pick=$("floor-pick");
+    floor=clamp(floor,0,d.floors-1);
+    if (pick.options.length!==d.floors) options(pick,Array.from({length:d.floors},(_,i)=>String(i)));
+    for (const option of pick.options) option.textContent=floorName(Number(option.value));
+    pick.value=String(floor);
+    const own=floor===0 || hasSection(d,floor);
+    $("same-below").disabled=!own || floor===0;
+    let from=floor;
+    while (from>0 && !hasSection(d,from)) from--;
+    $("floor-state").textContent=floor===0 ? (d.floors>1 ? "Upper floors can have their own plan" : "Single storey")
+        : own ? "Own plan" : "Same as " + floorName(from);
+    $("tool-hint").textContent=tool==="entrance" && floor>0 ? hints.upperEntrance : hints[tool];
 }
 
 function refresh(refit = false) {
     const d=state.design;
+    showFloors();
+    if (selected>=plan().rooms.length) selected=-1;
     $("name").value=state.name;
     for (const id of ["role","nx","nz","floors","bay","height","roof","windows","age"]) $(id).value=d[id];
     $("scale").value=String(state.scale);
@@ -108,11 +155,60 @@ function refresh(refit = false) {
 }
 
 function showSelection() {
-    const r=state.design.rooms[selected];
+    const r=plan().rooms[selected];
     $("selected-field").hidden=!r;
-    $("selected-label").textContent=r ? "Room " + (selected+1) + " · " + (r.box[2]-r.box[0]) + " × " + (r.box[3]-r.box[1]) + " bays"
+    $("selected-label").textContent=r ? floorName(floor) + " · Room " + (selected+1) + " · " + (r.box[2]-r.box[0]) + " × " + (r.box[3]-r.box[1]) + " bays"
         : "Click a room to select it.";
     if (r) $("selected-role").value=r.role;
+    const info=r && inspection?.rooms.find(item=>item.floor===floor && item.room===selected);
+    const summary=$("room-summary");
+    summary.hidden=!info;
+    if (info) {
+        const line=(name,text)=>{const row=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");
+            dt.textContent=name;dd.textContent=text;row.append(dt,dd);return row;};
+        summary.replaceChildren(
+            line("Floor area",info.area_m2+" m²"),
+            line("Fittings",info.placed.length ? info.placed.map(fitting).join(", ") : "None"),
+            ...(info.missing.length ? [line("Missing",info.missing.map(fitting).join(", "))] : []),
+            ...(info.lit ? [] : [line("Light","No light")]),
+        );
+    }
+}
+const fitting = name => name.replace(/_/g," ");
+
+function showIssues() {
+    const list=$("issues");
+    list.replaceChildren();
+    if (inspectError) {
+        const item=document.createElement("li");
+        item.className="problem";
+        item.textContent=inspectError;
+        list.append(item);
+    } else if (inspection && !inspection.issues.length) {
+        const item=document.createElement("li");
+        item.className="clear";
+        item.textContent="No issues found.";
+        list.append(item);
+    }
+    for (const issue of inspectError ? [] : inspection?.issues ?? []) {
+        const item=document.createElement("li"), b=document.createElement("button");
+        b.className=issue.severity==="warning" ? "warning" : "note";
+        const where=floorName(issue.floor)+(issue.room===null||issue.room===undefined ? "" : " · Room "+(issue.room+1));
+        const tag=document.createElement("small");
+        tag.textContent=where;
+        b.append(tag,document.createTextNode(issue.message));
+        b.addEventListener("click",()=>{
+            floor=clamp(issue.floor,0,state.design.floors-1);
+            selected=Number.isInteger(issue.room) ? issue.room : -1;
+            showFloors();
+            showSelection();
+            drawPlan();
+        });
+        item.append(b);
+        list.append(item);
+    }
+    const warnings=inspection && !inspectError ? inspection.issues.filter(i=>i.severity==="warning").length : 0;
+    $("issue-count").textContent=inspectError ? "Check failed" : !inspection ? "" : warnings ? warnings+" to fix" : "";
 }
 
 function geometry() {
@@ -133,7 +229,8 @@ function drawPlan() {
     ctx.translate(left,top);
     const W=d.nx*cell,H=d.nz*cell;
     ctx.fillStyle="#101921"; ctx.fillRect(0,0,W,H);
-    d.rooms.forEach(({role,box:[a,b,c,e]},i) => {
+    const {rooms,doors}=plan();
+    rooms.forEach(({role,box:[a,b,c,e]},i) => {
         const x=a*cell,z=b*cell,w=(c-a)*cell,h=(e-b)*cell;
         ctx.fillStyle=roomTypes[role]??"#59636f";
         ctx.globalAlpha=i===selected?.75:.46; ctx.fillRect(x,z,w,h);
@@ -164,8 +261,8 @@ function drawPlan() {
         ctx.strokeStyle=exterior?"#a4f1df":"#ffd29b"; ctx.lineWidth=4; ctx.beginPath();
         ctx.moveTo(a,b); ctx.lineTo(a+(horizontal?.52*cell:0),b+(horizontal?0:.52*cell)); ctx.stroke();
     }
-    for (const [axis,x,z] of d.doors) opening(axis,x,z,false);
-    for (const [side,n] of d.entrances) {
+    for (const [axis,x,z] of doors) opening(axis,x,z,false);
+    for (const [side,n] of floor===0 ? d.entrances : []) {
         if (side==="Front"||side==="Back") opening("Z",n,side==="Front"?0:d.nz,true);
         else opening("X",side==="Left"?0:d.nx,n,true);
     }
@@ -187,12 +284,32 @@ async function api(path,init={}) {
 const send = (method,body) => ({ method, body, headers:{"Content-Type":"application/json"} });
 
 function bake() { return api("/api/bake",send("POST",requestData())).then(r=>r.arrayBuffer()); }
+async function runInspect(key,current) {
+    try {
+        const result=await (await api("/api/inspect",send("POST",key))).json();
+        if (current!==request) return;
+        if (!Array.isArray(result?.rooms) || !Array.isArray(result?.issues)) throw Error("The room check returned an unreadable answer.");
+        inspection=result;
+        inspectError="";
+    } catch(error) {
+        if (current!==request) return;
+        inspection=null;
+        inspectError=error.message.replace(/^Error:\s*/,"");
+    }
+    lastInspected=key;
+    showIssues();
+    showSelection();
+}
 function queueBake() {
     clearTimeout(timer);
     const current=++request;
-    if (lastBaked===requestData() && model) {
+    const pending=requestData();
+    const needInspect=lastInspected!==pending;
+    if (needInspect) $("issue-count").textContent="Checking…";
+    if (lastBaked===pending && model) {
         if (fitNext) {view?.fit(); fitNext=false;}
         $("compile").hidden=true;
+        if (needInspect) timer=setTimeout(()=>runInspect(pending,current),130);
         return;
     }
     $("compile").hidden=false;
@@ -200,6 +317,7 @@ function queueBake() {
     $("compile").textContent="Generating building…";
     timer=setTimeout(async () => {
         const key=requestData();
+        if (needInspect) runInspect(key,current);
         try {
             const result=decodeBlueprint(await bake());
             if (current!==request) return;
@@ -251,30 +369,32 @@ function toggle(list,item) {
 function mark(p) {
     const [u,w]=p,d=state.design,[x,z]=cellAt(p);
     if (tool==="entrance") {
+        if (floor>0) return status(hints.upperEntrance);
         const nearest=[[Math.abs(w),"Front",x],[Math.abs(w-d.nz),"Back",x],[Math.abs(u),"Left",z],[Math.abs(u-d.nx),"Right",z]]
             .sort((a,b)=>a[0]-b[0])[0];
         if (nearest[0]>.48 || u<-.45 || w<-.45 || u>d.nx+.45 || w>d.nz+.45) return status(hints.entrance);
         return change(d=>toggle(d.entrances,nearest.slice(1)));
     }
     if (!within(p)) return;
-    if (tool==="select") { selected=roomAt(d,x,z); showSelection(); drawPlan(); return; }
+    if (tool==="select") { selected=roomAt(d,floor,x,z); showSelection(); drawPlan(); return; }
     if (tool==="erase") {
-        const index=roomAt(d,x,z);
+        const index=roomAt(d,floor,x,z);
         if (index<0) return;
         selected=-1;
-        return change(d=>{d.rooms.splice(index,1); d.doors=d.doors.filter(e=>validDoor(d,e));
-            if (d.stairs && !validStair(d,...d.stairs)) d.stairs=null;});
+        return planChange((d,p)=>p.rooms.splice(index,1));
     }
     if (tool==="stairs") {
-        if (!validStair(d,x,z)) return status(hints.stairs);
+        if (!validStair(d,x,z)) {
+            return status(d.floors>1 ? "The stair needs a clear 2 × 2 area inside one room on every floor." : hints.stairs);
+        }
         return change(d=>{d.stairs=[x,z]; if (d.floors===1) d.floors=2;});
     }
     if (tool==="door") {
         const bx=Math.round(u),bz=Math.round(w);
         const dx=Math.abs(u-bx),dz=Math.abs(w-bz);
         const edge=dx<dz?["X",bx,z]:["Z",x,bz];
-        if (Math.min(dx,dz)>.32 || !validDoor(d,edge)) return status(hints.door);
-        return change(d=>toggle(d.doors,edge));
+        if (Math.min(dx,dz)>.32 || !validDoor(d,floor,edge)) return status(hints.door);
+        return planChange((d,p)=>toggle(p.doors,edge));
     }
 }
 
@@ -311,7 +431,7 @@ function end(e,commit) {
     const box=rectangle;
     rectangle=null;
     gesture=null;
-    if (commit && box) change(d=>{selected=putRoom(d,box,$("brush-role").value);});
+    if (commit && box) planChange(d=>{selected=putRoom(d,floor,box,$("brush-role").value);});
     else drawPlan();
 }
 for (const [element,in3d] of [[layout,false],[canvas,true]]) {
@@ -326,8 +446,21 @@ new ResizeObserver(drawPlan).observe(layout);
 for (const button of buttons) button.addEventListener("click",() => {
     tool=button.dataset.tool;
     for (const other of buttons) other.setAttribute("aria-pressed",String(other===button));
-    $("tool-hint").textContent=hints[tool];
+    $("tool-hint").textContent=tool==="entrance" && floor>0 ? hints.upperEntrance : hints[tool];
     $("brush-label").hidden=tool!=="room";
+});
+$("floor-pick").addEventListener("change",()=>{
+    floor=Number($("floor-pick").value);
+    selected=-1;
+    showFloors();
+    showSelection();
+    drawPlan();
+});
+$("same-below").addEventListener("click",()=>{
+    if (floor<1) return;
+    selected=-1;
+    change(d=>{removeSection(d,floor); trimOpenings(d);});
+    status(floorName(floor)+" now uses the plan below.");
 });
 $("name").addEventListener("change",()=>change(()=>state.name=$("name").value.trim()));
 for (const id of ["nx","nz","floors","bay","height","age"]) {
@@ -344,7 +477,7 @@ for (const id of ["nx","nz","floors","bay","height","age"]) {
 }
 for (const id of ["role","roof","windows"]) $(id).addEventListener("change",()=>change(d=>d[id]=$(id).value));
 $("scale").addEventListener("change",()=>change(()=>state.scale=Number($("scale").value),true));
-$("selected-role").addEventListener("change",()=>change(d=>d.rooms[selected].role=$("selected-role").value));
+$("selected-role").addEventListener("change",()=>planChange((d,p)=>{if (p.rooms[selected]) p.rooms[selected].role=$("selected-role").value;}));
 $("template").addEventListener("click",()=> {
     const role=$("role").value;
     setDesign(template(role),label(role)+" design");
@@ -369,18 +502,18 @@ async function branch(kind, edit) {
 $("duplicate").addEventListener("click",()=>branch("copy"));
 $("variant").addEventListener("click",()=>branch("variant",d=>{
     d.seed=(Math.imul(d.seed,1664525)+1013904223)>>>0;
-    const schemes=[
-        ["LimePlaster","SteelPlate","WeatheredBricks","DressedStone","CopperBlock","WindowGlass"],
-        ["Basalt","RustedSteel","WeatheredBricks","Concrete","SteelPlate","WindowGlass"],
-        ["WeatheredBricks","DressedStone","StoneBricks","Planks","RoofTiles","WindowGlass"],
-    ];
-    d.palette=[...schemes[d.seed%schemes.length]];
+    d.palette=stylePalette(d.seed);
     d.age=.12+(d.seed%16)/100;
 }));
-for (const [id,edit] of [
-    ["fill",d=>fillGaps(d,$("brush-role").value)],["auto-doors",autoDoors],["auto-stairs",autoStairs],["mirror",mirror],
-    ["blank",d=>{selected=-1;d.rooms=[];d.doors=[];d.stairs=null;d.floors=1;}],
-]) $(id).addEventListener("click",e=>{e.currentTarget.closest("details").open=false; change(edit);});
+for (const [id,edit,perFloor] of [
+    ["fill",d=>fillGaps(d,floor,$("brush-role").value),true],["auto-doors",d=>autoDoors(d,floor),true],
+    ["auto-stairs",autoStairs,false],["mirror",d=>mirror(d),false],
+    ["blank",(d,p)=>{selected=-1;p.rooms=[];p.doors=[];},true],
+]) $(id).addEventListener("click",e=>{
+    e.currentTarget.closest("details").open=false;
+    if (perFloor) planChange(edit);
+    else change(edit);
+});
 $("undo").addEventListener("click",()=>history(past,future));
 $("redo").addEventListener("click",()=>history(future,past));
 document.addEventListener("keydown",e=>{

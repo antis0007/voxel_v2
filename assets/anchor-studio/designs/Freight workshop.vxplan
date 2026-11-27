@@ -1,0 +1,19 @@
+VXPLAN 2
+# A single-storey freight workshop with a stock room and an office at the back.
+role Workshop
+size 6 4
+bay 4.5
+height 5
+floors 1
+roof Gable
+windows Panes
+age 0.12
+seed 9050
+palette WeatheredBricks RustedSteel WeatheredBricks Concrete SteelPlate WindowGlass
+room Workshop 0 0 6 3
+room Store 0 3 3 4
+room Office 3 3 6 4
+door Z 1 3
+door Z 4 3
+entrance Front 2
+entrance Front 3

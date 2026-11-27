@@ -220,4 +220,10 @@
         (role: "Workshop", needs: ["Workshop", "Store"]),
         (role: "Relay", needs: ["Workshop"]),
     ],
+    // Materials the editor offers for a building palette (Anchor Studio).
+    palette: [
+        WeatheredBricks, StoneBricks, DressedStone, CarvedStone, Limestone, LimePlaster, WhitePlaster,
+        Concrete, Basalt, Cobblestone, Sandstone, Planks, Log, TimberPost, RoofTiles, GlazedTiles,
+        SteelPlate, RustedSteel, CopperBlock, BronzeBlock, IronBlock, SteelBlock, WindowGlass, Ice, Crystal,
+    ],
 )

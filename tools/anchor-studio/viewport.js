@@ -9,8 +9,10 @@ const faces = [
     { n:[0,0,-1], light:.68, q:[[0,0,0],[0,1,0],[1,1,0],[1,0,0]] },
 ];
 const triangles = [0,1,2,0,2,3];
+// Block colours come from the compiler catalog (design.js setCatalog); unknown names draw grey.
 const hex = name => {
-    const n = parseInt((colors[name] ?? "#849297").slice(1),16);
+    const value = colors[name];
+    const n = parseInt(/^#[0-9a-f]{6}$/i.test(value ?? "") ? value.slice(1) : "849297",16);
     return [(n>>16&255)/255,(n>>8&255)/255,(n&255)/255];
 };
 

@@ -71,6 +71,8 @@ pub struct Interiors {
     pub fixtures: Vec<Fixture>,
     pub rooms: Vec<RoomDef>,
     pub programmes: Vec<Programme>,
+    /// Building materials offered for wall, frame, base, floor, roof and glass.
+    pub palette: Vec<BlockId>,
 }
 
 impl Interiors {

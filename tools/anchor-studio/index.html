@@ -45,6 +45,11 @@
             <h2>Selected room</h2>
             <p id="selected-label">Click a room to select it.</p>
             <label id="selected-field" hidden>Room use<select id="selected-role"></select></label>
+            <dl id="room-summary" class="room-summary" hidden></dl>
+        </section>
+        <section class="issues-panel">
+            <h2>Issues <small id="issue-count"></small></h2>
+            <ul id="issues" class="issues" aria-live="polite"></ul>
         </section>
     </aside>
     <main>
@@ -61,7 +66,7 @@
         </section>
         <section class="panel floor">
             <div class="panel-bar floor-top">
-                <div><span class="eyebrow">Floor plan</span><span class="small">Repeated on each floor</span></div>
+                <div class="floor-pick"><span class="eyebrow">Floor plan</span><select id="floor-pick" aria-label="Floor to edit"></select><button id="same-below" title="Use the plan of the floor below">Same as floor below</button><span class="small" id="floor-state"></span></div>
                 <div class="history"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button></div>
             </div>
             <div class="tool-row">

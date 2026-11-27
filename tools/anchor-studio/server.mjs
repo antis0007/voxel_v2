@@ -20,6 +20,7 @@ const files = new Map([
 ]);
 
 let reviewing = false;
+let catalog = null;
 await mkdir(library, { recursive: true });
 await stat(baker).catch(() => { throw Error("Build the Anchor Studio baker with tools/Open-Anchor-Studio.ps1."); });
 
@@ -71,7 +72,7 @@ async function body(req) {
     if (typeof data.source !== "string" || Buffer.byteLength(data.source) > 16384) {
         throw Error("The design must be a VXPLAN file up to 16 KB.");
     }
-    if (!data.source.trimStart().startsWith("VXPLAN 1")) throw Error("Expected a VXPLAN 1 design.");
+    if (!/^VXPLAN [12]\s/.test(data.source.trimStart() + "\n")) throw Error("Expected a VXPLAN 1 or VXPLAN 2 design.");
     return data;
 }
 
@@ -115,6 +116,25 @@ async function handle(req, res) {
             await rename(temp, target);
             return json(res, { saved: true });
         }
+    }
+    if (req.method === "GET" && path === "/api/catalog") {
+        // The catalog only changes when the baker is rebuilt, so one read serves the whole session.
+        catalog ??= run(baker, ["catalog"]).then(output => JSON.stringify(JSON.parse(output.toString("utf8"))));
+        let text;
+        try {
+            text = await catalog;
+        } catch (error) {
+            catalog = null;
+            throw error;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        return res.end(text);
+    }
+    if (req.method === "POST" && path === "/api/inspect") {
+        const data = await body(req);
+        const output = await run(baker, ["inspect", resolution(data)], { input: data.source });
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        return res.end(JSON.stringify(JSON.parse(output.toString("utf8"))));
     }
     if (req.method === "POST" && path === "/api/bake") {
         const data = await body(req);

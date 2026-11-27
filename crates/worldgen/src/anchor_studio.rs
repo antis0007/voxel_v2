@@ -241,7 +241,7 @@ impl Design {
         if let Some(programme) = table.programmes.iter().find(|p| p.role == self.role) {
             for need in &programme.needs {
                 if !report.iter().any(|r| r.role.name() == need) {
-                    issues.push(("warning", 0, None, format!("{} usually needs a {need}", self.role)));
+                    issues.push(("warning", 0, None, format!("{} has no {need} room", self.role)));
                 }
             }
         }
@@ -402,7 +402,7 @@ pub fn catalog() -> Result<String> {
         let colour = table.room(r.name()).map_or("#59636f", |d| d.colour.as_str());
         format!("{{\"name\":{},\"colour\":{}}}", quote(r.name()), quote(colour))
     });
-    let materials = ALL_BLOCK_IDS.iter().filter(|b| b.is_solid()).map(|b| quote(&format!("{b:?}")));
+    let materials = table.palette.iter().filter(|b| b.is_solid()).map(|b| quote(&format!("{b:?}")));
     let colours = ALL_BLOCK_IDS.iter().map(|b| format!("{}:{}", quote(&format!("{b:?}")), quote(&hex(*b))));
     Ok(format!(
         "{{\"roles\":{},\"rooms\":{},\"roofs\":{},\"windows\":{},\"materials\":{},\"colours\":{{{}}}}}",

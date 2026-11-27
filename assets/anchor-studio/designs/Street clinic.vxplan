@@ -1,0 +1,28 @@
+VXPLAN 2
+# A two-storey clinic: waiting lobby and washroom below, a ward and a store above.
+role Clinic
+size 6 4
+bay 4
+height 4
+floors 2
+roof Flat
+windows Panes
+age 0.05
+seed 7311
+palette LimePlaster Concrete WeatheredBricks GlazedTiles SteelPlate WindowGlass
+stairs 4 1
+room Lobby 0 0 4 2
+room Ward 0 2 4 4
+room Passage 4 0 6 4
+door X 4 0
+door Z 1 2
+entrance Front 2
+entrance Front 5
+floor 1
+room Ward 0 0 4 2
+room Store 0 2 2 4
+room Bathroom 2 2 4 4
+room Passage 4 0 6 4
+door X 4 0
+door Z 0 2
+door X 4 2

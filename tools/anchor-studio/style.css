@@ -55,6 +55,21 @@ label { color:var(--muted); font-size:12px; display:grid; gap:3px; }
 .wide { width:100%; margin-top:9px; }
 #weather-value { float:right; }
 .selection p { margin:0 0 7px; color:var(--muted); }
+.room-summary { margin:8px 0 0; display:grid; gap:4px; font-size:12px; }
+.room-summary div { display:grid; grid-template-columns:72px 1fr; gap:6px; }
+.room-summary dt { color:var(--muted); }
+.room-summary dd { margin:0; }
+.issues-panel h2 small { color:var(--muted); font-weight:400; font-size:12px; margin-left:4px; }
+.issues { list-style:none; margin:0; padding:0; display:grid; gap:5px; }
+.issues li.clear, .issues li.problem { color:var(--muted); font-size:12px; }
+.issues li.problem { color:#ffd2a7; }
+.issues button { width:100%; text-align:left; white-space:normal; font-size:12px; padding:4px 8px; border-left:3px solid var(--stroke); }
+.issues button.warning { border-left-color:var(--accent); }
+.issues button small { display:block; color:var(--muted); font-size:11px; }
+.floor-pick { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+.floor-pick select { width:auto; min-height:28px; font-size:12px; }
+.floor-pick button { min-height:28px; padding:3px 8px; font-size:12px; }
+.floor-pick .small { margin-left:2px; }
 main { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(340px,1.12fr) minmax(310px,1fr); gap:10px; padding:10px; }
 .panel { display:flex; flex-direction:column; min-height:0; border:1px solid var(--stroke); background:var(--panel); border-radius:8px; overflow:visible; }
 .panel-bar {
