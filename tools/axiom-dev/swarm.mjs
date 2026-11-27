@@ -450,7 +450,7 @@ const TOOL_RULES = "TOOLS: search with the Grep and Glob tools, read with Read, 
 const SYSTEM = "You are a fast Rust/wgpu voxel-game coding agent in a shared tree. Be terse; no preamble. " + TOOL_RULES + " Rules: no unwrap/expect outside tests; no content tables in Rust (use assets/*.ron); simulation uses fixed steps and seeded hashes, no wall-clock; no new dependencies; player text follows crates/app/src/egui_ui/UI_RULES.md and adds no new proper nouns; host/WGSL structs are one contract.";
 // The Google lane is the same agent contract with agy's own tool names (the CLI has no --system-prompt and no
 // per-tool flags: the shell allow-list travels in a settings file, see AGY_SETTINGS).
-const GOOGLE_TOOL_RULES = "TOOLS: search with grep_search, find_by_name or list_dir; read with view_file or read_file (small ranges, never a whole large file); edit with replace_file_content (one region) or write_to_file (new files only). The shell is OFF except ONE exact command, which must be typed with no arguments at all: `node tools/axiom-dev/swarm-check.mjs` (the compile check; its output is the only build proof). Any other shell command is auto-denied in headless mode and ENDS THE RUN with no result, and so does a shell command that adds a package name or any flag: never do that, and never use the shell to search, read, list, pipe, cd or chain. If you need source evidence, use grep_search once and read_file around the hit instead of a shell command. Writes under tools/, Cargo.toml, Cargo.lock, .cargo/, .claude/, scripts/, .git/ and vendor/ are denied and must never be attempted. Other sessions edit the tree: never revert or reformat, keep unrelated hunks.";
+const GOOGLE_TOOL_RULES = "TOOLS: there is NO grep, glob or list-directory tool, and the shell cannot search (rg, findstr, git grep, dir, context-cli and every other search command are denied). Find code with the axiom-src MCP tools via call_mcp_tool (ServerName \"axiom-src\"): find_source_paths {\"fragments\":[\"adventure\",\"spell\"]} lists files whose path contains every fragment - use it before reading and never guess a path such as crates/<x>/src/lib.rs or <dir>/mod.rs; search_source {\"text\":\"fn cast_spell\",\"within\":\"crates/app/src/world\"} finds literal text (within is optional: a relative file or directory); read_source {\"file\":\"...\",\"line\":120,\"count\":80} reads numbered lines. They cover crates/, assets/ and docs/. read_file also reads a known path (StartLine <= EndLine, small ranges, never a whole large file). Edit with edit_file (the target text must match the file exactly: read those lines first) or write_file (new files only). Do not use schedule, manage_task, update_steps, subagent, browser or web tools. The shell is OFF except ONE exact command, typed with no arguments at all: `node tools/axiom-dev/swarm-check.mjs` (the compile check; its output is the only build proof). Any other shell command is denied and wastes a turn: never use the shell to search, read, list, pipe, cd or chain. Writes under tools/, Cargo.toml, Cargo.lock, .cargo/, .claude/, scripts/, .git/ and vendor/ are denied and must never be attempted. Other sessions edit the tree: never revert or reformat, keep unrelated hunks.";
 const GOOGLE_SYSTEM = "You are a fast Rust/wgpu voxel-game coding agent in a shared tree. Be terse; no preamble. " + GOOGLE_TOOL_RULES + " Rules: no unwrap/expect outside tests; no content tables in Rust (use assets/*.ron); simulation uses fixed steps and seeded hashes, no wall-clock; no new dependencies; player text follows crates/app/src/egui_ui/UI_RULES.md and adds no new proper nouns; host/WGSL structs are one contract.";
 // One proof rule for both build prompts (ENGINE_TASK rows never saw the old machine-only rule, so 0 engine rows
 // carried a scenario). Ops come from the workbench's own list; validateScenario rejects anything else at landing.
@@ -639,9 +639,23 @@ function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
 // One entry per tool that can write a file: the tree's protected paths are denied for all of them. agy's tool
 // names differ from Claude Code's, and a deny rule takes the glob syntax its own docs show: command(git pr list).
 const AGY_WRITE_TOOLS = ["write_file", "write_to_file", "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file", "apply_patch"];
-const AGY_DENY_PATHS = ["tools/**", "Cargo.toml", "Cargo.lock", ".cargo/**", ".claude/**", "scripts/**", ".git/**", "vendor/**",
-  "*.cmd", "*.ps1", "**/*.ps1", "justfile", "rust-toolchain.toml", "**/build.rs", "**/Cargo.toml"];
-const AGY_DENY_ABS = ["tools/**", "Cargo.toml", "Cargo.lock", ".cargo/**", ".claude/**", "scripts/**", ".git/**", "vendor/**"];
+// agy path rules are plain prefixes (a directory or an exact file, relative or absolute); verified 2026-11-26 that
+// glob forms such as "tools/**" or "**/build.rs" match nothing, so the old glob list denied no write at all. Deny
+// always beats allow, so the lane cannot allow-list crates/*/src either: it denies the protected directories and
+// every tracked build script, manifest and shell script by name, and agyProtected() catches NEW ones (a new
+// crates/<x>/Cargo.toml + build.rs would join the crates/* workspace and run inside the compile check).
+const AGY_DENY_DIRS = ["tools", ".cargo", ".claude", "scripts", ".git", ".githooks", "vendor", "Cargo.toml", "Cargo.lock",
+  "justfile", "rust-toolchain", "rust-toolchain.toml"];
+const AGY_PROTECTED_FILE = /(?:^|\/)(?:build\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain(?:\.toml)?|justfile)$|\.(?:cmd|bat|ps1)$/i;
+const agyProtected = rel => AGY_PROTECTED_FILE.test(rel) || AGY_DENY_DIRS.some(d => rel === d || rel.startsWith(d + "/"));
+let agyDenyCache;
+function agyDenyPaths() {
+  if (agyDenyCache) return agyDenyCache;
+  const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout ?? "";
+  const named = tracked.split(/\r?\n/).filter(f => f && AGY_PROTECTED_FILE.test(f) && !AGY_DENY_DIRS.some(d => f.startsWith(d + "/")));
+  const rel = [...new Set([...AGY_DENY_DIRS, ...named])];
+  return (agyDenyCache = [...rel, ...rel.map(p => path.join(root, p).replaceAll("\\", "/"))]);
+}
 // agy matches the WHOLE command line, so a rule with an argument only matches that exact line. The lane therefore
 // allows the bare compile check (app package: it compiles every crate the app depends on) and read-only git.
 const AGY_ALLOW_CMD = ["command(node tools/axiom-dev/swarm-check.mjs)", "command(git status)",
@@ -651,11 +665,29 @@ const AGY_DENY_CMD = ["command(git add)", "command(git commit)", "command(git pu
   "command(cargo)", "command(rustc)", "command(node -e)", "command(node --eval)", "command(powershell)", "command(pwsh)",
   "command(cmd)", "command(curl)", "command(wget)", "command(rm)", "command(del)", "command(rmdir)", "command(move)", "command(ren)",
   "command(copy)", "command(robocopy)", "command(python)", "command(scripts/)"];
-function agySettings() {
-  const abs = p => path.join(root, p).replaceAll("\\", "/");
-  const denyPaths = [...AGY_DENY_PATHS, ...AGY_DENY_ABS.map(abs)];
-  return JSON.stringify({ permissions: { allow: AGY_ALLOW_CMD,
-    deny: [...AGY_WRITE_TOOLS.flatMap(tool => denyPaths.map(p => `${tool}(${p})`)), ...AGY_DENY_CMD] } });
+// agy 1.5.18 ships no search or list tool (only read_file/edit_file/write_file/run_command), and its shell check
+// denies most rg forms (quoted patterns, alternation, paths) while a bare command(rg) grant would also allow
+// `rg --pre <program>`. Search goes through the read-only snapshot MCP server the parity providers already use
+// (parity-source-tools.mjs: no writes, no project commands, crates/assets/docs only). agy reads MCP servers from
+// its global config only (--settings rejects mcpServers), so the lane registers it once by name.
+const AGY_SOURCE_SERVER = "axiom-src";
+const AGY_SOURCE_TOOLS = ["find_source_paths", "search_source", "read_source"];
+let agySourceReady = false;
+function ensureAgySourceServer() {
+  if (agySourceReady) return;
+  agySourceReady = true;
+  const list = spawnSync(agyPath(), ["mcp", "list"], { encoding: "utf8", windowsHide: true, timeout: 30_000 }).stdout ?? "";
+  if (list.split(/\r?\n/).some(l => l.startsWith(AGY_SOURCE_SERVER + " ") && / enabled /.test(l))) return;
+  const add = spawnSync(agyPath(), ["mcp", "add", AGY_SOURCE_SERVER, process.execPath, path.join(root, "tools/axiom-dev/parity-source-tools.mjs"), root, "70"],
+    { encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  event(add.status === 0 ? `registered the ${AGY_SOURCE_SERVER} search server with agy` : `could not register ${AGY_SOURCE_SERVER} with agy: ${(add.stderr || add.stdout || "").trim().slice(0, 160)}`);
+}
+// Read-only runs (scout, design, initiative) deny every write: --mode plan has no effect alongside
+// --disable-slash-commands (agy warns so), so the permission rules are the only guard.
+function agySettings(readOnly) {
+  const deny = readOnly ? [root, root.replaceAll("\\", "/"), "."] : agyDenyPaths();
+  return JSON.stringify({ permissions: { allow: [...AGY_ALLOW_CMD, ...AGY_SOURCE_TOOLS.map(t => `mcp(${AGY_SOURCE_SERVER}/${t})`)],
+    deny: [...AGY_WRITE_TOOLS.flatMap(tool => deny.map(p => `${tool}(${p})`)), ...AGY_DENY_CMD] } });
 }
 // Same contract as runClaudeAgent, spoken by agy: a stream of {event: init|step_update|result} objects, its own
 // tool names, and subscription usage (cost 0). The CLI takes the prompt as one argument, so the system text leads
@@ -669,14 +701,17 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
     const geminiCapped = (state.geminiUntil ?? 0) > Date.now();
     const model = geminiCapped ? (readOnly ? cfg.googleFallbackCheap : cfg.googleFallback) : readOnly ? cfg.googleModelCheap : cfg.googleModel;
     // The task text names the package form of the check; on this lane only the bare command is permitted.
-    const laneNote = "\n\nGoogle lane: the compile check is exactly `node tools/axiom-dev/swarm-check.mjs` with NO package argument and no flags (the app package compiles every crate). The shell is off otherwise: a denied command ends the run with no result.";
-    const promptText = `${GOOGLE_SYSTEM}\n\n${readOnly ? scoutPrompt(row, order, ctx) : prompt(row, tier, note, order, ctx)}${laneNote}`;
+    const laneNote = "\n\nGoogle lane: wherever the text above says Grep, Glob, Read, rg or context-cli, use the axiom-src MCP tools (find_source_paths, search_source, read_source) and read_file instead. The compile check is exactly `node tools/axiom-dev/swarm-check.mjs` with NO package argument and no flags (the app package compiles every crate). The shell is off otherwise." + (readOnly ? " This run is READ-ONLY: every file write is denied." : "");
+    ensureAgySourceServer();
+    // Design, initiative and proof runs carry their own prompt (tier.prompt), exactly as on the Claude path; the
+    // lane used to send them the build prompt instead.
+    const promptText = `${GOOGLE_SYSTEM}\n\n${tier.prompt ?? (readOnly ? scoutPrompt(row, order, ctx) : prompt(row, tier, note, order, ctx))}${laneNote}`;
     if (promptText.length > 24_000) return resolve({ ok: false, code: -1, error: `prompt is ${promptText.length} chars; the agy lane takes at most 24,000`, files: [] });
     const log = path.join(dir, "logs", `${row.id}-${worker.id}-${Date.now()}.log`);
     worker.log = path.relative(root, log);
     const settingsFile = path.join(dir, "agy", `settings-${worker.id}.json`);
     mkdirSync(path.dirname(settingsFile), { recursive: true });
-    writeFileSync(settingsFile, agySettings());
+    writeFileSync(settingsFile, agySettings(readOnly));
     const args = ["-p", promptText, "--output-format", "stream-json", "--model", model, "--disable-slash-commands",
       "--settings", settingsFile, "--mode", readOnly ? "plan" : "accept-edits",
       "--print-timeout", Math.ceil((cfg.timeoutMs + 120_000) / 1000) + "s"];
@@ -693,7 +728,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
     worker.child = child; worker.phase = "connecting";
     let lastEvent = Date.now(), pending = 0, stalled = false, explored = false, denied = 0, turns = 0, linger;
     logTail(worker, `google lane · ${model} · ${readOnly ? "read-only" : "accept-edits"}`);
-    const touched = new Set();
+    const touched = new Set(), wrote = new Set(), stepFile = new Map();
     const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     let final = null, err = "", buf = "";
     const editTool = /^(?:write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|sed_file|apply_patch|edit|apply)$/;
@@ -729,8 +764,20 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
         if (s.state === "ACTIVE") {
           worker.turns++; turns++; pending++; worker.phase = "running";
           const file = pathOf(p);
-          if (editTool.test(name) && file) { touched.add(path.relative(root, file).replaceAll("\\", "/")); logTail(worker, "✎ " + path.basename(file)); }
+          if (editTool.test(name) && file) {
+            const rel = path.relative(root, file).replaceAll("\\", "/");
+            touched.add(rel); stepFile.set(s.step_index, rel); logTail(worker, "✎ " + path.basename(file));
+            // A protected path the deny rules do not name (a NEW build.rs or Cargo.toml: the crates/* workspace
+            // would compile it, and its build script would run inside the next compile check). Stop the run before
+            // its next step and hold the swarm for the owner: nothing else may run cargo over it.
+            if (!readOnly && agyProtected(rel) && !agyDenyPaths().includes(rel)) {
+              child.kill();
+              state.paused = `Google lane (${row.id}) tried to write protected ${rel}; review it before resuming`;
+              event(state.paused); logTail(worker, "stopped: protected path " + rel);
+            }
+          }
           else if (name === "run_command") logTail(worker, "$ " + String(p.CommandLine ?? "").slice(0, 90));
+          else if (name === "call_mcp_tool") logTail(worker, `${p.ToolName ?? "mcp"} ${JSON.stringify(p.Arguments ?? {}).slice(0, 80)}`);
           else logTail(worker, name + " " + String(file || p.Query || p.Pattern || "").slice(-70));
           // agy reads in smaller steps than Claude Code (read_file ranges): the cap is wider so a 30-40 turn
           // investigation still reaches its first edit; a real spiral still stops.
@@ -740,6 +787,8 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
           worker.files = [...touched];
         } else if (s.state === "DONE" || s.state === "ERROR") {
           pending = Math.max(0, pending - 1);
+          // Only writes agy completed count as the run's files; a denied write changed nothing.
+          if (s.state === "DONE" && stepFile.has(s.step_index)) wrote.add(stepFile.get(s.step_index));
           if (s.state === "ERROR") {
             denied++; worker.denied = (worker.denied ?? 0) + 1;
             logTail(worker, "denied: " + String(s.tool_info?.error?.message ?? "").replace(/\s+/g, " ").slice(0, 110));
@@ -754,14 +803,25 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
       // agy names its cap "quota"/"resource exhausted"; the supervisor's pause path looks for usage-limit words.
       const why = String(final?.error ?? final?.response ?? "").slice(0, 300);
       const quota = !!final && final.status !== "SUCCESS" && /quota|resource.?exhausted|locked out/i.test(why);
-      if (quota && /^gemini/i.test(model) && cfg.googleFallback && !/^gemini/i.test(cfg.googleFallback)) {
-        state.geminiUntil = limitResetAt(why);
-        event(`Gemini quota reached; agy lane runs ${cfg.googleFallback} until ${new Date(state.geminiUntil).toLocaleTimeString()}`);
-        return resolve(runGoogleAgent(worker, row, tier, note, order, ctx));
+      // Two Antigravity pools: Gemini ("Individual quota reached") and third-party models ("Third-party quota
+      // reached"). A capped pool hands the row to the other at once (a capped call spends no tokens); only when
+      // both are capped does the run report a usage limit, with the earlier reset, so the swarm pauses until then.
+      let failed = !final || final.status === "SUCCESS" ? "" : `agy ${final.status}: ${why}`;
+      if (quota) {
+        const gemini = /^gemini/i.test(model);
+        if (gemini) state.geminiUntil = limitResetAt(why); else state.agyThirdUntil = limitResetAt(why);
+        const otherOpen = gemini ? cfg.googleFallback && (state.agyThirdUntil ?? 0) <= Date.now() : (state.geminiUntil ?? 0) <= Date.now();
+        if (otherOpen) {
+          event(gemini ? `Gemini quota reached; agy lane runs ${cfg.googleFallback} until ${new Date(state.geminiUntil).toLocaleTimeString()}`
+            : `agy third-party quota reached; lane returns to ${cfg.googleModel}`);
+          if (!gemini) state.geminiUntil = 0;
+          return resolve(runGoogleAgent(worker, row, tier, note, order, ctx));
+        }
+        const until = Math.min(state.geminiUntil || Infinity, state.agyThirdUntil || Infinity);
+        failed = `usage limit: both Antigravity pools capped; resets in ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))}m`;
       }
-      const failed = !final || final.status === "SUCCESS" ? "" : quota ? `usage limit: agy ${final.status}: ${why}` : `agy ${final.status}: ${why}`;
       resolve({ ok: !explored && !!final && final.status === "SUCCESS", code, stalled: stalled && !final, explored, noResult: !final && !explored,
-        text, usage, cost: 0, estimated: false, denied, files: [...touched], err, error: failed || (!final && code ? err : ""), google: true, model });
+        text, usage, cost: 0, estimated: false, denied, files: [...wrote], err, error: failed || (!final && code ? err : ""), google: true, model });
     });
   });
 }
