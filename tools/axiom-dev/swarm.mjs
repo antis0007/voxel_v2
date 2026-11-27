@@ -272,7 +272,7 @@ const state = { startedAt: Date.now(), cfg, paused: null, stop: false, workers: 
 // A pause outlives a dashboard restart: state.json is never read back, so without this a paused swarm resumed
 // spending as soon as the new code started.
 const keepPausedFile = path.join(dir, "restart-paused.json");
-try { if (existsSync(keepPausedFile)) { state.paused = String(JSON.parse(readFileSync(keepPausedFile, "utf8")).paused || "paused") + " (kept across restart)"; unlinkSync(keepPausedFile); } } catch { /* start unpaused */ }
+try { if (existsSync(keepPausedFile)) { const kept = JSON.parse(readFileSync(keepPausedFile, "utf8")); state.paused = String(kept.paused || "paused") + " (kept across restart)"; state.hold = kept.hold || null; unlinkSync(keepPausedFile); } } catch { /* start unpaused */ }
 // A breaker cooldown timer dies with the process: re-arm one (30 min) for a breaker pause carried across a restart,
 // or the restarted swarm would wait for Resume. A red-tree breaker pause is left to the health gate.
 if (/^circuit breaker\b/.test(state.paused ?? "") && !/does not compile/.test(state.paused)) setTimeout(() => {
@@ -647,15 +647,39 @@ const AGY_WRITE_TOOLS = ["write_file", "write_to_file", "edit_file", "replace_fi
 const AGY_DENY_DIRS = ["tools", ".cargo", ".claude", "scripts", ".git", ".githooks", "vendor", "Cargo.toml", "Cargo.lock",
   "justfile", "rust-toolchain", "rust-toolchain.toml"];
 const AGY_PROTECTED_FILE = /(?:^|\/)(?:build\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain(?:\.toml)?|justfile)$|\.(?:cmd|bat|ps1)$/i;
-const agyProtected = rel => AGY_PROTECTED_FILE.test(rel) || AGY_DENY_DIRS.some(d => rel === d || rel.startsWith(d + "/"));
+// Files a build script compiles in run inside cargo too: crates/app/build.rs pulls src/shader_sources.rs in by
+// #[path] and crate-root modules by `mod`. Collect them from every tracked build.rs (a `mod x;` resolves to
+// x.rs or the x/ directory beside the script).
+function buildScriptInputs(scripts) {
+  const out = [];
+  for (const script of scripts) {
+    let text = ""; try { text = readFileSync(path.join(root, script), "utf8"); } catch { continue; }
+    const dir = path.posix.dirname(script);
+    let pathAttr = null;
+    for (const line of text.split(/\r?\n/)) {
+      const attr = line.match(/#\[path\s*=\s*"([^"]+)"\]/); if (attr) { pathAttr = attr[1]; continue; }
+      const mod = line.match(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/);
+      if (mod) { out.push(...(pathAttr ? [path.posix.join(dir, pathAttr)] : [`${dir}/${mod[1]}.rs`, `${dir}/${mod[1]}`])); }
+      if (!/^\s*(?:#|\/\/|$)/.test(line)) pathAttr = null;
+    }
+  }
+  return out;
+}
+// Windows paths are case-insensitive, so the checks compare lower-cased forward-slash paths.
+const lowered = p => p.replaceAll("\\", "/").toLowerCase();
 let agyDenyCache;
 function agyDenyPaths() {
   if (agyDenyCache) return agyDenyCache;
-  const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout ?? "";
-  const named = tracked.split(/\r?\n/).filter(f => f && AGY_PROTECTED_FILE.test(f) && !AGY_DENY_DIRS.some(d => f.startsWith(d + "/")));
-  const rel = [...new Set([...AGY_DENY_DIRS, ...named])];
+  const tracked = (spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout ?? "").split(/\r?\n/).filter(Boolean);
+  const named = tracked.filter(f => AGY_PROTECTED_FILE.test(f) && !AGY_DENY_DIRS.some(d => f.startsWith(d + "/")));
+  const inputs = buildScriptInputs(tracked.filter(f => /(?:^|\/)build\.rs$/.test(f)));
+  const rel = [...new Set([...AGY_DENY_DIRS, ...named, ...inputs])];
   return (agyDenyCache = [...rel, ...rel.map(p => path.join(root, p).replaceAll("\\", "/"))]);
 }
+const agyProtected = rel => {
+  const r = lowered(rel);
+  return AGY_PROTECTED_FILE.test(r) || [...AGY_DENY_DIRS, ...agyDenyPaths()].some(d => { const l = lowered(d); return r === l || r.startsWith(l + "/"); });
+};
 // agy matches the WHOLE command line, so a rule with an argument only matches that exact line. The lane therefore
 // allows the bare compile check (app package: it compiles every crate the app depends on) and read-only git.
 const AGY_ALLOW_CMD = ["command(node tools/axiom-dev/swarm-check.mjs)", "command(git status)",
@@ -716,7 +740,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
       "--settings", settingsFile, "--mode", readOnly ? "plan" : "accept-edits",
       "--print-timeout", Math.ceil((cfg.timeoutMs + 120_000) / 1000) + "s"];
     if (readOnly) args.push("--sandbox");
-    const child = spawn(agyPath(), args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: childEnv() });
+    const child = spawn(agyPath(), args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...childEnv(), AXIOM_SWARM_PORT: String(cfg.port) } });
     // agy's children inherit stdout too, so kill the whole tree and force the pipes shut after exit.
     const plainKill = child.kill.bind(child);
     child.kill = () => {
@@ -729,6 +753,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
     let lastEvent = Date.now(), pending = 0, stalled = false, explored = false, denied = 0, turns = 0, linger;
     logTail(worker, `google lane · ${model} · ${readOnly ? "read-only" : "accept-edits"}`);
     const touched = new Set(), wrote = new Set(), stepFile = new Map();
+    let protectedWrite = "";
     const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     let final = null, err = "", buf = "";
     const editTool = /^(?:write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|sed_file|apply_patch|edit|apply)$/;
@@ -770,10 +795,13 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
             // A protected path the deny rules do not name (a NEW build.rs or Cargo.toml: the crates/* workspace
             // would compile it, and its build script would run inside the next compile check). Stop the run before
             // its next step and hold the swarm for the owner: nothing else may run cargo over it.
-            if (!readOnly && agyProtected(rel) && !agyDenyPaths().includes(rel)) {
-              child.kill();
-              state.paused = `Google lane (${row.id}) tried to write protected ${rel}; review it before resuming`;
-              event(state.paused); logTail(worker, "stopped: protected path " + rel);
+            // state.hold is separate from state.paused: no limit, budget or breaker path overwrites or lifts it,
+            // and while it is set no worker starts and no supervisor cargo run (check, proof build) starts.
+            if (!readOnly && agyProtected(rel)) {
+              child.kill(); protectedWrite = rel;
+              state.hold = `Google lane (${row.id}) tried to write protected ${rel}; inspect it (git status), then press Resume`;
+              state.paused = state.hold;
+              event(state.hold); logTail(worker, "stopped: protected path " + rel); persist();
             }
           }
           else if (name === "run_command") logTail(worker, "$ " + String(p.CommandLine ?? "").slice(0, 90));
@@ -821,7 +849,9 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
         failed = `usage limit: both Antigravity pools capped; resets in ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))}m`;
       }
       resolve({ ok: !explored && !!final && final.status === "SUCCESS", code, stalled: stalled && !final, explored, noResult: !final && !explored,
-        text, usage, cost: 0, estimated: false, denied, files: [...wrote], err, error: failed || (!final && code ? err : ""), google: true, model });
+        text, usage, cost: 0, estimated: false, denied, files: protectedWrite ? [...new Set([...wrote, protectedWrite])] : [...wrote], err, google: true, model,
+        // A protected write is a hard stop, never a transient no-result the retry loop would relaunch.
+        ...(protectedWrite ? { ok: false, noResult: false, stalled: false, text: `RESULT {"status":"blocked","files":[],"summary":"stopped: wrote protected ${protectedWrite}","why":"other"}`, error: "security hold: protected path " + protectedWrite } : { error: failed || (!final && code ? err : "") }) });
     });
   });
 }
@@ -1336,6 +1366,9 @@ function stubMissingManifests() {
   }
 }
 function sharedCheck(pkg) {
+  // A security hold (a lane agent wrote a protected path) stops every cargo run the swarm starts: a new build
+  // script or build input would execute inside it.
+  if (state.hold) return Promise.resolve({ ok: false, errors: [], warnings: 0, text: "HELD: " + state.hold, at: Date.now() });
   let s = checks.get(pkg);
   if (!s) checks.set(pkg, s = { running: null, next: null });
   const start = () => {
@@ -1619,7 +1652,7 @@ async function workLoop(worker) {
     if (disk.low) { worker.status = "paused"; worker.phase = `low disk ${disk.gb.toFixed(1)} GB`; await new Promise(r => setTimeout(r, 15000)); continue; }
     // Checkpoints and proof runs no longer pause new rows: agents edit while the engine builds and their
     // compile checks simply queue behind it. Pausing idled every worker for up to the whole engine build.
-    if (state.paused) { worker.status = "paused"; await new Promise(r => setTimeout(r, 5000)); continue; }
+    if (state.paused || state.hold) { worker.status = "paused"; await new Promise(r => setTimeout(r, 5000)); continue; }
     rollSpend();
     if (overBudget()) {
       const win = budgetWindowMs();
@@ -1629,7 +1662,7 @@ async function workLoop(worker) {
     }
     if (cfg.maxRows && state.totals.done + state.totals.blocked + active.size >= cfg.maxRows && !retry.size) break;
     // Green-build gate moved to just before the builder: read-only scouts run while the tree is red.
-    if (state.stop || state.paused) continue;
+    if (state.stop || state.paused || state.hold) continue;
     const next = pick();
     // Not awaited. A design takes a minute or two and puts its rows back as it lands; waiting for the whole
     // refill held every idle worker until the slowest design finished.
@@ -1947,6 +1980,7 @@ process.on("exit", killProof);
 const proofEnv = () => { const env = { ...childEnv(), CARGO_TARGET_DIR: proofTarget }; for (const k of ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"]) delete env[k]; return env; };
 const proofPending = () => pendingProof(finished.values(), tolerantScenarios(scenarioPath).scenarios, proven);
 function buildEngine(timeoutMs = 40 * 60_000) {
+  if (state.hold) return Promise.resolve({ ok: false, error: "HELD: " + state.hold });
   return new Promise(resolve => {
     const [cmd, ...args] = buildCommand.split(" ");
     const child = spawn(cmd, args, { cwd: root, windowsHide: true, env: proofEnv(), stdio: ["ignore", "ignore", "pipe"] });
@@ -2333,7 +2367,7 @@ const server = createServer((req, res) => {
   } else if (req.method === "POST" && url.startsWith("/ctl/")) {
     const action = url.slice(5);
     if (action === "pause") { state.paused = `paused from the dashboard at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; event(state.paused); }
-    else if (action === "resume") { if (state.paused) event("resumed from the dashboard"); state.paused = null; state.resumeAt = null; clearTimeout(resumeTimer); }
+    else if (action === "resume") { if (state.paused || state.hold) event("resumed from the dashboard" + (state.hold ? " (security hold cleared by the owner)" : "")); state.paused = null; state.hold = null; state.resumeAt = null; clearTimeout(resumeTimer); }
     else if (action === "checkpoint") checkpoint("requested by supervisor");
     else if (action === "prove") { idleProved = false; checkpoint("proof requested by supervisor"); }
     else if (action === "requeue") { for (const [id, r] of [...finished]) if ((r.status === "blocked" || r.status === "failed") && !isDesignBlock(r)) requeue(id, 0, `Previously blocked: ${String(r.summary).slice(0, 200)}`); }
@@ -2352,7 +2386,7 @@ const server = createServer((req, res) => {
         const busy = state.workers.some(w => w.status === "working" || w.status === "waiting for green build") || designing.size || state.checkpointing;
         if (busy) return;
         clearInterval(timer); event("restarting now"); persist();
-        if (state.paused) try { writeFileSync(keepPausedFile, JSON.stringify({ paused: state.paused })); } catch { /* restarts unpaused */ }
+        if (state.paused || state.hold) try { writeFileSync(keepPausedFile, JSON.stringify({ paused: state.hold ?? state.paused, hold: state.hold ?? null })); } catch { /* restarts unpaused */ }
         setTimeout(() => process.exit(75), 300);
       }, 2000);
     } else if (action === "restart-cancel") { state.restartPending = null; event("restart cancelled"); }
