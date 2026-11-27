@@ -16,6 +16,7 @@ use std::rc::Rc;
 mod fine;
 mod composition;
 mod refinement;
+pub(crate) mod interior;
 mod workshop;
 pub mod plan;
 
@@ -173,6 +174,8 @@ pub struct Wing {
     connected: bool,
     /// Explicit plans reserve circulation and do not use random cell furniture.
     planned: bool,
+    /// Placed fixtures of a planned wing (Anchor Studio designs only).
+    interior: Option<Box<interior::Interior>>,
 }
 
 /// Recursive binary partition of a cell grid; leaves become rooms.
@@ -403,7 +406,15 @@ impl Wing {
             fine: false,
             connected: false,
             planned: false,
+            interior: None,
         }
+    }
+
+    /// Furnish a planned wing from `assets/interiors.ron`; `roles[s][id]` is the use of
+    /// room `id` on storey `s`. Returns the placement report.
+    pub(crate) fn furnish_rooms(&mut self, roles: &[Vec<plan::RoomRole>], v: f32) -> Result<&[interior::RoomReport], &'static str> {
+        let built = interior::build(self, roles, v)?;
+        Ok(&self.interior.insert(Box::new(built)).report)
     }
 
     pub fn width(&self) -> f32 {
@@ -589,6 +600,9 @@ impl Wing {
             if self.stair_hole(s, p, slab) {
                 return Some(B::Air);
             }
+            if let Some(f) = self.interior.as_ref().and_then(|i| i.floor(s, cx, cz, self.nx, p.y, v)) {
+                return Some(f);
+            }
             return Some(if s == 0 { self.pal.floor } else { B::Planks });
         }
         if let Some(b) = self.furnish(s, cx, cz, p, rel, v) {
@@ -675,7 +689,7 @@ impl Wing {
 
     fn furnish(&self, s: usize, cx: usize, cz: usize, p: Vec3, rel: f32, v: f32) -> Option<B> {
         if self.planned {
-            return None;
+            return self.interior.as_ref().and_then(|i| i.sample(s, cx, cz, self.nx, p));
         }
         if self.in_stair_zone(cx, cz) {
             return None;

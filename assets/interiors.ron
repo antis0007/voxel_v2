@@ -1,0 +1,223 @@
+// Interior fixtures for planned buildings (Anchor Studio designs). Read by
+// crates/content/src/interiors.rs; placed by crates/worldgen/src/architecture/interior.rs.
+//
+// A fixture is authored in metres in its own frame: x runs along the wall it backs onto,
+// y is height above the finished floor, z points into the room away from that wall.
+// `size` is (width x, height y, depth z). `front` is clear floor kept in front of it.
+// Parts are boxes; the first part containing a voxel wins, so list the visible top first.
+// Parts thinner than a voxel still occupy the one voxel holding their middle.
+//
+// Rule `place`: Wall (back to a wall), Corner (wall ends only), Centre (free-standing),
+// Light (hung from the ceiling). `count` caps a rule; `fill` places as many as fit (up to 24).
+// A `required` rule that cannot be placed is reported as an issue by `anchor_studio inspect`.
+(
+    fixtures: [
+        (id: "bed", size: (1.0, 1.0, 2.0), front: 0.6, parts: [
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (1.0, 1.0, 0.12)),
+            (block: Bed, min: (0.0, 0.3, 0.12), max: (1.0, 0.6, 2.0)),
+            (block: Planks, min: (0.0, 0.0, 0.12), max: (1.0, 0.3, 2.0)),
+        ]),
+        (id: "double_bed", size: (1.6, 1.0, 2.0), front: 0.6, parts: [
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (1.6, 1.0, 0.12)),
+            (block: Bed, min: (0.0, 0.3, 0.12), max: (1.6, 0.6, 2.0)),
+            (block: Planks, min: (0.0, 0.0, 0.12), max: (1.6, 0.3, 2.0)),
+        ]),
+        (id: "ward_bed", size: (1.0, 0.9, 2.0), front: 0.9, parts: [
+            (block: SteelPlate, min: (0.0, 0.0, 0.0), max: (1.0, 0.9, 0.1)),
+            (block: Bed, min: (0.0, 0.5, 0.1), max: (1.0, 0.7, 2.0)),
+            (block: SteelPlate, min: (0.0, 0.0, 0.1), max: (1.0, 0.5, 2.0)),
+        ]),
+        (id: "wardrobe", size: (1.0, 2.0, 0.6), front: 0.7, parts: [
+            (block: Log, min: (0.0, 1.9, 0.0), max: (1.0, 2.0, 0.6)),
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (1.0, 1.9, 0.6)),
+        ]),
+        (id: "bedside", size: (0.5, 0.55, 0.45), front: 0.0, parts: [
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (0.5, 0.55, 0.45)),
+        ]),
+        (id: "bookcase", size: (1.0, 2.0, 0.35), front: 0.7, parts: [
+            (block: Bookcase, min: (0.0, 0.0, 0.0), max: (1.0, 2.0, 0.35)),
+        ]),
+        (id: "desk", size: (1.4, 0.95, 1.2), front: 0.4, parts: [
+            (block: Planks, min: (0.0, 0.7, 0.0), max: (1.4, 0.78, 0.7)),
+            (block: Log, min: (0.0, 0.0, 0.0), max: (0.08, 0.7, 0.08)),
+            (block: Log, min: (1.32, 0.0, 0.0), max: (1.4, 0.7, 0.08)),
+            (block: Log, min: (0.0, 0.0, 0.62), max: (0.08, 0.7, 0.7)),
+            (block: Log, min: (1.32, 0.0, 0.62), max: (1.4, 0.7, 0.7)),
+            (block: Planks, min: (0.45, 0.42, 0.8), max: (0.95, 0.5, 1.2)),
+            (block: Planks, min: (0.45, 0.5, 1.12), max: (0.95, 0.95, 1.2)),
+        ]),
+        (id: "filing", size: (0.5, 1.3, 0.6), front: 0.8, parts: [
+            (block: SteelPlate, min: (0.0, 0.0, 0.0), max: (0.5, 1.3, 0.6)),
+        ]),
+        (id: "table", size: (1.6, 0.8, 0.9), front: 0.7, parts: [
+            (block: Planks, min: (0.0, 0.72, 0.0), max: (1.6, 0.8, 0.9)),
+            (block: Log, min: (0.1, 0.0, 0.1), max: (0.18, 0.72, 0.18)),
+            (block: Log, min: (1.42, 0.0, 0.1), max: (1.5, 0.72, 0.18)),
+            (block: Log, min: (0.1, 0.0, 0.72), max: (0.18, 0.72, 0.8)),
+            (block: Log, min: (1.42, 0.0, 0.72), max: (1.5, 0.72, 0.8)),
+        ]),
+        (id: "counter", size: (2.0, 0.9, 0.6), front: 0.9, parts: [
+            (block: GlazedTiles, min: (0.0, 0.82, 0.0), max: (2.0, 0.9, 0.6)),
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (2.0, 0.82, 0.6)),
+        ]),
+        (id: "stove", size: (0.8, 0.9, 0.6), front: 0.9, parts: [
+            (block: IronBlock, min: (0.0, 0.82, 0.0), max: (0.8, 0.9, 0.6)),
+            (block: StoneBricks, min: (0.0, 0.0, 0.0), max: (0.8, 0.82, 0.6)),
+        ]),
+        (id: "bath", size: (0.8, 0.55, 1.7), front: 0.6, parts: [
+            (block: GlazedTiles, min: (0.0, 0.47, 0.0), max: (0.8, 0.55, 1.7)),
+            (block: WhitePlaster, min: (0.0, 0.0, 0.0), max: (0.8, 0.47, 1.7)),
+        ]),
+        (id: "basin", size: (0.6, 0.85, 0.45), front: 0.6, parts: [
+            (block: WhitePlaster, min: (0.0, 0.7, 0.0), max: (0.6, 0.85, 0.45)),
+            (block: WhitePlaster, min: (0.22, 0.0, 0.0), max: (0.38, 0.7, 0.3)),
+        ]),
+        (id: "toilet", size: (0.4, 0.45, 0.6), front: 0.6, parts: [
+            (block: WhitePlaster, min: (0.0, 0.0, 0.0), max: (0.4, 0.45, 0.6)),
+        ]),
+        (id: "shelf_run", size: (2.0, 2.0, 0.5), front: 0.9, parts: [
+            (block: Log, min: (0.0, 0.0, 0.0), max: (0.08, 2.0, 0.5)),
+            (block: Log, min: (1.92, 0.0, 0.0), max: (2.0, 2.0, 0.5)),
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (2.0, 0.08, 0.5)),
+            (block: Planks, min: (0.0, 0.65, 0.0), max: (2.0, 0.73, 0.5)),
+            (block: Planks, min: (0.0, 1.3, 0.0), max: (2.0, 1.38, 0.5)),
+            (block: Planks, min: (0.0, 1.92, 0.0), max: (2.0, 2.0, 0.5)),
+        ]),
+        (id: "crate_stack", size: (0.8, 1.6, 0.8), front: 0.4, parts: [
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (0.8, 0.8, 0.8)),
+            (block: Planks, min: (0.1, 0.8, 0.1), max: (0.7, 1.4, 0.7)),
+        ]),
+        (id: "shop_counter", size: (2.4, 1.0, 0.7), front: 1.2, parts: [
+            (block: DressedStone, min: (0.0, 0.92, 0.0), max: (2.4, 1.0, 0.7)),
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (2.4, 0.92, 0.7)),
+        ]),
+        (id: "display", size: (1.2, 1.4, 0.5), front: 1.0, parts: [
+            (block: WindowGlass, min: (0.0, 0.8, 0.0), max: (1.2, 1.4, 0.5)),
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (1.2, 0.8, 0.5)),
+        ]),
+        (id: "workbench", size: (2.0, 0.95, 0.8), front: 1.0, parts: [
+            (block: Planks, min: (0.0, 0.85, 0.0), max: (2.0, 0.95, 0.8)),
+            (block: Log, min: (0.0, 0.0, 0.0), max: (0.12, 0.85, 0.8)),
+            (block: Log, min: (1.88, 0.0, 0.0), max: (2.0, 0.85, 0.8)),
+            (block: Planks, min: (0.12, 0.15, 0.1), max: (1.88, 0.23, 0.8)),
+        ]),
+        (id: "tool_rack", size: (1.6, 2.0, 0.25), front: 0.8, parts: [
+            (block: IronBlock, min: (0.2, 1.1, 0.12), max: (1.4, 1.2, 0.25)),
+            (block: Planks, min: (0.0, 0.4, 0.0), max: (1.6, 2.0, 0.12)),
+        ]),
+        (id: "bench", size: (1.8, 0.45, 0.45), front: 0.6, parts: [
+            (block: Planks, min: (0.0, 0.37, 0.0), max: (1.8, 0.45, 0.45)),
+            (block: Log, min: (0.1, 0.0, 0.1), max: (0.2, 0.37, 0.35)),
+            (block: Log, min: (1.6, 0.0, 0.1), max: (1.7, 0.37, 0.35)),
+        ]),
+        (id: "planter", size: (0.6, 1.2, 0.6), front: 0.3, parts: [
+            (block: Bush, min: (0.1, 0.5, 0.1), max: (0.5, 1.2, 0.5)),
+            (block: DressedStone, min: (0.0, 0.0, 0.0), max: (0.6, 0.5, 0.6)),
+        ]),
+        (id: "reception", size: (2.0, 1.1, 0.7), front: 1.4, parts: [
+            (block: DressedStone, min: (0.0, 1.02, 0.0), max: (2.0, 1.1, 0.7)),
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (2.0, 1.02, 0.7)),
+        ]),
+        (id: "altar", size: (1.6, 1.0, 0.8), front: 1.6, parts: [
+            (block: CarvedStone, min: (0.0, 0.85, 0.0), max: (1.6, 1.0, 0.8)),
+            (block: DressedStone, min: (0.0, 0.0, 0.0), max: (1.6, 0.85, 0.8)),
+        ]),
+        (id: "lectern", size: (0.6, 1.1, 0.5), front: 0.8, parts: [
+            (block: Planks, min: (0.0, 0.0, 0.0), max: (0.6, 1.1, 0.5)),
+        ]),
+        (id: "tomb", size: (1.0, 0.8, 2.2), front: 0.6, parts: [
+            (block: CarvedStone, min: (0.0, 0.7, 0.0), max: (1.0, 0.8, 2.2)),
+            (block: DressedStone, min: (0.0, 0.0, 0.0), max: (1.0, 0.7, 2.2)),
+        ]),
+        (id: "ceiling_light", size: (0.5, 0.12, 0.5), front: 0.0, parts: [
+            (block: Sunstone, min: (0.0, 0.0, 0.0), max: (0.5, 0.12, 0.5)),
+        ]),
+    ],
+    rooms: [
+        (role: "Passage", colour: "#72989f", rules: [
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Hall", colour: "#c2905a", rules: [
+            (fixture: "table", place: Centre, required: true),
+            (fixture: "bench", place: Wall, count: 2),
+            (fixture: "ceiling_light", place: Light, count: 2, required: true),
+        ]),
+        (role: "Lobby", colour: "#b79a6b", floor: Some(DressedStone), rules: [
+            (fixture: "reception", place: Wall, required: true),
+            (fixture: "bench", place: Wall, count: 2),
+            (fixture: "planter", place: Corner, count: 2),
+            (fixture: "ceiling_light", place: Light, count: 2, required: true),
+        ]),
+        (role: "Living", colour: "#927ca1", rules: [
+            (fixture: "table", place: Centre, required: true),
+            (fixture: "bookcase", place: Wall),
+            (fixture: "bench", place: Wall),
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Bedroom", colour: "#9c6f8f", rules: [
+            (fixture: "double_bed", place: Wall, required: true),
+            (fixture: "bedside", place: Wall),
+            (fixture: "wardrobe", place: Wall),
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Kitchen", colour: "#a8925a", floor: Some(GlazedTiles), rules: [
+            (fixture: "stove", place: Wall, required: true),
+            (fixture: "counter", place: Wall, count: 2, required: true),
+            (fixture: "table", place: Centre),
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Bathroom", colour: "#6f9fae", floor: Some(GlazedTiles), rules: [
+            (fixture: "bath", place: Wall, required: true),
+            (fixture: "toilet", place: Wall, required: true),
+            (fixture: "basin", place: Wall),
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Shop", colour: "#c47f52", floor: Some(DressedStone), rules: [
+            (fixture: "shop_counter", place: Wall, required: true),
+            (fixture: "display", place: Wall, fill: true),
+            (fixture: "ceiling_light", place: Light, count: 3, required: true),
+        ]),
+        (role: "Office", colour: "#7d8fa8", rules: [
+            (fixture: "desk", place: Wall, fill: true, required: true),
+            (fixture: "filing", place: Corner, count: 2),
+            (fixture: "ceiling_light", place: Light, count: 2, required: true),
+        ]),
+        (role: "Ward", colour: "#8fb3a8", floor: Some(GlazedTiles), rules: [
+            (fixture: "ward_bed", place: Wall, fill: true, required: true),
+            (fixture: "ceiling_light", place: Light, count: 3, required: true),
+        ]),
+        (role: "Workshop", colour: "#a36b51", rules: [
+            (fixture: "workbench", place: Wall, count: 2, required: true),
+            (fixture: "tool_rack", place: Wall, count: 2),
+            (fixture: "crate_stack", place: Corner, count: 2),
+            (fixture: "ceiling_light", place: Light, count: 2, required: true),
+        ]),
+        (role: "Store", colour: "#667f98", rules: [
+            (fixture: "shelf_run", place: Wall, fill: true, required: true),
+            (fixture: "crate_stack", place: Corner, count: 2),
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Library", colour: "#8d8261", rules: [
+            (fixture: "bookcase", place: Wall, fill: true, required: true),
+            (fixture: "desk", place: Centre),
+            (fixture: "ceiling_light", place: Light, count: 2, required: true),
+        ]),
+        (role: "Shrine", colour: "#547f72", rules: [
+            (fixture: "altar", place: Wall, required: true),
+            (fixture: "lectern", place: Centre),
+            (fixture: "bench", place: Wall, count: 2),
+            (fixture: "ceiling_light", place: Light, required: true),
+        ]),
+        (role: "Crypt", colour: "#777789", rules: [
+            (fixture: "tomb", place: Centre, count: 2, required: true),
+            (fixture: "ceiling_light", place: Light),
+        ]),
+    ],
+    programmes: [
+        (role: "Apartments", needs: ["Bedroom", "Kitchen", "Bathroom"]),
+        (role: "Clinic", needs: ["Lobby", "Ward", "Bathroom"]),
+        (role: "Offices", needs: ["Lobby", "Office", "Bathroom"]),
+        (role: "Workshop", needs: ["Workshop", "Store"]),
+        (role: "Relay", needs: ["Workshop"]),
+    ],
+)

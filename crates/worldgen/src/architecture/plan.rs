@@ -12,6 +12,53 @@ pub enum RoomRole {
     Store,
     Crypt,
     Living,
+    Lobby,
+    Kitchen,
+    Bedroom,
+    Bathroom,
+    Shop,
+    Office,
+    Ward,
+}
+
+impl RoomRole {
+    pub const ALL: [RoomRole; 15] = [
+        Self::Passage, Self::Hall, Self::Shrine, Self::Library, Self::Workshop, Self::Store,
+        Self::Crypt, Self::Living, Self::Lobby, Self::Kitchen, Self::Bedroom, Self::Bathroom,
+        Self::Shop, Self::Office, Self::Ward,
+    ];
+
+    /// The name used in VXPLAN files and `assets/interiors.ron`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Passage => "Passage",
+            Self::Hall => "Hall",
+            Self::Shrine => "Shrine",
+            Self::Library => "Library",
+            Self::Workshop => "Workshop",
+            Self::Store => "Store",
+            Self::Crypt => "Crypt",
+            Self::Living => "Living",
+            Self::Lobby => "Lobby",
+            Self::Kitchen => "Kitchen",
+            Self::Bedroom => "Bedroom",
+            Self::Bathroom => "Bathroom",
+            Self::Shop => "Shop",
+            Self::Office => "Office",
+            Self::Ward => "Ward",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.name() == name)
+    }
+}
+
+/// Rooms and interior doors of one storey above the ground floor.
+#[derive(Clone, Debug, Default)]
+pub struct Storey {
+    pub rooms: Vec<Room>,
+    pub portals: Vec<Edge>,
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +87,23 @@ pub struct Entrance {
     pub bay: usize,
 }
 
+/// Every room is reachable through doors from `root`; returns the bay grid on success.
+fn reach(graph: &[Vec<usize>], root: usize, cells: Vec<u8>, error: &'static str) -> Result<Vec<u8>, &'static str> {
+    let mut seen = vec![false; graph.len()];
+    let mut stack = vec![root];
+    while let Some(room) = stack.pop() {
+        if seen[room] {
+            continue;
+        }
+        seen[room] = true;
+        stack.extend(graph[room].iter().copied());
+    }
+    if seen.contains(&false) {
+        return Err(error);
+    }
+    Ok(cells)
+}
+
 pub struct Plan {
     pub bays: [usize; 2],
     pub bay_metres: f32,
@@ -56,13 +120,25 @@ pub struct Plan {
 
 impl Plan {
     fn cells(&self, voxel_metres: f32) -> Result<Vec<u8>, &'static str> {
+        self.cells_for(&self.rooms, &self.portals, voxel_metres, None)
+    }
+
+    /// Assigns bays to rooms and checks the door graph. The ground floor (`stair_cell`
+    /// is `None`) is reached from its entrances; an upper storey from its stair bay.
+    fn cells_for(
+        &self,
+        rooms: &[Room],
+        portals: &[Edge],
+        voxel_metres: f32,
+        stair_cell: Option<usize>,
+    ) -> Result<Vec<u8>, &'static str> {
         let [nx, nz] = self.bays;
         if nx == 0
             || nz == 0
             || nx > 64
             || nz > 64
-            || self.rooms.is_empty()
-            || self.rooms.len() > 254
+            || rooms.is_empty()
+            || rooms.len() > 254
         {
             return Err("plan exceeds bounded room/bay budget");
         }
@@ -79,14 +155,13 @@ impl Plan {
             return Err("unsupported scale or insufficient architectural clearance");
         }
         let mut cells = vec![255; nx * nz];
-        for (id, room) in self.rooms.iter().enumerate() {
+        for (id, room) in rooms.iter().enumerate() {
             let [x0, z0, x1, z1] = room.bounds;
             if x0 >= x1 || z0 >= z1 || x1 > nx || z1 > nz {
                 return Err("room outside plan");
             }
             if self.mirror_x
-                && !self
-                    .rooms
+                && !rooms
                     .iter()
                     .any(|r| r.role == room.role && r.bounds == [nx - x1, z0, nx - x0, z1])
             {
@@ -105,9 +180,9 @@ impl Plan {
         if cells.contains(&255) {
             return Err("unassigned interior bay");
         }
-        let mut graph = vec![Vec::new(); self.rooms.len()];
-        for (i, edge) in self.portals.iter().enumerate() {
-            if self.portals[..i].contains(edge) {
+        let mut graph = vec![Vec::new(); rooms.len()];
+        for (i, edge) in portals.iter().enumerate() {
+            if portals[..i].contains(edge) {
                 return Err("duplicate portal");
             }
             let (a, b, mirrored) = match *edge {
@@ -123,11 +198,14 @@ impl Plan {
             if a == b {
                 return Err("portal must connect distinct rooms");
             }
-            if self.mirror_x && !self.portals.contains(&mirrored) {
+            if self.mirror_x && !portals.contains(&mirrored) {
                 return Err("portal lacks mirror");
             }
             graph[a].push(b);
             graph[b].push(a);
+        }
+        if let Some(cell) = stair_cell {
+            return reach(&graph, cells[cell] as usize, cells, "upper storey not reachable from the stair");
         }
         if self.entrances.is_empty() {
             return Err("plan has no entrance");
@@ -175,19 +253,7 @@ impl Plan {
             roots.push(cells[cell] as usize);
         }
         // All rooms must belong to one navigable component, even with several exits.
-        let mut seen = vec![false; self.rooms.len()];
-        let mut stack = vec![roots[0]];
-        while let Some(room) = stack.pop() {
-            if seen[room] {
-                continue;
-            }
-            seen[room] = true;
-            stack.extend(graph[room].iter().copied());
-        }
-        if seen.contains(&false) {
-            return Err("disconnected room graph");
-        }
-        Ok(cells)
+        reach(&graph, roots[0], cells, "disconnected room graph")
     }
 
     pub fn validate(&self, voxel_metres: f32) -> Result<(), &'static str> {
@@ -217,21 +283,51 @@ impl Plan {
         stairs: Option<[usize; 2]>,
         age: f32,
     ) -> Result<Wing, &'static str> {
+        self.compile_stack(&[], origin, seed, voxel_metres, storeys, windows, stairs, age)
+    }
+
+    /// Like `compile_floors`, but storey `i + 1` uses `uppers[i]` where given (missing
+    /// entries repeat the ground plan). Every storey keeps the stair bays in one room.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compile_stack(
+        &self,
+        uppers: &[Storey],
+        origin: [f32; 2],
+        seed: u32,
+        voxel_metres: f32,
+        storeys: usize,
+        windows: Windows,
+        stairs: Option<[usize; 2]>,
+        age: f32,
+    ) -> Result<Wing, &'static str> {
         let cells = self.cells(voxel_metres)?;
         if !origin.iter().all(|v| v.is_finite()) {
             return Err("non-finite origin");
         }
         let [nx, nz] = self.bays;
         let stair = stairs.map(|[sx, ra]| super::Stair { sx, ra, len: 2 });
-        if !(1..=32).contains(&storeys)
-            || storeys > 1 && !stair.is_some_and(|st| {
-                st.sx < nx - 1 && st.ra < nz - 1
-                    && cells[st.ra * nx + st.sx] == cells[st.ra * nx + st.sx + 1]
-                    && cells[st.ra * nx + st.sx] == cells[(st.ra + 1) * nx + st.sx]
-                    && cells[st.ra * nx + st.sx] == cells[(st.ra + 1) * nx + st.sx + 1]
-            })
-        {
+        let stair_fits = |cells: &[u8]| stair.is_some_and(|st| {
+            st.sx < nx - 1 && st.ra < nz - 1
+                && cells[st.ra * nx + st.sx] == cells[st.ra * nx + st.sx + 1]
+                && cells[st.ra * nx + st.sx] == cells[(st.ra + 1) * nx + st.sx]
+                && cells[st.ra * nx + st.sx] == cells[(st.ra + 1) * nx + st.sx + 1]
+        });
+        if !(1..=32).contains(&storeys) || storeys > 1 && !stair_fits(&cells) {
             return Err("stairwell must fit in a shared room");
+        }
+        let mut grids = vec![cells];
+        for floor in 1..storeys {
+            match uppers.get(floor - 1) {
+                Some(storey) => {
+                    let st = stair.ok_or("stairwell must fit in a shared room")?;
+                    let upper = self.cells_for(&storey.rooms, &storey.portals, voxel_metres, Some(st.ra * nx + st.sx))?;
+                    if !stair_fits(&upper) {
+                        return Err("stairwell must fit in a shared room on every storey");
+                    }
+                    grids.push(upper);
+                }
+                None => grids.push(grids[0].clone()),
+            }
         }
         let mut spec = WingSpec::new(origin[0], origin[1], nx, nz, seed);
         spec.cell = self.bay_metres;
@@ -260,8 +356,12 @@ impl Plan {
         let mut wing = Wing::new(spec);
         wing.stair = stair;
         for floor in 0..storeys {
-            wing.rooms[floor].clone_from(&cells);
-            for edge in &self.portals {
+            wing.rooms[floor].clone_from(&grids[floor]);
+            let portals = match floor.checked_sub(1).and_then(|i| uppers.get(i)) {
+                Some(storey) => &storey.portals,
+                None => &self.portals,
+            };
+            for edge in portals {
                 match *edge {
                     Edge::X { x, z } => wing.door_x[floor][z * (nx + 1) + x] = true,
                     Edge::Z { x, z } => wing.door_z[floor][z * nx + x] = true,

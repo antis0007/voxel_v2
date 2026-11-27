@@ -9,6 +9,7 @@ pub mod flora;
 pub mod stamp;
 pub mod biomes;
 pub mod climate;
+pub mod interiors;
 pub mod shaped;
 mod size_class;
 pub mod descriptions;

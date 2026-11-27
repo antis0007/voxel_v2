@@ -1,7 +1,8 @@
 //! Text building designs and the shared compiler used by the editor and city review.
 use crate::architecture::{
     Palette, Roof, Windows, Wing,
-    plan::{Edge, Entrance, Plan, Room, RoomRole, Side},
+    interior::RoomReport,
+    plan::{Edge, Entrance, Plan, Room, RoomRole, Side, Storey},
 };
 use anyhow::{Context, Result, bail, ensure};
 use engine_content::{ALL_BLOCK_IDS, BlockId as B};
@@ -19,6 +20,35 @@ pub struct Design {
     pub stairs: Option<[usize; 2]>,
     pub windows: Windows,
     pub age: f32,
+    /// `floor N` sections: storey N and the ones above it use these rooms and doors
+    /// until the next section. Sorted by storey, each above the ground floor.
+    pub sections: Vec<(usize, Storey)>,
+}
+
+pub const ROLES: [&str; 5] = ["Apartments", "Clinic", "Offices", "Workshop", "Relay"];
+const ROOFS: [(&str, Roof); 6] = [("Flat", Roof::Flat), ("Gable", Roof::Gable), ("Hip", Roof::Hip),
+    ("SteepHip", Roof::SteepHip), ("Lean", Roof::Lean), ("Glass", Roof::Glass)];
+const WINDOWS: [(&str, Windows); 4] = [("None", Windows::None), ("Panes", Windows::Panes),
+    ("Slits", Windows::Slits), ("Glazed", Windows::Glazed)];
+
+/// JSON string literal for names and messages from our own tables.
+fn quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn list(items: impl IntoIterator<Item = String>) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
 }
 
 fn number<T: std::str::FromStr>(word: &str) -> Result<T> {
@@ -41,9 +71,10 @@ impl Design {
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        let version = lines.next();
         ensure!(
-            lines.next() == Some("VXPLAN 1"),
-            "Expected a VXPLAN 1 design"
+            matches!(version, Some("VXPLAN 1" | "VXPLAN 2")),
+            "Expected a VXPLAN 1 or VXPLAN 2 design"
         );
         let mut d = Self {
             role: "Workshop".into(),
@@ -63,6 +94,7 @@ impl Design {
             stairs: None,
             windows: Windows::Panes,
             age: 0.0,
+            sections: Vec::new(),
         };
         let mut seen = std::collections::HashSet::new();
         for line in lines {
@@ -70,15 +102,25 @@ impl Design {
             let [key, ..] = words.as_slice() else {
                 continue;
             };
+            if let ["floor", n] = words.as_slice() {
+                ensure!(version == Some("VXPLAN 2"), "Floor sections need a VXPLAN 2 design");
+                let n: usize = number(n)?;
+                ensure!(n >= 1 && d.sections.last().is_none_or(|(last, _)| n > *last),
+                    "Floor sections must count up from 1");
+                d.sections.push((n, Storey::default()));
+                continue;
+            }
             ensure!(
                 matches!(*key, "room" | "door" | "entrance") || seen.insert(*key),
                 "Duplicate setting: {key}"
             );
+            ensure!(d.sections.is_empty() || matches!(*key, "room" | "door"),
+                "Only rooms and doors can follow a floor section: {key}");
             match words.as_slice() {
                 [
                     "role",
-                    role @ ("Apartments" | "Clinic" | "Offices" | "Workshop" | "Relay"),
-                ] => d.role = (*role).into(),
+                    role,
+                ] if ROLES.contains(role) => d.role = (*role).into(),
                 ["size", x, z] => d.plan.bays = [number(x)?, number(z)?],
                 ["bay", m] => d.plan.bay_metres = number(m)?,
                 ["height", m] => d.plan.height_metres = number(m)?,
@@ -87,24 +129,12 @@ impl Design {
                 ["age", n] => d.age = number(n)?,
                 ["stairs", x, z] => d.stairs = Some([number(x)?, number(z)?]),
                 ["roof", roof] => {
-                    d.plan.roof = match *roof {
-                        "Flat" => Roof::Flat,
-                        "Gable" => Roof::Gable,
-                        "Hip" => Roof::Hip,
-                        "SteepHip" => Roof::SteepHip,
-                        "Lean" => Roof::Lean,
-                        "Glass" => Roof::Glass,
-                        _ => bail!("Unknown roof: {roof}"),
-                    }
+                    d.plan.roof = ROOFS.iter().find(|(n, _)| n == roof).map(|(_, r)| *r)
+                        .with_context(|| format!("Unknown roof: {roof}"))?;
                 }
                 ["windows", style] => {
-                    d.windows = match *style {
-                        "None" => Windows::None,
-                        "Panes" => Windows::Panes,
-                        "Slits" => Windows::Slits,
-                        "Glazed" => Windows::Glazed,
-                        _ => bail!("Unknown window style: {style}"),
-                    }
+                    d.windows = WINDOWS.iter().find(|(n, _)| n == style).map(|(_, w)| *w)
+                        .with_context(|| format!("Unknown window style: {style}"))?;
                 }
                 ["palette", wall, frame, plinth, floor, roof, glass] => {
                     d.plan.palette = Palette {
@@ -116,27 +146,23 @@ impl Design {
                         glass: material(glass)?,
                     }
                 }
-                ["room", role, x0, z0, x1, z1] => d.plan.rooms.push(Room {
-                    role: match *role {
-                        "Passage" => RoomRole::Passage,
-                        "Hall" => RoomRole::Hall,
-                        "Shrine" => RoomRole::Shrine,
-                        "Library" => RoomRole::Library,
-                        "Workshop" => RoomRole::Workshop,
-                        "Store" => RoomRole::Store,
-                        "Crypt" => RoomRole::Crypt,
-                        "Living" => RoomRole::Living,
-                        _ => bail!("Unknown room use: {role}"),
-                    },
-                    bounds: [number(x0)?, number(z0)?, number(x1)?, number(z1)?],
-                }),
+                ["room", role, x0, z0, x1, z1] => {
+                    let room = Room {
+                        role: RoomRole::from_name(role).with_context(|| format!("Unknown room use: {role}"))?,
+                        bounds: [number(x0)?, number(z0)?, number(x1)?, number(z1)?],
+                    };
+                    match d.sections.last_mut() {
+                        Some((_, storey)) => storey.rooms.push(room),
+                        None => d.plan.rooms.push(room),
+                    }
+                }
                 ["door", axis @ ("X" | "Z"), x, z] => {
                     let (x, z) = (number(x)?, number(z)?);
-                    d.plan.portals.push(if *axis == "X" {
-                        Edge::X { x, z }
-                    } else {
-                        Edge::Z { x, z }
-                    });
+                    let edge = if *axis == "X" { Edge::X { x, z } } else { Edge::Z { x, z } };
+                    match d.sections.last_mut() {
+                        Some((_, storey)) => storey.portals.push(edge),
+                        None => d.plan.portals.push(edge),
+                    }
                 }
                 ["entrance", side, bay] => d.plan.entrances.push(Entrance {
                     side: match *side {
@@ -163,22 +189,86 @@ impl Design {
             (0.0..=0.6).contains(&d.age),
             "Weathering must be between 0 and 0.6"
         );
+        ensure!(d.sections.iter().all(|(n, _)| *n < d.floors), "A floor section is above the top floor");
+        d.plan.validate(0.25).map_err(anyhow::Error::msg)?;
         d.compile(1.0, d.floors)?;
         Ok(d)
     }
 
+    /// Rooms and doors of storey `floor` above the ground floor, if a section sets them.
+    fn storey(&self, floor: usize) -> Option<&Storey> {
+        self.sections.iter().rev().find(|(n, _)| *n <= floor).map(|(_, s)| s)
+    }
+
+    fn uppers(&self, floors: usize) -> Vec<Storey> {
+        (1..floors).map(|f| self.storey(f).cloned().unwrap_or_else(|| Storey {
+            rooms: self.plan.rooms.clone(),
+            portals: self.plan.portals.clone(),
+        })).collect()
+    }
+
+    /// The furnished wing at `scale` metres per block with `floors` storeys.
     pub fn compile(&self, scale: f32, floors: usize) -> Result<Wing> {
-        self.plan
-            .compile_floors(
-                [0.0, 0.0],
-                self.seed,
-                scale,
-                floors,
-                self.windows,
-                self.stairs,
-                self.age,
-            )
-            .map_err(anyhow::Error::msg)
+        self.compile_with_report(scale, floors).map(|(wing, _)| wing)
+    }
+
+    fn compile_with_report(&self, scale: f32, floors: usize) -> Result<(Wing, Vec<RoomReport>)> {
+        let uppers = self.uppers(floors);
+        let mut wing = self.plan
+            .compile_stack(&uppers, [0.0, 0.0], self.seed, scale, floors, self.windows, self.stairs, self.age)
+            .map_err(anyhow::Error::msg)?;
+        let roles: Vec<Vec<RoomRole>> = (0..floors).map(|f| match f {
+            0 => self.plan.rooms.iter().map(|r| r.role).collect(),
+            _ => uppers[f - 1].rooms.iter().map(|r| r.role).collect(),
+        }).collect();
+        let report = wing.furnish_rooms(&roles, scale).map_err(anyhow::Error::msg)?.to_vec();
+        Ok((wing, report))
+    }
+
+    /// Believability report as JSON: per-room placement and issues for the editor.
+    pub fn inspect(&self, scale: f32) -> Result<String> {
+        let (_, report) = self.compile_with_report(scale, self.floors)?;
+        let table = engine_content::interiors::table().map_err(anyhow::Error::msg)?;
+        let mut issues: Vec<(&str, usize, Option<usize>, String)> = Vec::new();
+        for r in &report {
+            for m in &r.missing {
+                issues.push(("warning", r.floor, Some(r.room), format!("{} has no space for {m}", r.role.name())));
+            }
+            if !r.lit {
+                issues.push(("warning", r.floor, Some(r.room), format!("{} has no light", r.role.name())));
+            }
+        }
+        if let Some(programme) = table.programmes.iter().find(|p| p.role == self.role) {
+            for need in &programme.needs {
+                if !report.iter().any(|r| r.role.name() == need) {
+                    issues.push(("warning", 0, None, format!("{} usually needs a {need}", self.role)));
+                }
+            }
+        }
+        // Private rooms that open straight onto the street.
+        let [nx, nz] = self.plan.bays;
+        for e in &self.plan.entrances {
+            let cell = match e.side {
+                Side::Front => [e.bay, 0],
+                Side::Back => [e.bay, nz - 1],
+                Side::Left => [0, e.bay],
+                Side::Right => [nx - 1, e.bay],
+            };
+            if let Some((i, room)) = self.plan.rooms.iter().enumerate().find(|(_, r)| {
+                let [x0, z0, x1, z1] = r.bounds;
+                (x0..x1).contains(&cell[0]) && (z0..z1).contains(&cell[1])
+            }) && matches!(room.role, RoomRole::Bedroom | RoomRole::Bathroom) {
+                issues.push(("note", 0, Some(i), format!("The {:?} entrance opens straight into a {}", e.side, room.role.name())));
+            }
+        }
+        let rooms = report.iter().map(|r| format!(
+            "{{\"floor\":{},\"room\":{},\"role\":{},\"area_m2\":{},\"placed\":{},\"missing\":{},\"lit\":{}}}",
+            r.floor, r.room, quote(r.role.name()), r.area_m2,
+            list(r.placed.iter().map(|p| quote(p))), list(r.missing.iter().map(|p| quote(p))), r.lit));
+        let issues = issues.into_iter().map(|(severity, floor, room, message)| format!(
+            "{{\"severity\":{},\"floor\":{floor},\"room\":{},\"message\":{}}}",
+            quote(severity), room.map_or("null".to_owned(), |r| r.to_string()), quote(&message)));
+        Ok(format!("{{\"rooms\":{},\"issues\":{}}}", list(rooms), list(issues)))
     }
 
     pub fn roof_space(&self) -> f32 {
@@ -219,10 +309,13 @@ impl Design {
             let start = cells.len();
             for z in 0..sz {
                 for x in 0..sx {
+                    // Sample x and z on the bay grid, not half a voxel off it: the
+                    // sampler's partition test is strict, so at 1 m and 0.5 m a
+                    // voxel-centre phase straddles every interior wall and drops it.
                     let p = Vec3::new(
-                        (f32::from(x) - pad + 0.5) * scale,
+                        (f32::from(x) - pad) * scale,
                         (f32::from(y) + 0.5) * scale,
-                        (f32::from(z) - pad + 0.5) * scale,
+                        (f32::from(z) - pad) * scale,
                     );
                     cells.push(wing.sample(p, scale, 0.0).unwrap_or(B::Air));
                 }
@@ -296,4 +389,28 @@ pub fn city_blueprint(design: Design) -> Result<Vec<u8>> {
     }
     cells.truncate(stride * usize::from(last));
     blueprint_format::encode([sx, last, sz], &cells).context("Invalid city preview dimensions")
+}
+
+/// Vocabularies and engine block colours as JSON, so the editor never hard-codes them.
+pub fn catalog() -> Result<String> {
+    let table = engine_content::interiors::table().map_err(anyhow::Error::msg)?;
+    let hex = |b: B| {
+        let [r, g, bl] = b.color(glam::IVec3::ZERO).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        format!("#{r:02x}{g:02x}{bl:02x}")
+    };
+    let rooms = RoomRole::ALL.iter().map(|r| {
+        let colour = table.room(r.name()).map_or("#59636f", |d| d.colour.as_str());
+        format!("{{\"name\":{},\"colour\":{}}}", quote(r.name()), quote(colour))
+    });
+    let materials = ALL_BLOCK_IDS.iter().filter(|b| b.is_solid()).map(|b| quote(&format!("{b:?}")));
+    let colours = ALL_BLOCK_IDS.iter().map(|b| format!("{}:{}", quote(&format!("{b:?}")), quote(&hex(*b))));
+    Ok(format!(
+        "{{\"roles\":{},\"rooms\":{},\"roofs\":{},\"windows\":{},\"materials\":{},\"colours\":{{{}}}}}",
+        list(ROLES.iter().map(|r| quote(r))),
+        list(rooms),
+        list(ROOFS.iter().map(|(n, _)| quote(n))),
+        list(WINDOWS.iter().map(|(n, _)| quote(n))),
+        list(materials),
+        colours.collect::<Vec<_>>().join(","),
+    ))
 }
