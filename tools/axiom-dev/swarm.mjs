@@ -648,22 +648,50 @@ const AGY_DENY_DIRS = ["tools", ".cargo", ".claude", "scripts", ".git", ".githoo
   "justfile", "rust-toolchain", "rust-toolchain.toml"];
 const AGY_PROTECTED_FILE = /(?:^|\/)(?:build\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain(?:\.toml)?|justfile)$|\.(?:cmd|bat|ps1)$/i;
 // Files a build script compiles in run inside cargo too: crates/app/build.rs pulls src/shader_sources.rs in by
-// #[path] and crate-root modules by `mod`. Collect them from every tracked build.rs (a `mod x;` resolves to
-// x.rs or the x/ directory beside the script).
+// #[path] and crate-root modules by `mod`. Collect them from every tracked build.rs, then from every collected
+// file in turn until nothing new appears (a module's own `mod`, `#[path]` and `include!` are build inputs as
+// well). A `mod x;` in a.rs resolves to x.rs / x/ beside a build.rs, mod.rs or main/lib file, else to a/x.rs.
 function buildScriptInputs(scripts) {
-  const out = [];
-  for (const script of scripts) {
-    let text = ""; try { text = readFileSync(path.join(root, script), "utf8"); } catch { continue; }
-    const dir = path.posix.dirname(script);
+  const seen = new Set(), out = [], queue = [...scripts];
+  while (queue.length) {
+    const file = queue.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let text = ""; try { text = readFileSync(path.join(root, file), "utf8"); } catch { continue; }
+    const dir = path.posix.dirname(file), stem = path.posix.basename(file, ".rs");
+    const modDir = /^(?:build|mod|lib|main)$/.test(stem) ? dir : `${dir}/${stem}`;
+    const add = p => { const n = path.posix.normalize(p); out.push(n); if (n.endsWith(".rs")) queue.push(n); };
     let pathAttr = null;
     for (const line of text.split(/\r?\n/)) {
       const attr = line.match(/#\[path\s*=\s*"([^"]+)"\]/); if (attr) { pathAttr = attr[1]; continue; }
       const mod = line.match(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/);
-      if (mod) { out.push(...(pathAttr ? [path.posix.join(dir, pathAttr)] : [`${dir}/${mod[1]}.rs`, `${dir}/${mod[1]}`])); }
+      if (mod) {
+        if (pathAttr) add(path.posix.join(dir, pathAttr));
+        else { add(`${modDir}/${mod[1]}.rs`); add(`${modDir}/${mod[1]}/mod.rs`); out.push(`${modDir}/${mod[1]}`); }
+      }
+      for (const inc of line.matchAll(/\binclude!\s*\(\s*(?:concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)?"([^"]+)"/g)) add(path.posix.join(dir, inc[1].replace(/^\//, "")));
       if (!/^\s*(?:#|\/\/|$)/.test(line)) pathAttr = null;
     }
   }
-  return out;
+  return [...new Set(out)];
+}
+// Written the moment a hold is set and deleted only by Resume, so a crash or hard kill cannot drop it.
+const holdFile = path.join(dir, "security-hold.json");
+function setSecurityHold(why) {
+  state.hold = why; state.paused = why;
+  try { writeFileSync(holdFile, JSON.stringify({ hold: why, at: Date.now() })); } catch { /* state.hold still holds this run */ }
+  // Stop everything that could run cargo over the new file: every agent (either lane; an agent's Bash or its
+  // swarm-check could start a build), every design run, the proof build and any running shared check.
+  for (const w of state.workers) w.child?.kill();
+  for (const d of designing.values()) d.slot?.child?.kill();
+  killProof(); killChecks();
+  event(why); persist();
+}
+// Fail closed: an unreadable hold file still holds.
+if (existsSync(holdFile)) {
+  let why = "security hold (hold file unreadable): inspect the tree, then press Resume";
+  try { why = String(JSON.parse(readFileSync(holdFile, "utf8")).hold || why); } catch { /* keep the generic reason */ }
+  state.hold = why; state.paused = why;
 }
 // Windows paths are case-insensitive, so the checks compare lower-cased forward-slash paths.
 const lowered = p => p.replaceAll("\\", "/").toLowerCase();
@@ -798,10 +826,8 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
             // state.hold is separate from state.paused: no limit, budget or breaker path overwrites or lifts it,
             // and while it is set no worker starts and no supervisor cargo run (check, proof build) starts.
             if (!readOnly && agyProtected(rel)) {
-              child.kill(); protectedWrite = rel;
-              state.hold = `Google lane (${row.id}) tried to write protected ${rel}; inspect it (git status), then press Resume`;
-              state.paused = state.hold;
-              event(state.hold); logTail(worker, "stopped: protected path " + rel); persist();
+              child.kill(); protectedWrite = rel; logTail(worker, "stopped: protected path " + rel);
+              setSecurityHold(`Google lane (${row.id}) tried to write protected ${rel}; inspect it (git status), then press Resume`);
             }
           }
           else if (name === "run_command") logTail(worker, "$ " + String(p.CommandLine ?? "").slice(0, 90));
@@ -1372,6 +1398,8 @@ function sharedCheck(pkg) {
   let s = checks.get(pkg);
   if (!s) checks.set(pkg, s = { running: null, next: null });
   const start = () => {
+    // A queued check starts after the hold may have been set: check again before any cargo runs.
+    if (state.hold) return Promise.resolve({ ok: false, errors: [], warnings: 0, text: "HELD: " + state.hold, at: Date.now() });
     stubMissingManifests();
     const sig = pkg === APP ? treeSignature() : "";
     s.running = runCheck(pkg, { root, env: childEnv() }).then(async r => {
@@ -2367,7 +2395,7 @@ const server = createServer((req, res) => {
   } else if (req.method === "POST" && url.startsWith("/ctl/")) {
     const action = url.slice(5);
     if (action === "pause") { state.paused = `paused from the dashboard at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; event(state.paused); }
-    else if (action === "resume") { if (state.paused || state.hold) event("resumed from the dashboard" + (state.hold ? " (security hold cleared by the owner)" : "")); state.paused = null; state.hold = null; state.resumeAt = null; clearTimeout(resumeTimer); }
+    else if (action === "resume") { if (state.paused || state.hold) event("resumed from the dashboard" + (state.hold ? " (security hold cleared by the owner)" : "")); state.paused = null; state.hold = null; state.resumeAt = null; clearTimeout(resumeTimer); try { unlinkSync(holdFile); } catch { /* no hold file */ } }
     else if (action === "checkpoint") checkpoint("requested by supervisor");
     else if (action === "prove") { idleProved = false; checkpoint("proof requested by supervisor"); }
     else if (action === "requeue") { for (const [id, r] of [...finished]) if ((r.status === "blocked" || r.status === "failed") && !isDesignBlock(r)) requeue(id, 0, `Previously blocked: ${String(r.summary).slice(0, 200)}`); }

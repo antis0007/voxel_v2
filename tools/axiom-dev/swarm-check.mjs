@@ -94,7 +94,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = Number(process.env.AXIOM_SWARM_PORT || 4377);
   let text;
   try { text = await viaSupervisor(pkg, port); }
-  catch { text = (await runCheck(pkg)).text; }
+  catch (e) {
+    // Launched by the swarm (it sets AXIOM_SWARM_PORT): never fall back to a local cargo run, which would
+    // bypass the supervisor's security hold. Standalone use keeps the local check.
+    text = process.env.AXIOM_SWARM_PORT ? `FAILED: the swarm supervisor did not answer (${e?.message ?? e}); no local check was run` : (await runCheck(pkg)).text;
+  }
   console.log(text);
   process.exitCode = text.startsWith("OK") ? 0 : 1;
 }
