@@ -7,7 +7,7 @@ pub struct MeshPlan {
     pub indices: usize,
     plan: SolidPlan,
     detail: super::ground_detail::DetailPlan,
-    sprays: super::leaf_sprays::SprayPlan,
+    detail_level: super::ground_detail::GroundDetail,
 }
 fn is_water_vertex(vertex: &Vertex3) -> bool {
     vertex.surface[2] % 64.0 == 8.0
@@ -58,6 +58,14 @@ fn water_corner_flags(chunk: &GeneratedChunk, sample: glam::Vec3) -> f32 {
     let row = (sample.y - 0.00001).floor() as i32;
     let (x, z) = (sample.x.floor() as i32, sample.z.floor() as i32);
     let mut pin = 0.0;
+    if super::water_motion::drop_foam() {
+        for (dx, dz) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+            let above = chunk.get_world(glam::IVec3::new(x + dx, row + 1, z + dz));
+            if above == crate::world::BlockId::Water {
+                return 4096.0 + 8192.0;
+            }
+        }
+    }
     for (dx, dz) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
         let block = chunk.get_world(glam::IVec3::new(x + dx, row, z + dz));
         if block != crate::world::BlockId::Water {
@@ -101,27 +109,23 @@ pub fn encode_water(chunk: &GeneratedChunk, mesh: &mut ChunkMesh) {
 
 impl MeshPlan {
     pub fn for_chunk(chunk: &GeneratedChunk, cancelled: &AtomicBool, lod: u8) -> Option<Self> {
-        let plan = SolidPlan::new(chunk, cancelled)?;
-        let detail = if lod > 1 {
+        let plan = SolidPlan::for_lod(chunk, cancelled, lod)?;
+        let detail_level = super::ground_detail::ground_detail();
+        let detail = if lod > 1 || detail_level == super::ground_detail::GroundDetail::Off {
             super::ground_detail::DetailPlan::empty_plan()
         } else {
-            super::ground_detail::DetailPlan::new(chunk, cancelled)?
-        };
-        let sprays = if lod > 0 {
-            super::leaf_sprays::SprayPlan::empty_plan()
-        } else {
-            super::leaf_sprays::SprayPlan::new(chunk, cancelled)?
+            super::ground_detail::DetailPlan::new(chunk, cancelled)?.for_lod(lod, detail_level)
         };
         Some(Self {
-            vertices: plan.vertices + detail.vertices() + sprays.vertices(),
-            indices: plan.indices + detail.indices() + sprays.indices(),
+            vertices: plan.vertices + detail.vertices(),
+            indices: plan.indices + detail.indices(),
             plan,
             detail,
-            sprays,
+            detail_level,
         })
     }
     pub fn lod_invariant(&self) -> bool {
-        self.plan.lod_invariant() && self.detail.empty() && self.sprays.empty()
+        self.plan.lod_invariant() && self.detail.empty()
     }
     pub fn bytes(&self) -> usize {
         self.vertices * std::mem::size_of::<Vertex3>() + self.indices * 4 + PLANNING_BYTES
@@ -135,25 +139,24 @@ impl MeshPlan {
             },
             lod,
         );
-        self.detail.append(chunk, &mut mesh, lod);
-        self.sprays.append(&mut mesh, chunk.voxel_meters, lod);
+        self.detail.append(chunk, &mut mesh, lod, self.detail_level);
         let canopy = super::canopy::Canopy::new(chunk);
+        let macro_normals = super::macro_normal::MacroNormals::new(chunk, 1i32 << lod);
         let mut optics_cache = [None; 128];
         for vertex in &mut mesh.vertices {
             // Negative detail is torch geometry; kind 40 carries fire emission.
             if is_water_vertex(vertex) {
                 encode_water_vertex(chunk, vertex, &mut optics_cache);
-            } else if vertex.surface[3] >= 0.0 && vertex.surface[2] % 64.0 != 40.0 {
-                vertex.surface[3] = 4.0
-                    + chunk.sky_visibility(
-                        glam::Vec3::from_array(vertex.pos),
-                        glam::Vec3::from_array(vertex.normal),
-                    );
-                if !canopy.is_empty() {
-                    canopy.apply(vertex);
-                }
+            } else if vertex.surface[3] >= 0.0 && vertex.surface[2] % 64.0 != 40.0 && !super::hedron::is_cut(vertex) {
+                let pos = glam::Vec3::from_array(vertex.pos);
+                let normal = glam::Vec3::from_array(vertex.normal);
+                vertex.surface[3] = super::canopy::Canopy::pack_sky(
+                    chunk.sky_visibility(pos, normal), canopy.visibility(pos + normal * 0.3));
                 if vertex.surface[2] % 64.0 == 10.0 {
                     super::water_motion::encode_liquid_current(chunk, vertex);
+                }
+                if let Some(macro_normals) = &macro_normals {
+                    macro_normals.pack(vertex);
                 }
             }
         }

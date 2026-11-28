@@ -13,15 +13,24 @@ const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const TEST_NAMES = new Set(["eq", "ne", "lt", "le", "gt", "ge", "has", "absent"]);
 
 /**
- * Op names the headless engine accepts, read from the workbench's own `operations` list so the check never
- * drifts from the engine. Returns null when the list cannot be found (then ops are not checked).
+ * Op names the headless engine accepts: the variants of `enum Request` (serde tag "op", snake_case, no renames),
+ * the type the engine parses requests into. The hand-kept `operations` help list lags it: on 2026-11-26 it was
+ * missing 22 ops (11 pasted inside one quoted string) and the swarm rejected valid scenarios as invented ops.
+ * Returns null when the enum cannot be found (then ops are not checked).
  */
 export function engineOps(root) {
   try {
     const src = readFileSync(path.join(root, "crates/app/src/dev_panel/engine.rs"), "utf8");
-    const list = src.match(/"operations"\s*:\s*\[([^\]]+)\]/);
-    if (!list) return null;
-    const ops = new Set([...list[1].matchAll(/"([a-z_]+)"/g)].map(m => m[1]));
+    const at = src.search(/\benum Request\b/);
+    if (at < 0) return null;
+    let depth = 0, end = -1;
+    for (let i = src.indexOf("{", at); i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}" && --depth === 0) { end = i; break; }
+    }
+    if (end < 0) return null;
+    const snake = v => v.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const ops = new Set([...src.slice(at, end).matchAll(/^ {4}([A-Z][A-Za-z0-9]*)\s*[{(,]/gm)].map(m => snake(m[1])));
     return ops.size ? ops : null;
   } catch { return null; }
 }
@@ -45,6 +54,14 @@ export function normalizeScenario(scenario) {
   return s;
 }
 
+// Up to five known ops sharing a word with the unknown one: enough to fix the name in the same turn without
+// printing the whole list (250 names) into every event and retry note.
+function nearOps(op, ops) {
+  const words = op.split("_").filter(w => w.length > 2 && w !== "probe");
+  const near = [...ops].filter(o => words.some(w => o.includes(w))).slice(0, 5);
+  return near.length ? ` (similar: ${near.join(", ")}; all ops: tools/axiom-dev/ENGINE_WORKBENCH.md)` : " (all ops: tools/axiom-dev/ENGINE_WORKBENCH.md)";
+}
+
 export function validateScenario(scenario, ops = null) {
   if (!plain(scenario)) return "scenario must be an object";
   const { steps } = scenario;
@@ -54,7 +71,7 @@ export function validateScenario(scenario, ops = null) {
   for (const [i, step] of steps.entries()) {
     if (!plain(step)) return `step ${i} is not an object`;
     if (typeof step.op !== "string" || !OP.test(step.op)) return `step ${i} has no valid op`;
-    if (ops && !ops.has(step.op)) return `step ${i} op "${step.op}" is not an engine op (known: ${[...ops].join(", ")})`;
+    if (ops && !ops.has(step.op)) return `step ${i} op "${step.op}" is not an engine op${nearOps(step.op, ops)}`;
     if (step.expect !== undefined) {
       if (!plain(step.expect) || !Object.keys(step.expect).length) return `step ${i} expect must be a non-empty object`;
       for (const [key, rule] of Object.entries(step.expect)) {
