@@ -287,7 +287,9 @@ fn solid_braid(mesh:&mut Model,a:Vec3,b:Vec3,width:f32,color:[f32;3]) {
         at(l)+(u*phase.cos()+v*phase.sin())*width*0.3
     };
     let core=[color[0]*0.7,color[1]*0.7,color[2]*0.7];
-    strut(mesh,a,b,width*0.28,core);
+    // The core fills the lay between the strands (which reach 0.5 width), so
+    // no sky shows through the cable between them.
+    strut(mesh,a,b,width*0.42,core);
     let mut l=base;
     while l<end {
         let n=(l+width*2.5).min(end);
