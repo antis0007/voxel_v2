@@ -303,42 +303,76 @@ fn optical_environment(direction:vec3<f32>,sky_access:f32)->vec3<f32> {
 fn vivid_core(tint:vec3<f32>)->vec3<f32> {
     return clamp(mix(vec3<f32>(dot(tint,vec3<f32>(0.2126,0.7152,0.0722))),tint,1.55),vec3<f32>(0.0),vec3<f32>(1.0));
 }
-fn hedron_radial(q:vec3<f32>)->f32 {
-    return max(abs(q.x),abs(q.z))*1.41421356+abs(q.y);
+// Half-width factor of the cut per element (Fire, Frost, Shock, Toxic, Wet): engine_worldgen::hedrons::surface_distance.
+fn hedron_k(code:u32)->f32 {
+    var width=array<f32,5>(0.95,1.10,1.0,1.05,1.15);
+    return 1.41421356/width[clamp(code,3u,7u)-3u];
 }
-// Depth of a cut crystal: nested phantom shells of its own octahedral cut, seen through refraction and lit only where
-// the refracted ray grazes them (their outlines, not filled bands); thin facet-ridge lines on the entry surface; and a
-// core that is brighter along the axis, integrated over the measured path. Every term is smooth and filtered by the
-// pixel footprint, so nothing is palette-quantised or flickers with distance. x: sharp light (ridges, shell outlines),
-// y: soft core light.
-fn hedron_depth(entry:vec3<f32>,ray:vec3<f32>,length_m:f32,footprint:f32,scale:f32)->vec2<f32> {
+fn hedron_radial(q:vec3<f32>,k:f32)->f32 {
+    return max(abs(q.x),abs(q.z))*k+abs(q.y);
+}
+// Nearest installed hedron: xyz centre in metres, w cut radius in metres (0 when none is near).
+fn hedron_site(entry:vec3<f32>,scale:f32)->vec4<f32> {
     let count=min(u32(bitcast<f32>(optical_word(7u))),16u);
-    var radius=0.0;
-    var centre=vec3<f32>(0);
+    var site=vec4<f32>(0);
     var best=1e10;
     for(var i=0u;i<count;i++){
         let at=36u+i*4u;
         let c=vec3<f32>(bitcast<f32>(optical_word(at)),bitcast<f32>(optical_word(at+1u)),bitcast<f32>(optical_word(at+2u)))*scale;
         let r=bitcast<f32>(optical_word(at+3u))*scale;
         let d=distance(c,entry);
-        if d<best && d<=r*1.6+scale {best=d;centre=c;radius=r;}
+        if d<best && d<=r*1.6+scale {best=d;site=vec4<f32>(c,r);}
     }
+    return site;
+}
+// The cut is eight exact planes (k|x|+|y|=r and k|z|+|y|=r). The meshed triangles come from a sampled field and bevel the
+// creases by about half a voxel; shading and refraction use the exact facet normal instead, blended only across one pixel at
+// each crease, so facets stay perfectly flat and the edges stay sharp. Far from the cut surface (the root column) the mesh normal stays.
+fn hedron_exact_normal(entry:vec3<f32>,mesh_normal:vec3<f32>,code:u32,footprint:f32,scale:f32)->vec3<f32> {
+    let site=hedron_site(entry,scale);
+    if site.w<=0.0 {return mesh_normal;}
+    let q=(entry-site.xyz)/site.w;
+    let k=hedron_k(code);
+    let level=max(abs(q.x),abs(q.z))*k+abs(q.y);
+    let near=1.0-smoothstep(0.08,0.16,abs(level-1.0));
+    if near<=0.0 {return mesh_normal;}
+    let aa=max(footprint/site.w,0.003);
+    let across=smoothstep(-aa,aa,(abs(q.x)-abs(q.z))*k);
+    let up=clamp(q.y/aa,-1.0,1.0);
+    let sx=select(-1.0,1.0,q.x>=0.0);
+    let sz=select(-1.0,1.0,q.z>=0.0);
+    let plane_x=normalize(vec3<f32>(sx*k,up,0.0));
+    let plane_z=normalize(vec3<f32>(0.0,up,sz*k));
+    var facet=normalize(mix(plane_z,plane_x,across));
+    if dot(facet,mesh_normal)<0.0 {facet=-facet;}
+    return normalize(mix(mesh_normal,facet,near));
+}
+// Depth of a cut crystal: nested phantom shells of its own octahedral cut, seen through refraction and lit only where
+// the refracted ray grazes them (their outlines, not filled bands); thin facet-ridge lines on the entry surface; and a
+// core that is brighter along the axis, integrated over the measured path. Every term is smooth and filtered by the
+// pixel footprint, so nothing is palette-quantised or flickers with distance. x: sharp light (ridges, shell outlines),
+// y: soft core light.
+fn hedron_depth(entry:vec3<f32>,ray:vec3<f32>,length_m:f32,footprint:f32,code:u32,scale:f32)->vec2<f32> {
+    let site=hedron_site(entry,scale);
+    let centre=site.xyz;
+    let radius=site.w;
+    let k=hedron_k(code);
     if radius<=0.0 || length_m<=0.0 {return vec2<f32>(0);}
     let q0=(entry-centre)/radius;
     let aa=max(footprint/radius*1.5,0.004);
     // Ridge lines where two facets meet (|x|=|z|) and the equator (y=0): bright, about a pixel wide at any range.
     let ridge_xz=1.0-smoothstep(0.0,aa*2.0,abs(abs(q0.x)-abs(q0.z)));
     let ridge_eq=1.0-smoothstep(0.0,aa*2.0,abs(q0.y));
-    let on_surface=1.0-smoothstep(0.0,0.10,abs(hedron_radial(q0)-1.0));
+    let on_surface=1.0-smoothstep(0.0,0.10,abs(hedron_radial(q0,k)-1.0));
     var sharp=(ridge_xz*select(0.0,1.0,max(abs(q0.x),abs(q0.z))>0.04)+ridge_eq)*on_surface*0.55;
     // March the refracted segment through the cut field.
     var soft=0.0;
     let steps=14;
     let dt=length_m/f32(steps)/radius;
-    var previous=hedron_radial(q0);
+    var previous=hedron_radial(q0,k);
     for(var i=1;i<=steps;i++){
         let q=q0+ray*(f32(i)*dt);
-        let f=hedron_radial(q);
+        let f=hedron_radial(q,k);
         // Core density: brightest on the axis, fading smoothly to the facets.
         soft+=exp(-f*2.6)*dt;
         for(var s=0;s<3;s++){
@@ -358,7 +392,7 @@ fn hedron_depth(entry:vec3<f32>,ray:vec3<f32>,length_m:f32,footprint:f32,scale:f
 
 fn optical_layers(entry:vec3<f32>,path:CrystalRay,footprint:f32,code:u32,scale:f32)->vec2<f32> {
     if code>=3u && code<=7u {
-        return hedron_depth(entry,path.first_ray,path.first_length,footprint,scale);
+        return hedron_depth(entry,path.first_ray,path.first_length,footprint,code,scale);
     }
     let ice=code==2u;
     var features=crystal_interior(entry,path.first_ray,path.first_length,footprint,ice);
