@@ -9,7 +9,10 @@
 // - api: the Gemini API with GEMINI_API_KEY or GOOGLE_API_KEY. Model ids are resolved from the live model
 //   list (cached a day) unless AXIOM_GOOGLE_MODEL / AXIOM_GOOGLE_MODEL_CHEAP name them, so no id is guessed.
 // - agy: the Antigravity CLI on a subscription login (AXIOM_AGY_PATH, else `agy` on PATH), run headless.
-//   Its quota is unpublished and shared with interactive use, so the default daily cap is small. Verified
+//   Quota (antigravity.google/docs/plans, read 2026-11-26): two pools, "Gemini Models" and "Claude and GPT models",
+//   each with a 5-hour and a weekly bucket, spent in proportion to token cost and shared with interactive use.
+//   googleQuota() reads what is left from the CLI itself (no model call), so calls stop at a floor instead of
+//   running into a lockout. AI credits (paid overage, settings key useG1Credits) are pinned off on every call. Verified
 //   2026-11-26 on agy 1.5.18: the reply is {status, response, usage}. Every call carries about 10k input tokens
 //   of the CLI's own agent prompt, so batch questions into one call. Models come from `agy models` (cached a
 //   day): Neon medium for "strong", Hydrogen low for "cheap". Sign in once by running `agy` with no arguments.
@@ -66,6 +69,38 @@ function caps(backend) {
     windowCalls: Number(process.env.AXIOM_GOOGLE_WINDOW_CALLS ?? (backend === "agy" ? 3 : 200)),
     tokens: Number(process.env.AXIOM_GOOGLE_DAILY_TOKENS ?? 2_000_000) };
 }
+// ---- real quota (agy) ----
+// `agy -p /usage` is answered by the CLI: no model call, zero tokens (verified 2026-11-26 on agy 1.5.18). Returns
+// { at, pools: { gemini|third: { window|week: { left: 0..1, resetAt: ms } } } }, or null when it cannot be read.
+export function googleQuota({ maxAgeMs = 120_000 } = {}) {
+  const cached = readJson("quota.json", null);
+  if (cached?.at > Date.now() - maxAgeMs) return cached;
+  const agy = agyPath();
+  if (!agy) return null;
+  const cwd = file("agy-cwd"); mkdirSync(cwd, { recursive: true });
+  const out = spawnSync(agy, ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"], { cwd, encoding: "utf8", windowsHide: true, timeout: 45_000 });
+  const groups = parseJsonText(out.stdout)?.command?.data?.groups;
+  if (!Array.isArray(groups)) return null;
+  const pools = {};
+  for (const g of groups) for (const b of g.buckets ?? []) {
+    if (!Number.isFinite(b.remaining_fraction)) continue;
+    (pools[/gemini/i.test(g.name) ? "gemini" : "third"] ??= {})[b.window === "5h" ? "window" : "week"] = { left: b.remaining_fraction, resetAt: Date.parse(b.reset_time) || 0 };
+  }
+  const quota = { at: Date.now(), pools };
+  writeJson("quota.json", quota);
+  return quota;
+}
+// The pool a model id draws from, and why it cannot take a call now ("" when it can). The floor keeps part of each
+// bucket for the owner's interactive use: AXIOM_GOOGLE_QUOTA_FLOOR (default 0.2 of the 5-hour bucket, half that weekly).
+export const googlePool = model => /^gemini|^$/.test(String(model ?? "")) ? "gemini" : "third";
+export function googleQuotaBlock(model, quota = googleQuota()) {
+  const pool = quota?.pools?.[googlePool(model)], floor = Number(process.env.AXIOM_GOOGLE_QUOTA_FLOOR ?? 0.2);
+  if (!pool) return null; // unreadable: the caller falls back to its own caps
+  for (const [name, bucket, min] of [["5-hour", pool.window, floor], ["weekly", pool.week, floor / 2]])
+    if (bucket && bucket.left < min) return { until: bucket.resetAt, why: `${googlePool(model) === "gemini" ? "Gemini" : "Claude/GPT"} ${name} quota at ${Math.round(bucket.left * 100)} % (floor ${Math.round(min * 100)} %); refreshes ${new Date(bucket.resetAt).toLocaleString()}` };
+  return { until: 0, why: "" };
+}
+
 function park(until, why) { writeJson("limit.json", { until, why: String(why).slice(0, 300) }); }
 // Reset time from the provider's own words; without one, a fixed wait (subscription lockouts publish no counter).
 function resetFrom(text, headerSeconds, fallbackMs) {
@@ -86,7 +121,10 @@ export function googleBlocked() {
   if (limit?.until > Date.now()) return `limited until ${new Date(limit.until).toLocaleString()} (${limit.why})`;
   const used = today(), cap = caps(backend);
   if (used.calls >= cap.calls) return `daily call cap reached (${used.calls}/${cap.calls})`;
-  if (used.windowCalls >= cap.windowCalls) return `call cap for this 5-hour window reached (${used.windowCalls}/${cap.windowCalls})`;
+  // agy: the real quota decides; the blunt per-window call cap applies only when the quota cannot be read.
+  const quota = backend === "agy" ? googleQuotaBlock("gemini") : null;
+  if (quota?.why) return quota.why;
+  if (!quota && used.windowCalls >= cap.windowCalls) return `call cap for this 5-hour window reached (${used.windowCalls}/${cap.windowCalls})`;
   if (used.tokens >= cap.tokens) return `daily token cap reached (${used.tokens}/${cap.tokens})`;
   return "";
 }
@@ -171,6 +209,8 @@ function callAgy({ model, system, prompt, schema, timeoutMs }) {
     // denies it and the response comes back empty. The schema goes in the prompt and the reply is parsed as text.
     if (schema) args[1] = `${whole}\n\nReply with one JSON object and nothing else (no tools, no code fence, no prose). It must match this JSON schema:\n${JSON.stringify(schema)}`;
     if (model) args.push("--model", model);
+    // Never spend paid AI credits when the quota runs out (docs: useG1Credits, "AI Credit Overages").
+    args.push("--settings", JSON.stringify({ useG1Credits: false }));
     // An empty scratch directory as cwd: the CLI is an agent, and it gets no tree to read or edit.
     const cwd = file("agy-cwd"); mkdirSync(cwd, { recursive: true });
     const child = spawn(agyPath(), args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -264,5 +304,5 @@ export async function reviewDiff({ title = "", diff, purpose = "review", role = 
 export function googleStatus() {
   const backend = googleBackend(), used = today();
   return { backend: backend || "none", key: !!apiKey(), agy: agyPath() || null, blocked: googleBlocked() || null,
-    today: used, caps: backend ? caps(backend) : null, state: path.relative(root, stateDir()).replaceAll("\\", "/") };
+    quota: backend === "agy" ? googleQuota()?.pools ?? null : null, today: used, caps: backend ? caps(backend) : null, state: path.relative(root, stateDir()).replaceAll("\\", "/") };
 }

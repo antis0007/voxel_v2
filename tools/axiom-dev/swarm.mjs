@@ -1,9 +1,10 @@
 // Parity swarm: N concurrent headless coding agents, each implementing one ledger row
 // end to end (investigate, edit, cargo check) in the shared tree, plus a live supervisor UI.
 //
-// - Writer lane (--provider auto|claude|google, default auto): Claude Code is the writer. When a Claude limit
-//   (5-hour, weekly, out of credits) arrives, --provider auto switches the whole ladder to the Google lane
-//   instead of pausing: the Antigravity CLI (agy), a headless agent with its own tool names, given the same
+// - Writer lane (--provider auto|claude|google, default auto): Claude Code is the writer. A usage governor reads
+//   the plan windows every run reports and paces the swarm before a limit (noteClaudeUsage). With --google-build,
+//   when a Claude limit (5-hour, weekly, out of credits) arrives, --provider auto switches the whole ladder to the
+//   Google lane instead of pausing: the Antigravity CLI (agy), a headless agent with its own tool names, given the same
 //   prompts and tiers and a settings allow-list that permits only the swarm check, read-only git and the read-only
 //   CLIs (tools/Cargo/.git/.claude/scripts writes are denied). Model ids come from `agy models` (Neon for builders
 //   and designs, Hydrogen for scouts); --google-model / --google-model-cheap pin them. agy bills the subscription,
@@ -68,7 +69,7 @@ import { createBrain } from "./swarm-brain.mjs";
 import { APP, killChecks, runCheck, runTables, settleOnce, treeKill, validPackage } from "./swarm-check.mjs";
 import { planView } from "./swarm-plan.mjs";
 import { PERF_IDS, appendInitiativeRows, initiativePrompt, ensureOwnerRows, ensurePerfRows, feedChores, feedOps, feedPerf, isOpsRow, opsBacklog, opsSettle, perfNextAt } from "./swarm-feeder.mjs";
-import { agyPath, googleBlocked, reviewDiff } from "./google-provider.mjs";
+import { agyPath, googleBlocked, googleQuota, googleQuotaBlock, reviewDiff } from "./google-provider.mjs";
 import { DESIGN_VERSION, createDesignStore, designNote, designPrompt, designTargets, noteOf, ownerKey, parseDesign } from "./swarm-design.mjs";
 
 const argv = process.argv.slice(2);
@@ -156,6 +157,13 @@ cfg.initiative = !flag("no-initiative"); cfg.initiativePerHour = Number(pdef("in
 // The Google lane costs about 3.4x the tokens of a Claude row (844k against 248k measured) on a quota that 8 workers
 // emptied in minutes for 2 landed rows, so only --google-workers (1) agy builders run at once; the rest wait.
 cfg.googleWorkers = Math.max(1, Number(opt("google-workers", 1)));
+// Building on agy is opt-in (--google-build, or --provider google). Measured over 45 agy builder runs to 2026-11-26:
+// 24 % landed at 542k tokens a run, against 74 % at 76k for sonnet/low. Antigravity's FAQ also says headless mode
+// is for direct scripting and CI and that wrapping agy inside another coding agent is not supported on consumer
+// plans. Without the flag a Claude limit pauses the swarm until the window's reset; Google keeps the review role.
+cfg.googleBuild = flag("google-build") || cfg.provider === "google";
+// Claude usage governor (see noteClaudeUsage): fractions of a plan window.
+cfg.usageSoft = Number(opt("usage-soft", 0.85)); cfg.usageHard = Number(opt("usage-hard", 0.96));
 let googleActive = 0; const googleWaiters = [];
 const googleSlot = () => googleActive < cfg.googleWorkers ? (googleActive++, Promise.resolve()) : new Promise(resolve => googleWaiters.push(resolve));
 const googleRelease = () => { const next = googleWaiters.shift(); if (next) next(); else googleActive--; };
@@ -359,7 +367,7 @@ const saveInflight = () => {
   if (saved?.resumeAt && saved.resumeAt > Date.now()) {
     // A paused Claude window is exactly the case the Google lane exists for: resume on agy now instead of
     // idling until the reset. Without agy (or with --provider claude) keep the old pause.
-    if (cfg.provider !== "claude" && agyPath()) {
+    if (cfg.provider !== "claude" && cfg.googleBuild && agyPath()) {
       cfg.provider = "google"; state.cfg.provider = "google"; state.provider = "google";
       state.googleSince = Date.now(); state.googleWhy = "Claude limited until " + new Date(saved.resumeAt).toLocaleString();
       console.log("Claude is limited until " + new Date(saved.resumeAt).toLocaleString() + "; starting on the Google lane (" + cfg.googleModel + ")");
@@ -528,12 +536,14 @@ function parseResult(text) {
 // lock" summaries, agents that lingered after their result); 15 minutes covers a shared check.
 const LEAN_ENV = { BASH_DEFAULT_TIMEOUT_MS: "900000", BASH_MAX_TIMEOUT_MS: "1200000", FORCE_PROMPT_CACHING_5M: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_TELEMETRY: "1" };
 const DENIAL = /requires approval|permission to use|was blocked|denied/i;
-// USD per million tokens [input, output]; cache reads bill at 0.1x input, cache writes at 1.25x. Estimates only.
-// fable: placeholder at opus rates (unverified); finished runs use the CLI's reported cost, not this.
-const PRICE = { fable: [5, 25], opus: [5, 25], sonnet: [3, 15], haiku: [1, 5] };
+// USD per million tokens [input, output, cache-read multiplier]; 5-minute cache writes bill at 1.25x input. From the
+// pricing page (read 2026-11-26); sonnet and haiku reproduce the CLI's own costUSD on a logged run to the cent,
+// opus is the page's figure, fable has no published figure here and stays a placeholder. Used only for runs that
+// were killed before their result event; finished runs record the CLI's reported cost.
+const PRICE = { fable: [5, 25, 0.1], opus: [4, 20, 0.05], sonnet: [2, 10, 0.05], haiku: [0.1, 0.5, 0.1] };
 function estimateCost(model, u) {
-  const [i, o] = PRICE[Object.keys(PRICE).find(k => String(model).includes(k)) ?? "sonnet"];
-  return ((u.input_tokens ?? 0) * i + (u.cache_read_input_tokens ?? 0) * i * 0.1 + (u.cache_creation_input_tokens ?? 0) * i * 1.25 + (u.output_tokens ?? 0) * o) / 1e6;
+  const [i, o, read] = PRICE[Object.keys(PRICE).find(k => String(model).includes(k)) ?? "sonnet"];
+  return ((u.input_tokens ?? 0) * i + (u.cache_read_input_tokens ?? 0) * i * read + (u.cache_creation_input_tokens ?? 0) * i * 1.25 + (u.output_tokens ?? 0) * o) / 1e6;
 }
 
 function runAgent(worker, row, tier, note, order, ctx = "") {
@@ -547,7 +557,7 @@ function runAgent(worker, row, tier, note, order, ctx = "") {
 function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
   return new Promise(resolve => {
     const args = ["-p", "--model", tier.model, "--effort", tier.effort, "--output-format", "stream-json", "--verbose",
-      "--no-session-persistence", "--setting-sources", "local", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
+      "--no-session-persistence", "--setting-sources", "local", "--disable-slash-commands", "--strict-mcp-config",
       "--tools", tier.tools ?? "Read,Grep,Glob,Edit,Write,Bash", "--system-prompt", SYSTEM, "--permission-mode", "acceptEdits",
       "--allowedTools", SAFE_TOOLS.join(","), "--disallowedTools", DENY_TOOLS.join(","),
       "--max-turns", String(tier.maxTurns ?? 45), "--max-budget-usd", String(tier.budget ?? 1)];
@@ -589,6 +599,7 @@ function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
         const line = buf.slice(0, n); buf = buf.slice(n + 1);
         let ev; try { ev = JSON.parse(line); } catch { continue; }
         if (ev.type === "system" && ev.subtype === "init") worker.phase = "running";
+        if (ev.type === "rate_limit_event") noteClaudeUsage(ev.rate_limit_info);
         // The result is the end of the run. claude.exe used to linger after it (waiting on a cargo check stuck
         // behind the build lock); the watchdog then killed it as "stalled", the row was retried from scratch
         // and good work was recorded as blocked. Take the result and end the process tree shortly after.
@@ -738,7 +749,8 @@ function ensureAgySourceServer() {
 // --disable-slash-commands (agy warns so), so the permission rules are the only guard.
 function agySettings(readOnly) {
   const deny = readOnly ? [root, root.replaceAll("\\", "/"), "."] : agyDenyPaths();
-  return JSON.stringify({ permissions: { allow: [...AGY_ALLOW_CMD, ...AGY_SOURCE_TOOLS.map(t => `mcp(${AGY_SOURCE_SERVER}/${t})`)],
+  // useG1Credits off: an empty quota never spills into paid AI credits (Antigravity settings docs).
+  return JSON.stringify({ useG1Credits: false, permissions: { allow: [...AGY_ALLOW_CMD, ...AGY_SOURCE_TOOLS.map(t => `mcp(${AGY_SOURCE_SERVER}/${t})`)],
     deny: [...AGY_WRITE_TOOLS.flatMap(tool => deny.map(p => `${tool}(${p})`)), ...AGY_DENY_CMD] } });
 }
 // Same contract as runClaudeAgent, spoken by agy: a stream of {event: init|step_update|result} objects, its own
@@ -750,6 +762,13 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
     // The Gemini models share one Antigravity quota; agy's Claude models draw a separate one (verified 2026-11-26:
     // every gemini-* id returned "Individual quota reached" while claude-sonnet-5-5-low answered). While Gemini is
     // capped, the lane runs on agy's Claude models instead of pausing the swarm.
+    // The CLI reports what is left of each pool without a model call: a pool under its floor is closed until its
+    // stated refresh, so no run is spent finding that out.
+    const quota = googleQuota();
+    for (const [probe, key] of [["gemini", "geminiUntil"], ["claude", "agyThirdUntil"]]) {
+      const block = googleQuotaBlock(probe, quota);
+      if (block?.until > Date.now()) state[key] = Math.max(state[key] ?? 0, block.until);
+    }
     const geminiCapped = (state.geminiUntil ?? 0) > Date.now();
     const model = geminiCapped ? (readOnly ? cfg.googleFallbackCheap : cfg.googleFallback) : readOnly ? cfg.googleModelCheap : cfg.googleModel;
     // The task text names the package form of the check; on this lane only the bare command is permitted.
@@ -1246,15 +1265,14 @@ const limit = /weekly limit|usage limit|rate limit|out of credits|credit balance
 // supervisor or the owner set in the meantime stays.
 // --provider auto and a Claude limit: switch the writers to the Google lane and keep going (the row that hit the
 // limit is already back in `retry`, so it is rebuilt on agy). An agy limit has no second lane and still pauses.
-function pauseForLimit(text, where) {
-  if (cfg.provider === "auto" && agyPath()) {
+function pauseForLimit(text, where, until = limitResetAt(text)) {
+  if (cfg.provider === "auto" && cfg.googleBuild && agyPath()) {
     cfg.provider = "google"; state.cfg.provider = "google"; state.provider = "google";
     state.googleSince = Date.now(); state.googleWhy = `${where}: ${String(text).replace(/\s+/g, " ").slice(0, 140)}`;
     event(`Claude usage limit (${where}); builders switch to the Google lane (${cfg.googleModel}); row retries on agy`);
     persist();
     return;
   }
-  const until = limitResetAt(text);
   state.paused = "usage limit hit; resumes " + new Date(until).toLocaleString();
   state.resumeAt = until;
   clearTimeout(resumeTimer);
@@ -1263,6 +1281,32 @@ function pauseForLimit(text, where) {
     state.paused = null; state.resumeAt = null; event("usage limit window passed; resumed");
   }, Math.max(60_000, until - Date.now()));
   event(`usage limit hit (${where}); resumes ${new Date(until).toLocaleTimeString()}`);
+}
+
+// ---- Claude usage governor ----
+// Every headless run streams rate_limit_event (Agent SDK SDKRateLimitEvent; seen in every run log) with the plan
+// windows: unifiedWindows.five_hour and seven_day, each { utilization 0..1, resetsAt in epoch seconds }. The
+// supervisor used to learn about a limit only when a run died on it, losing that run's tokens. Now it paces:
+// past --usage-soft (0.85) of a window, or with the week spent more than 15 points ahead of the calendar, the lead
+// stops inventing rows (ledger rows still build); past --usage-hard (0.96) no new run starts until that window's
+// own reset time. Running rows finish.
+const WEEK_MS = 7 * 86_400_000;
+function claudeWindows() {
+  const u = state.claudeUsage, now = Date.now();
+  return u ? ["five_hour", "seven_day"].filter(k => u[k]?.resetsAt > now && Number.isFinite(u[k].utilization)).map(k => ({ name: k, ...u[k] })) : [];
+}
+const usageTight = () => claudeWindows().some(w => w.utilization >= cfg.usageSoft
+  || (w.name === "seven_day" && w.utilization > 1 - (w.resetsAt - Date.now()) / WEEK_MS + 0.15));
+function noteClaudeUsage(info) {
+  const u = info?.unifiedWindows;
+  if (!u) return;
+  const was = usageTight();
+  state.claudeUsage = { at: Date.now() };
+  for (const k of ["five_hour", "seven_day"]) if (u[k]) state.claudeUsage[k] = { utilization: Number(u[k].utilization), resetsAt: Number(u[k].resetsAt) * 1000 };
+  const text = claudeWindows().map(w => `${w.name.replace("_", "-")} ${Math.round(w.utilization * 100)} %`).join(", ");
+  if (usageTight() !== was) event(was ? `Claude usage back under the pacing line (${text}); the lead may pick new work again` : `Claude usage is tight (${text}); the lead stops inventing rows, ledger rows keep building`);
+  const full = claudeWindows().filter(w => w.utilization >= cfg.usageHard).sort((a, b) => b.resetsAt - a.resetsAt)[0];
+  if (full && !state.paused && !state.hold && cfg.provider !== "google") pauseForLimit(`${full.name} window at ${Math.round(full.utilization * 100)} %`, "usage governor", full.resetsAt + 60_000);
 }
 
 // Per-tier ROI: spend and outcomes by tier, so a tier that burns money without landing rows is visible.
@@ -1571,7 +1615,7 @@ let initiativeTimes = [], initiativeRunning = false, initiativeRound = 0;
 async function initiativeStage() {
   if (!cfg.initiative || initiativeRunning || state.stop || state.paused || overBudget()) return 0;
   const from = Date.now() - 3_600_000; initiativeTimes = initiativeTimes.filter(t => t > from);
-  if (initiativeTimes.length >= cfg.initiativePerHour) return 0;
+  if (initiativeTimes.length >= cfg.initiativePerHour || usageTight()) return 0;
   initiativeRunning = true; initiativeTimes.push(Date.now());
   const slot = { id: "initiative", activity: [], turns: 0, files: [] };
   designing.set("initiative", { kind: "initiative", since: Date.now(), slot }); rev++;
