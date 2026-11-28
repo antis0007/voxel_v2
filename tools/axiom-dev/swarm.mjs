@@ -152,7 +152,7 @@ const wireTier = { name: "haiku·wire", model: cfg.haiku, effort: "low", maxTurn
 const dataTier = { name: "haiku·data", model: cfg.haiku, effort: "low", maxTurns: 16, budget: 0.2 };
 cfg.haikuData = !flag("no-haiku-data") && !MAX;
 cfg.opsFeed = !flag("no-ops-feed");
-cfg.initiative = !flag("no-initiative"); cfg.initiativePerHour = Number(pdef("initiative-per-hour", 1, 8)); cfg.initiativeRows = Number(pdef("initiative-rows", 2, 6));
+cfg.initiative = !flag("no-initiative"); cfg.initiativePerHour = Number(pdef("initiative-per-hour", 2, 8)); cfg.initiativeRows = Number(pdef("initiative-rows", 3, 6));
 // Lean was 3 an hour x 4 rows: over four days (to 2026-11-26) lead-invented ENG-ARCH-IN rows took 84 of 109 M tokens.
 // The Google lane costs about 3.4x the tokens of a Claude row (844k against 248k measured) on a quota that 8 workers
 // emptied in minutes for 2 landed rows, so only --google-workers (1) agy builders run at once; the rest wait.
@@ -1066,7 +1066,7 @@ function contCandidates(ledger, busy = new Set(), limit = cfg.maxCont) {
     const row = byId.get(r.id);
     if (!row || row.status === "verified" || r.wired !== true || !/^(building|playable)$/.test(r.status) || (r.cont ?? 0) >= limit || (limit > cfg.maxCont && r.contDone)
       || (r.contAfter ?? 0) > Date.now() // a peer held its file last time; wait before trying again
-      || active.has(r.id) || parked.has(r.id) || !inFamily(row)) continue;
+      || active.has(r.id) || parked.has(r.id) || !inFamily(row) || offEngine(r)) continue;
     const files = (r.files ?? []).filter(f => /^[\w./-]+$/.test(f)).slice(0, 6);
     if (!files.length || files.slice(0, 2).some(f => busy.has(f))) continue;
     out.push({ row, files, cont: true, order: JSON.stringify(briefOf(row, ledger)).slice(0, 2500),
@@ -1150,16 +1150,19 @@ const taggedIds = () => {
 // Unwrap/TODO chores (ENG-ARCH-C*) change error paths only; their proof passes came back "no observable effect"
 // almost every time, so they are not offered one (the builder may still attach a scenario itself).
 const isChore = id => /^ENG-ARCH-C[0-9A-F]/.test(id);
+// Rows that touched only docs or offline example binaries: no engine op can observe them, so proof and continue
+// passes only restated "doc only, no observable effect" (2026-11-28: ~$0.05 a pass on every geosystems row).
+const offEngine = r => { const f = r?.files ?? []; return f.length > 0 && f.every(p => /^docs\/|\.md$|\/examples\//.test(String(p).replace(/\\/g, "/"))); };
 // deadCode: the proof pass found the landed code has no caller. A wire pass runs first; once it lands, the row gets
 // one fresh proof pass (its earlier "no op reaches it" verdict described unreachable code, not the feature).
 const rewired = r => r?.deadCode && r.wirePass && r.wired === true;
-const needsScenario = r => r && /^(building|playable)$/.test(r.status) && !r.scenario && (!r.proofPass || rewired(r)) && (!r.noProof || rewired(r)) && (r.files ?? []).length > 0 && !taggedIds().has(r.id) && !isChore(r.id);
+const needsScenario = r => r && /^(building|playable)$/.test(r.status) && !r.scenario && (!r.proofPass || rewired(r)) && (!r.noProof || rewired(r)) && (r.files ?? []).length > 0 && !taggedIds().has(r.id) && !isChore(r.id) && !offEngine(r);
 // A proof that failed only on the answer's shape (no scenario, wrong JSON shape, no expect) gets ONE more pass when
 // workers would otherwise idle: 58 rows lost their only pass that way before normalizeScenario accepted every shape.
 const FORMAT_FAIL = /^(no scenario|scenario must be an object|scenario needs at least one step|scenario asserts nothing)/;
 const needsReproof = r => r && /^(building|playable)$/.test(r.status) && r.proofPass && !r.scenario && !r.reproof
   && FORMAT_FAIL.test(String(r.noProof ?? "")) && (r.files ?? []).length > 0 && !taggedIds().has(r.id)
-  && !isChore(r.id);
+  && !isChore(r.id) && !offEngine(r);
 function proofCandidates(ledger, { fresh, idle = false }) {
   if (!cfg.prove || !(cfg.proofPerHour > 0) || (!idle && proofsThisHour() >= cfg.proofPerHour)) return [];
   const byId = new Map(ledger.rows.map(r => [r.id, r]));

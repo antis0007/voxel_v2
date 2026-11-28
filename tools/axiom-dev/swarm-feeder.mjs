@@ -406,7 +406,8 @@ LENS THIS ROUND: close the engine gap to Unreal Engine 5, Unity, Godot and the s
 export function initiativePrompt({ recent = [], want = 4, lens = "product" }) {
   return `You are the product and engine lead for a voxel game (Rust + wgpu, content in assets/*.ron). The work queue is empty. Nobody will tell you what to do: decide it yourself.${lens === "competitor" ? COMPETITOR_LENS : ""}
 Pick ${want} concrete, player-visible or engine-visible improvements the game needs next, then reply. Read docs/MASTER_PLAN.md, docs/GAME_DESIGN.md, docs/ARCHITECTURE.md, docs/TRACKING.md and the code (use at most 12 lookups) to find real gaps: systems that exist as unwired helpers, features the docs promise that the tree lacks, rough edges in the first hour of play, missing content in assets/*.ron, tooling gaps.
-Rules: each pick is ONE slice a builder finishes in under 300 changed lines in at most 3 files, wired to a caller so a player or an engine op can observe it. Name real files in the tree. Plain descriptive names only, no new lore or proper nouns. No new dependencies, no wire-format change; new behaviour sits behind a world rule, preference or switch that defaults to the old path. Do not repeat these recent rows:
+Owner priorities, in order: frame time and smoothness on weak hardware (integrated GPUs, 4-core CPUs); fine-scale quality within 64 m of the player over far-field or planet-scale work; simulation (fluids, sand, rigid bodies, thermal) that stays fixed-step, deterministic and cheap. Prefer picks that move a number a headless engine op or bench already reports.
+Rules: each pick is ONE slice a builder finishes in under 300 changed lines in at most 3 files, wired to a caller so a player or an engine op can observe it. Every pick changes engine or game code under crates/ (not examples/) or assets/*.ron: no review documents, acceptance tables, plans or example-binary reports, since nothing in the running game observes them. Name real files in the tree. Plain descriptive names only, no new lore or proper nouns. No new dependencies, no wire-format change; new behaviour sits behind a world rule, preference or switch that defaults to the old path. Do not repeat these recent rows:
 ${recent.slice(0, 40).map(l => "- " + String(l).slice(0, 90)).join("\n")}
 Reply with exactly ${want} lines and nothing else, each: ROW: <short label> | <area: what changes in one sentence> | <detailed work order: files, symbols, numbers, the switch, the caller that reaches it, what to observe. Files: \`path\`, \`path\`>`;
 }
@@ -418,6 +419,10 @@ export function initiativeRows(text, have = "") {
     if (!m) continue;
     const [label, area, notes] = m[1].split("|").map(clean);
     if (!label || !area || !notes || notes.length < 60 || !/`[^`]+`/.test(m[1])) continue;
+    // A pick whose files are all docs or example binaries cannot be observed by the running engine (2026-11-28:
+    // the lead wrote acceptance tables and planet_lab reports whose proof passes all said "no observable effect").
+    const named = [...m[1].matchAll(/`([^`\s]+\/[^`\s]+)`/g)].map(x => x[1].replace(/\\/g, "/"));
+    if (named.length && named.every(f => /^docs\/|\.md$|\/examples\//.test(f))) continue;
     const id = initiativeRowId(label);
     if (have.includes(id + ":") || rows.some(r => r.id === id)) continue;
     const notesOut = String(m[1].split("|").slice(2).join(" ")).replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 900);
