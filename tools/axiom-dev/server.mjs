@@ -282,7 +282,7 @@ async function proxySwarm(request, response, url) {
     }
     const upstream = await fetch(target, {
       method: request.method, redirect: "manual", signal: AbortSignal.timeout(10_000),
-      headers: post ? { "x-swarm-ctl": "1", "content-type": "application/json" } : undefined,
+      headers: post ? { "x-swarm-ctl": "1", "content-type": "application/json", ...(request.headers["x-swarm-token"] ? { "x-swarm-token": String(request.headers["x-swarm-token"]).slice(0, 128) } : {}) } : undefined,
       body: post ? await rawBody(request, 65_536) : undefined,
     });
     headers["Content-Type"] = route[2];

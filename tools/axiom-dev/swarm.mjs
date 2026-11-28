@@ -57,7 +57,7 @@
 // UI: http://127.0.0.1:<port>
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import path from "node:path";
 import { FAMILIES, brief, filterRows, isEngineRow, loadLedger, nextRows, writeStatus } from "./parity-data.mjs";
@@ -162,6 +162,9 @@ cfg.googleWorkers = Math.max(1, Number(opt("google-workers", 1)));
 // is for direct scripting and CI and that wrapping agy inside another coding agent is not supported on consumer
 // plans. Without the flag a Claude limit pauses the swarm until the window's reset; Google keeps the review role.
 cfg.googleBuild = flag("google-build") || cfg.provider === "google";
+// Gemini prep lane (see prepTick): auto = plan rows on Gemini only while Claude is paced or limited; always; off.
+cfg.googlePrep = String(opt("google-prep", "auto")).toLowerCase();
+if (!["auto", "always", "off"].includes(cfg.googlePrep)) { console.error("Unknown --google-prep " + cfg.googlePrep + " (auto|always|off)"); process.exit(2); }
 // Claude usage governor (see noteClaudeUsage): fractions of a plan window.
 cfg.usageSoft = Number(opt("usage-soft", 0.85)); cfg.usageHard = Number(opt("usage-hard", 0.96));
 let googleActive = 0; const googleWaiters = [];
@@ -547,7 +550,8 @@ function estimateCost(model, u) {
 }
 
 function runAgent(worker, row, tier, note, order, ctx = "") {
-  if (cfg.provider === "google" && agyPath()) {
+  // tier.lane "google": a read-only run the supervisor sends to agy whatever the writer lane (the Gemini prep scout).
+  if ((cfg.provider === "google" || tier.lane === "google") && agyPath()) {
     if (googleActive >= cfg.googleWorkers) worker.phase = "waiting for the Google lane";
     return googleSlot().then(() => runGoogleAgent(worker, row, tier, note, order, ctx)).finally(googleRelease);
   }
@@ -770,7 +774,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
       if (block?.until > Date.now()) state[key] = Math.max(state[key] ?? 0, block.until);
     }
     const geminiCapped = (state.geminiUntil ?? 0) > Date.now();
-    const model = geminiCapped ? (readOnly ? cfg.googleFallbackCheap : cfg.googleFallback) : readOnly ? cfg.googleModelCheap : cfg.googleModel;
+    const model = geminiCapped ? (readOnly ? cfg.googleFallbackCheap : cfg.googleFallback) : tier.googleModel ?? (readOnly ? cfg.googleModelCheap : cfg.googleModel);
     // The task text names the package form of the check; on this lane only the bare command is permitted.
     const laneNote = "\n\nGoogle lane: wherever the text above says Grep, Glob, Read, rg or context-cli, use the axiom-src MCP tools (find_source_paths, search_source, read_source) and read_file instead. The compile check is exactly `node tools/axiom-dev/swarm-check.mjs` with NO package argument and no flags (the app package compiles every crate). The shell is off otherwise." + (readOnly ? " This run is READ-ONLY: every file write is denied." : "");
     ensureAgySourceServer();
@@ -883,7 +887,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
       if (quota) {
         const gemini = /^gemini/i.test(model);
         if (gemini) state.geminiUntil = limitResetAt(why); else state.agyThirdUntil = limitResetAt(why);
-        const otherOpen = gemini ? cfg.googleFallback && (state.agyThirdUntil ?? 0) <= Date.now() : (state.geminiUntil ?? 0) <= Date.now();
+        const otherOpen = !tier.noFallback && (gemini ? cfg.googleFallback && (state.agyThirdUntil ?? 0) <= Date.now() : (state.geminiUntil ?? 0) <= Date.now());
         if (otherOpen) {
           event(gemini ? `Gemini quota reached; agy lane runs ${cfg.googleFallback} until ${new Date(state.geminiUntil).toLocaleTimeString()}`
             : `agy third-party quota reached; lane returns to ${cfg.googleModel}`);
@@ -1308,6 +1312,76 @@ function noteClaudeUsage(info) {
   const full = claudeWindows().filter(w => w.utilization >= cfg.usageHard).sort((a, b) => b.resetsAt - a.resetsAt)[0];
   if (full && !state.paused && !state.hold && cfg.provider !== "google") pauseForLimit(`${full.name} window at ${Math.round(full.utilization * 100)} %`, "usage governor", full.resetsAt + 60_000);
 }
+
+// ---- Gemini prep lane ----
+// agy BUILDERS landed 24 % at 542k tokens a run (2026-11-26), so Google does not write. Its quota is a separate
+// subscription pool that refills on its own clock whether used or not, and the costly part of a Claude build is
+// exploration (every turn re-reads the context). So while Claude is paced (usage governor) or paused on a limit,
+// ONE read-only Gemini scout at a time plans the rows the queue would start next; the builder then starts from
+// that plan and skips its own scout. Gemini never settles a row (only a "build" plan with files that exist is
+// kept), so a wrong guess costs at most what the Claude scout would have. The pool's own floor
+// (googleQuotaBlock) and the shared Google slot bound it.
+const prepNotes = new Map(); // row id -> { at, files, note, model } | { at, skip: true }
+const PREP_TTL_MS = 12 * 3_600_000;
+let prepping = null, prepLastAt = 0;
+const claudeConstrained = () => usageTight() || String(state.paused ?? "").startsWith("usage limit");
+const prepView = () => { state.prep = { mode: cfg.googlePrep, running: prepping?.id ?? null,
+  ready: [...prepNotes].filter(([, p]) => !p.skip).map(([id]) => id), planned: state.prep?.planned ?? 0, used: state.prep?.used ?? 0 }; rev++; };
+prepView();
+function prepCandidate() {
+  const ledger = ledgerNow();
+  const { rows, pushed } = eligible(ledger);
+  for (const row of [...pushed, ...nextRows(rows, 80)]) {
+    if (active.has(row.id) || finished.has(row.id) || retry.has(row.id) || prepNotes.has(row.id) || isOwnerRow(row.id) || designs.get(row.id)) continue;
+    const work = briefOf(row, ledger);
+    return { row, files: work.files ?? [], order: JSON.stringify(work).slice(0, 3500) };
+  }
+  return null;
+}
+function takePrep(id) {
+  const p = prepNotes.get(id);
+  if (!p) return null;
+  prepNotes.delete(id);
+  const usable = !p.skip && Date.now() - p.at < PREP_TTL_MS && p.files.every(f => existsSync(path.join(root, f)));
+  if (usable) state.prep.used = (state.prep?.used ?? 0) + 1;
+  prepView();
+  return usable ? p : null;
+}
+async function prepTick() {
+  if (prepping || cfg.googlePrep === "off" || !agyPath() || state.hold || state.stop || state.restartPending) return;
+  if (cfg.googlePrep !== "always" && !claudeConstrained()) return;
+  if (Date.now() - prepLastAt < 90_000) return;
+  for (const [id, p] of prepNotes) if (Date.now() - p.at > PREP_TTL_MS) prepNotes.delete(id);
+  if ([...prepNotes.values()].filter(p => !p.skip).length >= Math.max(4, cfg.workers * 3)) return;
+  if ((state.geminiUntil ?? 0) > Date.now()) return;
+  const block = googleQuotaBlock("gemini");
+  if (block?.until > Date.now()) return;
+  const next = prepCandidate();
+  if (!next) return;
+  prepLastAt = Date.now();
+  prepping = { id: next.row.id, since: Date.now() };
+  prepView();
+  try {
+    const ctx = await rowContext(next.row, next.files);
+    const slot = { id: "prep", activity: [], turns: 0, files: [] };
+    const s = await runAgent(slot, next.row, { ...scoutTier, name: "gemini·prep", lane: "google", googleModel: cfg.googleModel, noFallback: true }, "", next.order, ctx);
+    state.totals.in += (s.usage?.input_tokens ?? 0) + (s.usage?.cache_read_input_tokens ?? 0);
+    state.totals.out += s.usage?.output_tokens ?? 0;
+    const v = parseScout(s.text);
+    const files = (Array.isArray(v?.files) ? v.files : []).filter(f => typeof f === "string" && /^[\w./-]+$/.test(f) && !f.includes("..") && existsSync(path.join(root, f)));
+    if (v?.verdict === "build" && files.length && /^gemini/i.test(String(s.model ?? ""))) {
+      prepNotes.set(next.row.id, { at: Date.now(), files, model: s.model,
+        note: `Scout (read-only Gemini prep; verify before relying on it) says edit: ${files.join(", ")}. Plan: ${String(v.plan ?? "").slice(0, 500)} Start from these files; skip broad exploration.` });
+      state.prep.planned = (state.prep?.planned ?? 0) + 1;
+      event(`gemini prep planned ${next.row.id}: ${files.slice(0, 3).join(", ")}`);
+    } else {
+      // Not a usable plan (settle verdict, no real files, error, or the run fell back off Gemini): the row keeps
+      // its normal Claude scout, and prep does not try it again for the TTL.
+      prepNotes.set(next.row.id, { at: Date.now(), skip: true });
+    }
+  } finally { prepping = null; prepView(); }
+}
+if (!flag("dry")) setInterval(() => { prepTick().catch(e => { prepping = null; event("gemini prep failed: " + String(e?.message ?? e).slice(0, 140)); }); }, 30_000).unref?.();
 
 // Per-tier ROI: spend and outcomes by tier, so a tier that burns money without landing rows is visible.
 function tierRoi(entry) {
@@ -1779,7 +1853,14 @@ async function workLoop(worker) {
     let rowCost = 0;
     // Owner rows skip the haiku scout: their design says "the owner has not reviewed it", which the scout read
     // as needs-design and would settle the row without building it.
-    if (cfg.scout && !isRetry && !isOwnerRow(row.id)) {
+    // A Gemini prep plan (prepTick) stands in for the scout: the builder starts from its files and plan.
+    const prep = !isRetry && !isOwnerRow(row.id) ? takePrep(row.id) : null;
+    if (prep) {
+      note = `${note} ${prep.note}`.trim();
+      logTail(worker, `using Gemini prep plan (${prep.files.length} file(s))`);
+      if (cfg.haikuData && tierIndex === 0 && dataOnly(prep.files)) tier = dataTier;
+    }
+    if (cfg.scout && !isRetry && !isOwnerRow(row.id) && !prep) {
       Object.assign(worker, { status: "working", row: row.id, label: row.label, tier: scoutTier.name, startedAt: Date.now(), activity: [], turns: 0, files: [], likely: files });
       logTail(worker, `scout ${row.id}`);
       const s = await runAgent(worker, row, scoutTier, "", order, ctx);
@@ -2276,6 +2357,13 @@ const ROW_ID = /^[\w.-]{1,40}$/;
 const DESIGN_KEY = /^(?:owner:)?[\w.-]{1,40}$/;
 
 const pageUrl = new URL("./swarm.html", import.meta.url); // the previous dashboard stays at /classic
+// Owner token: a fresh random secret per supervisor run, delivered ONLY inside the dashboard HTML (never written
+// to disk, never in an agent's environment). Agents have no HTTP client (agy's shell is limited to the compile
+// check; the Claude lane denies curl/powershell), so a page they cannot fetch is the one place an owner action can
+// prove itself. Clearing a security hold requires it.
+const ctlToken = randomBytes(24).toString("hex");
+// The pages have no <head> element: the tag goes right after the charset meta (or first, if that ever moves).
+const withToken = html => { const tag = `<meta name="swarm-ctl" content="${ctlToken}">`; const at = html.search(/<meta charset[^>]*>/i); return at < 0 ? tag + html : html.replace(/<meta charset[^>]*>/i, c => c + tag); };
 // peek() reads the whole ledger, so the push loop shares one result for ten seconds.
 let peekCache = { at: 0, rows: [] };
 const peekCached = () => { if (Date.now() - peekCache.at > 10_000) peekCache = { at: Date.now(), rows: peek() }; return peekCache.rows; };
@@ -2438,6 +2526,10 @@ const server = createServer((req, res) => {
     res.writeHead(204); return res.end();
   } else if (req.method === "POST" && url.startsWith("/ctl/")) {
     const action = url.slice(5);
+    if (action === "resume" && state.hold && req.headers["x-swarm-token"] !== ctlToken) {
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      return res.end("A security hold can only be cleared from the swarm dashboard (reload it after a supervisor restart).");
+    }
     if (action === "pause") { state.paused = `paused from the dashboard at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; event(state.paused); }
     else if (action === "resume") { if (state.paused || state.hold) event("resumed from the dashboard" + (state.hold ? " (security hold cleared by the owner)" : "")); state.paused = null; state.hold = null; state.resumeAt = null; clearTimeout(resumeTimer); try { unlinkSync(holdFile); } catch { /* no hold file */ } }
     else if (action === "checkpoint") checkpoint("requested by supervisor");
@@ -2463,8 +2555,8 @@ const server = createServer((req, res) => {
       }, 2000);
     } else if (action === "restart-cancel") { state.restartPending = null; event("restart cancelled"); }
     res.writeHead(204); res.end();
-  } else if (url === "/classic") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(readFileSync(new URL("./swarm-classic.html", import.meta.url), "utf8"));
-  } else { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(readFileSync(pageUrl, "utf8")); }
+  } else if (url === "/classic") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(withToken(readFileSync(new URL("./swarm-classic.html", import.meta.url), "utf8")));
+  } else { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(withToken(readFileSync(pageUrl, "utf8"))); }
 });
 function peek() {
   const own = peekIn();

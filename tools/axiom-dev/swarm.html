@@ -397,6 +397,7 @@ const kn=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n|
 const usd=v=>'$'+(v||0).toFixed(v>=100?0:v>=1?2:3);
 const tierOf=t=>{const s=String(t||'');return /opus/.test(s)?'opus':/haiku/.test(s)?'haiku':/fable/.test(s)?'fable':/sonnet/.test(s)?'sonnet':''};
 const sess=()=>{const m=location.hash.match(/~(.*)$/);return m?m[1]:''};
+const ctlTok=()=>document.querySelector('meta[name=swarm-ctl]')?.content||'';
 const get=async(p,type='json')=>{const r=await fetch(p,{cache:'no-store',headers:{'x-axiom-session':sess()}});if(!r.ok)throw new Error('HTTP '+r.status);return type==='json'?r.json():r.text()};
 const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem('swarm2-'+k);localStorage.setItem('swarm2-'+k,v)}catch{return null}};
 const sigs={};const put=(id,html)=>{if(sigs[id]!==html){sigs[id]=html;$(id).innerHTML=html}};
@@ -413,7 +414,7 @@ const ICON={warn:'<svg viewBox="0 0 24 24" fill="none" stroke="#e0a83a" stroke-w
 const NAMES={restart:'Restart requested','restart-cancel':'Restart cancelled',pause:'Pause',resume:'Resume',add:'Add agent',drop:'Remove agent',stop:'Stop all',requeue:'Requeue blocked',checkpoint:'Checkpoint',prove:'Prove now'};
 async function post(path,body,name,btn){
   if(btn){btn.classList.add('busy')}toast(name+'…');
-  try{const r=await fetch(path,{method:'POST',headers:{'x-swarm-ctl':'1','x-axiom-session':sess(),'content-type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
+  try{const r=await fetch(path,{method:'POST',headers:{'x-swarm-ctl':'1','x-swarm-token':ctlTok(),'x-axiom-session':sess(),'content-type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
     if(!r.ok)throw new Error('HTTP '+r.status+(r.status===403?' (reload the page)':''));await tick(true);toast(name+' ✓')}
   catch(e){toast(name+' failed: '+(e.message==='Failed to fetch'?'swarm process is not running':e.message),true)}
   finally{if(btn)btn.classList.remove('busy')}}
@@ -422,7 +423,7 @@ const rowCtl=(verb,id,btn)=>post('ctl/'+verb+'/'+encodeURIComponent(sid(id)),nul
 function runCmd(c,btn){
   closeMenu();
   if(c==='settings')return openSettings();if(c==='keys')return $('keys').showModal();if(c==='classic')return window.open('classic'+location.hash,'_blank');
-  if(c==='palette')return openPalette();if(c==='toggle')return ctl(S?.paused?'resume':'pause',btn);
+  if(c==='palette')return openPalette();if(c==='toggle'){if(S?.paused&&S?.hold&&!confirm('Security hold\n\n'+S.hold+'\n\nYou have inspected the tree and want to clear the hold and resume?'))return;return ctl(S?.paused?'resume':'pause',btn)}
   if(c==='stop'&&!confirm('Stop every agent now? Rows in progress are not recorded.'))return;
   if(c==='prove'&&!confirm('Prove now pauses builders, checkpoints, builds the engine and runs every stored scenario. Continue?'))return;
   return ctl(c,btn)}
@@ -476,7 +477,8 @@ function paint(){if(!S)return;const s=S,t=s.totals,c=s.cfg,now=s.now;const ws=cr
   const spent=s.spend?.total??t.cost,hrs=(now-s.startedAt)/36e5,burn=hrs>0.02?t.cost/hrs:0;
   if(s.restartPending)setPill('chk','Restarting after '+busy.length+' running row'+(busy.length===1?'':'s'));
   else if(s.checkpointing)setPill('chk','Checking · '+s.checkpointing);
-  else if(s.paused)setPill('pause','Paused · '+s.paused+(s.resumeAt?' · resumes in '+dur(s.resumeAt-now):''));
+  else if(s.hold)setPill('bad','Security hold · '+s.hold,'A lane agent wrote a protected path. Inspect git status, then Resume (asks to confirm).');
+  else if(s.paused)setPill('pause','Paused · '+s.paused+(s.resumeAt?' · resumes in '+dur(s.resumeAt-now):'')+(s.prep?.running||s.prep?.ready?.length?' · Gemini prep: '+(s.prep.running?'planning '+s.prep.running+', ':'')+(s.prep.ready?.length||0)+' planned':''));
   else if(s.health&&!s.health.ok)setPill('bad','Build red · builders wait',(s.health.errors||[])[0]);
   else if(busy.length)setPill('run',busy.length+' of '+ws.length+' agents building'+(s.fallbackFamily?' · outside family':''));
   else if(s.design?.running?.length)setPill('run','Designing '+s.design.running.map(r=>r.key).join(', '));
