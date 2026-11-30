@@ -43,7 +43,15 @@ export function send(requests, { timeoutMs = 120_000, exe, cwd = root, signal } 
     const child = spawn(exe ?? labExe(), ["--factory-lab", ...drafts], { cwd, signal, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     let buffer = "";
     const replies = [];
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`factory lab timed out after ${replies.length}/${requests.length} replies`)); }, timeoutMs);
+    // timeoutMs is the longest silence, not the whole run: the full parity suite is ~2000 requests in one process
+    // and on a loaded machine answered ~6 a second, so a fixed 120 s total killed every run at ~700 replies and the
+    // automatic refresh rebuilt an isolated engine (11-22 min) for each retry. A hung engine still stops in timeoutMs.
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { child.kill(); reject(new Error(`factory lab timed out after ${replies.length}/${requests.length} replies`)); }, timeoutMs);
+    };
+    arm();
     child.stdout.on("data", chunk => {
       buffer += chunk;
       let end;
@@ -55,6 +63,7 @@ export function send(requests, { timeoutMs = 120_000, exe, cwd = root, signal } 
         try { reply = JSON.parse(line); } catch { continue; }
         if (reply.fatal) { clearTimeout(timer); child.kill(); reject(new Error(reply.fatal)); return; }
         replies.push(reply);
+        arm();
       }
     });
     child.on("error", error => { clearTimeout(timer); reject(error); });
