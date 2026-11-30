@@ -49,6 +49,21 @@
 //   are grouped by source file into ENG-ARCH-OBS* rows that add the missing read-only op to the dev engine. When
 //   such a row lands, the proof pass of the rows it was written for reopens once, with the new op named in the
 //   prompt. Runs only when nothing else can start, at most 6 rows an hour (--ops-per-hour). --no-ops-feed: off.
+// - Landing guard (swarm-guard.mjs): the architecture rules a pattern can decide (new env::var switch, new
+//   allow(dead_code), wall-time bound in simulation, bare generator gate number; soft: unwrap, dense chunk array) are
+//   counted on what each run ADDED, from its own Edit/Write calls. A row still lands; findings are recorded on it
+//   (`guard`) and each hard one becomes an ENG-ARCH-GRD* fix row per file and rule, at most 6 an hour. No model.
+// - Replay check (swarm-verify.mjs): after a proof run, the engine's own --headless-verify scenarios run in the same
+//   build, at most once per --verify-every-min (60). A moved world hash is confirmed by a second run; a regression,
+//   a scenario that cannot run and a nondeterministic scenario each become an ENG-ARCH-VER* row, and rows landed
+//   since the last run are named as suspects (`drift` on their result). --no-verify: off. No model.
+// - Fault canaries (canary-cli.mjs): weekly, when idle, small faults are planted one at a time in a private copy of
+//   the tree (target/canary) and the replay scenarios run on each; the share noticed scores the checks, and a file
+//   where every fault survives becomes an ENG-ARCH-CAN* row asking for a scenario. --no-canary: off. No model.
+// - Look check (swarm-look.mjs, scripts/look_check.py): when idle and the release-fast exe is newer than the last
+//   check, one still per fixed static scene is captured twice (the pair gives the capture noise) and compared with
+//   the accepted stills. A scene that moved beyond its noise keeps before/after/heat images and becomes one
+//   ENG-ARCH-LOOK* row; render, mesh, UI and content rows landed since are named as suspects. --no-look: off.
 // - Cross-vendor review (google-provider.mjs), on by default (--no-cross-review turns it off): the diff of each landed
 //   determinism-, layout- or save-sensitive row (the Fable and owner tiers; --cross-review-all for every row) goes to
 //   a Google model as a read-only second opinion, --cross-batch (4) rows per call because each call carries ~10k tokens
@@ -66,6 +81,9 @@ import { blameContent, engineOps, normalizeScenario, pendingProof, scenarioFile,
 // Read once at start; a restart picks up ops the engine gained since.
 const ENGINE_OPS = engineOps(root);
 import { createBrain } from "./swarm-brain.mjs";
+import { createGuard, guardLine, guardRows, hash8, isOracleRow, mergeFindings } from "./swarm-guard.mjs";
+import { driftOf, runVerify, unstableOf, verifyRows } from "./swarm-verify.mjs";
+import { LOOK_FILES, lookLine, lookRows, runLook } from "./swarm-look.mjs";
 import { APP, killChecks, runCheck, runTables, settleOnce, treeKill, validPackage } from "./swarm-check.mjs";
 import { planView } from "./swarm-plan.mjs";
 import { PERF_IDS, appendInitiativeRows, initiativePrompt, ensureOwnerRows, ensurePerfRows, feedChores, feedOps, feedPerf, isOpsRow, opsBacklog, opsSettle, perfNextAt } from "./swarm-feeder.mjs";
@@ -95,8 +113,8 @@ const cfg = { workers: Math.min(16, Math.max(1, Number(pdef("workers", 5, 8)))),
   maxRows: Number(opt("max-rows", 0)), timeoutMs: Number(pdef("timeout-min", 25, 40)) * 60_000,
   sonnet: opt("sonnet", "sonnet"), opus: opt("opus", "opus"), haiku: opt("haiku", "haiku"), fable: opt("fable", "fable"), family: family ?? "all",
   scout: !flag("no-scout"), readyOnly: flag("ready-only"), budget: Number(opt("budget-usd", 0)),
-  checkpointEvery: Number(opt("checkpoint-every", 8)), context: !flag("no-context"), prove: !flag("no-prove"), proveBatch: Number(opt("prove-batch", 3)), breaker: Number(pdef("breaker", 6, 10)), exploreTurns: Number(pdef("explore-turns", 15, 25)), wire: !flag("no-wire"), maxCont: Number(opt("max-cont", 4)), maxContDry: Number(opt("max-cont-dry", 8)), familyFallback: !flag("no-family-fallback"),
-  chores: !flag("no-chores"), perfFeed: !flag("no-perf-feed"), decide: !flag("no-decide"), decideMax: Number(pdef("decide-max", 24, 48)), designEpics: !flag("no-design-epics"), designParallel: MAX ? 4 : 3, proofPerHour: Number(pdef("proof-per-hour", 12, 24)), opsPerHour: Number(pdef("ops-per-hour", 6, 12)), proofDebt: Number(opt("proof-debt", 40)),
+  checkpointEvery: Number(opt("checkpoint-every", 8)), context: !flag("no-context"), prove: !flag("no-prove"), proveBatch: Number(opt("prove-batch", 3)), verify: !flag("no-verify"), verifyEveryMin: Number(opt("verify-every-min", 60)), breaker: Number(pdef("breaker", 6, 10)), exploreTurns: Number(pdef("explore-turns", 15, 25)), wire: !flag("no-wire"), maxCont: Number(opt("max-cont", 4)), maxContDry: Number(opt("max-cont-dry", 8)), familyFallback: !flag("no-family-fallback"),
+  chores: !flag("no-chores"), perfFeed: !flag("no-perf-feed"), canary: !flag("no-canary"), look: !flag("no-look"), decide: !flag("no-decide"), decideMax: Number(pdef("decide-max", 24, 48)), designEpics: !flag("no-design-epics"), designParallel: MAX ? 4 : 3, proofPerHour: Number(pdef("proof-per-hour", 12, 24)), opsPerHour: Number(pdef("ops-per-hour", 6, 12)), proofDebt: Number(opt("proof-debt", 40)),
   budgetWindowH: Math.max(0, Number(opt("budget-window-h", 0)) || 0), profile: MAX ? "max" : "lean",
   provider: String(opt("provider", "auto")).toLowerCase(), googleModel: opt("google-model", "gemini-4-neon-medium"),
   googleModelCheap: opt("google-model-cheap", "gemini-4-hydrogen-low"),
@@ -105,11 +123,14 @@ const cfg = { workers: Math.min(16, Math.max(1, Number(pdef("workers", 5, 8)))),
   googleFallbackCheap: String(opt("google-fallback-cheap", "claude-sonnet-5-5-low")).replace(/^none$/i, "") };
 if (!["auto", "claude", "google"].includes(cfg.provider)) { console.error("Unknown --provider " + cfg.provider + " (auto|claude|google)"); process.exit(2); }
 if (cfg.provider === "google" && !agyPath()) { console.error("--provider google needs the Antigravity CLI: install it or set AXIOM_AGY_PATH"); process.exit(2); }
+// What the command line asked for. cfg.provider itself moves to "google" while a Claude window is spent.
+const providerAsked = cfg.provider;
 // Live settings outlive a restart: a value changed in Settings is reloaded unless its flag is on the command line.
 // Each key names the flag that overrides it.
 const SETTING_FLAGS = { workers: "workers", family: "family", budget: "budget-usd", scout: "no-scout", readyOnly: "ready-only", context: "no-context",
   prove: "no-prove", wire: "no-wire", decide: "no-decide", designEpics: "no-design-epics", decideMax: "decide-max", exploreTurns: "explore-turns",
-  checkpointEvery: "checkpoint-every", proveBatch: "prove-batch", breaker: "breaker", proofPerHour: "proof-per-hour", budgetWindowH: "budget-window-h" };
+  checkpointEvery: "checkpoint-every", proveBatch: "prove-batch", breaker: "breaker", proofPerHour: "proof-per-hour", budgetWindowH: "budget-window-h",
+  googleModel: "google-model", googleModelCheap: "google-model-cheap", googlePrep: "google-prep" };
 // Cost ladder (history: failed runs cost as much as successes, and turns drive cost because every
 // turn re-reads context). A haiku scout triages first; the builder starts cheap with a tight turn
 // cap; ONE escalation to opus, only for failures a stronger model can fix.
@@ -314,6 +335,7 @@ const retry = new Map(); // id -> next tier
 const wireStats = { n: 0, wired: 0 };
 let sinceCheckpoint = 0; // landed rows + wire passes since the last auto checkpoint
 const forced = new Set(); // rows already given their one narrower sonnet retry after a zero-edit failure
+const guardCarry = new Map(); // id -> landing-guard findings of the row's runs so far (swarm-guard.mjs); read when it lands
 let failStreak = 0, idleProved = false, breakerTrips = 0, breakerTimer = null;
 const lastFail = new Map(); // id -> previous failure summary; an identical repeat is deterministic, so do not pay to retry it
 const sameFailure = (a, b) => { const x = new Set(String(a).toLowerCase().match(/[a-z_]{4,}/g) ?? []), y = new Set(String(b).toLowerCase().match(/[a-z_]{4,}/g) ?? []); let h = 0; for (const w of x) if (y.has(w)) h++; return h / Math.max(1, Math.min(x.size, y.size)) > 0.8; };
@@ -348,7 +370,7 @@ const saveInflight = () => {
     const held = state.workers.filter(w => w.row && w.status !== "idle" && !finished.has(w.row)).map(w => ({ id: w.row, tier: w.tier,
       files: (w.files ?? []).slice(0, 8), last: (w.activity ?? []).slice(-4).map(a => String(a.text).slice(0, 160)) }));
     const waiting = [...retry.entries()].filter(([k]) => !k.endsWith(":note")).map(([id, tier]) => ({ id, tier, note: String(retry.get(id + ":note") ?? "").slice(0, 1500) }));
-    writeFileSync(inflightFile + ".tmp", JSON.stringify({ at: Date.now(), held, waiting, resumeAt: state.resumeAt ?? null }));
+    writeFileSync(inflightFile + ".tmp", JSON.stringify({ at: Date.now(), held, waiting, resumeAt: state.resumeAt ?? state.googleUntil ?? null }));
     renameSync(inflightFile + ".tmp", inflightFile);
   } catch { /* best effort */ }
 };
@@ -373,6 +395,7 @@ const saveInflight = () => {
     if (cfg.provider !== "claude" && cfg.googleBuild && agyPath()) {
       cfg.provider = "google"; state.cfg.provider = "google"; state.provider = "google";
       state.googleSince = Date.now(); state.googleWhy = "Claude limited until " + new Date(saved.resumeAt).toLocaleString();
+      state.googleUntil = saved.resumeAt;
       console.log("Claude is limited until " + new Date(saved.resumeAt).toLocaleString() + "; starting on the Google lane (" + cfg.googleModel + ")");
     } else {
       state.paused = "usage limit hit; resumes " + new Date(saved.resumeAt).toLocaleString(); state.resumeAt = saved.resumeAt;
@@ -552,7 +575,7 @@ function estimateCost(model, u) {
 function runAgent(worker, row, tier, note, order, ctx = "") {
   // tier.lane "google": a read-only run the supervisor sends to agy whatever the writer lane (the Gemini prep scout).
   if ((cfg.provider === "google" || tier.lane === "google") && agyPath()) {
-    if (googleActive >= cfg.googleWorkers) worker.phase = "waiting for the Google lane";
+    if (googleActive >= cfg.googleWorkers) { worker.phase = "waiting for the Google lane"; worker.log = null; }
     return googleSlot().then(() => runGoogleAgent(worker, row, tier, note, order, ctx)).finally(googleRelease);
   }
   return runClaudeAgent(worker, row, tier, note, order, ctx);
@@ -592,7 +615,7 @@ function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
       if ((!pending && quiet > 90_000) || quiet > 900_000) { stalled = true; logTail(worker, "stalled " + Math.round(quiet / 1000) + "s: reconnecting"); child.kill(); }
     }, 10_000);
     let buf = "", final, err = "";
-    const touched = new Set();
+    const touched = new Set(), guard = createGuard(root);
     child.on("error", e => { clearTimeout(kill); clearInterval(watchdog); resolve({ ok: false, error: e.code === "ENOENT" ? "claude CLI not found" : e.message }); });
     child.stderr.setEncoding("utf8").on("data", c => { err = (err + c).slice(-1500); });
     child.stdout.setEncoding("utf8").on("data", chunk => {
@@ -630,7 +653,12 @@ function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
             if (!tier.scout && !explored && turns - denied >= (tier.exploreTurns ?? cfg.exploreTurns) && !touched.size && !/^(Edit|Write)$/.test(b.name)) {
               explored = true; logTail(worker, `no edit after ${worker.turns} turns: stopping`); child.kill();
             }
-            if (/^(Edit|Write)$/.test(b.name) && i.file_path) { touched.add(path.relative(root, i.file_path).replaceAll("\\", "/")); logTail(worker, "✎ " + path.basename(i.file_path)); }
+            if (/^(Edit|Write)$/.test(b.name) && i.file_path) {
+              const rel = path.relative(root, i.file_path).replaceAll("\\", "/");
+              touched.add(rel); logTail(worker, "✎ " + path.basename(i.file_path));
+              // Landing guard (swarm-guard.mjs): what this edit adds against the architecture rules. Never fatal.
+              try { if (b.name === "Edit") guard.edit(rel, String(i.old_string ?? ""), String(i.new_string ?? "")); else guard.write(rel, String(i.content ?? "")); } catch { /* guard is advisory */ }
+            }
             else if (b.name === "Bash") logTail(worker, "$ " + String(i.command ?? "").slice(0, 90));
             else logTail(worker, b.name + " " + String(i.file_path ?? i.pattern ?? i.path ?? "").slice(-70));
           } else if (b.type === "text" && b.text.trim()) logTail(worker, "· " + b.text.trim().replace(/\s+/g, " ").slice(0, 110));
@@ -643,7 +671,7 @@ function runClaudeAgent(worker, row, tier, note, order, ctx = "") {
       if (worker.child === child) worker.child = null;
       const text = explored ? `RESULT {"status":"blocked","files":[],"summary":"explored ${turns} turns without an edit; owner code not located"}` : (final?.result ?? "");
       // With a result in hand the exit code only reflects the linger kill.
-      resolve({ ok: !explored && !!final && !final.is_error, code, stalled: stalled && !final, explored, noResult: !final && !explored, text, usage: final?.usage ?? usage, cost: final?.total_cost_usd ?? estimateCost(tier.model, usage), estimated: !final, denied, files: [...touched], err, error: final?.is_error ? text : (!final && code ? err : "") });
+      resolve({ ok: !explored && !!final && !final.is_error, code, stalled: stalled && !final, explored, noResult: !final && !explored, text, usage: final?.usage ?? usage, cost: final?.total_cost_usd ?? estimateCost(tier.model, usage), estimated: !final, denied, files: [...touched], guard: guard.findings(), err, error: final?.is_error ? text : (!final && code ? err : "") });
     });
     child.stdin.on("error", () => {});
     child.stdin.end(tier.prompt ?? (tier.scout ? scoutPrompt(row, order, ctx) : prompt(row, tier, note, order, ctx)));
@@ -803,7 +831,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
     worker.child = child; worker.phase = "connecting";
     let lastEvent = Date.now(), pending = 0, stalled = false, explored = false, denied = 0, turns = 0, linger;
     logTail(worker, `google lane · ${model} · ${readOnly ? "read-only" : "accept-edits"}`);
-    const touched = new Set(), wrote = new Set(), stepFile = new Map();
+    const touched = new Set(), wrote = new Set(), stepFile = new Map(), guard = createGuard(root);
     let protectedWrite = "";
     const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     let final = null, err = "", buf = "";
@@ -842,6 +870,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
           const file = pathOf(p);
           if (editTool.test(name) && file) {
             const rel = path.relative(root, file).replaceAll("\\", "/");
+            try { guard.touch(rel); } catch { /* guard is advisory */ }
             touched.add(rel); stepFile.set(s.step_index, rel); logTail(worker, "✎ " + path.basename(file));
             // A protected path the deny rules do not name (a NEW build.rs or Cargo.toml: the crates/* workspace
             // would compile it, and its build script would run inside the next compile check). Stop the run before
@@ -898,7 +927,7 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
         failed = `usage limit: both Antigravity pools capped; resets in ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))}m`;
       }
       resolve({ ok: !explored && !!final && final.status === "SUCCESS", code, stalled: stalled && !final, explored, noResult: !final && !explored,
-        text, usage, cost: 0, estimated: false, denied, files: protectedWrite ? [...new Set([...wrote, protectedWrite])] : [...wrote], err, google: true, model,
+        text, usage, cost: 0, estimated: false, denied, guard: readOnly ? [] : guard.findings(), files: protectedWrite ? [...new Set([...wrote, protectedWrite])] : [...wrote], err, google: true, model,
         // A protected write is a hard stop, never a transient no-result the retry loop would relaunch.
         ...(protectedWrite ? { ok: false, noResult: false, stalled: false, text: `RESULT {"status":"blocked","files":[],"summary":"stopped: wrote protected ${protectedWrite}","why":"other"}`, error: "security hold: protected path " + protectedWrite } : { error: failed || (!final && code ? err : "") }) });
     });
@@ -1276,6 +1305,7 @@ function pauseForLimit(text, where, until = limitResetAt(text)) {
   if (cfg.provider === "auto" && cfg.googleBuild && agyPath()) {
     cfg.provider = "google"; state.cfg.provider = "google"; state.provider = "google";
     state.googleSince = Date.now(); state.googleWhy = `${where}: ${String(text).replace(/\s+/g, " ").slice(0, 140)}`;
+    state.googleUntil = until;
     event(`Claude usage limit (${where}); builders switch to the Google lane (${cfg.googleModel}); row retries on agy`);
     persist();
     return;
@@ -1288,6 +1318,16 @@ function pauseForLimit(text, where, until = limitResetAt(text)) {
     state.paused = null; state.resumeAt = null; event("usage limit window passed; resumed");
   }, Math.max(60_000, until - Date.now()));
   event(`usage limit hit (${where}); resumes ${new Date(until).toLocaleTimeString()}`);
+}
+// The way back. The switch above was one-way: one 96 % reading left --provider auto on agy for the rest of the
+// run (2026-11-28: three hours past the window's reset, both workers queued on the single Google slot). Once the
+// window that caused the switch has reset, builders return to Claude; the governor switches again if needed.
+function claudeBack() {
+  if (providerAsked !== "auto" || cfg.provider !== "google" || !(state.googleUntil > 0) || Date.now() < state.googleUntil) return;
+  cfg.provider = "auto"; state.cfg.provider = "auto"; state.provider = undefined;
+  state.googleSince = null; state.googleWhy = null; state.googleUntil = null; state.claudeUsage = null;
+  event("Claude usage window has reset; builders return to the Claude lane");
+  persist();
 }
 
 // ---- Claude usage governor ----
@@ -1334,13 +1374,18 @@ prepView();
 function prepCandidate() {
   const ledger = ledgerNow();
   const { rows, pushed } = eligible(ledger);
-  for (const row of [...pushed, ...nextRows(rows, 80)]) {
-    if (active.has(row.id) || finished.has(row.id) || retry.has(row.id) || prepNotes.has(row.id) || isOwnerRow(row.id) || designs.get(row.id)) continue;
-    const work = briefOf(row, ledger);
-    return { row, files: work.files ?? [], order: JSON.stringify(work).slice(0, 3500) };
-  }
-  return null;
+  // Prep reads ahead of the builders. It used to take the head of the same order the workers take, so a worker
+  // started the row while its prep was still running and the plan arrived for a row already built.
+  const ahead = [...pushed, ...nextRows(rows, 80)].filter(row => !(active.has(row.id) || finished.has(row.id) || retry.has(row.id)
+    || prepNotes.has(row.id) || isOwnerRow(row.id) || designs.get(row.id)));
+  const row = ahead[Math.min(ahead.length - 1, cfg.workers)];
+  if (!row) return null;
+  const work = briefOf(row, ledger);
+  return { row, files: work.files ?? [], order: JSON.stringify(work).slice(0, 3500) };
 }
+// A plan for a row a builder already took can never be used; left in place it filled the ready cap for the
+// whole TTL and the Gemini lane stopped planning.
+const prepStale = id => active.has(id) || (finished.has(id) && !retry.has(id));
 function takePrep(id) {
   const p = prepNotes.get(id);
   if (!p) return null;
@@ -1354,7 +1399,7 @@ async function prepTick() {
   if (prepping || cfg.googlePrep === "off" || !agyPath() || state.hold || state.stop || state.restartPending) return;
   if (cfg.googlePrep !== "always" && !claudeConstrained()) return;
   if (Date.now() - prepLastAt < 90_000) return;
-  for (const [id, p] of prepNotes) if (Date.now() - p.at > PREP_TTL_MS) prepNotes.delete(id);
+  for (const [id, p] of prepNotes) if (Date.now() - p.at > PREP_TTL_MS || (!p.skip && prepStale(id))) prepNotes.delete(id);
   if ([...prepNotes.values()].filter(p => !p.skip).length >= Math.max(4, cfg.workers * 3)) return;
   if ((state.geminiUntil ?? 0) > Date.now()) return;
   const block = googleQuotaBlock("gemini");
@@ -1372,7 +1417,9 @@ async function prepTick() {
     state.totals.out += s.usage?.output_tokens ?? 0;
     const v = parseScout(s.text);
     const files = (Array.isArray(v?.files) ? v.files : []).filter(f => typeof f === "string" && /^[\w./-]+$/.test(f) && !f.includes("..") && existsSync(path.join(root, f)));
-    if (v?.verdict === "build" && files.length && /^gemini/i.test(String(s.model ?? ""))) {
+    if (prepStale(next.row.id)) {
+      event(`gemini prep for ${next.row.id} arrived after a builder took the row; dropped`);
+    } else if (v?.verdict === "build" && files.length && /^gemini/i.test(String(s.model ?? ""))) {
       prepNotes.set(next.row.id, { at: Date.now(), files, model: s.model,
         note: `Scout (read-only Gemini prep; verify before relying on it) says edit: ${files.join(", ")}. Plan: ${String(v.plan ?? "").slice(0, 500)} Start from these files; skip broad exploration.` });
       state.prep.planned = (state.prep?.planned ?? 0) + 1;
@@ -1385,6 +1432,11 @@ async function prepTick() {
   } finally { prepping = null; prepView(); }
 }
 if (!flag("dry")) setInterval(() => { prepTick().catch(e => { prepping = null; event("gemini prep failed: " + String(e?.message ?? e).slice(0, 140)); }); }, 30_000).unref?.();
+// Workers skip refill while paused, so during a Claude usage pause this keeps the ledger supplied on Gemini.
+if (!flag("dry")) setInterval(() => {
+  // "Nothing left to plan", not "nothing pickable": a requeued in-flight row is pickable yet unplannable.
+  if (String(state.paused ?? "").startsWith("usage limit") && googleLead() && !prepping && !prepCandidate()) initiativeStage().catch(() => {});
+}, 60_000).unref?.();
 
 // Per-tier ROI: spend and outcomes by tier, so a tier that burns money without landing rows is visible.
 function tierRoi(entry) {
@@ -1689,10 +1741,16 @@ async function designStage() {
 // Initiative: nothing can start and nothing waits on a design, so the lead picks new work itself (see
 // initiativePrompt in swarm-feeder.mjs) and the picks become rows. Capped per hour; recent labels stop repeats.
 let initiativeTimes = [], initiativeRunning = false, initiativeRound = 0;
+// While Claude is paced or limited the lead runs on Gemini, read-only (it writes row specs, never code). Before
+// this the ledger ran dry during a Claude pause and nothing refilled it: 2026-11-30, 11 h paused with an empty
+// queue, so the prep lane had nothing to plan and builders came back to no work.
+const googleLead = () => claudeConstrained() && cfg.googlePrep !== "off" && !!agyPath() && (state.geminiUntil ?? 0) <= Date.now();
 async function initiativeStage() {
-  if (!cfg.initiative || initiativeRunning || state.stop || state.paused || overBudget()) return 0;
+  const onGoogle = googleLead();
+  const paused = state.paused && !(onGoogle && String(state.paused).startsWith("usage limit"));
+  if (!cfg.initiative || initiativeRunning || state.stop || paused || state.hold || overBudget()) return 0;
   const from = Date.now() - 3_600_000; initiativeTimes = initiativeTimes.filter(t => t > from);
-  if (initiativeTimes.length >= cfg.initiativePerHour || usageTight()) return 0;
+  if (initiativeTimes.length >= cfg.initiativePerHour || (usageTight() && !onGoogle)) return 0;
   initiativeRunning = true; initiativeTimes.push(Date.now());
   const slot = { id: "initiative", activity: [], turns: 0, files: [] };
   designing.set("initiative", { kind: "initiative", since: Date.now(), slot }); rev++;
@@ -1700,16 +1758,22 @@ async function initiativeStage() {
     const ledger = ledgerNow();
     const recent = ledger.rows.slice(-60).reverse().map(r => `${r.id} ${r.label ?? ""}`);
     const out = await runAgent(slot, { id: "initiative", label: "initiative" },
-      { ...designTier, name: designTier.name.replace("design", "initiative"), maxTurns: MAX ? 30 : 20, budget: MAX ? 4 : 1.5,
+      { ...designTier, name: onGoogle ? "gemini·initiative" : designTier.name.replace("design", "initiative"), maxTurns: MAX ? 30 : 20, budget: MAX ? 4 : 1.5,
+        ...(onGoogle ? { lane: "google", googleModel: cfg.googleModel, noFallback: true } : {}),
         // Max profile alternates the product lens with the competitor lens (engine gaps against the big engines).
         prompt: initiativePrompt({ recent, want: cfg.initiativeRows, lens: MAX && (initiativeRound++ % 2 === 0) ? "competitor" : "product" }) }, "", "");
     const tokens = (out.usage?.input_tokens ?? 0) + (out.usage?.cache_read_input_tokens ?? 0) + (out.usage?.cache_creation_input_tokens ?? 0);
     state.totals.in += tokens; state.totals.out += out.usage?.output_tokens ?? 0; addCost(out.cost);
     state.totals.cached += out.usage?.cache_read_input_tokens ?? 0;
     if (state.stop) return 0;
-    if (limit.test((out.error || "") + " " + (out.text || ""))) { pauseForLimit(out.error || out.text || "", "initiative"); return 0; }
+    if (limit.test((out.error || "") + " " + (out.text || ""))) {
+      // A Gemini limit must not pause the Claude builders; the quota probe holds the Google lane on its own.
+      if (onGoogle) { event("initiative (Gemini): limit reached; the lead waits for the next window"); return 0; }
+      pauseForLimit(out.error || out.text || "", "initiative"); return 0;
+    }
     const added = appendInitiativeRows({ root, text: out.text });
-    event(added ? `initiative: the lead chose ${added} new row(s)` : "initiative: the lead gave no usable rows");
+    const who = onGoogle ? "the Gemini lead" : "the lead";
+    event(added ? `initiative: ${who} chose ${added} new row(s)` : `initiative: ${who} gave no usable rows`);
     if (added) ledgerChanged();
     return added;
   } catch (e) { event("initiative failed: " + String(e?.message ?? e).slice(0, 120)); return 0; }
@@ -1726,6 +1790,128 @@ function startPerfFeed() {
     .catch(e => event("perf feeder error: " + String(e?.message ?? e).slice(0, 120)))
     .finally(() => { perfFeeding = null; });
 }
+// Fault canaries (canary-cli.mjs): once a week, when nothing else can start, plant small faults in a private copy
+// of the tree and see whether the replay scenarios notice. It scores the checks the swarm is judged by; a file
+// where every fault survives becomes an ENG-ARCH-CAN* row. It builds in its own target dir (target/canary), so it
+// never holds the build lock of the tree or of the proof step; it is machine time only, about an hour. A copy
+// that does not build (the tree is red) is retried after six hours. Not while a perf bench runs: its timings
+// need a quiet machine. --no-canary: off.
+const canaryState = path.join(root, "target", "axiom-dev", "swarm", "canary.json");
+let canaryRun = null, canaryTriedAt = 0;
+// A run that left no result (another run holds the lock, low disk) is not retried for half an hour.
+const canaryDue = () => { const s = readJson(canaryState, {}); return Date.now() - canaryTriedAt >= 30 * 60_000 && Date.now() - (s.at ?? 0) >= (s.ok === false ? 6 * 3600_000 : 7 * 86_400_000); };
+function startCanary() {
+  canaryTriedAt = Date.now();
+  const child = spawn(process.execPath, [path.join(root, "tools/axiom-dev/canary-cli.mjs"), "run"], { cwd: root, windowsHide: true, env: childEnv(), stdio: "ignore" });
+  canaryRun = child;
+  event("canary: planting faults in a private copy of the tree to score the replay scenarios");
+  // settleOnce registers the child with killChecks, so Stop all ends it; four hours is a cold build plus a slow day.
+  settleOnce(child, () => {
+    canaryRun = null;
+    const s = readJson(canaryState, {});
+    if (s.ok && Date.now() - (s.at ?? 0) < 600_000) {
+      state.lastCanary = { at: s.at, planted: s.planted, built: s.built, caught: s.caught, rows: s.rows?.length ?? 0 };
+      if (s.rows?.length) ledgerChanged();
+      event(`canary: ${s.caught} of ${s.built} planted faults noticed by the replay scenarios${s.rows?.length ? `; row(s) ${s.rows.join(", ")}` : ""}`);
+    } else event("canary: no result (" + String(s.note ?? "the run ended early").slice(0, 140) + ")");
+  }, 4 * 3600_000);
+}
+process.on("exit", () => { if (canaryRun) treeKill(canaryRun); });
+// Canary recheck: an ENG-ARCH-CAN* row lands as "playable" with "owner must run --headless-verify; not measured"
+// (2026-11-28: two of three did), and the weekly run plants different faults in different files, so nothing ever
+// confirmed the blind spot closed. When idle, re-plant faults in that row's file only (same seed, own state file,
+// no rows, no history) and score the new scenario. Nothing noticed: the row goes back to its builder with the
+// surviving faults, at most twice; after that it stays landed and the recheck is shown, not hidden.
+const recheckFile = path.join(root, "target", "axiom-dev", "swarm", "canary-recheck.json");
+const recheckOut = path.join(root, "target", "axiom-dev", "swarm", "canary-recheck-run.json");
+const rechecks = readJson(recheckFile, {});
+function canaryTarget(id) {
+  let lines = [];
+  try { lines = readFileSync(path.join(root, "target", "axiom-dev", "swarm", "canary-history.jsonl"), "utf8").split("\n"); } catch { return null; }
+  for (const line of lines.reverse()) {
+    let run; try { run = JSON.parse(line); } catch { continue; }
+    for (const file of new Set((run.results ?? []).map(r => r.file))) if ("ENG-ARCH-CAN" + hash8(`${file}#${run.seed}`) === id) return { file, seed: run.seed };
+  }
+  return null;
+}
+function recheckCandidate() {
+  for (const [id, r] of finished) {
+    if (!id.startsWith("ENG-ARCH-CAN") || !/^(playable|proven)$/.test(r.status ?? "")) continue;
+    const done = rechecks[id];
+    if (done && (done.at > (r.at ?? 0) || done.tries >= 3)) continue;
+    const target = canaryTarget(id);
+    if (target) return { id, ...target };
+  }
+  return null;
+}
+function startRecheck({ id, file, seed }) {
+  canaryTriedAt = Date.now();
+  const args = [path.join(root, "tools/axiom-dev/canary-cli.mjs"), "run", "--files", file, "--seed", seed, "--per-file", "3", "--count", "3", "--no-rows", "--state", recheckOut];
+  const child = spawn(process.execPath, args, { cwd: root, windowsHide: true, env: childEnv(), stdio: "ignore" });
+  canaryRun = child;
+  event(`canary recheck ${id}: re-planting faults in ${file} to see whether the new scenario notices them`);
+  settleOnce(child, () => {
+    canaryRun = null;
+    const s = readJson(recheckOut, {});
+    const tries = (rechecks[id]?.tries ?? 0) + 1;
+    if (!s.ok || Date.now() - (s.at ?? 0) > 600_000) {
+      // Lock held, low disk or a red tree is not a verdict: keep the try count, retry after canaryTriedAt's half hour.
+      rechecks[id] = { at: 0, tries: tries - 1, note: String(s.note ?? "no result").slice(0, 140) };
+      event(`canary recheck ${id}: no result (${rechecks[id].note})`);
+    } else {
+      rechecks[id] = { at: Date.now(), tries, built: s.built, caught: s.caught };
+      event(`canary recheck ${id}: ${s.caught} of ${s.built} faults in ${file} noticed`);
+      if (s.built && !s.caught && tries < 3) {
+        const survived = (s.results ?? []).filter(r => r.built && !r.caught).map(r => `line ${r.line}: ${String(r.before ?? "").trim().slice(0, 80)} -> ${String(r.after ?? "").trim().slice(0, 80)}`).join(" ; ");
+        requeue(id, 1, `Recheck after your landing: the replay scenarios still notice none of ${s.built} faults planted in ${file} (${survived}). Your scenario does not reach this code or does not hash what it changes. Make one scenario whose world hash or expectation moves under at least one of these faults; run --headless-verify yourself and report the hash.`.slice(0, 1200));
+        if (!priority.includes(id)) priority.unshift(id);
+      }
+    }
+    try { writeFileSync(recheckFile, JSON.stringify(rechecks, null, 1)); } catch { /* recheck state is advisory */ }
+    persist();
+  }, 3 * 3600_000);
+}
+// Look check (swarm-look.mjs, scripts/look_check.py): when idle and the perf feeder has built a newer release-fast
+// exe than the last check saw, capture the fixed static scenes and compare them with the accepted stills. Same
+// exe, same picture, so an unchanged exe is never captured again; at most one check an hour. A moved scene keeps
+// its before/after/heat images under <state>/look/evidence and becomes one ENG-ARCH-LOOK* row; rows that landed
+// render, mesh, UI or content files since the last check are named as suspects (`look` on their result).
+// --no-look: off.
+const lookFile = path.join(root, "target", "axiom-dev", "swarm", "look", "look.json");
+const benchExe = path.join(root, "target", "release-fast", "minecraft_style_voxel_prototype.exe");
+let looking = null;
+const lookDue = () => {
+  const last = readJson(lookFile, {});
+  if (Date.now() - (last.at ?? 0) < 3600_000) return false;
+  try { return statSync(benchExe).mtimeMs > (last.exe_mtime ?? 0) + 1000; } catch { return false; }
+};
+function startLook() {
+  const since = readJson(lookFile, {}).at ?? 0;
+  event("look: capturing the fixed scenes to compare with the accepted stills");
+  looking = runLook({ root, env: childEnv() }).then(result => {
+    const scenes = Object.keys(result.scenes ?? {}), failed = scenes.filter(s => result.scenes[s].error);
+    if (!result.ok) { event("look: not run (" + String(result.note ?? "no result").slice(0, 140) + ")"); return; }
+    const movedScenes = result.moved ?? [];
+    const suspects = since ? [...finished.values()].filter(r => r?.final && /^(building|playable|proven)$/.test(r.status ?? "") && (r.at ?? 0) > since
+      && (r.files ?? []).some(f => LOOK_FILES.test(String(f).replaceAll("\\", "/")))).map(r => r.id).slice(0, 12) : [];
+    const ids = lookRows({ root, result, suspects, log: m => event(m) });
+    if (ids.length) ledgerChanged();
+    if (movedScenes.length) {
+      try { appendFileSync(path.join(dir, "look-drift.jsonl"), JSON.stringify({ at: Date.now(), moved: movedScenes, scenes: result.scenes, suspects, rows: ids }) + "\n"); } catch { /* best effort */ }
+      for (const id of suspects) {
+        const entry = finished.get(id);
+        if (!entry) continue;
+        entry.look = movedScenes.slice(0, 6);
+        appendFileSync(resultsFile, JSON.stringify(entry) + "\n");
+      }
+    }
+    state.lastLook = { at: Date.now(), scenes: scenes.length, moved: movedScenes.length, failed: failed.length, first: (result.first ?? []).length };
+    event(movedScenes.length
+      ? `look: ${movedScenes.length} of ${scenes.length} scene(s) moved (${movedScenes.map(s => lookLine(s, result.scenes[s])).join(" ; ").slice(0, 300)}); suspects ${suspects.join(", ") || "none from the swarm"}${ids.length ? `; row ${ids.join(", ")}` : ""}; images in target/axiom-dev/swarm/look/evidence`
+      : `look: ${scenes.length} scene(s), none moved${result.first?.length ? `, ${result.first.length} first still(s) accepted` : ""}${failed.length ? `, ${failed.length} not captured (${String(result.scenes[failed[0]].error).slice(0, 80)})` : ""}`);
+    persist();
+  }).catch(e => event("look: error " + String(e?.message ?? e).slice(0, 120))).finally(() => { looking = null; });
+}
 // The chore scan is a full-tree ripgrep (improve-cli scan). An idle swarm ran it every 30 s and it found nothing
 // for hours (2026-11-21), so an empty scan waits CHORE_EMPTY_MS before the next. `choreScan` feeds the idle message.
 const CHORE_EMPTY_MS = 15 * 60_000;
@@ -1738,7 +1924,14 @@ function refill() {
       lastRefill = Date.now();
       let added = await designStage();
       if (!added && !designing.size && !pick(true)) added = await initiativeStage();
-      if (!added && cfg.perfFeed && !perfFeeding && !designing.size && !pick(true)) startPerfFeed();
+      // Not while the look check runs: the perf feeder rebuilds the exe the look check is capturing with.
+      if (!added && cfg.perfFeed && !perfFeeding && !looking && !designing.size && !pick(true)) startPerfFeed();
+      if (!added && cfg.canary && !canaryRun && !perfFeeding && !state.hold && !designing.size && !pick(true)) {
+        const recheck = Date.now() - canaryTriedAt >= 30 * 60_000 ? recheckCandidate() : null;
+        if (recheck) startRecheck(recheck);
+        else if (canaryDue()) startCanary();
+      }
+      if (!added && cfg.look && !looking && !perfFeeding && !state.hold && !designing.size && !pick(true) && lookDue()) startLook();
       const choreDue = choreScan.added > 0 || Date.now() - choreScan.at >= CHORE_EMPTY_MS;
       if (!added && cfg.chores && choreDue && !designing.size && !pick(true)) {
         added = await feedChores({ root, limit: 8, log: m => event(m) });
@@ -1801,17 +1994,22 @@ async function workLoop(worker) {
     if (disk.low) { worker.status = "paused"; worker.phase = `low disk ${disk.gb.toFixed(1)} GB`; await new Promise(r => setTimeout(r, 15000)); continue; }
     // Checkpoints and proof runs no longer pause new rows: agents edit while the engine builds and their
     // compile checks simply queue behind it. Pausing idled every worker for up to the whole engine build.
-    if (state.paused || state.hold) { worker.status = "paused"; await new Promise(r => setTimeout(r, 5000)); continue; }
+    // Before the pause check: rolling the window is what lifts a budget-cap pause. Behind it, a capped swarm
+    // never reached it and stayed paused past its own "resumes by itself" time (2026-11-29).
     rollSpend();
+    if (state.paused || state.hold) { worker.status = "paused"; await new Promise(r => setTimeout(r, 5000)); continue; }
     if (overBudget()) {
       const win = budgetWindowMs();
-      state.paused = win ? `budget cap $${cfg.budget} per ${cfg.budgetWindowH} h reached ($${spend.total.toFixed(2)} spent); resumes by itself ${new Date(spend.since + win).toLocaleString()}`
+      // Relative time plus UTC: this Node has no timezone data, so toLocaleString printed a clock an hour off.
+      const left = Math.max(0, spend.since + win - Date.now()), mins = Math.ceil(left / 60_000);
+      state.paused = win ? `budget cap $${cfg.budget} per ${cfg.budgetWindowH} h reached ($${spend.total.toFixed(2)} spent); resumes by itself in ${Math.floor(mins / 60)} h ${mins % 60} min (${new Date(spend.since + win).toISOString().slice(11, 16)} UTC)`
         : `budget cap $${cfg.budget} reached ($${spend.total.toFixed(2)} spent since ${new Date(spend.since).toLocaleDateString()}); raise it in Settings`;
       continue;
     }
     if (cfg.maxRows && state.totals.done + state.totals.blocked + active.size >= cfg.maxRows && !retry.size) break;
     // Green-build gate moved to just before the builder: read-only scouts run while the tree is red.
     if (state.stop || state.paused || state.hold) continue;
+    claudeBack();
     const next = pick();
     // Not awaited. A design takes a minute or two and puts its rows back as it lands; waiting for the whole
     // refill held every idle worker until the slowest design finished.
@@ -1915,6 +2113,9 @@ async function workLoop(worker) {
     }
     active.delete(row.id);
     worker.child = null;
+    // Guard findings of this run join those of the row's earlier runs (narrower retry, escalation): the hits they
+    // added are still in the tree when a later run lands the row.
+    if (out.guard?.length) guardCarry.set(row.id, [...(guardCarry.get(row.id) ?? []), ...out.guard]);
     if (state.stop && !out.ok) { logTail(worker, "stopped mid-row; not recorded"); break; }
     const tokens = (out.usage?.input_tokens ?? 0) + (out.usage?.cache_read_input_tokens ?? 0) + (out.usage?.cache_creation_input_tokens ?? 0);
     state.totals.in += tokens; state.totals.out += out.usage?.output_tokens ?? 0; rowCost += addCost(out.cost);
@@ -2015,6 +2216,7 @@ async function workLoop(worker) {
     }
     entry.final = true; entry.status = good ? entry.status : "blocked";
     finished.set(row.id, entry);
+    if (!good) guardCarry.delete(row.id);
     // Circuit breaker: a run of rows that do not land means something systemic (red tree, bad prompt,
     // provider trouble). Pause and say so instead of spending the budget on it.
     failStreak = good ? 0 : failStreak + 1;
@@ -2052,6 +2254,20 @@ async function workLoop(worker) {
       sinceCheckpoint++;
       const flat = v => String(v ?? "").replace(/\s+/g, " ").trim();
       try { appendFileSync(path.join(dir, "changes.md"), `${row.id} | ${entry.files.join(", ")} | ${flat(entry.summary)} | ${flat(entry.tests) || "-"}\n`); } catch { /* best effort */ }
+      // Landing guard: architecture rules a pattern can decide, on what the row's runs added (swarm-guard.mjs).
+      // The row lands either way; a hard finding is recorded on it and becomes one ENG-ARCH-GRD fix row per file.
+      const added = mergeFindings(root, guardCarry.get(row.id) ?? []).filter(g => g.rule !== "oracle" || !isOracleRow(row.id));
+      if (added.length) {
+        entry.guard = added.map(g => `${g.rule}${g.hard ? "" : "?"}:${g.file}`).slice(0, 8);
+        const hard = added.filter(g => g.hard);
+        if (hard.length) {
+          state.totals.guard = (state.totals.guard ?? 0) + 1;
+          const ids = guardRows({ root, rowId: row.id, findings: hard, log: m => event(m) });
+          if (ids.length) ledgerChanged();
+          event(`${row.id}: guard: ${guardLine(hard)}${ids.length ? `; fix row(s) ${ids.join(", ")}` : ""}`);
+        }
+      }
+      guardCarry.delete(row.id);
       if (entry.wired === false || (entry.wired === undefined && UNWIRED.test(entry.summary ?? ""))) { state.totals.scaffold = (state.totals.scaffold ?? 0) + 1; entry.unwired = true; }
       if (!parsed?.scenario && prior?.scenario) entry.scenario = prior.scenario; // a wire/continue pass keeps the row's proof
       let proofWhy = parsed?.scenario ? null : entry.scenario || /no observable effect/i.test(entry.summary ?? "") ? null : "no scenario returned";
@@ -2237,6 +2453,88 @@ async function prove(manual = false, idle = false) {
   }
   state.lastProof = { at: Date.now(), ok: fail === 0, pass, fail };
   event(`proof: ${pass} row(s) proven, ${fail} sent back${rewrite ? `, ${rewrite} scenario(s) to rewrite` : ""}`);
+  persist();
+  // The engine is built and current: replay the fixed scenarios in it too. Never fails a proof run.
+  try { await verifyDrift(); } catch (error) { event("replay: not run (" + String(error.message).slice(0, 100) + ")"); }
+}
+
+// ---- replay check (swarm-verify.mjs; no model cost) ----
+// The engine's own fixed scenarios, run in the engine the proof step just built, at most once per
+// --verify-every-min (60). A world hash that moved is confirmed by a second run of the same exe before anyone
+// hears of it; what the second run contradicts is a nondeterministic scenario, which is its own finding.
+// --no-verify turns it off. State: <state>/verify-baseline.json (last run), <state>/verify-drift.jsonl (history).
+const verifyFile = path.join(dir, "verify-baseline.json"), driftFile = path.join(dir, "verify-drift.jsonl");
+async function verifyDrift() {
+  if (!cfg.verify || state.stop || state.hold || !existsSync(debugExe)) return;
+  const base = readJson(verifyFile, null);
+  if (base?.at && Date.now() - base.at < cfg.verifyEveryMin * 60_000) return;
+  const run = () => runVerify({ exe: debugExe, cwd: path.join(proofTarget, "verify"), env: proofEnv(),
+    onChild: child => { proofChild = child; child.once("close", () => { if (proofChild === child) proofChild = null; }); } });
+  state.checkpointing = "replaying the fixed scenarios for the world-hash check";
+  const first = await run();
+  const names = Object.keys(first.states), passing = n => first.states[n].startsWith("hash:");
+  if (!names.length) { event(`replay: the engine ran no scenario (${first.note || "no output"})`); return; }
+  const hashed = names.filter(passing).length, secs = Math.round(first.ms / 1000);
+  if (!first.complete) {
+    // A cut-off run (timeout, Stop all) is not a baseline: its missing scenarios would read as gone. Keep the old
+    // states and wait out the interval, so a build too slow for the replay does not hold every proof run.
+    writeFileSync(verifyFile, JSON.stringify({ ...(base ?? {}), at: Date.now() }, null, 1));
+    event(`replay: cut off after ${secs} s with ${names.length} scenario(s) done; baseline kept`);
+    return;
+  }
+  // A scenario found unstable stays out of the comparison for a day, then gets a fresh chance.
+  const unstable = Object.fromEntries(Object.entries(base?.unstable ?? {}).filter(([, at]) => at > Date.now() - 86_400_000));
+  const save = () => writeFileSync(verifyFile, JSON.stringify({ at: Date.now(), ms: first.ms, states: first.states, unstable }, null, 1));
+  if (!base?.states) {
+    // First run: this is the baseline. Scenarios that cannot run check nothing, so each becomes a row.
+    const stale = names.filter(n => !passing(n)).map(n => ({ name: n, kind: "stale", why: first.states[n] }));
+    const ids = verifyRows({ root, items: stale, log: m => event(m) });
+    if (ids.length) ledgerChanged();
+    save();
+    state.lastVerify = { at: Date.now(), ok: !stale.length, scenarios: names.length, hashed, changed: 0, broke: stale.length, unstable: 0, secs };
+    event(`replay: baseline of ${names.length} scenario(s), ${hashed} hashed, ${stale.length} not running${ids.length ? `; row(s) ${ids.join(", ")}` : ""} (${secs} s)`);
+    return;
+  }
+  let drift = driftOf(base.states, first.states, new Set(Object.keys(unstable))), flaky = [], second = null;
+  if (drift.changed.length || drift.broke.length) {
+    state.checkpointing = "replaying once more: a world hash moved";
+    second = await run();
+    // A cut-off second run still counts for the scenarios it finished.
+    flaky = unstableOf(first.states, second.states);
+    for (const n of flaky) unstable[n] = Date.now();
+    if (flaky.length) drift = driftOf(base.states, first.states, new Set(Object.keys(unstable)));
+  }
+  // Suspects, not culprits: rows that landed engine or content changes since the last run. Other sessions edit
+  // this tree too, so nothing is sent back to a row on this evidence; the regression itself becomes a row.
+  const suspects = [...finished.values()].filter(r => r?.final && /^(building|playable|proven)$/.test(r.status ?? "") && (r.at ?? 0) > base.at && !offEngine(r)
+    && (r.files ?? []).some(f => /^(crates|assets)\//.test(String(f).replaceAll("\\", "/")))).map(r => r.id).slice(0, 12);
+  // Keys: a regression is a new finding each time; an unstable scenario is filed once a month; a scenario that
+  // never ran is filed once (the baseline run writes three, the rest follow here).
+  const items = [
+    ...drift.broke.map(b => ({ name: b.name, kind: "broke", why: b.why, key: String(base.at) })),
+    ...flaky.map(n => ({ name: n, kind: "unstable", why: `${first.states[n]} then ${second.states[n]}`, key: new Date().toISOString().slice(0, 7) })),
+    ...names.filter(n => !passing(n) && base.states[n] !== undefined && !base.states[n].startsWith("hash:")).map(n => ({ name: n, kind: "stale", why: first.states[n] })),
+    // The builder contract is "default behaviour stays identical", so a moved hash with swarm rows in the window
+    // is worth one investigation row for the whole batch.
+    ...(drift.changed.length && suspects.length ? [{ name: drift.changed[0], kind: "changed", why: drift.changed.join(", "), key: String(base.at) }] : []),
+  ];
+  const ids = verifyRows({ root, items, suspects, log: m => event(m) });
+  if (ids.length) ledgerChanged();
+  if (drift.any || flaky.length) {
+    const moved = [...drift.changed, ...drift.broke.map(b => b.name)];
+    try { appendFileSync(driftFile, JSON.stringify({ at: Date.now(), changed: drift.changed, broke: drift.broke, fixed: drift.fixed, unstable: flaky, suspects, rows: ids }) + "\n"); } catch { /* best effort */ }
+    if (moved.length) for (const id of suspects) {
+      const entry = finished.get(id);
+      if (!entry) continue;
+      entry.drift = moved.slice(0, 6);
+      appendFileSync(resultsFile, JSON.stringify(entry) + "\n");
+    }
+  }
+  save();
+  state.lastVerify = { at: Date.now(), ok: !drift.broke.length && !flaky.length, scenarios: names.length, hashed, changed: drift.changed.length, broke: drift.broke.length, fixed: drift.fixed.length, unstable: flaky.length, secs };
+  event(drift.any || flaky.length
+    ? `replay: ${drift.changed.length} hash(es) moved${drift.changed.length ? ` (${drift.changed.slice(0, 4).join(", ")})` : ""}, ${drift.broke.length} broke, ${drift.fixed.length} fixed, ${flaky.length} unstable; suspects ${suspects.join(", ") || "none from the swarm"}${ids.length ? `; row(s) ${ids.join(", ")}` : ""}`
+    : `replay: ${names.length} scenario(s) unchanged, ${hashed} hashed (${secs} s)`);
   persist();
 }
 
@@ -2506,6 +2804,10 @@ const server = createServer((req, res) => {
       if (Number.isFinite(b.proveBatch) && b.proveBatch >= 1 && b.proveBatch <= 50) cfg.proveBatch = b.proveBatch;
       if (Number.isFinite(b.breaker) && b.breaker >= 0 && b.breaker <= 50) cfg.breaker = b.breaker;
       if (Number.isFinite(b.proofPerHour) && b.proofPerHour >= 0 && b.proofPerHour <= 120) cfg.proofPerHour = b.proofPerHour;
+      // Google slots: main (builds, cross-review) and cheap (read-only passes). Ids as `agy models` prints them.
+      for (const k of ["googleModel", "googleModelCheap"]) if (typeof b[k] === "string" && /^gemini-[\w.-]{3,60}$/.test(b[k])) cfg[k] = b[k];
+      // Read-only Gemini planning of upcoming rows (prepTick). Live so a long Claude pause can be used without a relaunch.
+      if (["auto", "always", "off"].includes(b.googlePrep)) { cfg.googlePrep = b.googlePrep; prepView(); }
       event(`settings: ${JSON.stringify(b).slice(0, 160)}`); saveSettings(); persist();
       res.writeHead(204); res.end();
     });

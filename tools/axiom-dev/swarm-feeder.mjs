@@ -12,6 +12,8 @@ const RULE = {
   unwrap: "replace the unwrap/expect with error handling that keeps behaviour (return, skip or log); startup and tests may keep it",
   todo: "settle the stale TODO/FIXME note: do the small thing it names, or reword it so it states what is true now",
   "wall-clock": "remove the wall-clock read from simulation or generation logic; use the fixed step or a positional seeded hash",
+  "wall-budget": "replace the wall-time bound on world or simulation edits with a counted bound that gives the same work on every machine",
+  "map-order": "sort keys or use an ordered container where hash order reaches saved, replicated or simulated state",
 };
 const clean = text => String(text ?? "").replace(/[|\r\n`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
 
@@ -263,19 +265,31 @@ export async function feedPerf({ root, limit = 3, everyMs = PERF_EVERY_MS, isOpe
   const picked = [], keys = new Set();
   for (const h of hits) { if (keys.has(h.key)) continue; keys.add(h.key); picked.push(h); if (picked.length >= limit) break; }
   const flat = t => String(t).replace(/[|\r\n`]+/g, " ").replace(/\s+/g, " ").trim();
+  // Profile in the prompt (PerfAgent, 2026: 26% -> 74% solved from profiler context alone): the builder sees every
+  // stage of the scene ranked, not one number, plus the counters. Counters (triangles, draws) have no timing noise,
+  // so a landed row is first judged by whether the counter it names moved; ms only by the next interleaved bench.
+  const COUNTERS = { tris: "latest_scene.terrain_tris", terrainDraws: "frame.terrain_draws", shadowDraws: "frame.shadow_draws", draws: "draws" };
+  const countersOf = m => Object.fromEntries(Object.entries(COUNTERS).filter(([, key]) => typeof m[key] === "number").map(([name, key]) => [name, m[key]]));
+  const profileOf = m => Object.entries(m).filter(([k, v]) => typeof v === "number" && /^(gpu_avg_ms|cpu_avg_ms)\.|^frame\.(stream_ms|render_cpu_ms|gpu_pass_ms|gpu_shadow_ms|globe_ms)$/.test(k))
+    .sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(", ");
+  const counterDelta = (now, prev) => !prev ? "" : Object.entries(now).filter(([n]) => typeof prev[n] === "number")
+    .map(([n, v]) => `${n} ${prev[n]} -> ${v}`).join(", ");
   const rows = picked.map(h => {
     const id = `ENG-REN-PF${String(st.next++).padStart(3, "0")}`;
     const k = `${h.key}@${h.scene}`, prev = st.last[k];
-    const trend = prev ? ` Previous measurement ${prev.ms.toFixed(2)} ms on ${prev.date} (rev ${prev.rev}, row ${prev.row}); that row is judged by this delta.` : "";
+    const counters = countersOf(h.m), moved = counterDelta(counters, prev?.counters);
+    const trend = prev ? ` Previous measurement ${prev.ms.toFixed(2)} ms on ${prev.date} (rev ${prev.rev}, row ${prev.row}); that row is judged by this delta${moved ? `; counters since then: ${moved}` : ""}.` : "";
+    const profile = ` Scene profile, slowest first: ${profileOf(h.m) || "n/a"}. Counters: ${Object.entries(counters).map(([n, v]) => `${n} ${v}`).join(", ") || "n/a"}.`
+      + " Before editing, write in your summary the delta you predict for this stage and which counter (tris, draws) your change should move and by how much; a row whose named number does not move gets no credit, and caching inside the measured loop or special-casing the bench scene is rejected.";
     const ev = `Measured ${today} by the swarm perf feeder, frame_bench scene ${h.scene}, ${h.m.adapter ?? "GPU"} ${h.m.res ?? ""}, rev ${h.m.rev}${h.m.dirty_tree ? " (dirty tree)" : ""}${h.m.contended_passes ? ", builds were running" : ""}: ${h.label} ${h.ms.toFixed(2)} ms (floor ${h.floor} ms); p50 ${h.m.p50_frame_ms} ms, p95 ${h.m.p95_frame_ms} ms, p99 ${h.m.p99_frame_ms} ms, ${h.m.avg_fps} fps, ${h.m.draws} draws.${trend} Reproduce: python -I scripts/frame_bench.py run ${h.scene}. Report what you changed and what you could not measure; do not claim a gain without a bench run.`;
     st.rows[k] = id;
-    st.last[k] = { ms: h.ms, date: today, rev: h.m.rev, row: id };
-    return `| ${id}: ${h.label} at ${h.scene} | Swarm perf feeder, measured; no source note | ${h.mapping} | T05 | M | P1 | builder | M1.5 | R6 | ${flat(ev + " " + h.brief)} |\n`;
+    st.last[k] = { ms: h.ms, date: today, rev: h.m.rev, row: id, counters };
+    return `| ${id}: ${h.label} at ${h.scene} | Swarm perf feeder, measured; no source note | ${h.mapping} | T05 | M | P1 | builder | M1.5 | R6 | ${flat(ev + profile + " " + h.brief)} |\n`;
   });
   // Every measured stage is recorded, so a later row quotes the trend even for stages that got no row now.
   for (const [scene, m] of Object.entries(scenes)) for (const [key, metric] of PERF_STAGES) {
     const ms = value(m, metric), k = `${key}@${scene}`;
-    if (typeof ms === "number" && !picked.some(p => `${p.key}@${p.scene}` === k)) st.last[k] = { ms, date: today, rev: m.rev, row: st.last[k]?.row ?? "none" };
+    if (typeof ms === "number" && !picked.some(p => `${p.key}@${p.scene}` === k)) st.last[k] = { ms, date: today, rev: m.rev, row: st.last[k]?.row ?? "none", counters: countersOf(m) };
   }
   writeFileSync(stateFile, JSON.stringify(st, null, 1));
   const calibrated = await feedCalibration(root, log);
@@ -406,25 +420,45 @@ LENS THIS ROUND: close the engine gap to Unreal Engine 5, Unity, Godot and the s
 export function initiativePrompt({ recent = [], want = 4, lens = "product" }) {
   return `You are the product and engine lead for a voxel game (Rust + wgpu, content in assets/*.ron). The work queue is empty. Nobody will tell you what to do: decide it yourself.${lens === "competitor" ? COMPETITOR_LENS : ""}
 Pick ${want} concrete, player-visible or engine-visible improvements the game needs next, then reply. Read docs/MASTER_PLAN.md, docs/GAME_DESIGN.md, docs/ARCHITECTURE.md, docs/TRACKING.md and the code (use at most 12 lookups) to find real gaps: systems that exist as unwired helpers, features the docs promise that the tree lacks, rough edges in the first hour of play, missing content in assets/*.ron, tooling gaps.
-Owner priorities, in order: frame time and smoothness on weak hardware (integrated GPUs, 4-core CPUs); fine-scale quality within 64 m of the player over far-field or planet-scale work; simulation (fluids, sand, rigid bodies, thermal) that stays fixed-step, deterministic and cheap. Prefer picks that move a number a headless engine op or bench already reports.
-Rules: each pick is ONE slice a builder finishes in under 300 changed lines in at most 3 files, wired to a caller so a player or an engine op can observe it. Every pick changes engine or game code under crates/ (not examples/) or assets/*.ron: no review documents, acceptance tables, plans or example-binary reports, since nothing in the running game observes them. Name real files in the tree. Plain descriptive names only, no new lore or proper nouns. No new dependencies, no wire-format change; new behaviour sits behind a world rule, preference or switch that defaults to the old path. Do not repeat these recent rows:
+Owner priorities, in order: believable terrain on Planet worlds (2026-11-29: the owner called the world horrible: smooth hillsides, bedrock that ignores its beds, flat dark rock; generator work goes in crates/worldgen/src/planetary behind the current gate in crates/voxel/src/config.rs and must move a number a headless op or the planet lab stats report, such as riser fraction, drainage density or exposed-bed variety); frame time and smoothness on weak hardware (integrated GPUs, 4-core CPUs); fine-scale quality within 64 m of the player over far-field or planet-scale work; simulation (fluids, sand, rigid bodies, thermal) that stays fixed-step, deterministic and cheap. Prefer picks that move a number a headless engine op or bench already reports.
+Known player-visible problems found by playing the owner's saves (2026-11-30); prefer these over diagnostic-only probes, and at most one pick may be a probe: terrain GPU cost at view 64 (still 29.5 ms with the depth prepass; cut the cost, report the stage time); startup spends 30-60 s compiling shaders (cache or defer pipeline creation, report the startup time); ice at 25 C never melts (thermal rule in crates/app/src/simulation, fixed-step, report melt ticks); overcast shadows are lit with grey light and ice edges speckle (looks: pick only the saved-scene capture hook or read-only op that makes the fix checkable before and after).
+Rules: each pick is ONE slice a builder finishes in under 300 changed lines in at most 3 files, wired to a caller so a player or an engine op can observe it. Every pick changes engine or game code under crates/ (not examples/) or assets/*.ron: no review documents, acceptance tables, plans or example-binary reports, since nothing in the running game observes them. Name real files in the tree. Do not pick a change to how something looks (shader colour, grade, material palette, sky, clouds): nothing headless can judge it and the owner rejects looks that were not compared in before and after captures; pick the read-only op or capture hook that would make such a change checkable instead. Plain descriptive names only, no new lore or proper nouns. No new dependencies, no wire-format change; new behaviour sits behind a world rule, preference or switch that defaults to the old path. Do not repeat these recent rows:
 ${recent.slice(0, 40).map(l => "- " + String(l).slice(0, 90)).join("\n")}
 Reply with exactly ${want} lines and nothing else, each: ROW: <short label> | <area: what changes in one sentence> | <detailed work order: files, symbols, numbers, the switch, the caller that reaches it, what to observe. Files: \`path\`, \`path\`>`;
 }
 /** Parse the lead's ROW lines into matrix rows; skips ids already present. */
+/** Why a `label | area | notes` body is refused, or null. One rule list for the lead's picks and the panel's form. */
+export function initiativeRefusal(body, have = "", seen = []) {
+  const [label, area, notes] = String(body).split("|").map(clean);
+  if (!label || !area || !notes) return "A row needs three parts separated by |: label, area, work order";
+  if (notes.length < 60) return "The work order is shorter than 60 characters; name files, symbols and what to observe";
+  if (!/`[^`]+`/.test(body)) return "The work order names no file in backticks";
+  // A pick whose files are all docs or example binaries cannot be observed by the running engine (2026-11-28:
+  // the lead wrote acceptance tables and planet_lab reports whose proof passes all said "no observable effect").
+  const named = [...String(body).matchAll(/`([^`\s]+\/[^`\s]+)`/g)].map(x => x[1].replace(/\\/g, "/"));
+  if (named.length && named.every(f => /^docs\/|\.md$|\/examples\//.test(f))) return "Every named file is a document or an example binary; the swarm's proof cannot observe those, so build it in the main session";
+  const id = initiativeRowId(label);
+  if (have.includes(id + ":") || seen.includes(id)) return "A row with this label already exists (" + id + ")";
+  return null;
+}
+/** A row typed into the panel: appended when accepted, otherwise the reason it was refused. */
+export function submitInitiativeRow(root, { label, area, notes } = {}) {
+  const part = value => String(value ?? "").replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+  const text = [label, area, notes].map(part).join(" | ");
+  const file = path.join(root, autoMatrixPath);
+  const reason = initiativeRefusal(text, existsSync(file) ? readFileSync(file, "utf8") : "");
+  if (reason) return { ok: false, reason };
+  appendInitiativeRows({ root, text: "ROW: " + text });
+  return { ok: true, id: initiativeRowId(part(label)) };
+}
 export function initiativeRows(text, have = "") {
   const rows = [];
   for (const line of String(text ?? "").replace(/\r/g, "").split("\n")) {
     const m = line.trim().replace(/^[-*\d.)\s]+/, "").match(/^\**ROW\**:\s*(.+)$/);
     if (!m) continue;
-    const [label, area, notes] = m[1].split("|").map(clean);
-    if (!label || !area || !notes || notes.length < 60 || !/`[^`]+`/.test(m[1])) continue;
-    // A pick whose files are all docs or example binaries cannot be observed by the running engine (2026-11-28:
-    // the lead wrote acceptance tables and planet_lab reports whose proof passes all said "no observable effect").
-    const named = [...m[1].matchAll(/`([^`\s]+\/[^`\s]+)`/g)].map(x => x[1].replace(/\\/g, "/"));
-    if (named.length && named.every(f => /^docs\/|\.md$|\/examples\//.test(f))) continue;
+    if (initiativeRefusal(m[1], have, rows.map(r => r.id))) continue;
+    const [label, area] = m[1].split("|").map(clean);
     const id = initiativeRowId(label);
-    if (have.includes(id + ":") || rows.some(r => r.id === id)) continue;
     const notesOut = String(m[1].split("|").slice(2).join(" ")).replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 900);
     rows.push({ id, line: `| ${id}: ${label} | Swarm initiative; chosen by the lead, no source note | ${area} | T05 | M | P1 | builder | M1.5 | R6 | ${notesOut} |\n` });
   }

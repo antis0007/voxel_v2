@@ -1,0 +1,161 @@
+{
+ "note": "Sky poses for seed 2738958700, planet world, 1 m voxels. time is the game's tick of day (0 to 24000, local solar time: 0 sunrise, 6000 noon, 12000 sunset); yaw is the compass bearing in radians (0 north, 1.57 east); pitch is radians above the horizon. Sun bearings were measured with `engine-cli sky` on 2026-11-29: at this spot the sun rises at bearing 353, passes 81 degrees up at noon and sets at bearing 184. weather is a `weather-set` name (clear, partly, overcast, storm, winter).",
+ "poses": [
+  {
+   "id": "zenith-noon",
+   "time": 6000,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 0,
+   "pitch": 1.5,
+   "note": "Zenith at midday: the sun stands 81 degrees up here, so it is in the frame; glare size, depth of blue around it, no banding"
+  },
+  {
+   "id": "sun-high",
+   "time": 9000,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 3.367,
+   "pitch": 0.764,
+   "note": "Centred on the sun 44 degrees up: glare size, no clipping beyond the disc"
+  },
+  {
+   "id": "horizon-noon",
+   "time": 6000,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 0,
+   "pitch": 0.12,
+   "note": "Horizon away from the sun at midday: whitening toward the horizon"
+  },
+  {
+   "id": "sun-low-evening",
+   "time": 11300,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 3.316,
+   "pitch": 0.15,
+   "note": "Low sun: warm band near the sun only, sky above stays blue"
+  },
+  {
+   "id": "anti-sun-evening",
+   "time": 11300,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 0.175,
+   "pitch": 0.2,
+   "note": "Opposite the low sun: shadow band and pale arch above it"
+  },
+  {
+   "id": "dusk",
+   "time": 12300,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 3.215,
+   "pitch": 0.2,
+   "note": "After sunset: smooth gradient, no steps"
+  },
+  {
+   "id": "night-zenith",
+   "time": 18000,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 0,
+   "pitch": 1.5,
+   "note": "Night zenith: stars, bodies, no lifted blacks"
+  },
+  {
+   "id": "dawn",
+   "time": 23700,
+   "weather": "clear",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 6.159,
+   "pitch": 0.2,
+   "note": "Before sunrise: mirror of dusk"
+  },
+  {
+   "id": "overcast-noon",
+   "time": 6000,
+   "weather": "overcast",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 0,
+   "pitch": 0.5,
+   "note": "Overcast midday: grey without hue, soft base detail"
+  },
+  {
+   "id": "storm",
+   "time": 6000,
+   "weather": "storm",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 0,
+   "pitch": 0.4,
+   "note": "Storm deck: dark base, light breaks"
+  },
+  {
+   "id": "partly-evening",
+   "time": 11300,
+   "weather": "partly",
+   "position_m": [
+    10.3,
+    320,
+    -3.3
+   ],
+   "yaw": 3.316,
+   "pitch": 0.35,
+   "note": "Lit cloud edges at low sun: colour from the light, not a tint"
+  },
+  {
+   "id": "high-altitude",
+   "time": 9000,
+   "weather": "partly",
+   "position_m": [
+    10.3,
+    2600,
+    -3.3
+   ],
+   "yaw": 0.175,
+   "pitch": -0.2,
+   "note": "2.6 km up, sun behind: cloud tops, haze toward the limb, the curve of the horizon"
+  }
+ ]
+}

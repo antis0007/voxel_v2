@@ -11,6 +11,10 @@ import { settleOnce } from "./swarm-check.mjs";
 
 // Provider/infra noise is not a codebase lesson; it would crowd out real rules.
 const NOISE = /limit|resets? \d|rate.?limit|credit|quota|overloaded|ECONN|ETIMEDOUT|stalled|no result|CLI not found|connection problem|disk/i;
+// A provider banner is never a lesson of either kind. 2026-11-28: the top lesson (seen 9 times) was "You've hit your
+// 5-hour limit · resets 3am": the distilling call itself hit the limit and its banner was stored as the rule, and
+// proof lessons skip NOISE (engine facts may say "limit" or "quota"), so it reached every scenario prompt.
+const BANNER = /hit your [^.]{0,40}limit|usage limit|rate.?limit|\bresets? (at )?\d|out of (extra )?(usage|credits?)|overloaded|ECONN|ETIMEDOUT|CLI not found|invalid api key|please run \/login/i;
 // Lessons that tell agents to stop, escalate or "grep first" contradict OWNER POLICY (build the missing owner)
 // or repeat the tool rules already in every prompt; 12 of 12 live lessons were this shape. Row-specific
 // keyword hints ("grep for altar") help no other row either.
@@ -33,7 +37,7 @@ export function createBrain({ dir, root, childEnv, event, claude = process.env.A
   try {
     if (existsSync(lessonsFile)) lessons = JSON.parse(readFileSync(lessonsFile, "utf8"))
       .map(l => ({ ...l, kind: l.kind ?? (PROOFISH.test(l.text) ? "proof" : "code") }))
-      .filter(l => (l.kind === "proof" || !NOISE.test(l.text)) && !UNHELPFUL.test(l.text) && !MISREAD.test(l.text));
+      .filter(l => !BANNER.test(l.text) && (l.kind === "proof" || !NOISE.test(l.text)) && !UNHELPFUL.test(l.text) && !MISREAD.test(l.text));
   } catch { lessons = []; }
   const save = () => { try { writeFileSync(lessonsFile, JSON.stringify(lessons)); } catch { /* best effort */ } };
 
@@ -123,7 +127,7 @@ export function createBrain({ dir, root, childEnv, event, claude = process.env.A
       : "Distil ONE reusable rule (max 22 words, imperative) from an agent's failure report that would help agents working on OTHER rows of this Rust voxel codebase: a concrete fact such as where a tick, table or save field lives, or a compile trap. Agents already search with Grep and must build missing owners rather than stop, so never advise searching first, stopping, escalating or reporting blocked. Reply NONE if no such fact exists.",
       `Row ${entry.id}: ${entry.label}\nStatus: ${entry.status}\nReport: ${String(entry.summary).slice(0, 500)}`);
     const line = text.split("\n")[0].replace(/^[-*\d.\s]+/, "").trim();
-    if (!line || /^none\b/i.test(line) || line.length > 220 || UNHELPFUL.test(line) || MISREAD.test(line)) return;
+    if (!line || /^none\b/i.test(line) || line.length > 220 || BANNER.test(line) || UNHELPFUL.test(line) || MISREAD.test(line)) return;
     const dup = lessons.find(l => l.kind === kind && similar(l.text, line) > 0.7);
     if (dup) { dup.n++; dup.at = Date.now(); } else lessons.push({ text: line, n: 1, at: Date.now(), kind });
     lessons.sort((a, b) => b.n - a.n || b.at - a.at);

@@ -653,7 +653,10 @@ function paintLog(s){const c=s.cfg;$('l-sub').textContent=`${(s.events||[]).leng
   put('l-lessons',(s.lessons||[]).map(l=>`<div><time>×${l.n}</time>${H(l.text)}</div>`).join('')||'<div>No lessons yet.</div>');
   const kv=[['Family',c.family],['Agents',crew().length],['Scout',c.scout?'on':'off'],['Context',c.context!==false?'on':'off'],['Explore limit',c.exploreTurns+' turns'],['Checkpoint',c.checkpointEvery?'every '+c.checkpointEvery+' rows':'off'],
     ['Design stage',c.decide===false?'off':(c.decideMax??24)+' / hour'],['Live proof',c.prove===false?'off':'on, batch '+(c.proveBatch??3)],['Continue passes',(c.maxCont??4)+' (up to '+(c.maxContDry??c.maxCont??4)+' when idle)'],['Circuit breaker',c.breaker||'off'],
-    ['Last proof',s.lastProof?(s.lastProof.ok?'passed':'mismatches')+' · '+dur(s.now-s.lastProof.at)+' ago':'not run'],['Last checkpoint',s.lastCheckpoint?(s.lastCheckpoint.ok?'clean':'failed')+' · '+dur(s.now-s.lastCheckpoint.at)+' ago':'not run']];
+    ['Last proof',s.lastProof?(s.lastProof.ok?'passed':'mismatches')+' · '+dur(s.now-s.lastProof.at)+' ago':'not run'],
+    ['Look check',s.lastLook?`${s.lastLook.moved} of ${s.lastLook.scenes} scene(s) moved · ${dur(s.now-s.lastLook.at)} ago`:'not run'],
+    ['Fault canaries',s.lastCanary?`${s.lastCanary.caught} of ${s.lastCanary.built} planted faults noticed · ${dur(s.now-s.lastCanary.at)} ago`:'not run'],
+    ['Last replay',s.lastVerify?`${s.lastVerify.hashed}/${s.lastVerify.scenarios} hashed, ${s.lastVerify.changed||0} moved, ${s.lastVerify.broke||0} broken, ${s.lastVerify.unstable||0} unstable · ${dur(s.now-s.lastVerify.at)} ago`:'not run'],['Last checkpoint',s.lastCheckpoint?(s.lastCheckpoint.ok?'clean':'failed')+' · '+dur(s.now-s.lastCheckpoint.at)+' ago':'not run']];
   put('l-cfg',kv.map(([k,v])=>`<dt>${H(k)}</dt><dd>${H(v)}</dd>`).join(''))}
 
 /* ---------- inspector ---------- */
