@@ -3362,8 +3362,12 @@ fn fs_main(in: VsOut) -> WorldOutput {
     if in.ao_strength >= 4.0 {
         // Celestial geometry bypasses ordinary material fog below.
         if uw_active() || lava_eye_active() { discard; }
-        // Same compressed spherical datum as orbital::megastructures.
-        let radius = 1592750.0;
+        // The ground sphere that places the structures: the real planet on
+        // planet worlds (cam.planet[0].x, w 0 or 1), else the compressed
+        // spherical datum of orbital::megastructures. Occluding with the
+        // compressed sphere on the small planet cut hulls off above the horizon.
+        let planet_ground = cam.planet[0].x > 0.0 && cam.planet[0].w > -0.5 && cam.planet[0].w < 1.5;
+        let radius = select(1592750.0, cam.planet[0].x, planet_ground);
         // Preserve the small altitude before adding the planetary radius.
         let observer_altitude = max(cam.camera_pos.y, 0.0);
         let observer_radius = radius + observer_altitude;
