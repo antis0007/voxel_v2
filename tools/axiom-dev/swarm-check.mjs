@@ -37,10 +37,11 @@ export const APP = "minecraft_style_voxel_prototype";
 export const validPackage = p => (/^[\w-]{1,64}$/.test(p ?? "") ? p : APP);
 
 // One cargo check, reduced to what an agent needs: ok, error lines, warning count and a short text.
-export function runCheck(pkg, { root = process.cwd(), env = process.env, timeoutMs = 25 * 60_000 } = {}) {
+/** `args` replaces the cargo arguments (the workspace test-code check); `pkg` then only names the run. */
+export function runCheck(pkg, { root = process.cwd(), env = process.env, timeoutMs = 25 * 60_000, args = null } = {}) {
   return new Promise(resolve => {
     let out = "";
-    const child = spawn("cargo", ["check", "-p", pkg, "--message-format", "short"], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("cargo", args ?? ["check", "-p", pkg, "--message-format", "short"], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     const take = c => { out = (out + c).slice(-400_000); };
     child.stdout.setEncoding("utf8").on("data", take);
     child.stderr.setEncoding("utf8").on("data", take);

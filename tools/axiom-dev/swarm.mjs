@@ -81,7 +81,7 @@ import { blameContent, engineOps, normalizeScenario, pendingProof, scenarioFile,
 // Read once at start; a restart picks up ops the engine gained since.
 const ENGINE_OPS = engineOps(root);
 import { createBrain } from "./swarm-brain.mjs";
-import { createGuard, guardLine, guardRows, hash8, isOracleRow, mergeFindings } from "./swarm-guard.mjs";
+import { appendAutoRows, clean, createGuard, guardLine, guardRows, hash8, isOracleRow, mergeFindings } from "./swarm-guard.mjs";
 import { driftOf, runVerify, unstableOf, verifyRows } from "./swarm-verify.mjs";
 import { LOOK_FILES, lookLine, lookRows, runLook } from "./swarm-look.mjs";
 import { APP, killChecks, runCheck, runTables, settleOnce, treeKill, validPackage } from "./swarm-check.mjs";
@@ -2300,6 +2300,37 @@ async function workLoop(worker) {
 }
 
 // Self-correction: quiesce, compile the whole tree once, and send any compiler errors to a repair agent.
+// Test-code check: the checkpoint compiles shipping code only, so test code rotted unseen. On 2026-11-30 every
+// test target in the workspace failed to compile (53 errors in the app alone: tests left behind by refactors of
+// ResidentEdits, ShardedChunks and new struct fields), which killed the cheapest oracle the swarm has. At most
+// hourly, on a green checkpoint, `cargo check --workspace --tests` (type-check, no codegen, no test run) guards it;
+// errors become one ENG-ARCH-TST row naming the rows landed since the last green run as suspects.
+const testCheckFile = path.join(root, "target", "axiom-dev", "swarm", "test-check.json");
+let testChecking = false;
+async function testCheck() {
+  const last = readJson(testCheckFile, {});
+  if (testChecking || state.hold || Date.now() - (last.at ?? 0) < 3600_000) return;
+  testChecking = true;
+  try {
+    const r = await runCheck("workspace tests", { root, env: childEnv(), args: ["check", "--workspace", "--tests", "--message-format", "short"] });
+    const record = { at: Date.now(), ok: r.ok, errors: r.errors.length, green: r.ok ? Date.now() : last.green ?? 0 };
+    state.lastTestCheck = record;
+    if (!r.ok && r.errors.length) {
+      const files = [...new Set(r.errors.map(e => e.replaceAll("\\", "/").split(":")[0]))].sort();
+      const suspects = [...finished.values()].filter(e => (e.at ?? 0) > (last.green ?? 0) && e.files?.length).map(e => e.id).slice(-12);
+      const id = "ENG-ARCH-TST" + hash8(files.join(","));
+      const notes = clean(`cargo check --workspace --tests fails with ${r.errors.length} error(s) in test code; shipping code compiles. `
+        + `Errors: ${r.errors.slice(0, 15).join(" ; ")}. `
+        + `Task: update ONLY the tests, test-only probes and examples to the current shipping API (read each changed signature or struct first); do not change shipping code to suit a test, do not delete a test unless its subject no longer exists, and do not run the tests. `
+        + `Rows landed since the last green run (suspects): ${suspects.join(", ") || "none recorded"}. Verify with: cargo check --workspace --tests --message-format short. Files: ${files.slice(0, 8).map(f => "\`" + f + "\`").join(", ")}`);
+      const ids = appendAutoRows(root, [{ id, line: `| ${id}: Test code no longer compiles | Swarm test-code check; no source note | tooling: keep every workspace test target compiling | T02 | S | P1 | builder | M1.5 | R6 | ${notes} |\n` }]);
+      if (ids.length) { ledgerChanged(); if (!priority.includes(id)) priority.unshift(id); }
+      event(`test check: ${r.errors.length} error(s) in test code across ${files.length} file(s)${ids.length ? "; row " + ids[0] : ""}`);
+    } else if (r.ok) event("test check: every workspace test target type-checks");
+    writeFileSync(testCheckFile, JSON.stringify(record));
+  } catch (error) { event("test check did not run: " + String(error?.message ?? error).slice(0, 120)); }
+  finally { testChecking = false; }
+}
 async function checkpoint(why) {
   if (state.checkpointing || state.stop) return;
   state.checkpointing = why;
@@ -2329,6 +2360,7 @@ async function checkpoint(why) {
     state.lastCheckpoint = { at: Date.now(), ok: result.ok, errors: result.errors.slice(0, 5) };
     // The checkpoint just compiled the same package the health gate checks; share it instead of re-checking.
     if (result.ok || result.errors.length) setHealth(result.ok, result.errors);
+    if (result.ok) testCheck().catch(() => {});
     if (result.ok) await prove(/proof|supervisor/.test(why), /idle/.test(why));
     // The caller learns whether the tree is green and whether a repair agent had to run (circuit breaker).
     return { ok: result.ok, repaired };
