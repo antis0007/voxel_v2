@@ -375,7 +375,7 @@ impl Travel {
                 let kind = far_kind.context("Shaft has no parent world")?;
                 let mut target = fresh(kind, source);
                 if matches!(kind.realm(), Some(engine_voxel::RealmKind::Lightless
-                    | engine_voxel::RealmKind::Highfold | engine_voxel::RealmKind::Gloaming | engine_voxel::RealmKind::Moon)) {
+                    | engine_voxel::RealmKind::Highfold | engine_voxel::RealmKind::Gloaming | engine_voxel::RealmKind::Moon | engine_voxel::RealmKind::Ringworld)) {
                     target.generator_version = World::default_generator(kind);
                 }
                 target

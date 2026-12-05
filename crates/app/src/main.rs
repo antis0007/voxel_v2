@@ -798,6 +798,7 @@ fn parse_benchmark_config() -> BenchmarkConfig {
                 "highfold" => WorldType::Realm(engine_voxel::RealmKind::Highfold),
                 "gloaming" => WorldType::Realm(engine_voxel::RealmKind::Gloaming),
                 "moon" => WorldType::Realm(engine_voxel::RealmKind::Moon),
+                "ringworld" => WorldType::Realm(engine_voxel::RealmKind::Ringworld),
                 "gilded" => WorldType::Realm(engine_voxel::RealmKind::Gilded),
                 // Explicit legacy selections let reviews reproduce old terrain.
                 "hills" => WorldType::Hills,

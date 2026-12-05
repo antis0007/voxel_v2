@@ -522,6 +522,53 @@ fn tag_camera_relative(vertices: &mut [Vertex3]) {
     }
 }
 
+/// Camera-relative overhead Ringworld sky arch: curves upward from the East/West
+/// horizons across the zenith with metallic rim rails, biosphere continents/oceans,
+/// and a day-clock shadow band.
+fn draw_ringworld_arch(mesh: &mut Model, day: &crate::world::DayNightCycle) {
+    let mark = mesh.vertices.len();
+    let radius = 1150.0_f32;
+    let width = 135.0_f32;
+    let rim_w = 14.0_f32;
+    let segments = 48_usize;
+    let sun_phase = day.time_of_day() * std::f32::consts::TAU;
+    let a0 = 0.08_f32;
+    let a1 = std::f32::consts::PI - 0.08_f32;
+    for i in 0..segments {
+        let t0 = i as f32 / segments as f32;
+        let t1 = (i + 1) as f32 / segments as f32;
+        let ang = a0 + (a1 - a0) * (0.5 * (t0 + t1));
+        let seg_len = radius * (a1 - a0) / segments as f32 * 1.06;
+        // Center of arch sits directly overhead (y = radius * (1 - cos) shifted so ends meet horizon).
+        let cx = radius * ang.cos();
+        let cy = radius * ang.sin() - 40.0;
+        let center = Vec3::new(cx, cy, 0.0);
+        // Tangent along the ring arch in the XY plane.
+        let rot = Quat::from_rotation_z(ang - std::f32::consts::FRAC_PI_2);
+
+        // Day/night terminator band moving across the far side of the ring.
+        let lit = (0.35 + 0.65 * (ang * 2.0 + sun_phase).sin().max(0.0)).clamp(0.18, 1.0);
+        let land_wave = (ang * 11.0).sin() * 0.5 + (ang * 23.0).cos() * 0.5;
+        let base_col = if land_wave > 0.35 {
+            [0.84 * lit, 0.88 * lit, 0.94 * lit] // high cloud/snow band
+        } else if land_wave > -0.15 {
+            [0.24 * lit, 0.54 * lit, 0.28 * lit] // emerald continent
+        } else {
+            [0.14 * lit, 0.38 * lit, 0.66 * lit] // deep ocean
+        };
+        let rim_col = [0.34 * lit + 0.08, 0.37 * lit + 0.08, 0.42 * lit + 0.09];
+
+        // Inner biosphere ribbon.
+        mesh.cuboid(center, Vec3::new(seg_len, 4.0, width), rot, base_col, 0.0);
+        // North and South metallic retaining rim rails.
+        for side in [-1.0_f32, 1.0] {
+            let rim_pos = center + Vec3::new(0.0, 0.0, side * (width * 0.5 + rim_w * 0.5));
+            mesh.cuboid(rim_pos, Vec3::new(seg_len, 10.0, rim_w), rot, rim_col, 0.0);
+        }
+    }
+    tag_camera_relative(&mut mesh.vertices[mark..]);
+}
+
 /// `step_alpha` is `simulation::fixed::drawn_alpha`: stepped bodies are drawn on the camera's timeline.
 pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::DayNightCycle, pixel_angle: f32, chunks: &crate::render::ChunkCache, step_alpha: f32) -> Vec<Vertex3> {
     let fleet = &world.vehicles;
@@ -579,6 +626,9 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     // Draws nothing unless a foreign body is near; it needs no anchor.
     if world.sample_config().is_planet() || world.sample_config().is_hell() {
         crate::planet::ground_mesh::draw(&mut mesh.vertices, world, player);
+    }
+    if world.world_type == crate::world::WorldType::Realm(engine_voxel::RealmKind::Ringworld) {
+        draw_ringworld_arch(&mut mesh, day);
     }
     network_player::review(&mut mesh,player,world.adventure.time);
     traversal::draw(&mut mesh, player, world.adventure.time);

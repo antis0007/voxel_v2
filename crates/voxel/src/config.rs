@@ -563,10 +563,19 @@ pub enum RealmKind {
     Gloaming,
     /// The moon's ground as voxels, entered by landing on it and left by climbing away.
     Moon,
+    /// Orbital Ringworld megastructure: wrapped cylindrical biosphere strip with rim walls and overhead arch.
+    Ringworld,
 }
 
 impl RealmKind {
-    pub const ALL: [RealmKind; 5] = [RealmKind::Lightless, RealmKind::Gilded, RealmKind::Highfold, RealmKind::Gloaming, RealmKind::Moon];
+    pub const ALL: [RealmKind; 6] = [
+        RealmKind::Lightless,
+        RealmKind::Gilded,
+        RealmKind::Highfold,
+        RealmKind::Gloaming,
+        RealmKind::Moon,
+        RealmKind::Ringworld,
+    ];
     /// Save and checkpoint code; append new kinds, never reorder.
     pub const fn code(self) -> u8 {
         match self {
@@ -575,6 +584,7 @@ impl RealmKind {
             RealmKind::Highfold => 9,
             RealmKind::Gloaming => 10,
             RealmKind::Moon => 11,
+            RealmKind::Ringworld => 12,
         }
     }
     pub fn from_code(code: u8) -> Option<Self> {
@@ -588,6 +598,7 @@ impl RealmKind {
             RealmKind::Highfold => "The Highfold",
             RealmKind::Gloaming => "The Gloaming",
             RealmKind::Moon => "The Moon",
+            RealmKind::Ringworld => "The Ringworld",
         }
     }
     /// One-word label for world lists.
@@ -598,11 +609,12 @@ impl RealmKind {
             RealmKind::Highfold => "Highfold",
             RealmKind::Gloaming => "Gloaming",
             RealmKind::Moon => "Moon",
+            RealmKind::Ringworld => "Ringworld",
         }
     }
     /// Open sky: daylight, weather-free air and surface streaming bands.
     pub const fn has_sky(self) -> bool {
-        matches!(self, RealmKind::Highfold | RealmKind::Gloaming | RealmKind::Moon)
+        matches!(self, RealmKind::Highfold | RealmKind::Gloaming | RealmKind::Moon | RealmKind::Ringworld)
     }
 }
 

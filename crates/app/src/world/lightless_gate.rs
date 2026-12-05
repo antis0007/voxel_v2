@@ -20,6 +20,7 @@ pub(super) fn file(kind: RealmKind) -> &'static str {
         RealmKind::Highfold => "highfold-chart.ron",
         RealmKind::Gloaming => "gloaming-chart.ron",
         RealmKind::Moon => "moon-chart.ron",
+        RealmKind::Ringworld => "ringworld-chart.ron",
     }
 }
 
@@ -216,7 +217,7 @@ impl Link {
             || (w.world_type.realm() == Some(RealmKind::Lightless)
                 && engine_worldgen::lightless::has_arrival_gallery(w.generator_version))
             || (engine_voxel::is_realm_landscape_generator(w.generator_version)
-                && matches!(w.world_type.realm(), Some(RealmKind::Highfold | RealmKind::Gloaming | RealmKind::Moon)))
+                && matches!(w.world_type.realm(), Some(RealmKind::Highfold | RealmKind::Gloaming | RealmKind::Moon | RealmKind::Ringworld)))
     }
     pub fn publish(&self, root: &Path, kind: RealmKind) -> Result<()> {
         ensure!(id_ok(&self.parent) && id_ok(&self.lightless), "Shaft link names are invalid");
@@ -258,6 +259,7 @@ pub(super) fn arrival(source: &World, link: &Link, shaft: Shaft, kind: RealmKind
                 RealmKind::Highfold => engine_worldgen::highfold::spawn(&cfg),
                 RealmKind::Gloaming => engine_worldgen::gloaming::spawn(&cfg),
                 RealmKind::Moon => engine_worldgen::moonscape::spawn(&cfg),
+                RealmKind::Ringworld => engine_worldgen::ringworld::spawn(&cfg),
             }
         }
         Shaft::Ascend => Vec3::from_array(link.ret),

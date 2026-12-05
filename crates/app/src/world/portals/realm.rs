@@ -187,6 +187,23 @@ pub fn realm_lighting(kind: engine_voxel::RealmKind, eye_m: glam::Vec3, seed: u3
             state.mood = [0.0; 4];
             state.mood_tint = [1.0, 1.0, 1.0, 0.0];
         }
+        engine_voxel::RealmKind::Ringworld => {
+            // Crisp Halo-inspired alpine ringworld sky: deep cerulean zenith, clear turquoise
+            // horizon, warm golden sunlight, emerald valleys, and long vista clarity.
+            let day = state.daylight;
+            let blend = |night: f32, noon: f32| night + (noon - night) * day;
+            state.sky_top = [blend(0.012, 0.08), blend(0.022, 0.24), blend(0.065, 0.56)];
+            state.sky_horizon = [blend(0.055, 0.58), blend(0.095, 0.78), blend(0.18, 0.90)];
+            state.fog_color = [blend(0.032, 0.36), blend(0.062, 0.52), blend(0.13, 0.68)];
+            state.sun_color = [blend(state.sun_color[0], 1.0), blend(state.sun_color[1], 0.92), blend(state.sun_color[2], 0.76)];
+            state.ambient_color = [blend(0.038, 0.15), blend(0.052, 0.21), blend(0.10, 0.30)];
+            state.grass_tint = [0.96, 1.22, 0.86];
+            state.foliage_tint = [0.88, 1.18, 0.92];
+            state.fog_start = 120.0;
+            state.fog_end = 1600.0;
+            state.fog_height = engine_worldgen::ringworld::SEA_M + 24.0;
+            state.fog_falloff = 0.008;
+        }
         engine_voxel::RealmKind::Gloaming => {
             gloaming_lighting(state);
             if let Some((pool, radius)) = engine_worldgen::gloaming::shrine_pool(generator) {

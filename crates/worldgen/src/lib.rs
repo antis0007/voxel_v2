@@ -50,6 +50,7 @@ pub mod vistas;
 pub mod manyfold;
 pub mod moon;
 pub mod moonscape;
+pub mod ringworld;
 pub mod station;
 pub mod hall;
 pub mod lightless;
@@ -637,6 +638,7 @@ pub fn sample_column_uncached(cfg: &WorldSampleConfig, x: i32, z: i32) -> Column
     if cfg.world_type == WorldType::Realm(RealmKind::Highfold) { return highfold::column(cfg, x, z); }
     if cfg.world_type == WorldType::Realm(RealmKind::Gloaming) { return gloaming::column(cfg, x, z); }
     if cfg.world_type == WorldType::Realm(RealmKind::Moon) { return moonscape::column(cfg, x, z); }
+    if cfg.world_type == WorldType::Realm(RealmKind::Ringworld) { return ringworld::column(cfg, x, z); }
     if cfg.world_type == WorldType::Manyfold { return manyfold::column(cfg, x, z); }
     if cfg.world_type == WorldType::Planet {
         return biome::variant_flora::surface(cfg, x, z, planet::column(cfg, x, z));
@@ -1684,6 +1686,7 @@ enum RealmColumn {
     Highfold(highfold::BlockColumn),
     Gloaming(gloaming::BlockColumn),
     Moon(moonscape::BlockColumn),
+    Ringworld(ringworld::BlockColumn),
 }
 
 impl RealmColumn {
@@ -1693,6 +1696,7 @@ impl RealmColumn {
             Some(RealmKind::Highfold) => Some(Self::Highfold(highfold::BlockColumn::new(cfg, x, z))),
             Some(RealmKind::Gloaming) => Some(Self::Gloaming(gloaming::BlockColumn::new(cfg, x, z))),
             Some(RealmKind::Moon) => Some(Self::Moon(moonscape::BlockColumn::new(cfg, x, z))),
+            Some(RealmKind::Ringworld) => Some(Self::Ringworld(ringworld::BlockColumn::new(cfg, x, z))),
             _ => None,
         }
     }
@@ -1702,6 +1706,7 @@ impl RealmColumn {
             Self::Highfold(column) => column.block(y),
             Self::Gloaming(column) => column.block(y),
             Self::Moon(column) => column.block(y),
+            Self::Ringworld(column) => column.block(y),
         }
     }
 }
@@ -1941,6 +1946,7 @@ fn sample_block_in_world(
     if cfg.world_type == WorldType::Realm(RealmKind::Highfold) { return highfold::block(cfg, p); }
     if cfg.world_type == WorldType::Realm(RealmKind::Gloaming) { return gloaming::block(cfg, p); }
     if cfg.world_type == WorldType::Realm(RealmKind::Moon) { return moonscape::block(cfg, p); }
+    if cfg.world_type == WorldType::Realm(RealmKind::Ringworld) { return ringworld::block(cfg, p); }
     if let Some(block) = hell_gate::block(cfg, p, column) { return block; }
     if cfg.world_type == WorldType::Nether { return nether::block_with(cfg, p, column, profiles); }
     if cfg.world_type == WorldType::Manyfold { return manyfold::block(cfg,p); }

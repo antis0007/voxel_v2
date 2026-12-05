@@ -164,6 +164,7 @@ fn realm_gate(world: &mut World, player: &mut Player, kind: RealmKind) -> String
         RealmKind::Gloaming => B::GloamingGate,
         // No gate leads to the moon: landing on it does.
         RealmKind::Moon => return "The Moon: Land on it to enter".into(),
+        RealmKind::Ringworld => return "The Ringworld: Launch with --world ringworld".into(),
     };
     let returning = world.world_type.realm() == Some(kind);
     if returning {
