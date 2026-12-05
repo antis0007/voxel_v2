@@ -200,6 +200,8 @@ pub enum UiAction {
     SetDifficulty(crate::world::adventure::difficulty::Difficulty),
     SetWeatherPreset(crate::world::WeatherPreset),
     RandomizeWeather,
+    /// Creative vehicles page: summon this kind in front of the player.
+    SpawnVehicle(crate::vehicle::VehicleKind),
     Resume,
     /// Leave the death screen.
     Respawn,

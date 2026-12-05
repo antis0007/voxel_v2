@@ -47,7 +47,7 @@ actions!(
     QuickSelect, Map, Waypoint, Minimap, ToggleHud, Screenshot, Debug, PerfReport, PhotoMode, Fullscreen, Hotbar1, Hotbar2, Hotbar3,
     Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9, HotbarPrev, HotbarNext, Undo, Redo,
     BlueprintCorner, BlueprintCopy, BlueprintCut, BlueprintPaste, BlueprintRotate, BlueprintMirror,
-    Blueprints, Records, GoalTrack, SystemMap, NavTarget, RecipeLookup, UsesLookup,
+    Blueprints, Records, GoalTrack, SystemMap, NavTarget, RecipeLookup, UsesLookup, VehicleDeploy, VehicleCycle, VehicleSeat,
     CommandView, FertilityView, ReloadChunks,
 );
 

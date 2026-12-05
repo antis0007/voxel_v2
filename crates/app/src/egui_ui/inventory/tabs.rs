@@ -16,6 +16,7 @@ enum Glyph {
     Chart,
     Globe,
     Projects,
+    Vehicle,
 }
 
 const CRAFT: usize = 0;
@@ -25,7 +26,7 @@ const WORLD: usize = 3;
 const GROUPS: [&str; 4] = ["Craft", "Magic", "Factory", "World"];
 
 /// Group, page id, label, tooltip, icon. Order is the order on screen.
-const TABS: [(usize, u32, &str, &str, Glyph); 12] = [
+const TABS: [(usize, u32, &str, &str, Glyph); 13] = [
     (CRAFT, PROJECTS, "Projects", "Projects", Glyph::Projects),
     (CRAFT, 2, "Inventory", "Inventory", Glyph::Item(Item::Block(BlockId::StorageCrate))),
     (CRAFT, 6, "Recipes", "Recipes · Uses · Recipe Tree", Glyph::Book),
@@ -36,12 +37,15 @@ const TABS: [(usize, u32, &str, &str, Glyph); 12] = [
     (FACTORY, 7, "Production", "Production", Glyph::Item(Item::Block(BlockId::CoalGenerator))),
     (WORLD, 8, "Orbital", "Orbital", Glyph::Orbit),
     (WORLD, 10, "Statistics", "Statistics", Glyph::Chart),
+    (WORLD, VEHICLES, "Vehicles", "Vehicles · summon in front of you", Glyph::Vehicle),
     (WORLD, MAPS, "Maps", "Maps", Glyph::Globe),
     (WORLD, 4, "Creative", "Creative", Glyph::Item(Item::Block(BlockId::Grass))),
 ];
 
 const CATALOGUE: u32 = 4;
 pub(super) const PROJECTS: u32 = 9;
+/// Creative vehicles page (see `vehicles.rs`).
+pub(super) const VEHICLES: u32 = 12;
 const WAND: u32 = 1;
 /// Not a page: opens the map hub (region, planet, system) over the game.
 pub(super) const MAPS: u32 = 11;
@@ -117,6 +121,7 @@ pub(super) fn strip(ui: &mut egui::Ui, page: u32, unit: f32, catalogue: bool, un
             Glyph::Chart => screen::chart_glyph(p, icon.min, icon.width() / 11.0),
             Glyph::Globe => screen::globe_glyph(p, icon.min, icon.width() / 11.0),
             Glyph::Projects => screen::projects_glyph(p, icon.min, icon.width() / 11.0),
+            Glyph::Vehicle => vehicle_glyph(p, icon.min, icon.width() / 11.0),
         }
         if selected {
             // A gold rule under the raised tab marks the open page.
@@ -131,4 +136,15 @@ pub(super) fn strip(ui: &mut egui::Ui, page: u32, unit: f32, catalogue: bool, un
         }
     }
     picked
+}
+
+/// A small wheeled buggy on an 11-unit grid, drawn with the tab glyph colour.
+fn vehicle_glyph(p: &egui::Painter, origin: egui::Pos2, u: f32) {
+    let ink = egui::Color32::from_rgb(214, 204, 170);
+    let at = |x: f32, y: f32| origin + vec2(x * u, y * u);
+    p.rect_filled(Rect::from_min_max(at(0.5, 4.0), at(10.5, 7.0)), 0.0, ink);
+    p.rect_filled(Rect::from_min_max(at(6.5, 2.5), at(9.5, 4.0)), 0.0, ink);
+    for x in [2.6_f32, 8.4] {
+        p.circle_filled(at(x, 8.2), 1.6 * u, ink);
+    }
 }

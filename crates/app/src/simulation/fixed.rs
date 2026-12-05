@@ -429,7 +429,8 @@ pub fn gameplay(
     if stage_hashes { stage_hash::factory(world); }
     hook(Hook::BeforePlayer, world, player, input);
     world.adventure.creative = world.rules.mode.creative_tools();
-    let riding = legacy && (world::orbital::express::step(world, player, input, move_player)
+    let seated = move_player && crate::vehicle::drive_local(world, player, input, STEP_SECONDS);
+    let riding = seated || legacy && (world::orbital::express::step(world, player, input, move_player)
         || world::travel::step(world, player, input, move_player, STEP_SECONDS));
     if move_player && !riding && !world.adventure.is_dead() {
         // Worn Kinetic greaves / boots gate the fast traversal. OR keeps any

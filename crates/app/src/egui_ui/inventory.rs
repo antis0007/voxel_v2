@@ -5,6 +5,7 @@ mod descriptions;
 pub(super) mod screen;
 pub(super) mod search;
 mod tabs;
+mod vehicles;
 pub(super) mod unlocks;
 mod catalogue;
 use crate::world::inventory::{
@@ -1660,6 +1661,10 @@ pub(super) fn draw(
                 .show(ui, |ui| {
                     if page == 5 {
                         super::tool_station::page(ui, equipment, survival, machines.bench, action);
+                        return;
+                    }
+                    if page == tabs::VEHICLES {
+                        vehicles::page(ui, action);
                         return;
                     }
                     if page != 4 {

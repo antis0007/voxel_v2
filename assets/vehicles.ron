@@ -1,0 +1,11 @@
+(
+    // Data-driven vehicle specs (mass, collision radius, handling multipliers).
+    // Loaded at startup by crates/app/src/vehicle.rs; falls back safely if absent.
+    vehicles: {
+        Warthog: (mass_kg: 3250.0, collision_radius_m: 2.1, max_speed_mps: 28.0, boost_mult: 1.35, turn_rate: 2.4),
+        Ghost:   (mass_kg: 680.0,  collision_radius_m: 1.65, max_speed_mps: 30.0, boost_mult: 1.55, turn_rate: 3.1),
+        Scorpion:(mass_kg: 66000.0,collision_radius_m: 3.1, max_speed_mps: 14.0, boost_mult: 1.15, turn_rate: 1.4),
+        Banshee: (mass_kg: 1150.0, collision_radius_m: 2.2, max_speed_mps: 38.0, boost_mult: 1.45, turn_rate: 2.8),
+        Titan:   (mass_kg: 28000.0,collision_radius_m: 2.0, max_speed_mps: 16.0, boost_mult: 1.65, turn_rate: 2.6),
+    },
+)

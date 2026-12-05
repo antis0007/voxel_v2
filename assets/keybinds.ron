@@ -81,4 +81,7 @@
     (action: "Records", label: "Statistics", group: "Panels", keys: ["Backslash"]),
     (action: "SystemMap", label: "System Map", group: "Panels", keys: ["Semicolon"]),
     (action: "NavTarget", label: "Next Target", group: "Interface", keys: ["Quote"]),
+    (action: "VehicleDeploy", label: "Deploy Vehicle", group: "Vehicles", keys: ["F7"]),
+    (action: "VehicleCycle", label: "Cycle Vehicle", group: "Vehicles", keys: ["F8"]),
+    (action: "VehicleSeat", label: "Switch Seat", group: "Vehicles", keys: ["F9"]),
 ]

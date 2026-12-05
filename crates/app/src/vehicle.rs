@@ -1,0 +1,1768 @@
+//! Multi-vehicle physics, suspension, anti-gravity hover, flight, bipedal Titan kinematics,
+//! multi-seat co-op occupancy, and ordnance simulation inspired by Halo, Halo 2, and Titanfall.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use glam::{DVec3, Quat, Vec3};
+use serde::Deserialize;
+
+use crate::player::{Input, Player};
+use crate::world::block_data::tnt::detonate;
+use crate::world::{GRAVITY, World, collides_world, raycast_block};
+
+/// Seat-entry reach from the player, in metres.
+const BOARD_RANGE_M: f32 = 5.5;
+
+/// Wheel / corner indices: Front-Left, Front-Right, Rear-Left, Rear-Right.
+pub const WHEEL_FL: usize = 0;
+pub const WHEEL_FR: usize = 1;
+pub const WHEEL_RL: usize = 2;
+pub const WHEEL_RR: usize = 3;
+
+/// Warthog reference constants in meters (also exported for 3D model builder).
+pub const WHEELBASE_HALF: f32 = 1.65;
+pub const TRACK_HALF: f32 = 1.15;
+pub const WHEEL_RADIUS: f32 = 0.52;
+pub const SUSPENSION_REST: f32 = 0.55;
+pub const SUSPENSION_TRAVEL: f32 = 0.42;
+
+pub const WHEEL_MOUNTS: [Vec3; 4] = [
+    Vec3::new(-TRACK_HALF, 0.25, WHEELBASE_HALF),  // FL
+    Vec3::new(TRACK_HALF, 0.25, WHEELBASE_HALF),   // FR
+    Vec3::new(-TRACK_HALF, 0.25, -WHEELBASE_HALF), // RL
+    Vec3::new(TRACK_HALF, 0.25, -WHEELBASE_HALF),  // RR
+];
+
+/// Reserved occupant ID when offline; in multiplayer, `net.local_peer_id` is used.
+#[allow(dead_code)]
+pub const LOCAL_OFFLINE_PEER_ID: u64 = 1;
+
+/// Vehicle classes available in the sandbox & multiplayer fleet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[repr(u8)]
+pub enum VehicleKind {
+    /// UNSC M12 LRV Warthog — 4x4 independent suspension, powerslides, 3-barrel chaingun turret.
+    Warthog = 0,
+    /// Covenant Type-32 Ghost — anti-gravity repulsor hover scout, omnidirectional strafe & boost.
+    Ghost = 1,
+    /// UNSC M808B Scorpion — heavy 4-track main battle tank, pivot-steer, 90mm high-velocity cannon.
+    Scorpion = 2,
+    /// Covenant Type-26 Banshee — agile ground-support flyer, bank-to-turn aerobatics & fuel rod bomb.
+    Banshee = 3,
+    /// Vanguard-Class Strider Titan — agile bipedal mech with dash charges, jump jets & orbital Titanfall.
+    Titan = 4,
+}
+
+impl VehicleKind {
+    pub const ALL: [Self; 5] = [
+        Self::Warthog,
+        Self::Ghost,
+        Self::Scorpion,
+        Self::Banshee,
+        Self::Titan,
+    ];
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::Warthog,
+            1 => Self::Ghost,
+            2 => Self::Scorpion,
+            3 => Self::Banshee,
+            4 => Self::Titan,
+            _ => Self::Warthog,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        Self::from_u8((self as u8 + 1) % 5)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Warthog => "M12 Warthog LRV",
+            Self::Ghost => "Type-32 Ghost",
+            Self::Scorpion => "M808B Scorpion MBT",
+            Self::Banshee => "Type-26 Banshee",
+            Self::Titan => "Vanguard Titan",
+        }
+    }
+
+    /// Approximate mass in kg for vehicle-to-vehicle momentum collisions (data-driven via `assets/vehicles.ron`).
+    pub fn mass_kg(self) -> f32 {
+        vehicle_spec(self).map_or_else(
+            || match self {
+                Self::Warthog => 3_250.0,
+                Self::Ghost => 680.0,
+                Self::Scorpion => 66_000.0,
+                Self::Banshee => 1_150.0,
+                Self::Titan => 28_000.0,
+            },
+            |s| s.mass_kg,
+        )
+    }
+
+    /// Approximate bounding collision radius in meters (data-driven via `assets/vehicles.ron`).
+    pub fn collision_radius_m(self) -> f32 {
+        vehicle_spec(self).map_or_else(
+            || match self {
+                Self::Warthog => 2.1,
+                Self::Ghost => 1.65,
+                Self::Scorpion => 3.1,
+                Self::Banshee => 2.2,
+                Self::Titan => 2.0,
+            },
+            |s| s.collision_radius_m,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[allow(dead_code)]
+pub struct VehicleSpec {
+    pub mass_kg: f32,
+    pub collision_radius_m: f32,
+    pub max_speed_mps: f32,
+    pub boost_mult: f32,
+    pub turn_rate: f32,
+}
+
+#[derive(Debug, Deserialize)]
+struct VehicleTable {
+    vehicles: HashMap<VehicleKind, VehicleSpec>,
+}
+
+pub fn vehicle_spec(kind: VehicleKind) -> Option<VehicleSpec> {
+    static TABLE: OnceLock<Option<VehicleTable>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        ron::from_str::<VehicleTable>(include_str!("../../../assets/vehicles.ron")).ok()
+    });
+    table.as_ref().and_then(|t| t.vehicles.get(&kind).copied())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SeatRole {
+    Driver = 0,
+    Gunner = 1,
+    Passenger = 2,
+}
+
+impl SeatRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Driver => "Driver / Pilot",
+            Self::Gunner => "Turret Gunner",
+            Self::Passenger => "Passenger",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SeatSlot {
+    pub role: SeatRole,
+    /// Offset in vehicle local space (meters).
+    pub local_offset_m: Vec3,
+    /// Network peer ID occupying this seat, if any.
+    pub occupant: Option<u64>,
+}
+
+/// Control packet supplied by an occupant (local player or networked peer).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VehicleControl {
+    pub throttle: f32,
+    pub strafe: f32,
+    pub jump: bool,
+    pub boost: bool,
+    pub primary_fire: bool,
+    pub secondary_fire: bool,
+    pub aim_yaw: f32,
+    pub aim_pitch: f32,
+}
+
+impl VehicleControl {
+    pub fn from_input(input: &Input, aim_yaw: f32, aim_pitch: f32) -> Self {
+        let throttle: f32 = (if input.forward { 1.0 } else { 0.0 })
+            - (if input.back { 1.0 } else { 0.0 });
+        let strafe: f32 = (if input.left { 1.0 } else { 0.0 })
+            - (if input.right { 1.0 } else { 0.0 });
+        Self {
+            throttle,
+            strafe,
+            jump: input.jump,
+            boost: input.sprint || input.sneak || input.alt_down,
+            primary_fire: input.break_block,
+            secondary_fire: input.place_block || input.cast_spell,
+            aim_yaw,
+            aim_pitch,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ProjectileKind {
+    ChaingunTracer = 0,
+    PlasmaBolt = 1,
+    TankShell = 2,
+    FuelRod = 3,
+    MicroRocket = 4,
+}
+
+#[derive(Clone, Debug)]
+pub struct VehicleProjectile {
+    #[allow(dead_code)]
+    pub id: u64,
+    pub owner_vehicle_id: u64,
+    pub kind: ProjectileKind,
+    /// Position in world blocks.
+    pub pos: Vec3,
+    /// Velocity in world blocks / second.
+    pub vel: Vec3,
+    pub age: f32,
+    pub max_age: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ImpactEvent {
+    /// Impact center in world blocks.
+    pub pos: Vec3,
+    /// Crater radius in meters (0.0 for non-destructive kinetic/plasma sparks).
+    pub crater_radius_m: f32,
+    #[allow(dead_code)]
+    pub kind: ProjectileKind,
+}
+
+/// Authoritative + interpolated state of a single vehicle in the world.
+#[derive(Clone, Debug)]
+pub struct Vehicle {
+    pub id: u64,
+    pub kind: VehicleKind,
+    /// World-space position in blocks.
+    pub pos: Vec3,
+    pub precise_pos: DVec3,
+    /// World-space velocity in blocks/sec.
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub steer_angle: f32,
+    pub wheel_spin: f32,
+    pub suspension_compression: [f32; 4],
+    pub wheel_grounded: [bool; 4],
+    /// Relative turret / upper-torso yaw (radians, relative to chassis `yaw`).
+    pub turret_yaw: f32,
+    pub turret_pitch: f32,
+    pub turret_spin: f32,
+    pub turret_spin_vel: f32,
+    /// Cannon recoil [0.0..1.0].
+    pub cannon_recoil: f32,
+    pub handbrake: bool,
+    pub braking: bool,
+    pub boosting: bool,
+    pub boost_energy: f32,
+    pub engine_rpm: f32,
+    /// Titan bipedal stride phase & dash state.
+    pub stride_phase: f32,
+    pub dash_charges: f32,
+    pub dash_cooldown: f32,
+    /// Orbital Titanfall drop-in timer (> 0 while falling from orbit; shockwave at 0).
+    pub drop_active: bool,
+    pub impact_flash: f32,
+    /// Weapon cooldowns in seconds.
+    pub primary_cooldown: f32,
+    pub secondary_cooldown: f32,
+    pub barrel_toggle: u8,
+    pub seats: Vec<SeatSlot>,
+    /// Stored per-seat control inputs (updated locally or from network peers).
+    pub seat_controls: Vec<VehicleControl>,
+}
+
+impl Vehicle {
+    pub fn new(id: u64, kind: VehicleKind, pos: Vec3, yaw: f32) -> Self {
+        let seats = default_seats(kind);
+        let seat_count = seats.len();
+        let mut v = Self {
+            id,
+            kind,
+            pos,
+            precise_pos: pos.as_dvec3(),
+            vel: Vec3::ZERO,
+            yaw,
+            pitch: 0.0,
+            roll: 0.0,
+            steer_angle: 0.0,
+            wheel_spin: 0.0,
+            suspension_compression: [0.3; 4],
+            wheel_grounded: [false; 4],
+            turret_yaw: 0.0,
+            turret_pitch: 0.05,
+            turret_spin: 0.0,
+            turret_spin_vel: 0.0,
+            cannon_recoil: 0.0,
+            handbrake: false,
+            braking: false,
+            boosting: false,
+            boost_energy: 1.0,
+            engine_rpm: 0.08,
+            stride_phase: 0.0,
+            dash_charges: 2.0,
+            dash_cooldown: 0.0,
+            drop_active: false,
+            impact_flash: 0.0,
+            primary_cooldown: 0.0,
+            secondary_cooldown: 0.0,
+            barrel_toggle: 0,
+            seats,
+            seat_controls: vec![VehicleControl::default(); seat_count],
+        };
+        if kind == VehicleKind::Titan {
+            v.drop_active = true;
+        }
+        v
+    }
+
+    pub fn orientation(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+            * Quat::from_rotation_x(self.pitch)
+            * Quat::from_rotation_z(self.roll)
+    }
+
+    pub fn forward_flat(&self) -> Vec3 {
+        Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()).normalize_or_zero()
+    }
+
+    pub fn right_flat(&self) -> Vec3 {
+        Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin()).normalize_or_zero()
+    }
+
+    pub fn is_occupied(&self) -> bool {
+        self.seats.iter().any(|s| s.occupant.is_some())
+    }
+
+    pub fn seat_of_peer(&self, peer_id: u64) -> Option<usize> {
+        self.seats.iter().position(|s| s.occupant == Some(peer_id))
+    }
+
+    pub fn seat_world_pos(&self, seat_idx: usize, scale: f32) -> Vec3 {
+        let slot = self.seats.get(seat_idx).copied().unwrap_or(SeatSlot {
+            role: SeatRole::Driver,
+            local_offset_m: Vec3::new(0.0, 1.2, 0.0),
+            occupant: None,
+        });
+        // If turret seat on Warthog, rotate seat around turret pivot!
+        if self.kind == VehicleKind::Warthog && slot.role == SeatRole::Gunner {
+            let pivot = Vec3::new(0.0, 0.90, -1.38);
+            let rel = slot.local_offset_m - pivot;
+            let rotated = pivot + Quat::from_rotation_y(self.turret_yaw) * rel;
+            return self.pos + (self.orientation() * rotated) / scale.max(0.01);
+        }
+        self.pos + (self.orientation() * slot.local_offset_m) / scale.max(0.01)
+    }
+
+    /// Compute 3rd-person chase camera `(eye_blocks, forward_dir)` with terrain-collision pullback.
+    pub fn chase_camera(&self, world: &World, scale: f32, cam_yaw: f32, cam_pitch: f32) -> (Vec3, Vec3) {
+        let m_to_b = 1.0 / scale.max(0.01);
+        let (pivot_h_m, dist_m, shoulder_up_m) = match self.kind {
+            VehicleKind::Warthog => (1.55, 6.4, 0.65),
+            VehicleKind::Ghost => (1.25, 5.2, 0.55),
+            VehicleKind::Scorpion => (2.15, 9.2, 1.05),
+            VehicleKind::Banshee => (1.40, 7.2, 0.75),
+            VehicleKind::Titan => (3.25, 7.6, 0.85),
+        };
+        let target = self.pos + Vec3::new(0.0, pivot_h_m * m_to_b, 0.0);
+        // Match Player::forward_dir convention: (+sin(yaw)*cos(pitch), sin(pitch), -cos(yaw)*cos(pitch))
+        let look_dir = Vec3::new(
+            cam_yaw.sin() * cam_pitch.cos(),
+            cam_pitch.sin(),
+            -cam_yaw.cos() * cam_pitch.cos(),
+        )
+        .normalize_or_zero();
+
+        let desired_offset = -look_dir * (dist_m * m_to_b) + Vec3::new(0.0, shoulder_up_m * m_to_b, 0.0);
+        let offset_len = desired_offset.length();
+        let ray_dir = desired_offset / offset_len.max(1e-4);
+
+        let mut safe_dist = offset_len;
+        if let Some((hit_block, _)) = raycast_block(world, target, ray_dir, offset_len) {
+            let hit_center = hit_block.as_vec3() + Vec3::splat(0.5);
+            let d = (hit_center - target).length() - 0.85 * m_to_b;
+            safe_dist = d.clamp(1.2 * m_to_b, offset_len);
+        }
+        let eye = target + ray_dir * safe_dist;
+        (eye, look_dir)
+    }
+
+    /// Step physics and emit any newly fired projectiles.
+    pub fn step(
+        &mut self,
+        world: &World,
+        scale: f32,
+        dt: f32,
+        next_proj_id: &mut u64,
+        out_projectiles: &mut Vec<VehicleProjectile>,
+        out_impacts: &mut Vec<ImpactEvent>,
+    ) {
+        let dt = dt.min(0.05);
+        if dt <= 0.0 {
+            return;
+        }
+        let m_to_b = 1.0 / scale.max(0.01);
+
+        self.primary_cooldown = (self.primary_cooldown - dt).max(0.0);
+        self.secondary_cooldown = (self.secondary_cooldown - dt).max(0.0);
+        self.cannon_recoil = (self.cannon_recoil - 2.8 * dt).max(0.0);
+        self.impact_flash = (self.impact_flash - 2.2 * dt).max(0.0);
+
+        let driver_ctrl = self
+            .seats
+            .iter()
+            .position(|s| s.role == SeatRole::Driver && s.occupant.is_some())
+            .map(|i| self.seat_controls[i]);
+
+        let gunner_ctrl = self
+            .seats
+            .iter()
+            .position(|s| s.role == SeatRole::Gunner && s.occupant.is_some())
+            .map(|i| self.seat_controls[i])
+            .or(driver_ctrl);
+
+        match self.kind {
+            VehicleKind::Warthog => self.step_warthog(
+                world,
+                scale,
+                m_to_b,
+                dt,
+                driver_ctrl,
+                gunner_ctrl,
+                next_proj_id,
+                out_projectiles,
+            ),
+            VehicleKind::Ghost => self.step_ghost(
+                world,
+                scale,
+                m_to_b,
+                dt,
+                driver_ctrl,
+                next_proj_id,
+                out_projectiles,
+            ),
+            VehicleKind::Scorpion => self.step_scorpion(
+                world,
+                scale,
+                m_to_b,
+                dt,
+                driver_ctrl,
+                next_proj_id,
+                out_projectiles,
+            ),
+            VehicleKind::Banshee => self.step_banshee(
+                world,
+                scale,
+                m_to_b,
+                dt,
+                driver_ctrl,
+                next_proj_id,
+                out_projectiles,
+            ),
+            VehicleKind::Titan => self.step_titan(
+                world,
+                scale,
+                m_to_b,
+                dt,
+                driver_ctrl,
+                next_proj_id,
+                out_projectiles,
+                out_impacts,
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_warthog(
+        &mut self,
+        world: &World,
+        scale: f32,
+        m_to_b: f32,
+        dt: f32,
+        driver: Option<VehicleControl>,
+        gunner: Option<VehicleControl>,
+        next_proj_id: &mut u64,
+        out_projectiles: &mut Vec<VehicleProjectile>,
+    ) {
+        let rot_y = Quat::from_rotation_y(self.yaw);
+        let (ground_heights, grounded_count) = self.sample_four_corners(
+            world,
+            rot_y,
+            WHEEL_MOUNTS,
+            SUSPENSION_REST,
+            SUSPENSION_TRAVEL,
+            WHEEL_RADIUS,
+            m_to_b,
+            dt,
+        );
+        let any_grounded = grounded_count > 0;
+
+        let ctrl = driver.unwrap_or_default();
+        let throttle: f32 = if driver.is_some() { ctrl.throttle } else { 0.0 };
+        let steer_in: f32 = if driver.is_some() { ctrl.strafe } else { 0.0 };
+        self.handbrake = driver.is_some() && ctrl.jump;
+        self.braking = driver.is_some() && (throttle < -0.05 || self.handbrake);
+        self.boosting = false;
+
+        // Forward vector in vehicle local +Z (matching 3D model orientation)
+        let fwd = self.forward_flat();
+        let right = self.right_flat();
+        let fwd_speed_m = self.vel.dot(fwd) * scale;
+        let lat_speed_m = self.vel.dot(right) * scale;
+        let speed_abs = fwd_speed_m.abs();
+
+        let max_steer = 0.60;
+        let speed_factor = 1.0 / (1.0 + speed_abs * 0.042);
+        let target_steer = steer_in * max_steer * speed_factor;
+        self.steer_angle += (target_steer - self.steer_angle) * (11.0 * dt).min(1.0);
+
+        if any_grounded {
+            let accel_m = 24.0;
+            let max_speed_m = 29.0;
+            if throttle.abs() > 0.01 && !self.handbrake {
+                let drive = if throttle > 0.0 && fwd_speed_m < max_speed_m {
+                    throttle
+                } else if throttle < 0.0 && fwd_speed_m > -15.0 {
+                    throttle * 0.78
+                } else {
+                    0.0
+                };
+                self.vel += fwd * (drive * accel_m * m_to_b * dt);
+            } else if self.handbrake {
+                let drag = (-fwd_speed_m * 1.35).clamp(-16.0, 16.0);
+                self.vel += fwd * (drag * m_to_b * dt);
+            } else {
+                self.vel += fwd * (-fwd_speed_m * 0.85 * m_to_b * dt);
+            }
+
+            let grip = if self.handbrake { 1.55 } else { 7.8 };
+            self.vel += right * (-lat_speed_m * grip * m_to_b * dt);
+
+            let turn_sign = if fwd_speed_m >= -0.5 { 1.0 } else { -1.0 };
+            let drift_boost = if self.handbrake { 1.5 } else { 1.0 };
+            let yaw_rate = self.steer_angle * (fwd_speed_m.abs().min(19.0) * 0.165) * turn_sign * drift_boost;
+            self.yaw += yaw_rate * dt;
+        } else {
+            self.yaw += steer_in * 0.55 * dt;
+        }
+
+        self.apply_suspension_and_move(
+            world,
+            &ground_heights,
+            grounded_count,
+            SUSPENSION_REST + WHEEL_RADIUS - 0.18,
+            Vec3::new(1.15, 0.75, 1.85),
+            0.95,
+            WHEELBASE_HALF,
+            TRACK_HALF,
+            m_to_b,
+            dt,
+        );
+
+        self.wheel_spin += (fwd_speed_m / WHEEL_RADIUS) * dt;
+        self.engine_rpm = (speed_abs / 27.0).clamp(0.08, 1.0);
+
+        // M41 LAAG Turret aiming & firing (independent gunner or solo driver!)
+        if let Some(g_ctrl) = gunner {
+            // Convert Player camera yaw convention (+sin(yaw), -cos(yaw)) to chassis +Z yaw convention
+            let desired_world_yaw = std::f32::consts::PI - g_ctrl.aim_yaw;
+            let target_rel = wrap_angle(desired_world_yaw - self.yaw);
+            let diff = wrap_angle(target_rel - self.turret_yaw);
+            self.turret_yaw = wrap_angle(self.turret_yaw + diff * (9.0 * dt).min(1.0));
+            self.turret_pitch = (-g_ctrl.aim_pitch).clamp(-0.48, 0.35);
+
+            if g_ctrl.primary_fire {
+                self.turret_spin_vel = (self.turret_spin_vel + 38.0 * dt).min(30.0);
+                if self.primary_cooldown <= 0.0 && self.turret_spin_vel > 8.0 {
+                    self.primary_cooldown = 0.075;
+                    let world_turret_yaw = self.yaw + self.turret_yaw;
+                    let pitch = -self.turret_pitch;
+                    let aim_dir = Vec3::new(
+                        world_turret_yaw.sin() * pitch.cos(),
+                        pitch.sin(),
+                        world_turret_yaw.cos() * pitch.cos(),
+                    )
+                    .normalize_or_zero();
+                    let muzzle_local = Vec3::new(0.0, 1.55, -1.38)
+                        + Quat::from_rotation_y(self.turret_yaw) * Vec3::new(0.0, 0.0, 1.35);
+                    let muzzle = self.pos + (self.orientation() * muzzle_local) * m_to_b;
+                    *next_proj_id += 1;
+                    out_projectiles.push(VehicleProjectile {
+                        id: *next_proj_id,
+                        owner_vehicle_id: self.id,
+                        kind: ProjectileKind::ChaingunTracer,
+                        pos: muzzle,
+                        vel: self.vel + aim_dir * (115.0 * m_to_b),
+                        age: 0.0,
+                        max_age: 1.6,
+                    });
+                }
+            } else {
+                self.turret_spin_vel *= (1.0 - 4.0 * dt).max(0.0);
+            }
+        } else {
+            self.turret_spin_vel *= (1.0 - 4.0 * dt).max(0.0);
+        }
+        self.turret_spin += self.turret_spin_vel * dt;
+    }
+
+    fn step_ghost(
+        &mut self,
+        world: &World,
+        scale: f32,
+        m_to_b: f32,
+        dt: f32,
+        driver: Option<VehicleControl>,
+        next_proj_id: &mut u64,
+        out_projectiles: &mut Vec<VehicleProjectile>,
+    ) {
+        let hover_mounts = [
+            Vec3::new(-0.95, 0.30, 1.15),
+            Vec3::new(0.95, 0.30, 1.15),
+            Vec3::new(-0.95, 0.30, -1.15),
+            Vec3::new(0.95, 0.30, -1.15),
+        ];
+        let rot_y = Quat::from_rotation_y(self.yaw);
+        let (ground_heights, grounded_count) = self.sample_four_corners(
+            world,
+            rot_y,
+            hover_mounts,
+            0.95,
+            0.65,
+            0.35,
+            m_to_b,
+            dt,
+        );
+
+        let ctrl = driver.unwrap_or_default();
+        // Halo 2 Ghost: yaw smoothly tracks camera look direction!
+        if driver.is_some() {
+            let desired_yaw = std::f32::consts::PI - ctrl.aim_yaw;
+            let yaw_err = wrap_angle(desired_yaw - self.yaw);
+            let max_turn = if self.boosting { 2.4 } else { 5.2 };
+            self.yaw = wrap_angle(self.yaw + yaw_err.clamp(-max_turn * dt, max_turn * dt));
+            // Banking into strafes & yaw turns
+            let target_roll = (-ctrl.strafe * 0.28 + yaw_err * 0.32).clamp(-0.48, 0.48);
+            self.roll += (target_roll - self.roll) * (8.5 * dt).min(1.0);
+        } else {
+            self.roll += (0.0 - self.roll) * (5.0 * dt).min(1.0);
+        }
+
+        // Boost management
+        if driver.is_some() && ctrl.boost && self.boost_energy > 0.08 {
+            self.boosting = true;
+            self.boost_energy = (self.boost_energy - 0.38 * dt).max(0.0);
+        } else {
+            self.boosting = false;
+            self.boost_energy = (self.boost_energy + 0.26 * dt).min(1.0);
+        }
+
+        let fwd = self.forward_flat();
+        let right = self.right_flat();
+        if driver.is_some() {
+            if self.boosting {
+                // Halo 2 Boost Overdrive: explosive forward thrust, reduced strafe
+                self.vel += fwd * (38.0 * m_to_b * dt);
+                self.vel += right * (-ctrl.strafe * 8.0 * m_to_b * dt);
+            } else {
+                // Omnidirectional hover thrust + strafe!
+                self.vel += fwd * (ctrl.throttle * 25.0 * m_to_b * dt);
+                self.vel += right * (-ctrl.strafe * 20.0 * m_to_b * dt);
+                if ctrl.jump {
+                    // Extra repulsor hop over boulders
+                    self.vel.y += 14.0 * m_to_b * dt;
+                }
+            }
+        }
+
+        // Smooth aerodynamic/repulsor drag
+        let horiz_vel = Vec3::new(self.vel.x, 0.0, self.vel.z);
+        let max_spd = if self.boosting { 36.0 } else { 23.0 };
+        let drag_rate = if driver.is_some() { 1.15 } else { 2.4 };
+        self.vel.x -= horiz_vel.x * drag_rate * dt;
+        self.vel.z -= horiz_vel.z * drag_rate * dt;
+        let cur_spd_m = Vec3::new(self.vel.x, 0.0, self.vel.z).length() * scale;
+        if cur_spd_m > max_spd {
+            let clamp_ratio = max_spd / cur_spd_m;
+            self.vel.x *= clamp_ratio;
+            self.vel.z *= clamp_ratio;
+        }
+
+        // Repulsor hover cushion (glides ~1.15m above terrain or water!)
+        self.apply_suspension_and_move(
+            world,
+            &ground_heights,
+            grounded_count,
+            1.22,
+            Vec3::new(1.05, 0.58, 1.45),
+            0.75,
+            1.15,
+            0.95,
+            m_to_b,
+            dt,
+        );
+        if self.boosting {
+            self.pitch += (0.14 - self.pitch) * (7.0 * dt).min(1.0);
+        }
+        self.engine_rpm = (cur_spd_m / 32.0).clamp(0.18, 1.0);
+
+        // Twin Rapid Plasma Cannons (disabled while boosting, just like Halo 2!)
+        if let Some(c) = driver {
+            if c.primary_fire && !self.boosting && self.primary_cooldown <= 0.0 {
+                self.primary_cooldown = 0.11;
+                self.barrel_toggle ^= 1;
+                let side = if self.barrel_toggle == 0 { -0.42 } else { 0.42 };
+                let pitch = c.aim_pitch.clamp(-0.35, 0.45);
+                let aim_dir = Vec3::new(
+                    self.yaw.sin() * pitch.cos(),
+                    pitch.sin(),
+                    self.yaw.cos() * pitch.cos(),
+                )
+                .normalize_or_zero();
+                let muzzle = self.pos + (self.orientation() * Vec3::new(side, 0.62, 1.65)) * m_to_b;
+                *next_proj_id += 1;
+                out_projectiles.push(VehicleProjectile {
+                    id: *next_proj_id,
+                    owner_vehicle_id: self.id,
+                    kind: ProjectileKind::PlasmaBolt,
+                    pos: muzzle,
+                    vel: self.vel + aim_dir * (78.0 * m_to_b),
+                    age: 0.0,
+                    max_age: 1.8,
+                });
+            }
+        }
+    }
+
+    fn step_scorpion(
+        &mut self,
+        world: &World,
+        scale: f32,
+        m_to_b: f32,
+        dt: f32,
+        driver: Option<VehicleControl>,
+        next_proj_id: &mut u64,
+        out_projectiles: &mut Vec<VehicleProjectile>,
+    ) {
+        let track_mounts = [
+            Vec3::new(-1.55, 0.35, 2.10),
+            Vec3::new(1.55, 0.35, 2.10),
+            Vec3::new(-1.55, 0.35, -2.10),
+            Vec3::new(1.55, 0.35, -2.10),
+        ];
+        let rot_y = Quat::from_rotation_y(self.yaw);
+        let (ground_heights, grounded_count) = self.sample_four_corners(
+            world,
+            rot_y,
+            track_mounts,
+            0.60,
+            0.45,
+            0.58,
+            m_to_b,
+            dt,
+        );
+
+        let ctrl = driver.unwrap_or_default();
+        let throttle: f32 = if driver.is_some() { ctrl.throttle } else { 0.0 };
+        let steer_in: f32 = if driver.is_some() { ctrl.strafe } else { 0.0 };
+
+        let fwd = self.forward_flat();
+        let right = self.right_flat();
+        let fwd_speed_m = self.vel.dot(fwd) * scale;
+        let lat_speed_m = self.vel.dot(right) * scale;
+
+        if grounded_count > 0 {
+            // Scorpion neutral-steer pivot turning in place + heavy torque!
+            let turn_rate = 1.15;
+            let rev_flip = if throttle < -0.1 { -1.0 } else { 1.0 };
+            self.yaw = wrap_angle(self.yaw + steer_in * turn_rate * rev_flip * dt);
+
+            let max_tank_speed = 13.5;
+            if throttle.abs() > 0.01 {
+                if fwd_speed_m.abs() < max_tank_speed || throttle.signum() != fwd_speed_m.signum() {
+                    self.vel += fwd * (throttle * 18.0 * m_to_b * dt);
+                }
+            } else {
+                self.vel += fwd * (-fwd_speed_m * 3.2 * m_to_b * dt);
+            }
+            // Extremely high lateral track grip (tanks don't drift sideways!)
+            self.vel += right * (-lat_speed_m * 14.0 * m_to_b * dt);
+        }
+
+        self.apply_suspension_and_move(
+            world,
+            &ground_heights,
+            grounded_count,
+            0.98,
+            Vec3::new(1.75, 0.95, 2.55),
+            1.15,
+            2.10,
+            1.55,
+            m_to_b,
+            dt,
+        );
+        self.wheel_spin += (fwd_speed_m / 0.58) * dt;
+        self.engine_rpm = (fwd_speed_m.abs() / 13.5).clamp(0.15, 1.0);
+
+        if let Some(c) = driver {
+            let desired_world_yaw = std::f32::consts::PI - c.aim_yaw;
+            let target_rel = wrap_angle(desired_world_yaw - self.yaw);
+            let diff = wrap_angle(target_rel - self.turret_yaw);
+            self.turret_yaw = wrap_angle(self.turret_yaw + diff.clamp(-1.8 * dt, 1.8 * dt));
+            self.turret_pitch = (-c.aim_pitch).clamp(-0.52, 0.22);
+
+            let world_turret_yaw = self.yaw + self.turret_yaw;
+            let pitch = -self.turret_pitch;
+            let aim_dir = Vec3::new(
+                world_turret_yaw.sin() * pitch.cos(),
+                pitch.sin(),
+                world_turret_yaw.cos() * pitch.cos(),
+            )
+            .normalize_or_zero();
+
+            // Primary: 90mm High-Velocity Tank Cannon (with chassis recoil impulse!)
+            if c.primary_fire && self.primary_cooldown <= 0.0 {
+                self.primary_cooldown = 2.1;
+                self.cannon_recoil = 1.0;
+                self.vel -= Vec3::new(aim_dir.x, 0.0, aim_dir.z) * (2.6 * m_to_b);
+                self.pitch -= 0.055;
+                let muzzle_local = Vec3::new(0.0, 1.92, -0.35)
+                    + Quat::from_rotation_y(self.turret_yaw) * Vec3::new(0.0, 0.15, 3.65);
+                let muzzle = self.pos + (self.orientation() * muzzle_local) * m_to_b;
+                *next_proj_id += 1;
+                out_projectiles.push(VehicleProjectile {
+                    id: *next_proj_id,
+                    owner_vehicle_id: self.id,
+                    kind: ProjectileKind::TankShell,
+                    pos: muzzle,
+                    vel: self.vel + aim_dir * (135.0 * m_to_b),
+                    age: 0.0,
+                    max_age: 4.0,
+                });
+            }
+
+            // Secondary: Coaxial Machine Gun
+            if c.secondary_fire && self.secondary_cooldown <= 0.0 {
+                self.secondary_cooldown = 0.09;
+                let muzzle_local = Vec3::new(0.0, 1.85, -0.35)
+                    + Quat::from_rotation_y(self.turret_yaw) * Vec3::new(0.35, 0.05, 2.2);
+                let muzzle = self.pos + (self.orientation() * muzzle_local) * m_to_b;
+                *next_proj_id += 1;
+                out_projectiles.push(VehicleProjectile {
+                    id: *next_proj_id,
+                    owner_vehicle_id: self.id,
+                    kind: ProjectileKind::ChaingunTracer,
+                    pos: muzzle,
+                    vel: self.vel + aim_dir * (105.0 * m_to_b),
+                    age: 0.0,
+                    max_age: 1.6,
+                });
+            }
+        }
+    }
+
+    fn step_banshee(
+        &mut self,
+        world: &World,
+        scale: f32,
+        m_to_b: f32,
+        dt: f32,
+        driver: Option<VehicleControl>,
+        next_proj_id: &mut u64,
+        out_projectiles: &mut Vec<VehicleProjectile>,
+    ) {
+        if let Some(c) = driver {
+            // Aerodynamic Halo 2 Banshee flight: mouse look steers yaw & pitch, yaw rate banks roll!
+            let desired_yaw = std::f32::consts::PI - c.aim_yaw;
+            let yaw_err = wrap_angle(desired_yaw - self.yaw);
+            let turn_speed = if self.boosting { 1.7 } else { 2.8 };
+            let yaw_step = yaw_err.clamp(-turn_speed * dt, turn_speed * dt);
+            self.yaw = wrap_angle(self.yaw + yaw_step);
+
+            // Pitch follows aim_pitch (positive aim_pitch = nose up -> negative X-rot in +Z forward convention)
+            let desired_pitch = (-c.aim_pitch).clamp(-0.95, 0.95);
+            self.pitch += (desired_pitch - self.pitch) * (4.5 * dt).min(1.0);
+
+            // Bank roll into turns + manual strafe roll
+            let target_roll = (yaw_err * 0.65 - c.strafe * 0.55).clamp(-1.05, 1.05);
+            self.roll += (target_roll - self.roll) * (6.0 * dt).min(1.0);
+
+            if c.boost && self.boost_energy > 0.06 {
+                self.boosting = true;
+                self.boost_energy = (self.boost_energy - 0.34 * dt).max(0.0);
+            } else {
+                self.boosting = false;
+                self.boost_energy = (self.boost_energy + 0.24 * dt).min(1.0);
+            }
+
+            let flight_dir = self.orientation() * Vec3::Z;
+            // Banshees maintain minimum cruise airspeed unless braking (`S` / throttle < 0)
+            let target_speed_m = if self.boosting {
+                44.0
+            } else if c.throttle < -0.1 {
+                6.5
+            } else if c.throttle > 0.1 {
+                30.0
+            } else {
+                19.0
+            };
+            let desired_vel = flight_dir * (target_speed_m * m_to_b)
+                + Vec3::Y * (if c.jump { 9.5 * m_to_b } else { 0.0 });
+            self.vel += (desired_vel - self.vel) * (4.2 * dt).min(1.0);
+
+            // Weapons
+            if c.primary_fire && !self.boosting && self.primary_cooldown <= 0.0 {
+                self.primary_cooldown = 0.12;
+                self.barrel_toggle ^= 1;
+                let side = if self.barrel_toggle == 0 { -0.85 } else { 0.85 };
+                let muzzle = self.pos + (self.orientation() * Vec3::new(side, 0.35, 1.75)) * m_to_b;
+                *next_proj_id += 1;
+                out_projectiles.push(VehicleProjectile {
+                    id: *next_proj_id,
+                    owner_vehicle_id: self.id,
+                    kind: ProjectileKind::PlasmaBolt,
+                    pos: muzzle,
+                    vel: self.vel + flight_dir * (88.0 * m_to_b),
+                    age: 0.0,
+                    max_age: 2.0,
+                });
+            }
+            if c.secondary_fire && !self.boosting && self.secondary_cooldown <= 0.0 {
+                self.secondary_cooldown = 2.6;
+                let muzzle = self.pos + (self.orientation() * Vec3::new(0.0, 0.15, 2.05)) * m_to_b;
+                *next_proj_id += 1;
+                out_projectiles.push(VehicleProjectile {
+                    id: *next_proj_id,
+                    owner_vehicle_id: self.id,
+                    kind: ProjectileKind::FuelRod,
+                    pos: muzzle,
+                    vel: self.vel + flight_dir * (64.0 * m_to_b),
+                    age: 0.0,
+                    max_age: 3.5,
+                });
+            }
+        } else {
+            // Unoccupied Banshee gently settles to the ground on landing skids
+            self.boosting = false;
+            self.pitch += (0.0 - self.pitch) * (3.5 * dt).min(1.0);
+            self.roll += (0.0 - self.roll) * (3.5 * dt).min(1.0);
+            self.vel.x *= (1.0 - 2.5 * dt).max(0.0);
+            self.vel.z *= (1.0 - 2.5 * dt).max(0.0);
+            self.vel.y -= GRAVITY * 0.55 * m_to_b * dt;
+            if let Some(gy) = sample_ground_y(world, self.pos + Vec3::Y * m_to_b, 3.0 * m_to_b) {
+                let rest_y = gy + 0.85 * m_to_b;
+                if self.pos.y < rest_y {
+                    self.pos.y = rest_y;
+                    if self.vel.y < 0.0 {
+                        self.vel.y = 0.0;
+                    }
+                }
+            }
+        }
+
+        self.move_aabb_colliding(world, Vec3::new(1.35, 0.65, 1.65) * m_to_b, 0.75 * m_to_b, dt);
+        self.engine_rpm = ((self.vel.length() * scale) / 40.0).clamp(0.20, 1.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_titan(
+        &mut self,
+        world: &World,
+        scale: f32,
+        m_to_b: f32,
+        dt: f32,
+        driver: Option<VehicleControl>,
+        next_proj_id: &mut u64,
+        out_projectiles: &mut Vec<VehicleProjectile>,
+        out_impacts: &mut Vec<ImpactEvent>,
+    ) {
+        // Regenerate Titanfall Dash Charges (up to 2.0)
+        self.dash_charges = (self.dash_charges + 0.36 * dt).min(2.0);
+        self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
+
+        // Orbital Titanfall Drop-In!
+        if self.drop_active {
+            self.vel = Vec3::new(0.0, -78.0 * m_to_b, 0.0);
+            self.pitch = 0.0;
+            self.roll = 0.0;
+            let prev_y = self.pos.y;
+            self.move_aabb_colliding(world, Vec3::new(1.25, 1.9, 1.25) * m_to_b, 2.0 * m_to_b, dt);
+            if (self.pos.y - prev_y).abs() < 0.25 * dt * 78.0 * m_to_b || self.vel.y == 0.0 {
+                // TITANFALL LANDING IMPACT!
+                self.drop_active = false;
+                self.vel = Vec3::ZERO;
+                self.impact_flash = 1.0;
+                out_impacts.push(ImpactEvent {
+                    pos: self.pos,
+                    crater_radius_m: 2.2,
+                    kind: ProjectileKind::TankShell,
+                });
+            }
+            return;
+        }
+
+        let ground_y = sample_ground_y(world, self.pos + Vec3::Y * (1.5 * m_to_b), 3.2 * m_to_b);
+        let grounded = ground_y.is_some_and(|gy| self.pos.y - gy <= 0.35 * m_to_b);
+        self.wheel_grounded = [grounded; 4];
+
+        if let Some(c) = driver {
+            let desired_world_yaw = std::f32::consts::PI - c.aim_yaw;
+            // Pelvis turns smoothly toward movement/look, upper torso tracks aim immediately!
+            let yaw_diff = wrap_angle(desired_world_yaw - self.yaw);
+            self.yaw = wrap_angle(self.yaw + yaw_diff * (6.5 * dt).min(1.0));
+            self.turret_yaw = wrap_angle(desired_world_yaw - self.yaw).clamp(-1.1, 1.1);
+            self.turret_pitch = (-c.aim_pitch).clamp(-0.65, 0.65);
+
+            let fwd = self.forward_flat();
+            let right = self.right_flat();
+            let wish_dir = (fwd * c.throttle + right * (-c.strafe)).normalize_or_zero();
+
+            // Titan Directional Dash!
+            if c.boost && self.dash_charges >= 1.0 && self.dash_cooldown <= 0.0 {
+                let dash_dir = if wish_dir.length_squared() > 0.01 {
+                    wish_dir
+                } else {
+                    fwd
+                };
+                self.dash_charges -= 1.0;
+                self.dash_cooldown = 0.42;
+                self.boosting = true;
+                self.vel.x = dash_dir.x * (29.0 * m_to_b);
+                self.vel.z = dash_dir.z * (29.0 * m_to_b);
+            } else if self.dash_cooldown <= 0.1 {
+                self.boosting = false;
+            }
+
+            let walk_speed = 13.5;
+            if !self.boosting {
+                let target_vx = wish_dir.x * (walk_speed * m_to_b);
+                let target_vz = wish_dir.z * (walk_speed * m_to_b);
+                let accel = if grounded { 12.0 } else { 4.5 };
+                self.vel.x += (target_vx - self.vel.x) * (accel * dt).min(1.0);
+                self.vel.z += (target_vz - self.vel.z) * (accel * dt).min(1.0);
+            }
+
+            // VTOL Jump Jets (`Space`)
+            if c.jump && self.boost_energy > 0.05 {
+                self.boost_energy = (self.boost_energy - 0.45 * dt).max(0.0);
+                self.vel.y = (self.vel.y + 38.0 * m_to_b * dt).min(11.5 * m_to_b);
+            } else if grounded {
+                self.boost_energy = (self.boost_energy + 0.40 * dt).min(1.0);
+            }
+
+            // Weapons: XO-16 Accelerator Cannon + Shoulder Micro-Rocket Salvo
+            let aim_yaw = self.yaw + self.turret_yaw;
+            let aim_pitch = -self.turret_pitch;
+            let aim_dir = Vec3::new(
+                aim_yaw.sin() * aim_pitch.cos(),
+                aim_pitch.sin(),
+                aim_yaw.cos() * aim_pitch.cos(),
+            )
+            .normalize_or_zero();
+
+            if c.primary_fire && self.primary_cooldown <= 0.0 {
+                self.primary_cooldown = 0.11;
+                self.cannon_recoil = 0.65;
+                let muzzle = self.pos
+                    + (Quat::from_rotation_y(aim_yaw) * Vec3::new(1.15, 2.85, 1.85)) * m_to_b;
+                *next_proj_id += 1;
+                out_projectiles.push(VehicleProjectile {
+                    id: *next_proj_id,
+                    owner_vehicle_id: self.id,
+                    kind: ProjectileKind::ChaingunTracer,
+                    pos: muzzle,
+                    vel: self.vel + aim_dir * (125.0 * m_to_b),
+                    age: 0.0,
+                    max_age: 1.8,
+                });
+            }
+
+            if c.secondary_fire && self.secondary_cooldown <= 0.0 {
+                self.secondary_cooldown = 1.65;
+                for i in 0..3 {
+                    let spread = Vec3::new((i as f32 - 1.0) * 0.035, (i as f32 % 2.0) * 0.025, 0.0);
+                    let dir = (aim_dir + Quat::from_rotation_y(aim_yaw) * spread).normalize_or_zero();
+                    let pod = self.pos
+                        + (Quat::from_rotation_y(aim_yaw) * Vec3::new(-0.95, 3.85, 0.45)) * m_to_b;
+                    *next_proj_id += 1;
+                    out_projectiles.push(VehicleProjectile {
+                        id: *next_proj_id,
+                        owner_vehicle_id: self.id,
+                        kind: ProjectileKind::MicroRocket,
+                        pos: pod,
+                        vel: self.vel + dir * (74.0 * m_to_b),
+                        age: 0.0,
+                        max_age: 2.8,
+                    });
+                }
+            }
+        } else {
+            // Auto-Titan guard stance
+            self.vel.x *= (1.0 - 6.0 * dt).max(0.0);
+            self.vel.z *= (1.0 - 6.0 * dt).max(0.0);
+            self.boosting = false;
+        }
+
+        // Gravity & step-up over 1.2m ledges
+        self.vel.y -= GRAVITY * m_to_b * dt;
+        if let Some(gy) = ground_y {
+            if self.pos.y < gy && (gy - self.pos.y) < 1.25 * m_to_b {
+                self.pos.y = gy;
+                if self.vel.y < 0.0 {
+                    self.vel.y = 0.0;
+                }
+            }
+        }
+        self.move_aabb_colliding(world, Vec3::new(1.15, 1.90, 1.15) * m_to_b, 1.98 * m_to_b, dt);
+
+        let horiz_spd_m = Vec3::new(self.vel.x, 0.0, self.vel.z).length() * scale;
+        if grounded && horiz_spd_m > 0.3 {
+            self.stride_phase = (self.stride_phase + horiz_spd_m * 0.52 * dt) % std::f32::consts::TAU;
+        }
+        self.engine_rpm = (horiz_spd_m / 18.0).clamp(0.12, 1.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sample_four_corners(
+        &mut self,
+        world: &World,
+        rot_y: Quat,
+        mounts: [Vec3; 4],
+        rest_m: f32,
+        travel_m: f32,
+        radius_m: f32,
+        m_to_b: f32,
+        dt: f32,
+    ) -> ([f32; 4], usize) {
+        let mut ground_heights = [self.pos.y - 2.0 * m_to_b; 4];
+        let mut grounded_count = 0usize;
+        for (i, mount) in mounts.iter().enumerate() {
+            let world_mount = self.pos + (rot_y * *mount) * m_to_b;
+            let probe = (rest_m + travel_m + radius_m + 1.4) * m_to_b;
+            if let Some(gy) = sample_ground_y(world, world_mount, probe) {
+                ground_heights[i] = gy;
+                let rest_bottom = world_mount.y - (rest_m + radius_m) * m_to_b;
+                let comp_b = gy - rest_bottom;
+                if comp_b >= -0.18 * m_to_b {
+                    self.wheel_grounded[i] = true;
+                    grounded_count += 1;
+                    let norm = (comp_b / (travel_m * m_to_b)).clamp(0.0, 1.0);
+                    self.suspension_compression[i] +=
+                        (norm - self.suspension_compression[i]) * (14.0 * dt).min(1.0);
+                } else {
+                    self.wheel_grounded[i] = false;
+                    self.suspension_compression[i] *= (1.0 - 8.0 * dt).max(0.0);
+                }
+            } else {
+                self.wheel_grounded[i] = false;
+                self.suspension_compression[i] *= (1.0 - 8.0 * dt).max(0.0);
+            }
+        }
+        (ground_heights, grounded_count)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_suspension_and_move(
+        &mut self,
+        world: &World,
+        ground_heights: &[f32; 4],
+        grounded_count: usize,
+        ride_height_m: f32,
+        half_ext_m: Vec3,
+        center_y_m: f32,
+        wheelbase_half_m: f32,
+        track_half_m: f32,
+        m_to_b: f32,
+        dt: f32,
+    ) {
+        self.vel.y -= GRAVITY * m_to_b * dt;
+        if grounded_count > 0 {
+            let avg_y = ground_heights
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| self.wheel_grounded[*i])
+                .map(|(_, &y)| y)
+                .sum::<f32>()
+                / grounded_count as f32;
+            let target_y = avg_y + ride_height_m * m_to_b;
+            let diff = target_y - self.pos.y;
+            if diff > -0.35 * m_to_b {
+                let spring = diff * 50.0 - self.vel.y * 11.5;
+                self.vel.y += spring * dt;
+            }
+        }
+
+        self.move_aabb_colliding(world, half_ext_m * m_to_b, center_y_m * m_to_b, dt);
+
+        if grounded_count >= 2 {
+            let front_y = (ground_heights[WHEEL_FL] + ground_heights[WHEEL_FR]) * 0.5;
+            let rear_y = (ground_heights[WHEEL_RL] + ground_heights[WHEEL_RR]) * 0.5;
+            let left_y = (ground_heights[WHEEL_FL] + ground_heights[WHEEL_RL]) * 0.5;
+            let right_y = (ground_heights[WHEEL_FR] + ground_heights[WHEEL_RR]) * 0.5;
+
+            let target_pitch = ((rear_y - front_y) / (2.0 * wheelbase_half_m * m_to_b))
+                .atan()
+                .clamp(-0.48, 0.48);
+            let target_roll = ((left_y - right_y) / (2.0 * track_half_m * m_to_b))
+                .atan()
+                .clamp(-0.48, 0.48);
+            self.pitch += (target_pitch - self.pitch) * (8.5 * dt).min(1.0);
+            if self.kind != VehicleKind::Ghost {
+                self.roll += (target_roll - self.roll) * (8.5 * dt).min(1.0);
+            }
+        } else {
+            self.pitch += (0.0 - self.pitch) * (2.5 * dt).min(1.0);
+            if self.kind != VehicleKind::Ghost {
+                self.roll += (0.0 - self.roll) * (2.5 * dt).min(1.0);
+            }
+        }
+    }
+
+    fn move_aabb_colliding(&mut self, world: &World, half_ext: Vec3, center_y: f32, dt: f32) {
+        let delta = self.vel * dt;
+        let center_offset = Vec3::new(0.0, center_y, 0.0);
+        let step_up = Vec3::new(0.0, half_ext.y * 0.75, 0.0);
+
+        // X axis (with gentle voxel ledge step-up!)
+        let next_x = self.pos + Vec3::new(delta.x, 0.0, 0.0);
+        if !collides_world(world, next_x + center_offset - half_ext, next_x + center_offset + half_ext) {
+            self.pos.x = next_x.x;
+        } else if !collides_world(
+            world,
+            next_x + step_up + center_offset - half_ext,
+            next_x + step_up + center_offset + half_ext,
+        ) {
+            self.pos.x = next_x.x;
+            self.pos.y += step_up.y * 0.45;
+        } else {
+            self.vel.x *= -0.22;
+        }
+
+        // Z axis
+        let next_z = self.pos + Vec3::new(0.0, 0.0, delta.z);
+        if !collides_world(world, next_z + center_offset - half_ext, next_z + center_offset + half_ext) {
+            self.pos.z = next_z.z;
+        } else if !collides_world(
+            world,
+            next_z + step_up + center_offset - half_ext,
+            next_z + step_up + center_offset + half_ext,
+        ) {
+            self.pos.z = next_z.z;
+            self.pos.y += step_up.y * 0.45;
+        } else {
+            self.vel.z *= -0.22;
+        }
+
+        // Y axis
+        let next_y = self.pos + Vec3::new(0.0, delta.y, 0.0);
+        if !collides_world(world, next_y + center_offset - half_ext, next_y + center_offset + half_ext) {
+            self.pos.y = next_y.y;
+        } else if self.vel.y < 0.0 {
+            self.vel.y = 0.0;
+        } else {
+            self.vel.y *= -0.15;
+        }
+
+        self.precise_pos = self.pos.as_dvec3();
+    }
+}
+
+/// Hard cap on live vehicles per world (sandbox spam stays cheap).
+pub const MAX_FLEET: usize = 12;
+
+/// Manages all active vehicles, seats, collisions, and projectiles in the world.
+#[derive(Clone, Debug)]
+pub struct VehicleFleet {
+    pub vehicles: Vec<Vehicle>,
+    pub projectiles: Vec<VehicleProjectile>,
+    pub selected_kind: VehicleKind,
+    next_vehicle_id: u64,
+    next_projectile_id: u64,
+}
+
+impl Default for VehicleFleet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VehicleFleet {
+    pub fn new() -> Self {
+        Self {
+            vehicles: Vec::new(),
+            projectiles: Vec::new(),
+            selected_kind: VehicleKind::Warthog,
+            next_vehicle_id: 1,
+            next_projectile_id: 1,
+        }
+    }
+
+    pub fn cycle_selected(&mut self) -> VehicleKind {
+        self.selected_kind = self.selected_kind.next();
+        self.selected_kind
+    }
+
+    /// True when a spawn can succeed: under the cap, or an unoccupied vehicle can be recycled.
+    pub fn has_room(&self) -> bool {
+        self.vehicles.len() < MAX_FLEET || self.vehicles.iter().any(|v| !v.is_occupied())
+    }
+
+    /// Spawn a vehicle in front of `player_pos` (or drop a Titan from orbit!).
+    /// Callers check `has_room` first so an occupied fleet is never grown past the cap.
+    pub fn spawn_in_front(
+        &mut self,
+        kind: VehicleKind,
+        player_pos: Vec3,
+        player_yaw: f32,
+        scale: f32,
+        owner_seed: u64,
+    ) -> u64 {
+        let m_to_b = 1.0 / scale.max(0.01);
+        // Player forward horizontal in blocks: (+sin(yaw), 0, -cos(yaw))
+        let player_fwd = Vec3::new(player_yaw.sin(), 0.0, -player_yaw.cos()).normalize_or_zero();
+        let dist_m = match kind {
+            VehicleKind::Scorpion => 6.5,
+            VehicleKind::Titan => 5.5,
+            _ => 4.8,
+        };
+        let drop_height_m = if kind == VehicleKind::Titan { 42.0 } else { 1.6 };
+        let pos = player_pos + player_fwd * (dist_m * m_to_b) + Vec3::new(0.0, drop_height_m * m_to_b, 0.0);
+        // Align vehicle +Z with player_fwd -> yaw = PI - player_yaw
+        let veh_yaw = wrap_angle(std::f32::consts::PI - player_yaw);
+
+        let id = (owner_seed << 20) | self.next_vehicle_id;
+        self.next_vehicle_id += 1;
+
+        // Keep fleet bounded so sandbox spamming stays fast; recycle the oldest idle vehicle
+        if self.vehicles.len() >= MAX_FLEET {
+            if let Some(idx) = self.vehicles.iter().position(|v| !v.is_occupied()) {
+                self.vehicles.remove(idx);
+            }
+        }
+        self.vehicles.push(Vehicle::new(id, kind, pos, veh_yaw));
+        id
+    }
+
+    /// Find which `(vehicle_index, seat_index)` a given peer currently occupies.
+    pub fn find_occupant(&self, peer_id: u64) -> Option<(usize, usize)> {
+        for (vi, v) in self.vehicles.iter().enumerate() {
+            if let Some(si) = v.seat_of_peer(peer_id) {
+                return Some((vi, si));
+            }
+        }
+        None
+    }
+
+    /// Embark nearest open vehicle within 5.2m, or disembark if already seated!
+    /// Returns `Some(disembark_world_pos)` when exiting a vehicle.
+    pub fn toggle_embark(&mut self, peer_id: u64, player_pos: Vec3, scale: f32) -> Option<Vec3> {
+        if let Some((vi, si)) = self.find_occupant(peer_id) {
+            let v = &mut self.vehicles[vi];
+            v.seats[si].occupant = None;
+            v.seat_controls[si] = VehicleControl::default();
+            let exit_side = if si % 2 == 0 { -2.4 } else { 2.4 };
+            let exit_pos = v.pos
+                + v.right_flat() * (exit_side / scale.max(0.01))
+                + Vec3::new(0.0, 0.65 / scale.max(0.01), 0.0);
+            return Some(exit_pos);
+        }
+
+        let max_dist_m = 5.5;
+        let mut best: Option<(usize, usize, f32)> = None;
+        for (vi, v) in self.vehicles.iter().enumerate() {
+            if v.drop_active {
+                continue;
+            }
+            let d_m = (v.pos - player_pos).length() * scale;
+            if d_m > max_dist_m {
+                continue;
+            }
+            // Prefer Driver -> Gunner -> Passenger
+            if let Some(si) = v.seats.iter().position(|s| s.occupant.is_none()) {
+                if best.is_none_or(|(_, _, bd)| d_m < bd) {
+                    best = Some((vi, si, d_m));
+                }
+            }
+        }
+        if let Some((vi, si, _)) = best {
+            self.vehicles[vi].seats[si].occupant = Some(peer_id);
+        }
+        None
+    }
+
+    /// Cycle to the next open seat in the vehicle currently occupied by `peer_id`.
+    pub fn cycle_seat(&mut self, peer_id: u64) -> bool {
+        let Some((vi, cur_si)) = self.find_occupant(peer_id) else {
+            return false;
+        };
+        let v = &mut self.vehicles[vi];
+        let n = v.seats.len();
+        if n <= 1 {
+            return false;
+        }
+        for offset in 1..n {
+            let next_si = (cur_si + offset) % n;
+            if v.seats[next_si].occupant.is_none() {
+                v.seats[cur_si].occupant = None;
+                v.seat_controls[cur_si] = VehicleControl::default();
+                v.seats[next_si].occupant = Some(peer_id);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Supply control inputs for `peer_id`'s current seat.
+    pub fn set_peer_control(&mut self, peer_id: u64, ctrl: VehicleControl) {
+        if let Some((vi, si)) = self.find_occupant(peer_id) {
+            self.vehicles[vi].seat_controls[si] = ctrl;
+        }
+    }
+
+    /// Step all vehicles, vehicle-to-vehicle collisions, and projectiles.
+    pub fn step_all(&mut self, world: &World, scale: f32, dt: f32) -> Vec<ImpactEvent> {
+        let mut impacts = Vec::new();
+        let mut newly_spawned = Vec::new();
+
+        for v in &mut self.vehicles {
+            v.step(
+                world,
+                scale,
+                dt,
+                &mut self.next_projectile_id,
+                &mut newly_spawned,
+                &mut impacts,
+            );
+        }
+        self.projectiles.append(&mut newly_spawned);
+
+        // Pairwise elastic momentum collisions between vehicles!
+        let m_to_b = 1.0 / scale.max(0.01);
+        let n = self.vehicles.len();
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let r_sum = (self.vehicles[i].kind.collision_radius_m()
+                    + self.vehicles[j].kind.collision_radius_m())
+                    * m_to_b;
+                let diff = self.vehicles[j].pos - self.vehicles[i].pos;
+                let dist = diff.length();
+                if dist < r_sum && dist > 1e-4 {
+                    let normal = diff / dist;
+                    let overlap = r_sum - dist;
+                    let m1 = self.vehicles[i].kind.mass_kg();
+                    let m2 = self.vehicles[j].kind.mass_kg();
+                    let inv_total = 1.0 / (m1 + m2);
+
+                    self.vehicles[i].pos -= normal * (overlap * (m2 * inv_total));
+                    self.vehicles[j].pos += normal * (overlap * (m1 * inv_total));
+                    self.vehicles[i].precise_pos = self.vehicles[i].pos.as_dvec3();
+                    self.vehicles[j].precise_pos = self.vehicles[j].pos.as_dvec3();
+
+                    let rel_vel = self.vehicles[j].vel - self.vehicles[i].vel;
+                    let sep_speed = rel_vel.dot(normal);
+                    if sep_speed < 0.0 {
+                        let restitution = 0.45;
+                        let j_imp = -(1.0 + restitution) * sep_speed / (1.0 / m1 + 1.0 / m2);
+                        self.vehicles[i].vel -= normal * (j_imp / m1);
+                        self.vehicles[j].vel += normal * (j_imp / m2);
+                    }
+                }
+            }
+        }
+
+        // Step projectiles
+        let grav_b = GRAVITY * m_to_b;
+        let mut alive = Vec::with_capacity(self.projectiles.len());
+        for mut p in self.projectiles.drain(..) {
+            p.age += dt;
+            if p.age >= p.max_age {
+                continue;
+            }
+            match p.kind {
+                ProjectileKind::TankShell => p.vel.y -= grav_b * 0.22 * dt,
+                ProjectileKind::FuelRod => p.vel.y -= grav_b * 0.55 * dt,
+                ProjectileKind::MicroRocket => p.vel.y -= grav_b * 0.12 * dt,
+                _ => {}
+            }
+            let next_pos = p.pos + p.vel * dt;
+
+            // Check vehicle hit
+            let mut hit_pos: Option<Vec3> = None;
+            for v in &mut self.vehicles {
+                if v.id == p.owner_vehicle_id {
+                    continue;
+                }
+                let center = v.pos + Vec3::new(0.0, 1.1 * m_to_b, 0.0);
+                let hit_r = v.kind.collision_radius_m() * m_to_b;
+                if (next_pos - center).length() < hit_r {
+                    let knock = match p.kind {
+                        ProjectileKind::TankShell => 180_000.0,
+                        ProjectileKind::FuelRod => 95_000.0,
+                        ProjectileKind::MicroRocket => 38_000.0,
+                        ProjectileKind::PlasmaBolt => 8_500.0,
+                        ProjectileKind::ChaingunTracer => 5_500.0,
+                    };
+                    let dir = p.vel.normalize_or_zero();
+                    v.vel += (dir + Vec3::new(0.0, 0.35, 0.0)) * ((knock / v.kind.mass_kg()) * m_to_b);
+                    v.impact_flash = 0.85;
+                    hit_pos = Some(next_pos);
+                    break;
+                }
+            }
+
+            // Check world terrain hit
+            if hit_pos.is_none() {
+                let r = Vec3::splat(0.08 * m_to_b);
+                if collides_world(world, next_pos - r, next_pos + r) {
+                    hit_pos = Some(next_pos);
+                }
+            }
+
+            if let Some(hp) = hit_pos {
+                let crater_m = match p.kind {
+                    ProjectileKind::TankShell => 2.4,
+                    ProjectileKind::FuelRod => 1.8,
+                    ProjectileKind::MicroRocket => 1.1,
+                    _ => 0.0,
+                };
+                if crater_m > 0.0 {
+                    // Radial blast impulse on nearby vehicles (Warthog physics launches!)
+                    for v in &mut self.vehicles {
+                        let delta = v.pos - hp;
+                        let dist_m = delta.length() * scale;
+                        if dist_m < crater_m * 3.5 && dist_m > 0.05 {
+                            let falloff = 1.0 - (dist_m / (crater_m * 3.5));
+                            let push_dir = (delta.normalize_or_zero() + Vec3::Y * 0.65).normalize_or_zero();
+                            let blast_imp = 120_000.0 * falloff;
+                            v.vel += push_dir * ((blast_imp / v.kind.mass_kg()) * m_to_b);
+                        }
+                    }
+                    impacts.push(ImpactEvent {
+                        pos: hp,
+                        crater_radius_m: crater_m,
+                        kind: p.kind,
+                    });
+                }
+            } else {
+                p.pos = next_pos;
+                alive.push(p);
+            }
+        }
+        self.projectiles = alive;
+        impacts
+    }
+}
+
+fn default_seats(kind: VehicleKind) -> Vec<SeatSlot> {
+    match kind {
+        VehicleKind::Warthog => vec![
+            SeatSlot {
+                role: SeatRole::Driver,
+                local_offset_m: Vec3::new(-0.46, 1.15, 0.12),
+                occupant: None,
+            },
+            SeatSlot {
+                role: SeatRole::Gunner,
+                local_offset_m: Vec3::new(0.0, 1.38, -1.78),
+                occupant: None,
+            },
+            SeatSlot {
+                role: SeatRole::Passenger,
+                local_offset_m: Vec3::new(0.46, 1.15, 0.12),
+                occupant: None,
+            },
+        ],
+        VehicleKind::Ghost => vec![SeatSlot {
+            role: SeatRole::Driver,
+            local_offset_m: Vec3::new(0.0, 0.95, -0.35),
+            occupant: None,
+        }],
+        VehicleKind::Scorpion => vec![
+            SeatSlot {
+                role: SeatRole::Driver,
+                local_offset_m: Vec3::new(0.0, 1.72, 0.65),
+                occupant: None,
+            },
+            SeatSlot {
+                role: SeatRole::Passenger,
+                local_offset_m: Vec3::new(-1.35, 1.35, -0.45),
+                occupant: None,
+            },
+            SeatSlot {
+                role: SeatRole::Passenger,
+                local_offset_m: Vec3::new(1.35, 1.35, -0.45),
+                occupant: None,
+            },
+        ],
+        VehicleKind::Banshee => vec![SeatSlot {
+            role: SeatRole::Driver,
+            local_offset_m: Vec3::new(0.0, 0.85, 0.10),
+            occupant: None,
+        }],
+        VehicleKind::Titan => vec![
+            SeatSlot {
+                role: SeatRole::Driver,
+                local_offset_m: Vec3::new(0.0, 2.75, 0.20),
+                occupant: None,
+            },
+            SeatSlot {
+                role: SeatRole::Passenger,
+                local_offset_m: Vec3::new(0.55, 4.15, -0.35),
+                occupant: None,
+            },
+        ],
+    }
+}
+
+pub fn wrap_angle(mut a: f32) -> f32 {
+    while a > std::f32::consts::PI {
+        a -= std::f32::consts::TAU;
+    }
+    while a < -std::f32::consts::PI {
+        a += std::f32::consts::TAU;
+    }
+    a
+}
+
+fn sample_ground_y(world: &World, origin: Vec3, max_dist: f32) -> Option<f32> {
+    let steps = 16;
+    let step = max_dist / steps as f32;
+    let mut prev_solid = false;
+    for i in 0..=steps {
+        let p = origin - Vec3::new(0.0, i as f32 * step, 0.0);
+        let r = Vec3::splat(0.05);
+        let solid = collides_world(world, p - r, p + r);
+        if solid && !prev_solid && i > 0 {
+            return Some(p.y + step * 0.5);
+        }
+        prev_solid = solid;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_seat_embark_and_cycle_across_all_vehicles() {
+        let mut fleet = VehicleFleet::new();
+        for kind in VehicleKind::ALL {
+            let vid = fleet.spawn_in_front(kind, Vec3::new(0.0, 10.0, 0.0), 0.0, 1.0, 1);
+            let v = fleet.vehicles.iter_mut().find(|v| v.id == vid).unwrap();
+            if v.kind == VehicleKind::Titan {
+                assert!(v.drop_active);
+                v.drop_active = false; // simulate completed orbital drop for embark check
+            }
+        }
+
+        // Spawn a Warthog right next to two co-op players (Peer 10 and Peer 20)
+        let mut coop_fleet = VehicleFleet::new();
+        coop_fleet.spawn_in_front(VehicleKind::Warthog, Vec3::ZERO, 0.0, 1.0, 1);
+        let hog_pos = coop_fleet.vehicles[0].pos;
+
+        // Peer 10 embarks -> gets Driver (seat 0)
+        assert!(coop_fleet.toggle_embark(10, hog_pos, 1.0).is_none());
+        assert_eq!(coop_fleet.find_occupant(10), Some((0, 0)));
+
+        // Peer 20 embarks -> gets Gunner (seat 1) automatically!
+        assert!(coop_fleet.toggle_embark(20, hog_pos, 1.0).is_none());
+        assert_eq!(coop_fleet.find_occupant(20), Some((0, 1)));
+
+        // Peer 20 cycles seat -> moves to Passenger (seat 2), leaving Gunner open!
+        assert!(coop_fleet.cycle_seat(20));
+        assert_eq!(coop_fleet.find_occupant(20), Some((0, 2)));
+
+        // Disembark returns valid exit position
+        assert!(coop_fleet.toggle_embark(10, hog_pos, 1.0).is_some());
+        assert_eq!(coop_fleet.find_occupant(10), None);
+    }
+}
+
+/// One fixed step of local vehicle control. Handles seat entry and exit on the
+/// interact press, feeds the local seat, steps the whole fleet, and carries the
+/// player with their seat. Returns true while the player is seated, so the
+/// on-foot movement step is skipped.
+pub fn drive_local(world: &mut World, player: &mut Player, input: &mut Input, dt: f32) -> bool {
+    let scale = world.voxel_scale.meters();
+    let mut fleet = std::mem::take(&mut world.vehicles);
+    if input.interact {
+        let seated = fleet.find_occupant(LOCAL_OFFLINE_PEER_ID).is_some();
+        let near = fleet
+            .vehicles
+            .iter()
+            .any(|v| !v.drop_active && (v.pos - player.pos).length() * scale <= BOARD_RANGE_M);
+        if seated || near {
+            if let Some(exit) = fleet.toggle_embark(LOCAL_OFFLINE_PEER_ID, player.pos, scale) {
+                player.pos = exit;
+                player.precise_pos = exit.as_dvec3();
+                player.vel = Vec3::ZERO;
+            }
+            input.interact = false;
+        }
+    }
+    fleet.set_peer_control(LOCAL_OFFLINE_PEER_ID, VehicleControl::from_input(input, player.yaw, player.pitch));
+    let impacts = fleet.step_all(world, scale, dt);
+    let seated = match fleet.find_occupant(LOCAL_OFFLINE_PEER_ID) {
+        Some((vi, si)) => {
+            let v = &fleet.vehicles[vi];
+            let seat = v.seat_world_pos(si, scale);
+            player.pos = seat;
+            player.precise_pos = seat.as_dvec3();
+            player.vel = v.vel;
+            player.on_ground = true;
+            true
+        }
+        None => false,
+    };
+    world.vehicles = fleet;
+    if !impacts.is_empty() {
+        let eye_m = player.eye(world.voxel_scale) * scale;
+        for imp in impacts.iter().filter(|i| i.crater_radius_m > 0.0) {
+            detonate(world, imp.pos.floor().as_ivec3(), eye_m, scale);
+        }
+    }
+    seated
+}
+
+/// Third-person chase view `(eye, forward)` in voxel units while the player is
+/// seated; `None` on foot.
+pub fn seated_view(world: &World, player: &Player) -> Option<(Vec3, Vec3)> {
+    let (vi, _) = world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID)?;
+    Some(world.vehicles.vehicles[vi].chase_camera(world, world.voxel_scale.meters(), player.yaw, player.pitch))
+}
+
+const FLEET_FULL_MSG: &str = "Fleet full: every vehicle is occupied. Get out of one first.";
+
+/// Summon `kind` in front of the player. Returns the line to show the player.
+pub fn summon(world: &mut World, player: &Player, kind: VehicleKind) -> String {
+    if !world.vehicles.has_room() {
+        return FLEET_FULL_MSG.into();
+    }
+    let scale = world.voxel_scale.meters();
+    world.vehicles.selected_kind = kind;
+    world.vehicles.spawn_in_front(kind, player.pos, player.yaw, scale, LOCAL_OFFLINE_PEER_ID & 0xFFF);
+    format!("Summoned {}. Interact to board.", kind.label())
+}
+
+/// Step the selected vehicle kind to the next one. Returns the line to show.
+pub fn cycle_selected(world: &mut World) -> String {
+    let next = world.vehicles.cycle_selected();
+    format!("Selected {}. The deploy key summons it.", next.label())
+}
+
+/// Move the local player to the next open seat of the vehicle they occupy.
+pub fn switch_seat(world: &mut World) -> String {
+    if !world.vehicles.cycle_seat(LOCAL_OFFLINE_PEER_ID) {
+        return "No other free seat here.".into();
+    }
+    match world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID) {
+        Some((vi, si)) => format!("Switched to {}.", world.vehicles.vehicles[vi].seats[si].role.label()),
+        None => String::new(),
+    }
+}

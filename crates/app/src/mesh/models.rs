@@ -524,6 +524,7 @@ fn tag_camera_relative(vertices: &mut [Vertex3]) {
 
 /// `step_alpha` is `simulation::fixed::drawn_alpha`: stepped bodies are drawn on the camera's timeline.
 pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::DayNightCycle, pixel_angle: f32, chunks: &crate::render::ChunkCache, step_alpha: f32) -> Vec<Vertex3> {
+    let fleet = &world.vehicles;
     let mut trace = crate::gameplay_trace::Trace::new();
     crate::egui_ui::held_art::sync_tools(held_item::review_bank().unwrap_or(&world.adventure.tool_bank));
     let scale = world.voxel_scale.meters();
@@ -1332,6 +1333,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     // vertices tagged `CAMERA_RELATIVE_FLAG` as offsets from the lens and
     // projects them without the view matrix, so no world term may enter: the
     // eye's sub-f32 remainder made the hand jump by a texel-sized step per frame.
+    draw_vehicles(&mut mesh, fleet, viewer, scale);
     let viewmodel_mark = mesh.mark();
     mesh.set_surface_kind(AUTHORED_SURFACE);
     let eye = Vec3::ZERO;
@@ -1737,4 +1739,583 @@ fn draw_loose_item(mesh: &mut Model, world: &World, stack: ItemStack, pos: Vec3,
             0.72 * (1.0 - mote_t),
         );
     }
+}
+
+pub fn build_vehicle(mesh: &mut Model, v: &crate::vehicle::Vehicle, scale: f32) {
+    use crate::vehicle::VehicleKind;
+    match v.kind {
+        VehicleKind::Warthog => build_warthog(mesh, v, scale),
+        VehicleKind::Ghost => build_ghost(mesh, v, scale),
+        VehicleKind::Scorpion => build_scorpion(mesh, v, scale),
+        VehicleKind::Banshee => build_banshee(mesh, v, scale),
+        VehicleKind::Titan => build_titan(mesh, v, scale),
+    }
+}
+
+fn finish_world_transform(mesh: &mut Model, mark: usize, rot: Quat, origin_m: Vec3, scale: f32) {
+    mesh.rotate_since(mark, Vec3::ZERO, rot);
+    let offset_b = origin_m / scale;
+    for vert in &mut mesh.vertices[mark..] {
+        vert.pos[0] += offset_b.x;
+        vert.pos[1] += offset_b.y;
+        vert.pos[2] += offset_b.z;
+    }
+}
+
+/// Build the Halo 2 M12 LRV Warthog 3D model in meter-scaled coordinates.
+pub fn build_warthog(mesh: &mut Model, warthog: &crate::vehicle::Vehicle, scale: f32) {
+    use crate::vehicle::{SUSPENSION_REST, SUSPENSION_TRAVEL, WHEEL_FL, WHEEL_FR, WHEEL_MOUNTS, WHEEL_RADIUS};
+
+    let origin = warthog.pos * scale;
+    let rot = warthog.orientation();
+    let mark = mesh.mark();
+
+    let olive = [0.22, 0.28, 0.18];
+    let olive_light = [0.28, 0.34, 0.22];
+    let gunmetal = [0.14, 0.15, 0.17];
+    let dark_steel = [0.08, 0.09, 0.10];
+    let tire_rubber = [0.06, 0.06, 0.07];
+    let seat_tan = [0.26, 0.22, 0.16];
+    let headlight_col = [1.0, 0.94, 0.78];
+    let taillight_col = if warthog.braking {
+        [1.0, 0.12, 0.08]
+    } else {
+        [0.65, 0.08, 0.06]
+    };
+    let taillight_glow = if warthog.braking { 3.5 } else { 1.1 };
+
+    // 1. Lower Chassis & Skid Plate
+    mesh.cuboid(Vec3::new(0.0, 0.48, 0.0), Vec3::new(1.55, 0.26, 3.85), Quat::IDENTITY, dark_steel, 0.0);
+    mesh.cuboid(
+        Vec3::new(0.0, 0.56, 2.05),
+        Vec3::new(1.30, 0.14, 0.65),
+        Quat::from_rotation_x(-0.38),
+        gunmetal,
+        0.0,
+    );
+    mesh.cuboid(Vec3::new(0.0, 0.64, 2.35), Vec3::new(1.75, 0.20, 0.22), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(Vec3::new(-0.55, 0.82, 2.36), Vec3::new(0.10, 0.26, 0.12), Quat::IDENTITY, dark_steel, 0.0);
+    mesh.cuboid(Vec3::new(0.55, 0.82, 2.36), Vec3::new(0.10, 0.26, 0.12), Quat::IDENTITY, dark_steel, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 0.94, 2.36), Vec3::new(1.22, 0.08, 0.10), Quat::IDENTITY, dark_steel, 0.0);
+
+    // 2. Sloped Armored Hood & Headlights
+    mesh.cuboid(Vec3::new(0.0, 0.92, 1.48), Vec3::new(1.42, 0.28, 1.35), Quat::from_rotation_x(0.12), olive, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.06, 1.42), Vec3::new(0.68, 0.12, 0.95), Quat::from_rotation_x(0.12), olive_light, 0.0);
+    mesh.cuboid(Vec3::new(-0.56, 0.88, 2.18), Vec3::new(0.24, 0.14, 0.10), Quat::IDENTITY, headlight_col, 2.8);
+    mesh.cuboid(Vec3::new(0.56, 0.88, 2.18), Vec3::new(0.24, 0.14, 0.10), Quat::IDENTITY, headlight_col, 2.8);
+
+    // 3. Cab Floor, Side Skirts & Flared Fenders
+    mesh.cuboid(Vec3::new(0.0, 0.62, -0.05), Vec3::new(1.72, 0.12, 1.75), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(Vec3::new(-0.88, 0.68, 0.0), Vec3::new(0.18, 0.24, 1.65), Quat::IDENTITY, olive, 0.0);
+    mesh.cuboid(Vec3::new(0.88, 0.68, 0.0), Vec3::new(0.18, 0.24, 1.65), Quat::IDENTITY, olive, 0.0);
+    for (sx, sz) in [(-1.0, 1.55), (1.0, 1.55), (-1.0, -1.55), (1.0, -1.55)] {
+        mesh.cuboid(Vec3::new(sx * 0.96, 1.04, sz), Vec3::new(0.42, 0.10, 0.88), Quat::IDENTITY, olive_light, 0.0);
+    }
+
+    // 4. Seats, Dashboard & Steering Wheel
+    for sx in [-0.46, 0.46] {
+        mesh.cuboid(Vec3::new(sx, 0.78, 0.10), Vec3::new(0.52, 0.14, 0.52), Quat::IDENTITY, seat_tan, 0.0);
+        mesh.cuboid(Vec3::new(sx, 1.12, -0.14), Vec3::new(0.50, 0.62, 0.14), Quat::from_rotation_x(-0.18), seat_tan, 0.0);
+    }
+    mesh.cuboid(Vec3::new(0.0, 1.02, 0.72), Vec3::new(1.52, 0.26, 0.36), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(Vec3::new(-0.46, 1.10, 0.52), Vec3::new(0.08, 0.08, 0.34), Quat::from_rotation_x(-0.45), dark_steel, 0.0);
+    mesh.cuboid(
+        Vec3::new(-0.46, 1.18, 0.38),
+        Vec3::new(0.32, 0.32, 0.06),
+        Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(warthog.steer_angle * 1.6),
+        dark_steel,
+        0.0,
+    );
+
+    // 5. Tubular Roll Cage
+    let cage_r = 0.045;
+    for sx in [-0.74, 0.74] {
+        mesh.beam(Vec3::new(sx, 1.08, 0.82), Vec3::new(sx * 0.92, 1.78, 0.28), cage_r, gunmetal, 0.0);
+        mesh.beam(Vec3::new(sx * 0.92, 1.78, 0.28), Vec3::new(sx * 0.92, 1.78, -0.58), cage_r, gunmetal, 0.0);
+        mesh.beam(Vec3::new(sx * 0.92, 1.78, -0.58), Vec3::new(sx, 1.08, -0.95), cage_r, gunmetal, 0.0);
+        mesh.beam(Vec3::new(sx, 1.08, -0.95), Vec3::new(sx * 0.85, 0.92, -1.95), cage_r, olive, 0.0);
+    }
+    mesh.beam(Vec3::new(-0.68, 1.78, 0.28), Vec3::new(0.68, 1.78, 0.28), cage_r, gunmetal, 0.0);
+    mesh.beam(Vec3::new(-0.68, 1.78, -0.58), Vec3::new(0.68, 1.78, -0.58), cage_r, gunmetal, 0.0);
+
+    // 6. Rear Cargo Bed & Taillights
+    mesh.cuboid(Vec3::new(0.0, 0.74, -1.42), Vec3::new(1.56, 0.24, 1.25), Quat::IDENTITY, olive, 0.0);
+    mesh.cuboid(Vec3::new(-0.78, 0.96, -1.42), Vec3::new(0.14, 0.28, 1.25), Quat::IDENTITY, olive_light, 0.0);
+    mesh.cuboid(Vec3::new(0.78, 0.96, -1.42), Vec3::new(0.14, 0.28, 1.25), Quat::IDENTITY, olive_light, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 0.66, -2.08), Vec3::new(1.68, 0.22, 0.18), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(Vec3::new(-0.62, 0.82, -2.08), Vec3::new(0.24, 0.12, 0.08), Quat::IDENTITY, taillight_col, taillight_glow);
+    mesh.cuboid(Vec3::new(0.62, 0.82, -2.08), Vec3::new(0.24, 0.12, 0.08), Quat::IDENTITY, taillight_col, taillight_glow);
+
+    // 7. M41 LAAG 3-Barrel Rotary Chaingun Turret
+    let turret_base = Vec3::new(0.0, 0.90, -1.38);
+    let t_mark = mesh.mark();
+    mesh.cuboid(turret_base + Vec3::new(0.0, 0.22, 0.0), Vec3::new(0.32, 0.44, 0.32), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(turret_base + Vec3::new(0.0, 0.62, 0.18), Vec3::new(0.68, 0.48, 0.08), Quat::IDENTITY, olive_light, 0.0);
+    mesh.beam(turret_base + Vec3::new(-0.22, 0.48, -0.24), turret_base + Vec3::new(-0.22, 0.64, -0.24), 0.03, dark_steel, 0.0);
+    mesh.beam(turret_base + Vec3::new(0.22, 0.48, -0.24), turret_base + Vec3::new(0.22, 0.64, -0.24), 0.03, dark_steel, 0.0);
+
+    let gun_pivot = turret_base + Vec3::new(0.0, 0.64, 0.05);
+    let g_mark = mesh.mark();
+    mesh.cuboid(gun_pivot + Vec3::new(0.0, 0.0, 0.18), Vec3::new(0.22, 0.22, 0.45), Quat::IDENTITY, dark_steel, 0.0);
+    for b in 0..3 {
+        let a = warthog.turret_spin + b as f32 * (std::f32::consts::TAU / 3.0);
+        let offset = Vec3::new(a.cos() * 0.075, a.sin() * 0.075, 0.0);
+        mesh.beam(
+            gun_pivot + offset + Vec3::new(0.0, 0.0, 0.38),
+            gun_pivot + offset + Vec3::new(0.0, 0.0, 1.32),
+            0.032,
+            gunmetal,
+            0.0,
+        );
+    }
+    if warthog.turret_spin_vel > 12.0 && warthog.primary_cooldown > 0.03 {
+        mesh.glow_orb(gun_pivot + Vec3::new(0.0, 0.0, 1.42), 0.14, [1.0, 0.78, 0.28], 3.8, 0.78);
+    }
+    mesh.rotate_since(g_mark, gun_pivot, Quat::from_rotation_x(warthog.turret_pitch));
+    mesh.rotate_since(t_mark, turret_base, Quat::from_rotation_y(warthog.turret_yaw));
+
+    // 8. 4-Wheel Independent Suspension & Off-Road Tires
+    for (i, &mount) in WHEEL_MOUNTS.iter().enumerate() {
+        let drop = SUSPENSION_REST - warthog.suspension_compression[i] * SUSPENSION_TRAVEL;
+        let hub = mount - Vec3::new(0.0, drop, 0.0);
+        let inner_attach = Vec3::new(mount.x * 0.45, mount.y + 0.20, mount.z);
+        mesh.beam(inner_attach, hub, 0.05, gunmetal, 0.0);
+
+        let w_mark = mesh.mark();
+        let is_front = i == WHEEL_FL || i == WHEEL_FR;
+        let steer = if is_front { warthog.steer_angle } else { 0.0 };
+        let tire_w = 0.42;
+        let d = WHEEL_RADIUS * 1.82;
+        for seg in 0..3 {
+            let angle = seg as f32 * (std::f32::consts::FRAC_PI_3 * 0.5);
+            mesh.cuboid(hub, Vec3::new(tire_w, d, d * 0.62), Quat::from_rotation_x(angle), tire_rubber, 0.0);
+        }
+        mesh.cuboid(hub, Vec3::new(tire_w + 0.03, WHEEL_RADIUS * 1.05, WHEEL_RADIUS * 1.05), Quat::IDENTITY, olive, 0.0);
+        mesh.cuboid(hub, Vec3::new(tire_w + 0.05, WHEEL_RADIUS * 0.45, WHEEL_RADIUS * 0.45), Quat::IDENTITY, dark_steel, 0.0);
+        mesh.rotate_since(w_mark, hub, Quat::from_rotation_y(steer) * Quat::from_rotation_x(warthog.wheel_spin));
+    }
+
+    finish_world_transform(mesh, mark, rot, origin, scale);
+}
+
+/// Covenant Type-32 Ghost anti-gravity rapid assault hovercraft.
+pub fn build_ghost(mesh: &mut Model, ghost: &crate::vehicle::Vehicle, scale: f32) {
+    let origin = ghost.pos * scale;
+    let rot = ghost.orientation();
+    let mark = mesh.mark();
+
+    let cov_indigo = [0.22, 0.14, 0.44];
+    let cov_violet = [0.34, 0.18, 0.56];
+    let alloy = [0.12, 0.13, 0.18];
+    let plasma_cyan = [0.20, 0.88, 1.0];
+    let boost_glow = if ghost.boosting { 4.8 } else { 1.8 };
+
+    // Curved front carapace dome (layered swept plates)
+    mesh.cuboid(Vec3::new(0.0, 0.72, 0.58), Vec3::new(1.36, 0.44, 1.55), Quat::from_rotation_x(0.22), cov_indigo, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 0.88, 0.42), Vec3::new(1.02, 0.34, 1.25), Quat::from_rotation_x(0.14), cov_violet, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 0.52, 1.25), Vec3::new(0.92, 0.24, 0.75), Quat::from_rotation_x(0.35), cov_indigo, 0.0);
+
+    // Swept lateral repulsor wings (sweep back slightly during Boost!)
+    let sweep = if ghost.boosting { 0.48 } else { 0.28 };
+    for sx in [-1.0, 1.0] {
+        mesh.cuboid(
+            Vec3::new(sx * 1.05, 0.62, 0.22),
+            Vec3::new(1.18, 0.16, 0.72),
+            Quat::from_rotation_y(sx * -sweep) * Quat::from_rotation_z(sx * -0.18),
+            cov_violet,
+            0.0,
+        );
+        // Wingtip plasma thruster vents
+        mesh.glow_orb(Vec3::new(sx * 1.48, 0.54, -0.05), if ghost.boosting { 0.20 } else { 0.11 }, plasma_cyan, boost_glow, 0.82);
+        // Twin front plasma cannon emitters
+        mesh.beam(Vec3::new(sx * 0.42, 0.62, 1.15), Vec3::new(sx * 0.42, 0.62, 1.68), 0.05, alloy, 0.0);
+        mesh.orb(Vec3::new(sx * 0.42, 0.62, 1.70), 0.055, plasma_cyan, 2.4);
+    }
+
+    // Central anti-grav core & cockpit saddle
+    mesh.orb(Vec3::new(0.0, 0.44, 0.35), 0.28, plasma_cyan, boost_glow);
+    mesh.cuboid(Vec3::new(0.0, 0.58, -0.45), Vec3::new(0.62, 0.28, 1.25), Quat::IDENTITY, alloy, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 0.86, -0.92), Vec3::new(0.56, 0.42, 0.35), Quat::from_rotation_x(-0.28), cov_indigo, 0.0);
+    if ghost.boosting {
+        mesh.glow_beam(Vec3::new(0.0, 0.62, -1.05), Vec3::new(0.0, 0.62, -2.55), 0.18, [0.35, 0.78, 1.0], 4.2, 0.75);
+    }
+
+    finish_world_transform(mesh, mark, rot, origin, scale);
+}
+
+/// UNSC M808B Scorpion Main Battle Tank with 4 independent track bogies & 90mm cannon.
+pub fn build_scorpion(mesh: &mut Model, tank: &crate::vehicle::Vehicle, scale: f32) {
+    let origin = tank.pos * scale;
+    let rot = tank.orientation();
+    let mark = mesh.mark();
+
+    let olive_drab = [0.21, 0.26, 0.17];
+    let armor_sage = [0.27, 0.33, 0.22];
+    let gunmetal = [0.13, 0.14, 0.16];
+    let tread_dark = [0.07, 0.07, 0.08];
+
+    // Central low-profile armored hull
+    mesh.cuboid(Vec3::new(0.0, 0.88, 0.0), Vec3::new(1.85, 0.52, 4.45), Quat::IDENTITY, olive_drab, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.18, 0.85), Vec3::new(1.55, 0.32, 2.20), Quat::from_rotation_x(0.08), armor_sage, 0.0);
+    // Cockpit canopy hatch
+    mesh.cuboid(Vec3::new(0.0, 1.38, 0.95), Vec3::new(0.78, 0.22, 0.82), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(Vec3::new(-0.58, 1.05, 2.24), Vec3::new(0.22, 0.12, 0.08), Quat::IDENTITY, [1.0, 0.95, 0.8], 2.5);
+    mesh.cuboid(Vec3::new(0.58, 1.05, 2.24), Vec3::new(0.22, 0.12, 0.08), Quat::IDENTITY, [1.0, 0.95, 0.8], 2.5);
+
+    // 4 Iconic Articulated Track Bogie Pods (FL, FR, RL, RR)
+    let bogies = [
+        (-1.55, 1.85, 0usize),
+        (1.55, 1.85, 1usize),
+        (-1.55, -1.85, 2usize),
+        (1.55, -1.85, 3usize),
+    ];
+    for (bx, bz, idx) in bogies {
+        let comp = tank.suspension_compression[idx] * 0.22;
+        let py = 0.62 + comp;
+        // Armored track shroud / fender
+        mesh.cuboid(Vec3::new(bx, py + 0.42, bz), Vec3::new(0.92, 0.26, 2.15), Quat::IDENTITY, armor_sage, 0.0);
+        // Track assembly
+        mesh.cuboid(Vec3::new(bx, py, bz), Vec3::new(0.76, 0.68, 1.95), Quat::IDENTITY, tread_dark, 0.0);
+        mesh.cuboid(Vec3::new(bx, py, bz + 0.92), Vec3::new(0.74, 0.52, 0.36), Quat::from_rotation_x(0.45), tread_dark, 0.0);
+        mesh.cuboid(Vec3::new(bx, py, bz - 0.92), Vec3::new(0.74, 0.52, 0.36), Quat::from_rotation_x(-0.45), tread_dark, 0.0);
+        // Animated tread cleats along top/bottom
+        let phase = (tank.wheel_spin * 0.18).rem_euclid(0.45);
+        for c in -2..=2 {
+            let cz = bz + c as f32 * 0.42 + (phase - 0.22);
+            mesh.cuboid(Vec3::new(bx, py - 0.35, cz), Vec3::new(0.78, 0.06, 0.12), Quat::IDENTITY, gunmetal, 0.0);
+        }
+        // Outrigger arm to main hull
+        mesh.beam(Vec3::new(bx * 0.52, 0.88, bz * 0.85), Vec3::new(bx, py + 0.18, bz), 0.14, gunmetal, 0.0);
+    }
+
+    // Rear elevated 90mm High-Velocity Cannon Turret
+    let t_pivot = Vec3::new(0.0, 1.48, -0.55);
+    let t_mark = mesh.mark();
+    mesh.cuboid(t_pivot + Vec3::new(0.0, 0.20, 0.0), Vec3::new(1.15, 0.42, 1.45), Quat::IDENTITY, olive_drab, 0.0);
+    mesh.cuboid(t_pivot + Vec3::new(0.0, 0.48, -0.15), Vec3::new(1.38, 0.38, 1.65), Quat::IDENTITY, armor_sage, 0.0);
+
+    let g_pivot = t_pivot + Vec3::new(0.0, 0.52, 0.45);
+    let g_mark = mesh.mark();
+    let recoil_z = -tank.cannon_recoil * 0.42;
+    mesh.cuboid(g_pivot + Vec3::new(0.0, 0.0, 0.35 + recoil_z * 0.4), Vec3::new(0.42, 0.34, 0.85), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.beam(
+        g_pivot + Vec3::new(0.0, 0.0, 0.65 + recoil_z),
+        g_pivot + Vec3::new(0.0, 0.0, 3.35 + recoil_z),
+        0.095,
+        olive_drab,
+        0.0,
+    );
+    // Muzzle brake
+    mesh.cuboid(g_pivot + Vec3::new(0.0, 0.0, 3.42 + recoil_z), Vec3::new(0.26, 0.22, 0.32), Quat::IDENTITY, gunmetal, 0.0);
+    if tank.cannon_recoil > 0.65 {
+        mesh.glow_orb(g_pivot + Vec3::new(0.0, 0.0, 3.75), 0.45, [1.0, 0.72, 0.22], 5.0, 0.85);
+    }
+    mesh.rotate_since(g_mark, g_pivot, Quat::from_rotation_x(tank.turret_pitch));
+    mesh.rotate_since(t_mark, t_pivot, Quat::from_rotation_y(tank.turret_yaw));
+
+    finish_world_transform(mesh, mark, rot, origin, scale);
+}
+
+/// Covenant Type-26 Banshee Ground Support Aircraft.
+pub fn build_banshee(mesh: &mut Model, flyer: &crate::vehicle::Vehicle, scale: f32) {
+    let origin = flyer.pos * scale;
+    let rot = flyer.orientation();
+    let mark = mesh.mark();
+
+    let cov_purple = [0.26, 0.13, 0.42];
+    let cov_crimson = [0.38, 0.15, 0.38];
+    let dark_metal = [0.10, 0.11, 0.15];
+    let cyan_glow = [0.22, 0.90, 1.0];
+    let emerald_rod = [0.25, 1.0, 0.42];
+    let jet_glow = if flyer.boosting { 5.2 } else { 2.2 };
+
+    // Armored curved fuselage & hinged cowling hood
+    mesh.cuboid(Vec3::new(0.0, 0.85, 0.35), Vec3::new(1.08, 0.58, 2.35), Quat::from_rotation_x(0.10), cov_purple, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.12, 0.25), Vec3::new(0.86, 0.38, 1.75), Quat::from_rotation_x(0.18), cov_crimson, 0.0);
+    // Forward fuel-rod emitter & chin fins
+    mesh.orb(Vec3::new(0.0, 0.58, 1.58), 0.12, emerald_rod, 2.4);
+
+    // Swept gull-wing booms & glowing propulsion pods
+    for sx in [-1.0, 1.0] {
+        mesh.beam(Vec3::new(sx * 0.48, 0.88, 0.35), Vec3::new(sx * 1.45, 1.18, -0.05), 0.12, cov_purple, 0.0);
+        mesh.beam(Vec3::new(sx * 1.45, 1.18, -0.05), Vec3::new(sx * 2.15, 0.52, -0.55), 0.095, cov_crimson, 0.0);
+        // Wingtip propulsion pod
+        mesh.cuboid(Vec3::new(sx * 2.18, 0.48, -0.55), Vec3::new(0.32, 0.32, 0.92), Quat::IDENTITY, dark_metal, 0.0);
+        mesh.glow_orb(Vec3::new(sx * 2.18, 0.48, -1.08), if flyer.boosting { 0.24 } else { 0.14 }, cyan_glow, jet_glow, 0.85);
+        if flyer.boosting {
+            mesh.glow_beam(
+                Vec3::new(sx * 2.18, 0.48, -1.10),
+                Vec3::new(sx * 2.18, 0.48, -3.10),
+                0.15,
+                cyan_glow,
+                4.5,
+                0.78,
+            );
+        }
+    }
+
+    // Twin trailing tail boom & stabilizer fins
+    mesh.beam(Vec3::new(0.0, 0.88, -0.75), Vec3::new(0.0, 1.05, -2.35), 0.14, cov_purple, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.28, -2.25), Vec3::new(0.95, 0.08, 0.55), Quat::IDENTITY, cov_crimson, 0.0);
+
+    finish_world_transform(mesh, mark, rot, origin, scale);
+}
+
+/// Titanfall-inspired Vanguard-Class Agile Strider Mech with articulated legs, torso, XO-16 & jump jets.
+pub fn build_titan(mesh: &mut Model, titan: &crate::vehicle::Vehicle, scale: f32) {
+    let origin = titan.pos * scale;
+    let mark = mesh.mark();
+
+    let vanguard_olive = [0.23, 0.29, 0.21];
+    let vanguard_tan = [0.58, 0.45, 0.24];
+    let titanium = [0.16, 0.18, 0.20];
+    let dark_joint = [0.09, 0.10, 0.12];
+    let optic_cyan = [0.18, 0.92, 1.0];
+    let jet_orange = [1.0, 0.56, 0.14];
+
+    // Orbital Titanfall reentry plasma wake!
+    if titan.drop_active {
+        mesh.glow_beam(Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.0, 22.0, 0.0), 0.85, [1.0, 0.62, 0.18], 5.5, 0.82);
+        mesh.glow_orb(Vec3::new(0.0, 0.8, 0.0), 1.35, [1.0, 0.82, 0.38], 5.0, 0.85);
+    }
+    if titan.impact_flash > 0.02 {
+        let r = (1.0 - titan.impact_flash) * 4.5 + 1.2;
+        mesh.glow_voxel(
+            Vec3::new(0.0, 0.18, 0.0),
+            Vec3::new(r * 2.0, 0.14, r * 2.0),
+            Quat::IDENTITY,
+            [1.0, 0.68, 0.22],
+            3.8 * titan.impact_flash,
+            0.65 * titan.impact_flash,
+        );
+    }
+
+    let bob = (titan.stride_phase * 2.0).cos().abs() * 0.12;
+    let pelvis_pos = Vec3::new(0.0, 2.05 + bob, 0.0);
+
+    // 1. Pelvis & Articulated Reverse-Jointed Strider Legs
+    mesh.cuboid(pelvis_pos, Vec3::new(1.18, 0.42, 0.82), Quat::IDENTITY, titanium, 0.0);
+    for (sx, phase_off) in [(-0.62f32, 0.0f32), (0.62f32, std::f32::consts::PI)] {
+        let s = (titan.stride_phase + phase_off).sin();
+        let lift = (titan.stride_phase + phase_off).cos().max(0.0) * 0.35;
+        let hip = pelvis_pos + Vec3::new(sx, -0.10, 0.0);
+        let knee = hip + Vec3::new(sx * 0.12, -0.92 + lift * 0.4, s * 0.52 + 0.22);
+        let ankle = knee + Vec3::new(0.0, -0.88 + lift * 0.5, -0.28 + s * 0.24);
+        let foot = Vec3::new(hip.x + sx * 0.12, lift, ankle.z + 0.18);
+
+        mesh.beam(hip, knee, 0.20, vanguard_olive, 0.0);
+        mesh.orb(knee, 0.22, dark_joint, 0.0);
+        mesh.beam(knee, ankle, 0.16, titanium, 0.0);
+        mesh.cuboid(foot + Vec3::new(0.0, 0.14, 0.0), Vec3::new(0.52, 0.26, 0.82), Quat::IDENTITY, dark_joint, 0.0);
+    }
+
+    // 2. Rotating Upper Cockpit Torso, Optic Sensor, Arms & XO-16 Rifle
+    let t_mark = mesh.mark();
+    let torso = pelvis_pos + Vec3::new(0.0, 0.95, 0.05);
+    mesh.cuboid(torso, Vec3::new(1.62, 1.32, 1.38), Quat::IDENTITY, vanguard_olive, 0.0);
+    // Vanguard chest hatch & orange-tan stripe
+    mesh.cuboid(torso + Vec3::new(0.0, 0.08, 0.68), Vec3::new(1.12, 0.92, 0.26), Quat::from_rotation_x(-0.12), vanguard_tan, 0.0);
+    // Glowing triple SERE optic sensor eye
+    mesh.orb(torso + Vec3::new(0.0, 0.22, 0.84), 0.16, optic_cyan, 4.2);
+    mesh.orb(torso + Vec3::new(-0.28, 0.32, 0.80), 0.07, optic_cyan, 3.4);
+    mesh.orb(torso + Vec3::new(0.28, 0.32, 0.80), 0.07, optic_cyan, 3.4);
+
+    // Left Shoulder Multi-Target Rocket Pod
+    mesh.cuboid(
+        torso + Vec3::new(-0.92, 0.86, 0.15),
+        Vec3::new(0.52, 0.46, 0.78),
+        Quat::from_rotation_x(titan.turret_pitch * 0.6),
+        titanium,
+        0.0,
+    );
+
+    // Dorsal VTOL Jump-Jet Thruster Pack
+    mesh.cuboid(torso + Vec3::new(0.0, 0.15, -0.78), Vec3::new(1.15, 0.88, 0.42), Quat::IDENTITY, titanium, 0.0);
+    if titan.boosting || !titan.wheel_grounded[0] {
+        for jx in [-0.38, 0.38] {
+            mesh.glow_beam(
+                torso + Vec3::new(jx, -0.25, -0.88),
+                torso + Vec3::new(jx, -1.35, -1.25),
+                0.16,
+                jet_orange,
+                4.6,
+                0.82,
+            );
+        }
+    }
+
+    // Articulated Arms & XO-16 Chaingun Rifle (pitching with aim!)
+    let gun_pivot = torso + Vec3::new(0.98, 0.15, 0.15);
+    let g_mark = mesh.mark();
+    // Right shoulder pauldron & forearm
+    mesh.cuboid(gun_pivot + Vec3::new(0.12, 0.25, 0.0), Vec3::new(0.46, 0.48, 0.48), Quat::IDENTITY, vanguard_olive, 0.0);
+    mesh.beam(gun_pivot, gun_pivot + Vec3::new(0.05, -0.45, 0.65), 0.15, dark_joint, 0.0);
+    // Left support arm
+    mesh.cuboid(torso + Vec3::new(-0.98, 0.35, 0.0), Vec3::new(0.44, 0.44, 0.44), Quat::IDENTITY, vanguard_olive, 0.0);
+    mesh.beam(torso + Vec3::new(-0.95, 0.15, 0.0), gun_pivot + Vec3::new(-0.25, -0.38, 1.05), 0.14, dark_joint, 0.0);
+    // XO-16 Rifle receiver & heavy barrel
+    let rec_z = -titan.cannon_recoil * 0.16;
+    mesh.cuboid(
+        gun_pivot + Vec3::new(-0.05, -0.35, 0.95 + rec_z),
+        Vec3::new(0.28, 0.36, 1.35),
+        Quat::IDENTITY,
+        titanium,
+        0.0,
+    );
+    mesh.beam(
+        gun_pivot + Vec3::new(-0.05, -0.32, 1.55 + rec_z),
+        gun_pivot + Vec3::new(-0.05, -0.32, 2.55 + rec_z),
+        0.07,
+        dark_joint,
+        0.0,
+    );
+    if titan.cannon_recoil > 0.35 {
+        mesh.glow_orb(gun_pivot + Vec3::new(-0.05, -0.32, 2.68), 0.18, [1.0, 0.78, 0.28], 4.2, 0.80);
+    }
+    mesh.rotate_since(g_mark, gun_pivot, Quat::from_rotation_x(titan.turret_pitch));
+    mesh.rotate_since(t_mark, pelvis_pos, Quat::from_rotation_y(titan.turret_yaw));
+
+    finish_world_transform(mesh, mark, Quat::from_rotation_y(titan.yaw), origin, scale);
+}
+
+/// Render live kinetic, plasma, tank-shell, fuel-rod, and micro-rocket ordnance.
+pub fn build_projectile(mesh: &mut Model, proj: &crate::vehicle::VehicleProjectile, scale: f32) {
+    use crate::vehicle::ProjectileKind;
+    let head = proj.pos * scale;
+    let dir = (proj.vel * scale).normalize_or_zero();
+    match proj.kind {
+        ProjectileKind::ChaingunTracer => {
+            mesh.glow_beam(head - dir * 1.85, head + dir * 0.25, 0.042, [1.0, 0.82, 0.32], 4.2, 0.86);
+        }
+        ProjectileKind::PlasmaBolt => {
+            mesh.glow_orb(head, 0.13, [0.22, 0.90, 1.0], 4.8, 0.90);
+            mesh.glow_beam(head - dir * 1.35, head, 0.075, [0.16, 0.62, 1.0], 3.8, 0.72);
+        }
+        ProjectileKind::TankShell => {
+            mesh.glow_orb(head, 0.22, [1.0, 0.86, 0.42], 5.2, 0.92);
+            mesh.glow_beam(head - dir * 2.8, head, 0.12, [1.0, 0.48, 0.12], 4.4, 0.78);
+        }
+        ProjectileKind::FuelRod => {
+            mesh.glow_orb(head, 0.24, [0.28, 1.0, 0.38], 5.0, 0.92);
+            mesh.glow_beam(head - dir * 2.1, head, 0.13, [0.18, 0.88, 0.30], 4.0, 0.75);
+        }
+        ProjectileKind::MicroRocket => {
+            mesh.beam(head - dir * 0.45, head + dir * 0.20, 0.06, [0.22, 0.24, 0.26], 0.0);
+            mesh.glow_beam(head - dir * 1.65, head - dir * 0.42, 0.085, [1.0, 0.58, 0.16], 4.4, 0.80);
+        }
+    }
+}
+
+/// Armored Spartan / Pilot character model (animated walk cycle, seated vehicle pose, or turret gunner pose).
+#[allow(clippy::too_many_arguments)]
+
+pub fn build_spartan(
+    mesh: &mut Model,
+    feet_world_m: Vec3,
+    yaw: f32,
+    pitch: f32,
+    walk_phase: f32,
+    seated: bool,
+    turret_gunner: bool,
+    armor: [f32; 3],
+) {
+    let undersuit = [0.09, 0.10, 0.12];
+    let visor_gold = [1.0, 0.76, 0.18];
+    let weapon_metal = [0.14, 0.16, 0.18];
+
+    let mark = mesh.mark();
+    let swing = if seated || turret_gunner { 0.0 } else { walk_phase.sin() * 0.55 };
+
+    // Legs
+    for (sx, s_sign) in [(-0.14f32, 1.0f32), (0.14f32, -1.0f32)] {
+        if seated {
+            // Seated bent knees
+            let hip = Vec3::new(sx, 0.82, 0.0);
+            let knee = Vec3::new(sx, 0.78, 0.38);
+            let boot = Vec3::new(sx, 0.38, 0.46);
+            mesh.beam(hip, knee, 0.095, armor, 0.0);
+            mesh.beam(knee, boot, 0.088, armor, 0.0);
+        } else {
+            let leg_swing = swing * s_sign;
+            let hip = Vec3::new(sx, 0.88, 0.0);
+            let boot = Vec3::new(sx, 0.08, leg_swing * 0.36);
+            mesh.beam(hip, boot, 0.095, armor, 0.0);
+        }
+    }
+
+    // Pelvis & MJOLNIR Chest Armor
+    mesh.cuboid(Vec3::new(0.0, 0.90, 0.0), Vec3::new(0.38, 0.18, 0.24), Quat::IDENTITY, undersuit, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.22, 0.0), Vec3::new(0.46, 0.46, 0.28), Quat::IDENTITY, armor, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.26, 0.14), Vec3::new(0.36, 0.28, 0.08), Quat::IDENTITY, armor.map(|c| (c * 1.18).min(1.0)), 0.0);
+
+    // Helmet & Gold Reflective Visor
+    let head = Vec3::new(0.0, 1.60, 0.02);
+    let h_mark = mesh.mark();
+    mesh.cuboid(head, Vec3::new(0.28, 0.28, 0.30), Quat::IDENTITY, armor, 0.0);
+    mesh.cuboid(head + Vec3::new(0.0, 0.02, 0.14), Vec3::new(0.23, 0.12, 0.06), Quat::IDENTITY, visor_gold, 2.2);
+    mesh.rotate_since(h_mark, head, Quat::from_rotation_x((-pitch).clamp(-0.6, 0.6)));
+
+    // Arms & Battle Rifle (or reaching forward to grip steering wheel / chaingun handles!)
+    for (sx, s_sign) in [(-0.29f32, -1.0f32), (0.29f32, 1.0f32)] {
+        let shoulder = Vec3::new(sx, 1.36, 0.0);
+        let hand = if seated || turret_gunner {
+            Vec3::new(sx * 0.72, 1.18, 0.38)
+        } else {
+            Vec3::new(sx * 0.65, 1.08, 0.28 + swing * s_sign * 0.18)
+        };
+        mesh.orb(shoulder, 0.10, armor, 0.0);
+        mesh.beam(shoulder, hand, 0.075, armor, 0.0);
+    }
+    if !seated && !turret_gunner {
+        // Carried BR55 Battle Rifle across chest
+        mesh.beam(Vec3::new(0.12, 1.10, 0.18), Vec3::new(0.04, 1.14, 0.68), 0.042, weapon_metal, 0.0);
+    }
+
+    let scale = mesh.scale;
+    finish_world_transform(mesh, mark, Quat::from_rotation_y(yaw), feet_world_m, scale);
+}
+
+
+/// Armor tint for the local player's avatar while seated in a vehicle.
+const LOCAL_ARMOR_TINT: [f32; 3] = [0.42, 0.48, 0.36];
+
+/// Vehicles, ordnance and the local avatar when seated. Drawn in world space,
+/// before the camera-relative viewmodel pass.
+fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer: Vec3, scale: f32) {
+    use crate::vehicle::{LOCAL_OFFLINE_PEER_ID, SeatRole, VehicleKind};
+    const DRAW_RANGE_SQ: f32 = 380.0 * 380.0;
+    for v in &fleet.vehicles {
+        if (v.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
+            build_vehicle(mesh, v, scale);
+        }
+    }
+    for proj in &fleet.projectiles {
+        if (proj.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
+            build_projectile(mesh, proj, scale);
+        }
+    }
+    let Some((vi, si)) = fleet.find_occupant(LOCAL_OFFLINE_PEER_ID) else {
+        return;
+    };
+    let v = &fleet.vehicles[vi];
+    let enclosed = matches!(
+        (v.kind, v.seats[si].role),
+        (VehicleKind::Banshee, _) | (VehicleKind::Titan, SeatRole::Driver) | (VehicleKind::Scorpion, SeatRole::Driver)
+    );
+    if enclosed {
+        return;
+    }
+    let standing_gunner = v.kind == VehicleKind::Warthog && v.seats[si].role == SeatRole::Gunner;
+    let avatar_yaw = if standing_gunner { v.yaw + v.turret_yaw } else { v.yaw };
+    let seat_world_m = v.seat_world_pos(si, scale) * scale;
+    build_spartan(
+        mesh,
+        seat_world_m - Vec3::new(0.0, if standing_gunner { 0.88 } else { 0.52 }, 0.0),
+        avatar_yaw,
+        0.0,
+        0.0,
+        !standing_gunner,
+        standing_gunner,
+        LOCAL_ARMOR_TINT,
+    );
 }

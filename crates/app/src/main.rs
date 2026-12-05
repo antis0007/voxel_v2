@@ -68,6 +68,7 @@ mod world_commands;
 mod world_actions;
 mod perf;
 mod player;
+mod vehicle;
 mod planet;
 mod preferences;
 mod quality;
@@ -3471,6 +3472,25 @@ fn main() -> Result<()> {
                             Some(BindAction::ToolDestructor) if fresh_press && !creative.any_ui_open() => {
                                 creative.choose_tool(creative::ToolKind::DestructorWand);
                             }
+                            Some(BindAction::VehicleDeploy) if fresh_press && !creative.any_ui_open() => {
+                                if let Some(w) = world.as_mut() {
+                                    let kind = w.vehicles.selected_kind;
+                                    let msg = vehicle::summon(w, &player, kind);
+                                    w.expedition.say(msg);
+                                }
+                            }
+                            Some(BindAction::VehicleCycle) if fresh_press && !creative.any_ui_open() => {
+                                if let Some(w) = world.as_mut() {
+                                    let msg = vehicle::cycle_selected(w);
+                                    w.expedition.say(msg);
+                                }
+                            }
+                            Some(BindAction::VehicleSeat) if fresh_press && !creative.any_ui_open() => {
+                                if let Some(w) = world.as_mut() {
+                                    let msg = vehicle::switch_seat(w);
+                                    w.expedition.say(msg);
+                                }
+                            }
                             Some(BindAction::ToolArea) if fresh_press && !creative.any_ui_open() => {
                                 creative.choose_tool(creative::ToolKind::AreaTool);
                             }
@@ -5755,6 +5775,14 @@ fn main() -> Result<()> {
                                     #[cfg(not(feature = "multiplayer"))]
                                     let _ = request;
                                 }
+                                UiAction::SpawnVehicle(kind) => {
+                                    if let Some(w) = world.as_mut() {
+                                        let msg = vehicle::summon(w, &player, kind);
+                                        w.expedition.say(msg);
+                                    }
+                                    creative.close_panels();
+                                    creative.show_palette = false;
+                                }
                                 UiAction::OpenWorld(id)=>{
                                     #[cfg(feature = "multiplayer")]
                                     { host_after_load = false; }
@@ -7326,8 +7354,8 @@ fn main() -> Result<()> {
                                 }
                                 // The command view replaces the first-person camera for this frame.
                                 let command_camera = creative.command_view.as_ref().map(|v| egui_ui::command_view::camera(v, &player));
-                                let eye = command_camera.map_or_else(|| player.eye(world.voxel_scale), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
-                                let forward = command_camera.map_or_else(|| player.forward_dir(), |c| c.1);
+                                let eye = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.eye(world.voxel_scale), |v| v.0), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
+                                let forward = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.forward_dir(), |v| v.1), |c| c.1);
                                 let camera_lens = if command_camera.is_some() { egui_ui::command_view::FOV_DEGREES } else { view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1) };
                                 frame_gameplay_trace.mark("gameplay-frame-tail");
                                 cpu_stats.gameplay_ms =
@@ -7719,7 +7747,7 @@ fn main() -> Result<()> {
                                 );
                                 gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
                                 uniform_trace.mark("uni.lighting-upload");
-                                let render_eye = command_camera.map_or_else(|| (player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
+                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());
@@ -7782,8 +7810,8 @@ fn main() -> Result<()> {
 
                                 // The command view replaces the first-person camera for this frame.
                                 let command_camera = creative.command_view.as_ref().map(|v| egui_ui::command_view::camera(v, &player));
-                                let eye = command_camera.map_or_else(|| player.eye(world.voxel_scale), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
-                                let forward = command_camera.map_or_else(|| player.forward_dir(), |c| c.1);
+                                let eye = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.eye(world.voxel_scale), |v| v.0), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
+                                let forward = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.forward_dir(), |v| v.1), |c| c.1);
                                 let camera_lens = if command_camera.is_some() { egui_ui::command_view::FOV_DEGREES } else { view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1) };
                                 let snapshot_start = Instant::now();
                                 let snapshot = world.snapshot();
@@ -7980,7 +8008,7 @@ fn main() -> Result<()> {
                                     atmosphere_mode,
                                 );
                                 gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
-                                let render_eye = command_camera.map_or_else(|| (player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
+                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());

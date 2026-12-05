@@ -1659,6 +1659,8 @@ pub struct World {
     pub industry: industry::State,
     pub taint: taint::State,
     pub expedition: expedition::Expedition,
+    /// Creative-spawned vehicles. Live state only: a world load starts with none.
+    pub vehicles: crate::vehicle::VehicleFleet,
     /// Loaded from and saved to the `rules::FILE` sidecar in `regions.root`.
     pub rules: rules::Rules,
     pub regions: regions::RegionStream,
@@ -1771,6 +1773,7 @@ impl World {
             regions,
             rules: rules::Rules::default(),
             expedition: expedition::Expedition::default(),
+            vehicles: crate::vehicle::VehicleFleet::default(),
             factory: factory::Factory::default(),
             forcefields: Vec::new(),
             bodies: body::BodyWorld::default(),
