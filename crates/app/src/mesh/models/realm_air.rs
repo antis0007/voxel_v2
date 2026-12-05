@@ -131,11 +131,17 @@ fn accent(world: &World, x_m: f32, z_m: f32, pick: f32) -> Mote {
             let (hoard, grotto) = engine_worldgen::gilded::mood(world.seed, Vec3::new(x_m, 0.0, z_m));
             if grotto > pick { NONE } else if hoard > pick { Mote { share: 0.14, ..LEAF } } else { LEAF }
         }
-        // The folded realms: prism glints, cyan to violet.
-        WorldType::Manyfold | WorldType::Hall => Mote {
+        // The Manyfold: prism glints, cyan to violet.
+        WorldType::Manyfold => Mote {
             share: 0.06, rise: 0.0, sway: 0.2, radius: 0.008,
             color: if pick < 0.5 { [0.55, 0.92, 1.0] } else { [0.82, 0.62, 1.0] },
             glow: 1.4, alpha: 0.75, twinkle: Twinkle::Glint,
+        },
+        // Hall of the Crimson King: rising imperial scarlet & warm gilded embers.
+        WorldType::Hall => Mote {
+            share: 0.14, rise: 0.32, sway: 0.45, radius: 0.014,
+            color: if pick < 0.68 { [0.95, 0.14, 0.12] } else { [1.0, 0.72, 0.22] },
+            glow: 1.65, alpha: 0.85, twinkle: Twinkle::Pulse,
         },
         _ => NONE,
     }
