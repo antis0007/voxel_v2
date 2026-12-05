@@ -858,12 +858,12 @@ fn update_player_local(
         player.water_exit = true;
     }
     player.jump_buffer = if fresh_jump {
-        0.12
+        0.15
     } else {
         (player.jump_buffer - dt).max(0.0)
     };
     player.coyote_time = if player.on_ground {
-        0.09
+        0.12
     } else {
         (player.coyote_time - dt).max(0.0)
     };
@@ -892,12 +892,25 @@ fn update_player_local(
     };
     let next_crouch =
         player.crouch_t + (target_crouch - player.crouch_t) * (1.0 - (-dt * 15.0).exp());
-    let (min, max) =
-        crate::world::player_aabb(player.pos, world.voxel_scale, player.scale, next_crouch);
-    if next_crouch >= player.crouch_t
-        || !crate::world::collides_world_local(world, min, max, origin)
-    {
-        player.crouch_t = next_crouch;
+    let delta_crouch = next_crouch - player.crouch_t;
+    if !player.on_ground && !player.flying && !player.swimming && delta_crouch > 0.0 {
+        // Halo-style crouch-jump: tuck legs upward in mid-air so feet clear higher ledges.
+        let tuck = delta_crouch * 0.35 * body_scale / world.voxel_scale.meters();
+        let lifted = player.pos + Vec3::Y * tuck;
+        let (min, max) =
+            crate::world::player_aabb(lifted, world.voxel_scale, player.scale, next_crouch);
+        if !crate::world::collides_world_local(world, min, max, origin) {
+            player.pos = lifted;
+            player.crouch_t = next_crouch;
+        }
+    } else {
+        let (min, max) =
+            crate::world::player_aabb(player.pos, world.voxel_scale, player.scale, next_crouch);
+        if next_crouch >= player.crouch_t
+            || !crate::world::collides_world_local(world, min, max, origin)
+        {
+            player.crouch_t = next_crouch;
+        }
     }
 
     if player.swimming {
@@ -1458,7 +1471,15 @@ fn update_player_local(
 
     // Bound long falls in both physical speed and collision traversal work.
     if !mv.air_dash {
-        let g = gravity * mv.wallrun_gravity();
+        // Halo-style jump apex hang: slightly softer gravity near the peak of a jump
+        // for deliberate mid-air aiming, crouch-jumps, and ledge readability.
+        let apex_band = speed_blocks(world.voxel_scale, 2.2);
+        let apex_scale = if !was_on_ground && !mv.wallrunning && player.vel.y.abs() < apex_band {
+            0.78
+        } else {
+            1.0
+        };
+        let g = gravity * mv.wallrun_gravity() * apex_scale;
         player.vel.y = (player.vel.y - g * dt).max(-speed_blocks(world.voxel_scale, 60.0));
     }
     // Claimed Prism Hart perk: hold Jump for a short lift, release to coast.
