@@ -1,0 +1,37 @@
+{
+ "id": "swarm-a08-03",
+ "parity": [
+  "A08-03"
+ ],
+ "note": "pile_probe: hot pile with a big water buffer and fuel; after ticks, water drops and steam is emitted. A dry control pile emits none.",
+ "steps": [
+  {
+   "op": "pile_probe",
+   "heat": 300,
+   "fuel": 200,
+   "water": 100000,
+   "adjacent": 0,
+   "ticks": 40,
+   "expect": {
+    "water": {
+     "lt": 100000
+    },
+    "steam": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "pile_probe",
+   "heat": 300,
+   "fuel": 200,
+   "water": 0,
+   "adjacent": 0,
+   "ticks": 40,
+   "expect": {
+    "steam": 0,
+    "water": 0
+   }
+  }
+ ]
+}

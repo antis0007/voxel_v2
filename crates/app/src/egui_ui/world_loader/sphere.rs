@@ -88,11 +88,14 @@ pub fn blocking(cfg: WorldSampleConfig, center: (i32, i32)) -> Arc<SphereSurvey>
 
 fn run(s: &SphereSurvey, cfg: WorldSampleConfig) {
     let next_face = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).clamp(1, 3));
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).clamp(1, 3).min(crate::low_spec::background_budget(n.get()).max(1)));
     std::thread::scope(|scope| {
         for _ in 1..workers {
             let next_face = &next_face;
-            scope.spawn(move || run_faces(s, cfg, next_face));
+            scope.spawn(move || {
+                crate::low_spec::set_background_priority();
+                run_faces(s, cfg, next_face)
+            });
         }
         run_faces(s, cfg, &next_face);
     });

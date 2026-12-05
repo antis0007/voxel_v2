@@ -40,6 +40,110 @@ struct Person {
     #[serde(default)] died_at: Option<u64>,
     #[serde(default)] experience: [u32; 4],
     #[serde(default)] grievance: u16,
+    /// Trade id of the claimed job site, if any (dormant until job sites exist).
+    #[serde(default)] trade: Option<String>,
+    #[serde(default)] site: Option<[i32; 3]>,
+}
+
+/// Claim the nearest unclaimed site within `radius` (Manhattan) of the person's home.
+/// Sites are scanned in sorted position order; returns the claimed position.
+fn claim_site(
+    person: &mut Person, id: u32, sites: &[([i32; 3], String)], radius: i32, claims: &mut BTreeMap<[i32; 3], u32>,
+) -> Option<[i32; 3]> {
+    if person.trade.is_some() || person.died_at.is_some() { return None; }
+    let d = person.home.destination;
+    let (pos, trade) = sites.iter()
+        .filter(|(p, _)| !claims.contains_key(p) && (0..3).map(|i| (p[i] - d[i]).abs()).sum::<i32>() <= radius)
+        .min_by_key(|(p, _)| ((0..3).map(|i| (p[i] - d[i]).abs()).sum::<i32>(), *p))?;
+    claims.insert(*pos, id);
+    person.trade = Some(trade.clone());
+    person.site = Some(*pos);
+    Some(*pos)
+}
+
+/// Session-only `worker_site_claims` world rule; off keeps the old assignment.
+static SITE_CLAIMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Manhattan blocks from a resident's home within which a field may be claimed.
+const CLAIM_RADIUS: i32 = 48;
+
+pub(crate) fn site_claims() -> bool { SITE_CLAIMS.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn set_site_claims(on: bool) { SITE_CLAIMS.store(on, std::sync::atomic::Ordering::Relaxed); }
+
+/// Ends a resident's site claim so another worker can take the site.
+fn release_site(person: &mut Person, id: u32, claims: &mut BTreeMap<[i32; 3], u32>) {
+    if let Some(at) = person.site.take() {
+        if claims.get(&at) == Some(&id) { claims.remove(&at); }
+    }
+    person.trade = None;
+}
+
+/// Gives each available resident, in id order, a distinct field near home.
+fn assign_sites(city: &mut Community) {
+    let sites: Vec<_> = city.fields.iter().map(|&p| (p, String::from("field"))).collect();
+    city.claims.clear();
+    for (&id, p) in city.people.iter_mut() {
+        let keep = !p.enlisted && p.died_at.is_none()
+            && p.site.is_some_and(|at| city.fields.contains(&at) && !city.claims.contains_key(&at));
+        match p.site {
+            Some(at) if keep => { city.claims.insert(at, id); }
+            _ => release_site(p, id, &mut city.claims),
+        }
+    }
+    for (&id, p) in city.people.iter_mut() {
+        if p.enlisted { continue; }
+        claim_site(p, id, &sites, CLAIM_RADIUS, &mut city.claims);
+    }
+}
+
+/// Rule off: drop every held claim so residents return to the old shared assignment.
+/// No-op when nothing is claimed, which keeps the default path unchanged.
+fn release_all_sites(city: &mut Community) {
+    if city.claims.is_empty() && city.people.values().all(|p| p.site.is_none()) { return; }
+    for (&id, p) in city.people.iter_mut() {
+        if p.site.is_some() { release_site(p, id, &mut city.claims); }
+    }
+    city.claims.clear();
+}
+
+/// Living residents whose held site is also held by an earlier resident (0 when claims are distinct).
+fn shared_sites(city: &Community) -> usize {
+    let mut seen = std::collections::BTreeSet::new();
+    city.people.values().filter(|p| p.died_at.is_none())
+        .filter_map(|p| p.site).filter(|at| !seen.insert(*at)).count()
+}
+
+/// Resident id holding the field claim that covers a bed (same column, within 2 blocks).
+fn claimant(claims: &BTreeMap<[i32; 3], u32>, at: [i32; 3]) -> Option<u32> {
+    claims.iter().find(|(f, _)| f[0] == at[0] && f[2] == at[2] && (f[1] - at[1]).abs() <= 2).map(|(_, &id)| id)
+}
+
+/// Orders beds so the round-robin owner of each claimed field's bed is its claimant.
+/// Deterministic: claims and workers are iterated in stored order.
+fn steer_beds(j: &mut Jobs, claims: &BTreeMap<[i32; 3], u32>) {
+    let Some(p) = j.production.as_mut() else { return };
+    let n = p.workers.len();
+    if n == 0 || claims.is_empty() { return; }
+    let mut mine = vec![std::collections::VecDeque::new(); n];
+    let mut free = std::collections::VecDeque::new();
+    for &bed in &p.beds {
+        match claimant(claims, bed.at).and_then(|id| p.workers.iter().position(|&w| w == id)) {
+            Some(k) => mine[k].push_back(bed),
+            None => free.push_back(bed),
+        }
+    }
+    let mut order = Vec::with_capacity(p.beds.len());
+    for i in 0..p.beds.len() {
+        let next = mine.get_mut(i % n.max(1)).and_then(|q| q.pop_front()).or_else(|| free.pop_front())
+            .or_else(|| mine.iter_mut().find_map(|q| q.pop_front()));
+        if let Some(bed) = next { order.push(bed); }
+    }
+    if order.len() == p.beds.len() && order != p.beds { p.beds = order; }
+}
+
+/// Beds whose field claimant is also their current owner.
+fn steered_beds(c: &Community) -> usize {
+    c.jobs.production.as_ref().map_or(0, |p| p.beds.iter()
+        .filter(|&&b| claimant(&c.claims, b.at).is_some_and(|id| p.owns(id, b))).count())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -58,6 +162,8 @@ struct Community {
     #[serde(default)] starter: Option<Vec<ItemStack>>,
     #[serde(default)] roads: roads::State,
     #[serde(skip)] work_signature: u64,
+    /// Field position -> resident id; rebuilt from residents' saved sites.
+    #[serde(skip)] claims: BTreeMap<[i32; 3], u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -253,8 +359,9 @@ fn restaff(j: &mut Jobs, travel: &crate::world::travel::State) {
     if workers.is_empty() { return; }
     if let Some(p) = &mut j.production {
         p.workers = workers;
-        for (i, bill) in p.bills.iter_mut().enumerate() {
-            if !p.workers.contains(&bill.worker) { bill.worker = p.workers[i % p.workers.len()]; }
+        let workers = &p.workers;
+        for (bill, &next) in p.bills.iter_mut().zip(workers.iter().cycle()) {
+            if !workers.contains(&bill.worker) { bill.worker = next; }
         }
     }
 }
@@ -269,10 +376,11 @@ fn with_site<R>(w: &mut World, site: u32, f: impl FnOnce(&mut World, &mut Commun
     std::mem::swap(&mut local.sources, &mut w.farming.jobs.sources);
     w.farming.communities.borrowed = Some(local);
     let result = f(w, &mut city);
-    let mut local = w.farming.communities.borrowed.take().expect("community executor owner");
-    std::mem::swap(&mut local.sources, &mut w.farming.jobs.sources);
-    std::mem::swap(&mut w.farming.jobs, &mut *local);
-    w.farming.communities.spare = Some(std::mem::replace(&mut city.jobs, local));
+    if let Some(mut local) = w.farming.communities.borrowed.take() {
+        std::mem::swap(&mut local.sources, &mut w.farming.jobs.sources);
+        std::mem::swap(&mut w.farming.jobs, &mut *local);
+        w.farming.communities.spare = Some(std::mem::replace(&mut city.jobs, local));
+    }
     w.farming.communities.sites.insert(site, city);
     Some(result)
 }
@@ -303,6 +411,8 @@ pub(super) fn service(w: &mut World, player: Vec3) {
             }
             if person == COUNCIL {
                 restaff(&mut w.farming.jobs, &w.travel);
+                if site_claims() { assign_sites(city); steer_beds(&mut w.farming.jobs, &city.claims); }
+                else { release_all_sites(city); }
                 development::plan(w, site, city);
                 city.roads.plan(w);
                 use std::hash::{Hash,Hasher};
@@ -351,7 +461,10 @@ pub(super) fn service(w: &mut World, player: Vec3) {
                 }
             }
             if crew::view(&w.farming.jobs, person).is_none() {
-                if let Some(p) = city.people.get_mut(&person) { p.died_at = Some(now); }
+                if let Some(p) = city.people.get_mut(&person) {
+                    p.died_at = Some(now);
+                    release_site(p, person, &mut city.claims);
+                }
                 restaff(&mut w.farming.jobs, &w.travel);
                 return Vec::new();
             }
@@ -378,13 +491,13 @@ pub(super) fn enlist(w: &mut World, id: u32) -> Result<bool, &'static str> {
     let actor = w.adventure.enemies.iter()
         .find(|actor| vehicle::villager_id(actor) == Some(id) && actor.health > 0.0);
     let now = w.farming.clock;
-    let c = w.farming.communities.sites.get_mut(&site).unwrap();
+    let Some(c) = w.farming.communities.sites.get_mut(&site) else { return Ok(false); };
     if let Some(actor) = actor { crew::checkpoint(&mut c.jobs, std::slice::from_ref(actor), now); }
     let mut worker = crew::take_worker(&mut c.jobs, id).ok_or("Resident unavailable")?;
     worker.reset();
     crew::put_worker(&mut w.farming.jobs, worker);
     restaff(&mut c.jobs, &w.travel);
-    c.people.get_mut(&id).unwrap().enlisted = true;
+    if let Some(p) = c.people.get_mut(&id) { p.enlisted = true; release_site(p, id, &mut c.claims); }
     w.farming.communities.cancel(site, id);
     Ok(true)
 }
@@ -397,7 +510,7 @@ pub(super) fn return_home(w: &mut World, id: u32) -> bool {
     worker.reset();
     crew::put_worker(&mut c.jobs, worker);
     restaff(&mut c.jobs, &w.travel);
-    c.people.get_mut(&id).unwrap().enlisted = false;
+    if let Some(p) = c.people.get_mut(&id) { p.enlisted = false; }
     if c.stage == 2 { w.farming.communities.schedule(site, id, w.farming.clock.saturating_add(1)); }
     true
 }
@@ -413,9 +526,12 @@ pub(super) fn fell(w: &mut World, id: u32, feet: Vec3) -> bool {
 
 pub(super) fn mark_dead(w: &mut World, id: u32) {
     let Some(&site) = w.farming.communities.owners.get(&id) else { return; };
-    if let Some(p) = w.farming.communities.sites.get_mut(&site).and_then(|c| c.people.get_mut(&id)) {
-        p.died_at = Some(w.farming.clock);
-        p.enlisted = false;
+    if let Some(c) = w.farming.communities.sites.get_mut(&site) {
+        if let Some(p) = c.people.get_mut(&id) {
+            p.died_at = Some(w.farming.clock);
+            p.enlisted = false;
+            release_site(p, id, &mut c.claims);
+        }
     }
     crate::world::travel::civilization::resident_died(w,site,id);
     w.farming.communities.cancel(site, id);
@@ -533,6 +649,11 @@ pub(crate) fn report(w: &World) -> serde_json::Value {
             "next_due": c.wakes.values().min(), "blocked": c.blocked,
             "development": c.development.report(),
             "road_cells_built": c.roads.built,
+            "site_claims": c.people.values().filter(|p| p.site.is_some()).count(),
+            "claimed_fields": c.claims.len(),
+            "shared_sites": shared_sites(c),
+            "steered_beds": steered_beds(c),
+            "fields": c.fields.len(),
             "production": c.jobs.production.as_ref().map(|p|serde_json::json!({
                 "made": p.made, "planted": p.counts.planted, "harvested": p.counts.harvested,
                 "batches": p.counts.batches, "beds": p.beds.len(), "bills": p.bills.len()})),
@@ -542,6 +663,8 @@ pub(crate) fn report(w: &World) -> serde_json::Value {
                     "cargo": m.cargo, "returning": m.returning, "arrived": m.arrived}))).collect::<Vec<_>>()})
     }).collect();
     serde_json::json!({"sites": s.sites.len(), "people": people, "dead": dead,
+        "worker_site_claims": site_claims(),
+        "shared_sites": s.sites.values().map(shared_sites).sum::<usize>(),
         "workers": s.sites.values().map(|c| crew::ids(&c.jobs).count()).sum::<usize>(),
         "activities":super::activity::report(w),
         "scheduled_events": s.agenda.len()+s.planning.len(),

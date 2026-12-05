@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in11279cc4",
+ "parity": [
+  "ENG-ARCH-IN11279CC4"
+ ],
+ "note": "water_probe probe_ice_melt adds ice_melt_meltwater: 1m ice on 25C water, meltwater_convection off/on/on melt ticks + boosted faces. Owner measures on<off; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_meltwater.off_boosted_faces": 0,
+    "ice_melt_meltwater.on_boosted_faces": {
+     "gt": 0
+    },
+    "ice_melt_meltwater.deterministic": true,
+    "ice_melt_meltwater.on_faster": true,
+    "meltwater_convection": false
+   }
+  }
+ ]
+}

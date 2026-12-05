@@ -1,0 +1,6 @@
+// Rail work route cap (parity MP20-08). A MiningDrill set to `mode` stops after
+// `route_cells` excavated cells; completed work is kept in the saved cursor.
+(
+    mode: 3,
+    route_cells: 64,
+)

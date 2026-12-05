@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in26b23df8",
+ "parity": [
+  "ENG-ARCH-IN26B23DF8"
+ ],
+ "note": "Startup report adds postprocess_first_use (startup_ms vs off_startup_ms, pending, disk_warm, late saves) for lazy postprocess A/B; ms/hits NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "postprocess_first_use.lazy": false,
+    "postprocess_first_use.pending": 0,
+    "postprocess_first_use.late_cache_saves": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-ind987be4f",
+ "parity": [
+  "ENG-ARCH-IND987BE4F"
+ ],
+ "note": "Far throttle report adds deferred_by_cause (force/mesh/coverage/uncovered/wind/refit) and active_frames; reset clears. Off by default. Frame times NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "far_cascade_pacer_throttle.active_frames": 0,
+    "far_cascade_pacer_throttle.deferred_by_cause.wind": 0,
+    "far_cascade_pacer_throttle.deferred_by_cause.force": 0,
+    "far_cascade_pacer_throttle.enabled": false
+   }
+  }
+ ]
+}

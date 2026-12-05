@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-inb43bd772",
+ "parity": [
+  "ENG-ARCH-INB43BD772"
+ ],
+ "note": "planet_terrain_probe drag_folds_ab: same-grid off/on drag folds (riser_fraction, exposed_bed_variety, digest, delta). Terrain unchanged by default. Owner must measure riser gain; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "drag_folds_ab": true,
+   "expect": {
+    "drag_folds_ab.applies": true,
+    "samples": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

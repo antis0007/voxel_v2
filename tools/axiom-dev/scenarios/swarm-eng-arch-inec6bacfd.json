@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-inec6bacfd",
+ "parity": [
+  "ENG-ARCH-INEC6BACFD"
+ ],
+ "note": "water_probe with probe_ice_melt:true; checks solar thaw at 25C noon is deterministic and on is not slower than off, and on-faces > 0.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_solar.deterministic": true,
+    "ice_melt_solar.on_not_slower": true,
+    "ice_melt_solar.off_faces": 0,
+    "ice_melt_solar.on_faces": {
+     "gt": 0
+    },
+    "ice_melt_solar.night_faces": 0
+   }
+  }
+ ]
+}

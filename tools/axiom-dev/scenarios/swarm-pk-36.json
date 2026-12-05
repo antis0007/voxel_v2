@@ -1,0 +1,21 @@
+{
+ "id": "swarm-pk-36",
+ "parity": [
+  "PK-36"
+ ],
+ "note": "prep_state filtered to BakedPotato: first row has tools [Tool(14)], heat true, output PotatoSoup, count 2 (before the 1-yield row).",
+ "steps": [
+  {
+   "op": "prep_state",
+   "input": "BakedPotato",
+   "expect": {
+    "rows.0.count": 2,
+    "rows.0.heat": true,
+    "rows.0.output": {
+     "has": "PotatoSoup"
+    },
+    "rows.1.count": 1
+   }
+  }
+ ]
+}

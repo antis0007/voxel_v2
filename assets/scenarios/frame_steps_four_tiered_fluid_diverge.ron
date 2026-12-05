@@ -1,0 +1,27 @@
+// Tiered fluid cadence counterpart of frame_steps_four_drainage_quota_diverge.ron: a near
+// pour and a pour 80 m out at four steps per frame with TieredFluidCadence on, so the far
+// pour steps only on its chunk's seeded stride-4 tick. TraceDiverge reruns this script on
+// the inline driver with every FrameSteps forced to 1 and prints first_diverging_tick /
+// diverging_section. The closing TieredFluidCadence step prints the [tiered-fluid] totals
+// (near / far stepped, far deferred, cost). Report only; the toggle is cleared at run end.
+Scenario(
+    name: "frame_steps_four_tiered_fluid_diverge",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TraceDiverge,
+        TieredFluidCadence(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (80, 4, 0), block: "Water"),
+        Place(offset: (81, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        TieredFluidCadence(on: true),
+        Expect(Finite),
+    ],
+)

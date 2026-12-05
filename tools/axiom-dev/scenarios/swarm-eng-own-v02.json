@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-own-v02",
+ "parity": [
+  "ENG-OWN-V02"
+ ],
+ "note": "vm_probe runs a program that stores 7 in local 0 and then faults on Drop. Without rollback locals0 should be 7; with fault_rollback true it should be 0.",
+ "steps": [
+  {
+   "op": "vm_probe",
+   "fault_rollback": false,
+   "expect": {
+    "rollback": false,
+    "locals0": 7
+   }
+  },
+  {
+   "op": "vm_probe",
+   "fault_rollback": true,
+   "expect": {
+    "rollback": true,
+    "locals0": 0
+   }
+  }
+ ]
+}

@@ -8,11 +8,13 @@ use std::collections::VecDeque;
 pub const SECONDS: usize = 60;
 pub const MINUTES: usize = 60;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 #[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
 pub struct Sample {
     /// Resource sub-units (1/64 item) made and used.
+    #[cfg_attr(feature = "multiplayer", serde(serialize_with = "super::write_resources", deserialize_with = "super::read_resources"))]
     pub made: [u32; RESOURCE_COUNT],
+    #[cfg_attr(feature = "multiplayer", serde(serialize_with = "super::write_resources", deserialize_with = "super::read_resources"))]
     pub used: [u32; RESOURCE_COUNT],
     /// Energy units generated and drawn over the sample.
     pub generated: u64,
@@ -26,6 +28,22 @@ pub struct Sample {
     pub converted: u64,
     /// Machine-kits finished by assemblers.
     pub kits: u32,
+    /// Energy units lost to storage self-discharge.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub leaked: u64,
+    /// Machine-ticks spent starved of input or blocked on output, so the
+    /// statistics can name which production stage is stalled.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub starved: u32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub blocked: u32,
+}
+
+impl Default for Sample {
+    fn default() -> Self {
+        Self { made: [0; RESOURCE_COUNT], used: [0; RESOURCE_COUNT], generated: 0, drawn: 0, charged: 0,
+            discharged: 0, delivered: 0, converted: 0, kits: 0, leaked: 0, starved: 0, blocked: 0 }
+    }
 }
 
 impl Sample {
@@ -34,6 +52,8 @@ impl Sample {
         self.generated -= o.generated; self.drawn -= o.drawn;
         self.charged -= o.charged; self.discharged -= o.discharged;
         self.delivered -= o.delivered; self.converted -= o.converted; self.kits -= o.kits;
+        self.leaked -= o.leaked;
+        self.starved -= o.starved; self.blocked -= o.blocked;
     }
     fn add(&mut self, o: &Sample) {
         for i in 0..RESOURCE_COUNT {
@@ -47,6 +67,8 @@ impl Sample {
         self.delivered += o.delivered;
         self.converted += o.converted;
         self.kits += o.kits;
+        self.leaked += o.leaked;
+        self.starved += o.starved; self.blocked += o.blocked;
     }
 }
 
@@ -58,6 +80,17 @@ pub struct Production {
     pub seconds: VecDeque<Sample>,
     hour_total: Sample,
     hour_seconds: VecDeque<Sample>,
+    /// Machine kind with the most stalled machines on the latest tick, with that count.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub worst: (&'static str, u32),
+    /// Failure-ledger totals since load (not saved, not sent): in = out + lost.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub ledger: super::industry::failure::Ledger,
+    /// Failure cooldown steps left per machine cell (kept in the
+    /// failure_ledger.ron sidecar, not sent);
+    /// only filled while the `failure_cooldown` system is on.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub cooling: std::collections::HashMap<glam::IVec3, u16>,
 }
 
 impl Production {
@@ -75,6 +108,11 @@ impl Production {
         self.current.kits += n;
     }
     pub fn delivery(&mut self, n: u32) { self.current.delivered += n as u64; }
+    pub fn leak(&mut self, n: u32) { self.current.leaked += n as u64; }
+    pub fn stalled(&mut self, starved: u32, blocked: u32) {
+        self.current.starved += starved;
+        self.current.blocked += blocked;
+    }
     pub fn storage(&mut self, n: u32, charging: bool, converter: bool) {
         if converter {
             if charging { self.current.converted += n as u64; }
@@ -92,12 +130,19 @@ impl Production {
         self.hour_total.add(&second);
         self.hour_seconds.push_back(second);
         if self.hour_seconds.len() > MINUTES * SECONDS {
-            self.hour_total.subtract(&self.hour_seconds.pop_front().unwrap());
+            if let Some(old) = self.hour_seconds.pop_front() {
+                self.hour_total.subtract(&old);
+            }
         }
         self.seconds.push_back(second);
         if self.seconds.len() > SECONDS {
             self.seconds.pop_front();
         }
+    }
+    /// Read-only: starved and blocked machine-ticks over the window, plus the worst kind readout.
+    pub fn stall_readout(&self, hour: bool) -> (u32, u32, &'static str, u32) {
+        let (s, _) = self.window(hour);
+        (s.starved, s.blocked, self.worst.0, self.worst.1)
     }
     /// Totals over the last minute (`hour == false`) or hour, and the span
     /// in seconds they cover so far.
@@ -265,8 +310,12 @@ impl ByBase {
             return;
         }
         self.ticks = 0;
-        for history in self.bases.values_mut() {
-            history.close_second();
+        let mut ids: Vec<u32> = self.bases.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            if let Some(history) = self.bases.get_mut(&id) {
+                history.close_second();
+            }
         }
         let cells = super::overview::base_cells(nodes);
         bases.refresh(&cells, super::overview::BASE_LINK_M * cells_per_metre as f32);

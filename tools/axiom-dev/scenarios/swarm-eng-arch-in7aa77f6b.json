@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in7aa77f6b",
+ "parity": [
+  "ENG-ARCH-IN7AA77F6B"
+ ],
+ "note": "Mesh budget: live waiting_now + waiting_peak gauge in inspect jobs mesh_budget_waits (budget vs core limit). View-distance-jump peak NOT measured; only cargo check run.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "jobs"
+   ],
+   "expect": {
+    "jobs.mesh_budget_waits.waiting_now": 0,
+    "jobs.mesh_budget_waits.waiting_peak": {
+     "ge": 0
+    },
+    "jobs.mesh_budget_waits.bytes_waits": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

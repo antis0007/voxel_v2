@@ -16,10 +16,15 @@ pub struct Capture {
 }
 
 impl Capture {
+    pub(crate) fn fits(region: Region) -> bool {
+        valid_size(region.size())
+    }
+
+    /// The region minimum maps to local (0, 0, 0) in the snapshot.
     /// `None` when the region is larger than a blueprint can hold.
     pub fn new(world: &World, region: Region) -> Option<Self> {
         let size = region.size();
-        if !valid_size(size) {
+        if !Self::fits(region) {
             return None;
         }
         Some(Self {

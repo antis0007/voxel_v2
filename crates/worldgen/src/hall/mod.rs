@@ -43,7 +43,96 @@ pub fn column(cfg: &WorldSampleConfig, x: i32, z: i32) -> ColumnSample {
 
 pub fn block(cfg: &WorldSampleConfig, p: IVec3) -> BlockId {
     let m = (p.as_vec3() + Vec3::splat(0.5)) * cfg.voxel_meters();
-    geom::block_at(m.x, m.y, m.z, cfg.voxel_meters(), &plan::of(cfg))
+    let original = geom::block_at(m.x, m.y, m.z, cfg.voxel_meters(), &plan::of(cfg));
+    if cfg.generator_version == engine_voxel::ROMANTIC_REALMS_GENERATOR && original == BlockId::Air {
+        // Keep headroom on the authored stair and bridge routes.
+        let route = geom::shape_at(m.x,m.z).is_some_and(|s|
+            matches!(s.part, geom::APPROACH | geom::BRIDGE | geom::CHOIR_STAIR | geom::THRONE_STAIR | geom::CISTERN_STAIR)
+                && (s.floor..s.floor+4.5).contains(&m.y));
+        if !route && let Some(b) = regalia(m) { return b; }
+    }
+    original
+}
+
+fn regalia(m: Vec3) -> Option<BlockId> {
+    let a = crate::romantic::Palette {
+        stone: BlockId::Limestone, shaft: BlockId::CarvedSandstone,
+        trim: BlockId::GildedRelief, floor: BlockId::InlaidMarble,
+    };
+    // Receding, arcaded foundations make the precinct one hanging citadel.
+    // Higher terraces take precedence where their footprints overlap.
+    for (cx,cz,hx,hz,top,bottom) in [
+        (0.0,94.0,14.0,12.0,72.0,48.0),
+        (0.0,68.0,14.0,12.0,64.0,48.0),
+        (-40.0,30.0,14.0,14.0,48.0,26.0),
+        (37.0,30.0,13.0,14.0,32.0,16.0),
+        (0.0,60.0,24.0,48.0,48.0,18.0),
+    ] {
+        if let Some(b) = terrace(m,Vec2::new(cx,cz),Vec2::new(hx,hz),top,bottom) { return Some(b); }
+    }
+    if (16.0..42.0).contains(&m.z) && (14.0..22.0).contains(&m.x.abs()) {
+        if (COURT_Y-2.0..COURT_Y).contains(&m.y) { return Some(a.floor); }
+        if let Some(b) = crate::romantic::arcade(Vec3::new(m.z-29.0,m.y-COURT_Y,m.x.abs()-19.0),13.0,24.0,12.0,a) { return Some(b); }
+    }
+    // An open monumental portico frames the approach without closing the charted route.
+    if let Some(b) = crate::romantic::arcade(Vec3::new(m.x,m.y-COURT_Y,m.z-17.0),22.0,26.0,28.0,a) { return Some(b); }
+    let q = m - Vec3::new(0.0,90.0,94.0);
+    let radius = q.x.hypot(q.z);
+    // A windowed drum and projecting cornices give the crown a masonry base.
+    if (-18.0..0.0).contains(&q.y) && (10.2..12.4).contains(&radius) {
+        if m.x.abs()<3.3 && m.z<94.0 && m.y<78.0 { return Some(BlockId::Air); }
+        let pier = (q.z.atan2(q.x)*8.0).sin().abs()<0.34;
+        if q.y < -8.0 || q.y > -2.0 || pier {
+            return Some(if q.y > -1.0 { a.trim } else { a.stone });
+        }
+    }
+    if (-2.0..0.0).contains(&q.y) && (9.8..13.2).contains(&radius) {
+        return Some(if q.y > -1.0 { a.trim } else { a.shaft });
+    }
+    let dome = (q.x/12.0).powi(2)+(q.z/12.0).powi(2)+(q.y/15.0).powi(2);
+    if q.y>=0.0 && (0.79..1.0).contains(&dome) {
+        let rib = (q.z.atan2(q.x)*8.0).sin().abs()<0.20;
+        return Some(if rib { BlockId::GildedRelief } else { BlockId::ScaleTile });
+    }
+    if (15.0..20.0).contains(&q.y) && radius < (20.5-q.y)*0.3 { return Some(a.trim); }
+    None
+}
+
+fn terrace(m: Vec3, centre: Vec2, half: Vec2, top: f32, bottom: f32) -> Option<BlockId> {
+    let p = m-Vec3::new(centre.x,bottom,centre.y);
+    if p.x.abs()>half.x || p.z.abs()>half.y || m.y<bottom || m.y>=top { return None; }
+    let a = crate::romantic::IVORY;
+    let height = top-bottom-2.0;
+    if p.y<2.0 || m.y>=top-2.0 { return Some(a.stone); }
+    if let Some(b) = crate::romantic::arcade(Vec3::new(p.z,p.y,p.x.abs()-half.x+1.5),half.y,height,14.0,a) { return Some(b); }
+    if let Some(b) = crate::romantic::arcade(Vec3::new(p.x,p.y,p.z.abs()-half.y+1.5),half.x,height,14.0,a) { return Some(b); }
+    // Interior piers remain distinct, with deep shadow between them.
+    if p.x.abs()<1.6 && (p.z+7.0).rem_euclid(14.0)<3.0 { return Some(a.stone); }
+    Some(BlockId::Air)
+}
+
+/// Bounds for the new precinct's foundations and crown. Floor-height samples
+/// alone omit the low arcades and the finial at quarter-metre voxel scale.
+pub fn structure_bounds(cfg: &WorldSampleConfig, lo: (i32,i32), hi: (i32,i32)) -> Option<(i32,i32)> {
+    if cfg.world_type != WorldType::Hall || cfg.generator_version != engine_voxel::ROMANTIC_REALMS_GENERATOR {
+        return None;
+    }
+    let vm=cfg.voxel_meters();
+    let min=Vec2::new(lo.0 as f32,lo.1 as f32)*vm;
+    let max=Vec2::new((hi.0+1) as f32,(hi.1+1) as f32)*vm;
+    let mut low=f32::INFINITY;
+    let mut high=f32::NEG_INFINITY;
+    for (left,right,front,back,bottom,top) in [
+        (-24.0,24.0,12.0,108.0,18.0,78.0),
+        (-54.0,-26.0,16.0,44.0,26.0,48.0),
+        (24.0,50.0,16.0,44.0,16.0,32.0),
+        (-14.0,14.0,80.0,108.0,48.0,110.0),
+    ] {
+        if min.x<=right && max.x>=left && min.y<=back && max.y>=front {
+            low=low.min(bottom); high=high.max(top);
+        }
+    }
+    (low<=high).then(|| (cfg.blocks_for_height(low),cfg.blocks_for_height(high)))
 }
 
 pub fn spawn(cfg: &WorldSampleConfig) -> Vec3 {
@@ -136,6 +225,17 @@ pub fn standing(cfg: &WorldSampleConfig, feet: Vec3) -> Option<Chart> {
         return Some(Chart::Manyfold);
     }
     None
+}
+
+/// Feet of an arch inside the Hall, in metres; mirrors `standing`. The Hills
+/// arch is `departure_metres`, so `Chart::Hall` has none here.
+pub fn arch_feet(chart: Chart) -> Option<Vec3> {
+    match chart {
+        Chart::Hills => Some(Vec3::new(0.0, COURT_Y, 2.0)),
+        Chart::Nether => Some(Vec3::new(-6.0, THRONE_Y, 94.0)),
+        Chart::Manyfold => Some(Vec3::new(6.0, THRONE_Y, 94.0)),
+        Chart::Hall => None,
+    }
 }
 
 pub fn arrival_voxels(cfg: &WorldSampleConfig, chart: Chart) -> Vec3 {

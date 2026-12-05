@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in83114d22",
+ "parity": [
+  "ENG-ARCH-IN83114D22"
+ ],
+ "note": "--skip-far-coarse-seams (default off) drops coarse seam skirts beyond 32-chunk Chebyshev ring; skipped verts/indices in chunk_memory. Owner A/B view-64 bytes/chunk + GPU ms, NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.far_coarse_seams.enabled": false,
+    "mesh_build_bytes.far_coarse_seams.ring_chunks": 32,
+    "mesh_build_bytes.far_coarse_seams.skipped_vertices": 0,
+    "mesh_build_bytes.far_coarse_seams.skipped_indices": 0
+   }
+  }
+ ]
+}

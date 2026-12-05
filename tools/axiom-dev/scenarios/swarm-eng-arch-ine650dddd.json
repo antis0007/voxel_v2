@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ine650dddd",
+ "parity": [
+  "ENG-ARCH-INE650DDDD"
+ ],
+ "note": "Flag-on water-gap notches: scarp-wall (down-dip) notched columns show bare bedrock from 0.4 m cut; slab wall unchanged; default off unchanged. Owner measures water_gap_ab bare/variety; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "x": 0,
+   "z": 0,
+   "water_gap_ab": true,
+   "expect": {
+    "water_gap_ab.bare_notched_columns": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

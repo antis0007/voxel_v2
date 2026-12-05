@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-job-cpu-01",
+ "parity": [
+  "ENG-JOB-CPU-01"
+ ],
+ "note": "route op reports first_ready_frame -1 and recording false headless (no resident chunks, no recorder).",
+ "steps": [
+  {
+   "op": "route",
+   "expect": {
+    "first_ready_frame": -1,
+    "recording": false,
+    "gpu_adapter_recorded": false
+   }
+  }
+ ]
+}

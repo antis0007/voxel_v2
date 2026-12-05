@@ -1,0 +1,24 @@
+// Steps-per-frame divergence report: frame_steps_four.ron without a saved
+// reference. TraceDiverge reruns this script on the inline driver with every
+// FrameSteps forced to 1 and prints first_diverging_tick / diverging_section
+// on a [sim-thread] line and in the summary JSON. Report only, never a failure.
+// Run with VOXEL_SIM_THREAD=1 to compare the simulation thread against one thread.
+Scenario(
+    name: "frame_steps_four_diverge",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TraceDiverge,
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+    ],
+)

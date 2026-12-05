@@ -1,0 +1,30 @@
+{
+ "id": "swarm-mp20-22",
+ "parity": [
+  "MP20-22"
+ ],
+ "note": "Pressure chamber (GasTank mode 7) with iron but no gas makes no steel after 200 ticks. Only the no-gas gate is checked; setup can't set gas.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 7,
+    "input": {
+     "Iron ingots": 8
+    }
+   },
+   "ticks": 200,
+   "expect": {
+    "end.out.Steel ingots": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-can8bb88cc1",
+ "parity": [
+  "ENG-ARCH-CAN8BB88CC1"
+ ],
+ "note": "Added glyphs support to ControllerProgram/run_file and glyph_emit step in controller_vm_caps.ron to catch controller_vm.rs:293 fault. Owner must run --headless-verify; not measured here.",
+ "steps": [
+  {
+   "op": "controller_vm_probe",
+   "name": "glyph_emit",
+   "program": "(glyphs:[[4,0],[0,0,0],[4,2],[0]])",
+   "expect": {
+    "outcome": "Halted",
+    "action_count": 1,
+    "steps": 2,
+    "actions": {
+     "has": "v1 ch1 = 3"
+    }
+   }
+  }
+ ]
+}

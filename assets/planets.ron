@@ -1,0 +1,20 @@
+// Per-world physical constants. `gravity_ms2` m/s^2, `surface_pressure_kpa`, `surface_temp_k`
+// at sea level, `lapse_k_per_km` temperature drop with height, `gas` fractions of the
+// atmosphere (sum to 1). The lapse holds up to `tropopause_m`; above it the air is
+// isothermal. `molar_mass_g_per_mol` is the mean of the gas mix. Optional `mana` (0 to 1,
+// default 0) adds that share to mana recovery while world system "dimensions" is on; optional `radiation` (0 to 1,
+// default 0) speeds mana poisoning build-up by that share under the same system; optional `magnetic` (0 to 1,
+// default 0) widens the offhand battery's item collection reach by that share under the same system; optional `day_length_s`
+// (default 1200) runs the day clock at 1200 / day_length_s (0.1x to 10x) under the same system. Loaded by crates/content/src/climate.rs `planet_constants`.
+[
+    (
+        id: "home",
+        gravity_ms2: 9.81,
+        surface_pressure_kpa: 101.325,
+        surface_temp_k: 288.15,
+        lapse_k_per_km: 6.5,
+        gas: [("nitrogen", 0.78), ("oxygen", 0.21), ("argon", 0.01)],
+        tropopause_m: 11000.0,
+        molar_mass_g_per_mol: 28.9647,
+    ),
+]

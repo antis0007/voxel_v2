@@ -52,6 +52,16 @@ impl Cpu {
         Ok((cpu, snapshot))
     }
 
+    /// Like `import`, but the clock starts at cellular tick `completed` (a region
+    /// joining a session that already ran player steps).
+    pub fn import_at(world: &World, origin: IVec3, completed: u64) -> Result<(Self, Snapshot), String> {
+        let mut cpu = Self::reserved(origin, world.seed)?;
+        cpu.import_cells(world)?;
+        cpu.completed = completed;
+        let snapshot = cpu.snapshot(StepStats::default());
+        Ok((cpu, snapshot))
+    }
+
     fn reserved(origin: IVec3, seed: u32) -> Result<Self, String> {
         validate_origin(origin)?;
         let mut cpu = Self {

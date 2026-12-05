@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs54036586",
+ "parity": [
+  "ENG-ARCH-OBS54036586"
+ ],
+ "note": "mixer_probe {} now also replies music_duck (0..1) via audio::music_duck(); with master_volume it covers ENG-AUD-01. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "mixer_probe",
+   "expect": {
+    "master_volume": 1,
+    "music_duck": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

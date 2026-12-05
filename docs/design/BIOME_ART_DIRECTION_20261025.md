@@ -103,6 +103,89 @@ Rules for later passes:
 - Lighting rules from the reference brief stay: warm sun, cool shadow, far
   forms take the sky colour.
 
+## Foliage finish and seasonal states
+
+Read a crown at three scales. At a distance, the silhouette and biome palette
+identify the species and stand. At walking distance, offset lobes and open tips
+let light break through. Up close, brighter leaves overlap darker leaves around
+the twigs. Individual broadleaf blades, small bush leaves and conifer sprays
+have separate metric scales. Palm frond geometry supplies its own silhouette.
+
+Resident and reduced meshes measure leaf crowding at shared voxel corners.
+Contact with a woody block gives the recessed masks more coverage. The pixel
+atlas supplies the blade shape, relief and value. Shared corners break up long
+coplanar runs on the close mesh. Rotated projections and smaller resident blades
+break up the remaining voxel-aligned edges. The closest crowns contain real
+folded blades around the branches as well as a recessed layer of pigment.
+Coverage resolves to a solid crown as individual gaps become too small to
+render stably.
+
+Keep hue in the biome, species and material tints. The atlas mostly contributes
+value, preserving its veins and edge paint across different pigments. Aim for
+jade and emerald on wet tropical crowns, cooler fern greens in temperate woods,
+sage on heath, dark wet green in fens, khaki olive in savanna and blue-grey
+needles in taiga. Blend where the floor colours change across an ecotone. The
+Gloaming keeps its realm material finish. Dry and cold sites narrow the range
+of green, with warm highlights and cool undersides carrying the shape.
+
+| Appearance | Colour and surface behaviour | Driver |
+|---|---|---|
+| Healthy | Brighter exposed blades, cooler sheltered leaves and an open fringe | Species tint, regional climate, existing material controls |
+| Autumn | Russet in shaded clumps and amber on exposed leaves, with green through the turnover | The seasonal clock, tempered by local climate. Broadleaf and bush turn first, with conifers retaining their dark needles |
+| Snow | Cool matte powder on exposed upper leaves, with dark foliage visible underneath | Cold, moisture, winter and sky exposure |
+| Diseased | Muted green, ochre lesions and dry centres, with less transmitted light | Review preview. A gameplay source would supply local plant health |
+| Blighted | Ash and dull olive in irregular patches clustered around the branch network | Review preview. Local mana ecology owns the eventual world signal |
+| Spellblighted | Charcoal violet with sparse vein accents and reduced transmission | Review preview. Local spell state owns the eventual world signal |
+
+The season clock supplies autumn and winter as continuous weights. Frost is a
+surface finish based on exposure and climate. The health previews demonstrate
+the art treatment without writing plant state. When either condition gains a
+gameplay owner, feed a spatial severity from that owner into the material.
+Resolve it on the affected plant or location so moving the camera cannot change
+the health of an entire scene. Preserve edited foliage identity at chunk borders
+and when the horizon takes over.
+
+### In-game look development
+
+Run the normal fixed-camera benchmark with `VOXEL_REVIEW_FOLIAGE` set to
+`healthy`, `autumn`, `snow`, `diseased`, `blighted` or `spellblight`. Unset it
+to review the local climate and season. The control is scoped to `--benchmark`.
+Material Studio tints remain available for colour studies on the same atlas.
+
+Use the same seed, generator, voxel scale, sky and camera for a comparison.
+Review a branch junction and a low bush from a few metres away, then pull back
+until the crown hands off to its proxy. Check lids of snow from above and look
+back underneath them. In autumn, look for green-to-russet turnover within
+and between clumps. For disease and blight, check that damaged clusters read
+under both sun and shade, with the healthy blade still legible at the boundary.
+Measure frame and terrain GPU time in separate runs once visible streaming has
+settled, with image capture disabled. Log the scene counts alongside timings.
+
+### Foliage review results
+
+The branch and coastal bush comparisons use Hills seed 424242, generator 310
+and quarter-metre voxels. The runs use the same fixed cameras and clear sky.
+The previews and raw logs are in `target/foliage-density-review-20261116`.
+The updated shader was loaded in the native game through the shader preview.
+The optimized executable also rendered a taiga conifer on day 17 with the
+normal climate and seasonal inputs. The capture is in `native-winter-taiga`.
+
+| View | Baseline FPS | Updated FPS | Baseline GPU passes | Updated GPU passes |
+|---|---:|---:|---:|---:|
+| Rainforest branch junction | 93.97 | 87.20 | 10.346 ms | 11.109 ms |
+| Coastal bush | 75.46 | 70.43 | 12.960 ms | 13.899 ms |
+
+These are uncapped 12-second runs at 1920 × 1080 on an RTX 4090 after a
+35-second warmup. Both scenes settled with matching draw and triangle counts.
+Background GPU load varied between launches. The separate density-only bush
+comparison was 77.16 to 76.31 FPS. The wider palette and surface pass needs
+another performance pass before drawing conclusions about lower-end hardware.
+
+That artist pass exposed straight sheets at grazing angles. The follow-up
+retains its hue ramps and measures the existing camera pair with coplanar
+mesh relief and distinct seasonal masks. See the material guide for the
+follow-up mechanism and review locations.
+
 ## Evidence
 
 Seed 2738958700, generator 53, noon, partly cloudy, shadows off, clouds

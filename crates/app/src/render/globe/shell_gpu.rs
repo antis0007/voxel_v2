@@ -26,6 +26,7 @@ pub struct ShellResources {
     previous_time: [f32; 6],
     current_time: [f32; 6],
     time_s: f32,
+    model_time: f32,
     wind_m: [f32; 2],
     flow: [f32; 4],
     flow_shape: [f32; 4],
@@ -79,14 +80,14 @@ impl ShellResources {
         ShellResources { view, sampler, lights, blend, light_groups, planet_depth, texture, resolution,
             noise: super::shell_noise::ShellNoise::new(device),
             previous_meta: [[0.0; 4]; 6], current_meta: [[0.0; 4]; 6], wind_m: [0.0; 2],
-            previous_time: [0.0; 6], current_time: [0.0; 6], time_s: 0.0,
+            previous_time: [0.0; 6], current_time: [0.0; 6], time_s: 0.0, model_time: 0.0,
             flow: [1.0, 0.0, 0.0, 0.0], flow_shape: [0.0; 4],
             appearance: [0.75, 0.48, 0.70, 0.5], layers: [0.08, 0.15, 0.04, 0.25], obstacles: None,
             current: std::array::from_fn(|_| Vec::new()), changed: [None; 6] }
     }
 
     /// Writes both temporal layers, starting at the mip matching the bake resolution.
-    pub fn upload_face(&mut self, queue: &wgpu::Queue, bake: ShellBake) -> bool {
+    pub fn upload_face(&mut self, queue: &wgpu::Queue, bake: ShellBake, instant_first: bool) -> bool {
         let res = self.resolution;
         if !bake.resolution.is_power_of_two() || bake.resolution > res
             || bake.coverage.len() != (bake.resolution * bake.resolution) as usize
@@ -97,20 +98,23 @@ impl ShellResources {
         // for another eight seconds. Compare the base mip; the rest is derived.
         if self.unchanged(&bake) { return true; }
         let first_mip = res.ilog2() - bake.resolution.ilog2();
-        let previous = if self.current[face].is_empty() {
+        let first = self.current[face].is_empty();
+        let previous = if first {
             engine_gpu::image::rgba_mips(bake.resolution, [0, 128, 128, 128].repeat(bake.coverage.len()))
         } else { std::mem::take(&mut self.current[face]) };
         let previous_mip = res.ilog2() - previous[0].edge.ilog2();
         engine_gpu::image::upload_rgba_mips(queue, &self.texture, u32::from(bake.face) + SHELL_FACES, previous_mip, &previous);
         engine_gpu::image::upload_rgba_mips(queue, &self.texture, u32::from(bake.face), first_mip, &bake.mips);
-        self.previous_meta[face] = if self.changed[face].is_none() {
+        self.previous_meta[face] = if first {
             [bake.drift_m[0], bake.drift_m[1], previous_mip as f32, 0.0]
         } else { self.current_meta[face] };
         self.current_meta[face] = [bake.drift_m[0], bake.drift_m[1], first_mip as f32, 1.0];
         self.previous_time[face] = self.current_time[face];
-        self.current_time[face] = bake.time_s;
+        self.current_time[face] = bake.model_time;
         self.current[face] = bake.mips;
-        self.changed[face] = Some(std::time::Instant::now());
+        // Planet startup is composited by the global shell readiness ramp.
+        // Blending its first faces from clear again would lose optical depth.
+        self.changed[face] = (!(first && instant_first)).then(std::time::Instant::now);
         true
     }
 
@@ -136,15 +140,16 @@ impl ShellResources {
     fn unchanged(&self, bake: &ShellBake) -> bool {
         let face = usize::from(bake.face);
         let Some(level) = self.current.get(face).and_then(|m| m.first()) else { return false };
-        self.current_time[face] == bake.time_s
+        self.current_time[face] == bake.model_time
             && self.current_meta[face][..2] == bake.drift_m
             && bake.mips.first().is_some_and(|m| m.edge == level.edge && m.texels == level.texels)
     }
 
     pub fn set_wind(&mut self, wind_m: [f32; 2]) { self.wind_m = wind_m; }
 
-    pub fn set_flow(&mut self, controls: &crate::world::CloudControls, sky_time_s: f32) {
+    pub fn set_flow(&mut self, controls: &crate::world::CloudControls, sky_time_s: f32, model_time: f32) {
         self.time_s = sky_time_s;
+        self.model_time = model_time;
         let angle = controls.wind_dir_angle.to_radians();
         self.flow = [angle.cos(), angle.sin(), controls.wind_speed.max(0.0), sky_time_s * controls.advection];
         self.flow_shape = [controls.wind_shear.clamp(0.0, 1.0), controls.cumulus, controls.cumulonimbus,
@@ -169,7 +174,7 @@ impl ShellResources {
         // GlobeShellBlend: weights, wind, old/new snapshots, flow and cloud controls.
         let mut words = [[0.0f32; 4]; BLEND_WORDS];
         for face in 0..6 { words[face / 4][face % 4] = self.face_weight(face); }
-        words[2] = [self.wind_m[0], self.wind_m[1], self.time_s, 0.0];
+        words[2] = [self.wind_m[0], self.wind_m[1], self.time_s, self.model_time];
         words[3..9].copy_from_slice(&self.previous_meta);
         words[9..15].copy_from_slice(&self.current_meta);
         words[15] = self.flow;
@@ -218,17 +223,21 @@ pub fn pipeline(
     shader: &wgpu::ShaderModule,
     color_format: wgpu::TextureFormat,
     shell: bool,
+    cover_handoff: bool,
 ) -> wgpu::RenderPipeline {
     let target = |blend, write_mask| Some(wgpu::ColorTargetState { format: color_format, blend, write_mask });
     let (vs, fs, color, depth_write) = if shell {
         ("vs_shell", "fs_shell", target(Some(wgpu::BlendState::ALPHA_BLENDING), wgpu::ColorWrites::ALL), false)
     } else {
         // Blended for the fade band past the resident disc; alpha is 1 elsewhere, so it still reads opaque.
-        ("vs_main", "fs_main", target(Some(wgpu::BlendState::ALPHA_BLENDING), wgpu::ColorWrites::ALL), true)
+        ("vs_main", if cover_handoff { "fs_cover_handoff" } else { "fs_main" },
+            target(Some(wgpu::BlendState::ALPHA_BLENDING), wgpu::ColorWrites::ALL), true)
     };
     // The shell leaves the reflection receiver target to the ground beneath it.
     let receiver = target(None, if shell { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let label = if shell { "globe shell pipeline" } else if cover_handoff { "globe pipeline (cover handoff)" } else { "globe pipeline" };
+    // `--render-telemetry` records creation ms; without it this is a plain call.
+    crate::render::frame_pacer::time_pipeline(label, || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if shell { "globe shell pipeline" } else { "globe pipeline" }),
         layout: Some(layout),
         vertex: wgpu::VertexState { module: shader, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
@@ -251,8 +260,18 @@ pub fn pipeline(
         }),
         multisample: Default::default(),
         multiview_mask: None,
-        cache: None,
-    })
+        cache: if shell { shell_cache() } else { crate::render::pipeline_cache::shared_cache() },
+    }))
+}
+
+/// Disk pipeline cache for the cloud shell pipeline, used only when a lazy globe
+/// launch flag is on (default eager keeps `cache: None`). None without a cache.
+pub(crate) fn shell_cache() -> Option<&'static wgpu::PipelineCache> {
+    if super::gpu::lazy_globe_shell_pipeline() || super::gpu::lazy_globe_tile_pipelines() {
+        crate::render::pipeline_cache::shared_cache()
+    } else {
+        None
+    }
 }
 
 /// Group 0 of both globe pipelines; bindings match the `@binding`s in globe_shader.wgsl and globe_mask.wgsl.

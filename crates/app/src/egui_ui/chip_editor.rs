@@ -214,7 +214,7 @@ pub(super) fn window(ctx: &egui::Context, view: &View, action: &mut UiAction) {
     if ed.unsynced && matches!(action, UiAction::None)
         && let Some(project) = ed.project
     {
-        *action = UiAction::Chip(Action::SaveDraft { project, design: ed.design.clone() });
+        *action = UiAction::chip(Action::SaveDraft { project, design: ed.design.clone() });
         ed.pending = Some(ed.generation + 1);
         ed.unsynced = false;
     }
@@ -234,11 +234,11 @@ fn toolbar(ui: &mut egui::Ui, ed: &mut Editor, library: &Library, action: &mut U
         egui::ComboBox::from_id_salt("chip_new").selected_text("New").show_ui(ui, |ui| {
             for (name, make) in [("Sentinel", presets::sentinel as fn(&Registry) -> Design), ("Twin Watch", presets::twin_watch)] {
                 if ui.selectable_label(false, name).clicked() {
-                    *action = UiAction::Chip(Action::NewProject(name.into(), make(registry())));
+                    *action = UiAction::chip(Action::NewProject(name.into(), make(registry())));
                 }
             }
             if ui.selectable_label(false, "Blank 12×10").clicked() {
-                *action = UiAction::Chip(Action::NewProject("Blank".into(), Design::new("Blank", presets::PROCESS, 12, 10, 2)));
+                *action = UiAction::chip(Action::NewProject("Blank".into(), Design::new("Blank", presets::PROCESS, 12, 10, 2)));
             }
         });
         ui.separator();

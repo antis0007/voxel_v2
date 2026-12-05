@@ -1,0 +1,81 @@
+{
+ "id": "swarm-a04-01",
+ "parity": [
+  "A04-01"
+ ],
+ "note": "quarry_probe Fortress: width/length 9 has 2-cell moat (x=1,2 included, x=3 not); width 5 keeps 1-cell ring (x=1 in, x=2 out).",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "shape": 7,
+   "width": 9,
+   "length": 9,
+   "target": 1,
+   "facing": 0,
+   "cells": [
+    [
+     1,
+     39,
+     0
+    ],
+    [
+     2,
+     39,
+     0
+    ],
+    [
+     3,
+     39,
+     0
+    ]
+   ],
+   "expect": {
+    "at": {
+     "eq": [
+      true,
+      true,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "shape": 7,
+   "width": 5,
+   "length": 5,
+   "target": 1,
+   "facing": 0,
+   "cells": [
+    [
+     1,
+     39,
+     0
+    ],
+    [
+     2,
+     39,
+     0
+    ]
+   ],
+   "expect": {
+    "at": {
+     "eq": [
+      true,
+      false
+     ]
+    }
+   }
+  }
+ ]
+}

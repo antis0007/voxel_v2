@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-in9edb3dbe",
+ "parity": [
+  "ENG-ARCH-IN9EDB3DBE"
+ ],
+ "note": "Forelimb A/B probe adds forelimb_evaluations, peak_shift_m (<=24) and steepened_share. Default terrain unchanged. Owner must measure riser/bed/tally on 736/737; not measured here.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 736,
+   "fault_propagation_ab": true,
+   "expect": {
+    "fault_propagation_ab.applies": true,
+    "fault_propagation_ab.switch_on": false,
+    "fault_propagation_ab.peak_shift_m": {
+     "le": 24
+    },
+    "fault_propagation_ab.forelimb_evaluations": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "fault_propagation_ab": true,
+   "expect": {
+    "fault_propagation_ab.applies": true,
+    "fault_propagation_ab.peak_shift_m": {
+     "le": 24
+    },
+    "fault_propagation_ab.steepened_share": {
+     "le": 1
+    }
+   }
+  }
+ ]
+}

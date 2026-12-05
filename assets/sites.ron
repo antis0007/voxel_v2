@@ -1,0 +1,45 @@
+// Large generated sites. `gate` is the generator gate that enables placement (0 = dormant).
+// `biomes` are biome ids from biomes.ron. `rooms` list spawner rooms: (kind, mob, count, spawner).
+// Mob names are descriptive keys for the mob table; rows without a table entry are skipped.
+[
+    (
+        id: "woodland_hall",
+        biomes: ["dark_forest"],
+        gate: 0,
+        spacing_chunks: 48,
+        footprint: (40, 24, 40),
+        rooms: [
+            (kind: "mage_room", mob: "evoker", count: 2, spawner: false),
+            (kind: "guard_room", mob: "vindicator", count: 4, spawner: false),
+            (kind: "spider_room", mob: "spider", count: 3, spawner: true),
+        ],
+    ),
+    (
+        id: "stronghold",
+        biomes: [],
+        gate: 650,
+        spacing_chunks: 32,
+        footprint: (48, 24, 48),
+        rooms: [
+            (kind: "portal_room", mob: "silverfish", count: 3, spawner: true),
+            (kind: "guard_room", mob: "skeleton", count: 4, spawner: false),
+        ],
+        max_per_world: 128,
+        portal_frame_slots: 12,
+        portal_frame_filled_pct: 10,
+    ),
+    (
+        id: "buried_vault",
+        biomes: [],
+        gate: 690,
+        spacing_chunks: 40,
+        footprint: (56, 20, 56),
+        rooms: [
+            (kind: "guard_room", mob: "warden", count: 1, spawner: false),
+            (kind: "loot_room", mob: "none", count: 0, spawner: false),
+        ],
+        max_per_world: 32,
+        levels: 2,
+        min_depth_m: 120,
+    ),
+]

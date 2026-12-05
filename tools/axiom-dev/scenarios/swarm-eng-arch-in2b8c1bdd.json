@@ -1,0 +1,38 @@
+{
+ "id": "swarm-eng-arch-in2b8c1bdd",
+ "parity": [
+  "ENG-ARCH-IN2B8C1BDD"
+ ],
+ "note": "golden_probe default omits unpinned fields; include_unpinned adds unpinned_count and unpinned_versions.",
+ "steps": [
+  {
+   "op": "golden_probe",
+   "expect": {
+    "unpinned_count": {
+     "absent": true
+    },
+    "unpinned_versions": {
+     "absent": true
+    },
+    "pin_rows": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "golden_probe",
+   "include_unpinned": true,
+   "expect": {
+    "unpinned_count": {
+     "ge": 0
+    },
+    "unpinned_versions": {
+     "absent": false
+    },
+    "pin_rows": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

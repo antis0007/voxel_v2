@@ -1,0 +1,25 @@
+// Environment step quota, comparison run: frame_steps_one_env_sim_quota.ron at four
+// steps per frame. TraceMatches prints the env_quota line plus an env_sim_quota line
+// (peak cells per step, far holds, carried steps, peak step µs); peak cells per step
+// must stay <= 256. The quota is put back when the run ends.
+Scenario(
+    name: "frame_steps_four_env_sim_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        EnvSimQuota(cells: 256),
+        StepCountedResidency(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_env_sim_quota.ron")),
+    ],
+)

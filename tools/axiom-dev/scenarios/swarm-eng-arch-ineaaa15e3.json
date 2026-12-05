@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-ineaaa15e3",
+ "parity": [
+  "ENG-ARCH-INEAAA15E3"
+ ],
+ "note": "headless_observe region_ticks runs seeded CPU region, returns region hash/summary; 3 unit tests added. Only cargo check run; hash determinism, tests NOT measured.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "region_ticks": 64,
+   "expect": {
+    "region.ticks": 64,
+    "region.stall_exceeded": false
+   }
+  },
+  {
+   "op": "headless_observe",
+   "region_ticks": 0,
+   "expect": {
+    "region": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

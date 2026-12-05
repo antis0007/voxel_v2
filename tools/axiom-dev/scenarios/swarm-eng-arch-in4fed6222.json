@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in4fed6222",
+ "parity": [
+  "ENG-ARCH-IN4FED6222"
+ ],
+ "note": "far_canopy_thinning 96 m check now runs once per chunk build (crown+palm); halved_chunks counts each build once. Default off/unchanged. Owner: measure terrain GPU ms + vertices at view 64; NOT measure",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_builds.far_canopy_thinning.halve_m": 0
+   }
+  }
+ ]
+}

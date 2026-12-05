@@ -1,0 +1,9 @@
+[
+    (canonical: "look", transitivity: Intransitive, function: "describe the surroundings or a thing", synonyms: ["examine", "inspect", "check", "view", "l"]),
+    (canonical: "take", transitivity: Transitive, function: "move a thing into the pack", synonyms: ["get", "grab", "pick", "collect"]),
+    (canonical: "drop", transitivity: Transitive, function: "put a carried thing down", synonyms: ["discard", "leave", "toss"]),
+    (canonical: "use", transitivity: Transitive, function: "operate a thing", synonyms: ["apply", "activate", "operate"]),
+    (canonical: "open", transitivity: Transitive, function: "open a closed thing", synonyms: ["unlock"]),
+    (canonical: "close", transitivity: Transitive, function: "close an open thing", synonyms: ["shut", "lock"]),
+    (canonical: "build", transitivity: Transitive, function: "place or craft a thing", synonyms: ["place", "make", "craft"]),
+]

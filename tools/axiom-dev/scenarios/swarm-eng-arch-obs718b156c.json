@@ -1,0 +1,37 @@
+{
+ "id": "swarm-eng-arch-obs718b156c",
+ "parity": [
+  "ENG-ARCH-OBS718B156C"
+ ],
+ "note": "New op wand_dim_probe {set,mana,max_mana,colour} -> {low_mana_wand_dim,input_rgb,dimmed_rgb,changed}; reads comfort::dim_spell_for_mana. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "wand_dim_probe",
+   "set": true,
+   "mana": 0,
+   "max_mana": 100,
+   "expect": {
+    "low_mana_wand_dim": true,
+    "changed": true
+   }
+  },
+  {
+   "op": "wand_dim_probe",
+   "set": true,
+   "mana": 100,
+   "max_mana": 100,
+   "expect": {
+    "changed": false
+   }
+  },
+  {
+   "op": "wand_dim_probe",
+   "set": false,
+   "mana": 0,
+   "expect": {
+    "low_mana_wand_dim": false,
+    "changed": false
+   }
+  }
+ ]
+}

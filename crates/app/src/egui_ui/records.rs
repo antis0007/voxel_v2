@@ -40,6 +40,11 @@ pub fn hud(ctx: &egui::Context) {
     if let Some(time) = view.clock {
         let at = egui::pos2(screen.center().x, screen.top() + 12.0);
         outlined(&painter, at, &format!("Time: {}", clock_text(time)), 14.0, style::PAPER);
+        let season = ctx.data(|d| d.get_temp::<Option<(&'static str, u32)>>(egui::Id::new("clock_season"))).flatten();
+        if let Some((name, day)) = season {
+            let len = crate::world::mood::SEASON_DAYS as u32;
+            outlined(&painter, at + vec2(0.0, 18.0), &format!("{name}, day {day} of {len} ({} left)", len.saturating_sub(day)), 14.0, style::PAPER);
+        }
     }
     if let Some(name) = view.toast {
         let rect = egui::Rect::from_min_size(egui::pos2(screen.right() - 236.0, screen.top() + 16.0), vec2(220.0, 44.0));
@@ -71,9 +76,28 @@ fn advancement_rows(ui: &mut egui::Ui, view: &View) {
             let indent = "  ".repeat(advancements::depth(i));
             let color = if unlocked { style::AMBER } else { style::MUTED };
             ui.label(RichText::new(format!("{indent}{}", row.name)).color(color));
-            ui.label(RichText::new(row.trigger.requirement()).color(style::MUTED));
+            let req = row.trigger.requirement();
+            let req = if row.reward_xp > 0 { format!("{req} (+{} XP)", row.reward_xp) } else { req };
+            ui.label(RichText::new(req).color(style::MUTED));
             ui.label(RichText::new(status(row.trigger, &state, view.level, unlocked)).color(style::PAPER).monospace());
             ui.end_row();
+        }
+    });
+}
+
+/// Where ores and drops occur; no per-save found set yet, so only dev builds list rows.
+fn ore_rows(ui: &mut egui::Ui, has_mined: bool) {
+    let found: [String; 0] = [];
+    let mut rows = crate::world::stats::ore_browser(&found, cfg!(debug_assertions) || has_mined).peekable();
+    if rows.peek().is_none() {
+        return;
+    }
+    ui.collapsing("Where ores occur", |ui| {
+        for row in rows {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&row.item);
+                ui.label(RichText::new(&row.where_found).color(style::MUTED));
+            });
         }
     });
 }
@@ -109,31 +133,43 @@ pub fn draw(ctx: &egui::Context, open: &mut bool) {
         return;
     }
     let Some(view) = view(ctx) else { return };
+    let bounds = ctx.content_rect().shrink(12.0);
+    let size = vec2(bounds.width().min(580.0).max(1.0), bounds.height().min(640.0).max(1.0));
+    let mut done = false;
     egui::Window::new("Statistics")
+        .id(egui::Id::new("records_window_bounded"))
+        .open(open)
         .collapsible(false)
-        .resizable(false)
-        .default_width(420.0)
+        .resizable(true)
+        .min_size(vec2(0.0, 0.0))
+        .default_size(size)
+        .max_size(size)
+        .constrain_to(bounds)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            statistics(ui, &view);
-            ui.separator();
-            ui.label(RichText::new("Advancements").color(style::AMBER));
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt("records_window_scroll")
+                .max_height((size.y - 80.0).max(1.0)).auto_shrink([false, false]).show(ui, |ui| {
+                statistics(ui, &view);
+                ui.separator();
+                ui.label(RichText::new("Advancements").color(style::AMBER));
                 advancement_rows(ui, &view);
                 ui.collapsing("Portal achievements", thresholds);
             });
-            if ui.button("Done").clicked() {
-                *open = false;
-            }
+            done = ui.button("Done").clicked();
         });
+    if done { *open = false; }
 }
 
 
 pub(super) fn page(ui: &mut egui::Ui) {
     if let Some(view) = view(ui.ctx()) {
-        statistics(ui, &view);
-        ui.separator();
-        advancement_rows(ui, &view);
-        ui.collapsing("Portal achievements", thresholds);
+        egui::ScrollArea::both().id_salt("records_page_scroll")
+            .max_height(ui.available_height().max(1.0)).auto_shrink([false, false]).show(ui, |ui| {
+                statistics(ui, &view);
+                ui.separator();
+                advancement_rows(ui, &view);
+                ore_rows(ui, view.stats[Stat::Mined as usize] > 0);
+                ui.collapsing("Portal achievements", thresholds);
+            });
     }
 }

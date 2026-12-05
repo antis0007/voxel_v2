@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-in3bec691e",
+ "parity": [
+  "ENG-ARCH-IN3BEC691E"
+ ],
+ "note": "far_voxel_stats {front_to_back:bool} switches the far-voxel nearest-first upload on/off in one session for A/B; report adds source. Owner must A/B view-64 far-voxel GPU ms+p95; NOT measured",
+ "steps": [
+  {
+   "op": "far_voxel_stats",
+   "front_to_back": true,
+   "expect": {
+    "front_to_back.enabled": true,
+    "front_to_back.source": "forced_on"
+   }
+  },
+  {
+   "op": "far_voxel_stats",
+   "front_to_back": false,
+   "expect": {
+    "front_to_back.enabled": false,
+    "front_to_back.source": "forced_off"
+   }
+  },
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "front_to_back.source": "forced_off"
+   }
+  }
+ ]
+}

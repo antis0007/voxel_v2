@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-obs09390b17",
+ "parity": [
+  "ENG-ARCH-OBS09390B17"
+ ],
+ "note": "New read-only op observe {filter,owner}: replies field_filter.open/allows.{body,mob,player,projectile} via field_filter_allows, plus materials count. Covers A07-02 only; not measured.",
+ "steps": [
+  {
+   "op": "observe",
+   "filter": {
+    "mobs": true
+   },
+   "owner": false,
+   "expect": {
+    "field_filter.allows.mob": false,
+    "field_filter.allows.player": true,
+    "field_filter.open": false
+   }
+  },
+  {
+   "op": "observe",
+   "filter": {
+    "mobs": true,
+    "owner_passes": true
+   },
+   "owner": true,
+   "expect": {
+    "field_filter.allows.mob": true
+   }
+  }
+ ]
+}

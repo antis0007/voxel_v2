@@ -1,0 +1,8 @@
+(
+    active_limit: 16,
+    record_limit: 4096,
+    patch_meters: 48.0,
+    pocket_patch_meters: 20.0,
+    cave_patch_meters: 16.0,
+    slots_per_patch: 2,
+)

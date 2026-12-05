@@ -50,6 +50,8 @@ pub fn save(world_dir: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension("ron.tmp");
     std::fs::write(&temporary, bytes)?;
     std::fs::rename(&temporary, &path)?;
+    #[cfg(unix)]
+    std::fs::File::open(world_dir)?.sync_all()?;
     Ok(())
 }
 

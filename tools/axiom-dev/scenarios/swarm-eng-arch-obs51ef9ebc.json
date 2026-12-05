@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs51ef9ebc",
+ "parity": [
+  "ENG-ARCH-OBS51EF9EBC"
+ ],
+ "note": "Fixed drones.ron: Option fields need Some(...) or parse fails (empty table). Op drone{class?} -> classes[],class_count,widget_count,widgets[],station_charge_rate,roboport_reach. Not run.",
+ "steps": [
+  {
+   "op": "drone",
+   "expect": {
+    "class_count": {
+     "ge": 2
+    },
+    "classes.0.cargo_slots": 4,
+    "roboport_reach": 16,
+    "station_charge_rate": 40
+   }
+  }
+ ]
+}

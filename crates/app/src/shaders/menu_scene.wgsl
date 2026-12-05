@@ -5,7 +5,7 @@
 // title must draw instantly without running the generator.
 // One voxel column per cell, traced with a 2D grid walk at 640x360.
 // clock = (seconds, aspect, quiet band right edge in uv or -1 for even shade, dim 0..1).
-// look = (mood 0 dusk 1 night 2 dawn 3 day, pose 0 province 1 riverside 2 high, target width, target height).
+// look = (mood 0 dusk 1 night 2 dawn 3 day 4 tempest, pose 0 province 1 riverside 2 high, target width, target height).
 struct Scene { clock: vec4<f32>, look: vec4<f32> }
 @group(0) @binding(0) var<uniform> scene: Scene;
 struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
@@ -30,6 +30,9 @@ struct Mood {
     hor_a: vec3<f32>, hor_s: vec3<f32>, mid: vec3<f32>, zen: vec3<f32>,
     cloud_a: vec3<f32>, cloud_s: vec3<f32>,
     stars: f32, giant: f32, veil: f32, disc: f32, mist: f32, windows: f32, birds: f32, exposure: f32,
+    // 0 clear sky; 1 a storm canopy with a rift the low sun burns through,
+    // shafts of light and moving cloud shadow on the land.
+    storm: f32,
 }
 var<private> M: Mood;
 fn mood(i: u32) -> Mood {
@@ -42,7 +45,7 @@ fn mood(i: u32) -> Mood {
                 vec3<f32>(0.05, 0.07, 0.15), vec3<f32>(0.11, 0.16, 0.30),
                 vec3<f32>(0.025, 0.04, 0.10), vec3<f32>(0.008, 0.012, 0.04),
                 vec3<f32>(0.05, 0.06, 0.11), vec3<f32>(0.24, 0.30, 0.46),
-                2.2, 0.62, 0.7, 0.0, 0.8, 2.2, 0.0, 1.3);
+                2.2, 0.62, 0.7, 0.0, 0.8, 2.2, 0.0, 1.3, 0.0);
         }
         case 2u: {
             let d = normalize(vec3<f32>(-0.78, 0.20, 0.59));
@@ -52,7 +55,19 @@ fn mood(i: u32) -> Mood {
                 vec3<f32>(0.55, 0.38, 0.46), vec3<f32>(1.25, 0.70, 0.50),
                 vec3<f32>(0.22, 0.30, 0.48), vec3<f32>(0.06, 0.10, 0.24),
                 vec3<f32>(0.30, 0.22, 0.30), vec3<f32>(1.3, 0.75, 0.62),
-                0.35, 0.9, 0.3, 1.0, 1.5, 0.5, 1.0, 1.0);
+                0.35, 0.9, 0.3, 1.0, 1.5, 0.5, 1.0, 1.0, 0.0);
+        }
+        case 4u: {
+            // Tempest: the sun low over the far peaks under a storm canopy,
+            // the valley lit in shafts against cool blue-grey distance.
+            let d = normalize(vec3<f32>(0.30, 0.075, 0.95));
+            return Mood(d, vec3<f32>(3.1, 1.95, 0.95), d,
+                vec3<f32>(0.075, 0.085, 0.125), vec3<f32>(0.045, 0.035, 0.032),
+                vec3<f32>(0.065, 0.078, 0.11), vec3<f32>(0.62, 0.38, 0.19),
+                vec3<f32>(0.22, 0.085, 0.06), vec3<f32>(2.6, 1.6, 0.72),
+                vec3<f32>(0.13, 0.07, 0.065), vec3<f32>(0.022, 0.026, 0.04),
+                vec3<f32>(0.05, 0.042, 0.048), vec3<f32>(2.4, 1.25, 0.5),
+                0.0, 0.0, 0.0, 1.0, 0.75, 1.3, 1.0, 0.9, 1.0);
         }
         case 3u: {
             let d = normalize(vec3<f32>(0.50, 0.74, -0.45));
@@ -62,7 +77,7 @@ fn mood(i: u32) -> Mood {
                 vec3<f32>(0.62, 0.74, 0.92), vec3<f32>(0.80, 0.86, 0.95),
                 vec3<f32>(0.26, 0.46, 0.82), vec3<f32>(0.08, 0.22, 0.58),
                 vec3<f32>(0.72, 0.76, 0.84), vec3<f32>(1.15, 1.12, 1.08),
-                0.0, 0.4, 0.0, 1.0, 0.45, 0.0, 1.0, 0.9);
+                0.0, 0.4, 0.0, 1.0, 0.45, 0.0, 1.0, 0.9, 0.0);
         }
         default: {
             let d = normalize(vec3<f32>(0.86, 0.26, 0.44));
@@ -72,7 +87,7 @@ fn mood(i: u32) -> Mood {
                 vec3<f32>(0.46, 0.25, 0.30), vec3<f32>(1.30, 0.62, 0.25),
                 vec3<f32>(0.13, 0.20, 0.36), vec3<f32>(0.02, 0.04, 0.13),
                 vec3<f32>(0.20, 0.13, 0.17), vec3<f32>(1.35, 0.66, 0.34),
-                1.0, 1.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.05);
+                1.0, 1.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.05, 0.0);
         }
     }
 }
@@ -275,7 +290,7 @@ fn sky(rd: vec3<f32>, stars: bool) -> vec3<f32> {
     let sd = max(dot(rd, s), 0.0);
     let up = max(rd.y, 0.0);
     // Three bands: ember at the ridge, dusk blue above it, indigo overhead.
-    let horizon = mix(M.hor_a, M.hor_s, pow(sd, 3.0));
+    let horizon = mix(M.hor_a, M.hor_s, lobe(sd));
     var color = mix(horizon, M.mid, smoothstep(0.0, 0.17, up));
     color = mix(color, M.zen, smoothstep(0.12, 0.6, up));
     color += M.key_col * 0.2 * M.disc * pow(sd, 40.0);
@@ -328,21 +343,83 @@ fn sky(rd: vec3<f32>, stars: bool) -> vec3<f32> {
         let uv = rd.xz / (rd.y + 0.06) * 0.5 + vec2<f32>(scene.clock.x * 0.004, 0.0);
         let cover = smoothstep(0.52, 0.82, fbm(uv * vec2<f32>(0.9, 2.6))) * smoothstep(0.015, 0.11, rd.y);
         let lit = mix(M.cloud_a, M.cloud_s, pow(sd, 3.0) * 0.8 + 0.15);
-        color = mix(color, lit, cover * 0.8);
+        color = mix(color, lit, cover * 0.8 * (1.0 - M.storm));
+    }
+    if M.storm > 0.0 && rd.y > -0.03 {
+        color = storm_sky(rd, color, sd);
     }
     return color;
 }
 
-// Far ranges past the traced grid: two silhouettes by azimuth, hazier behind.
+// Storm canopy: heavy cloud massed overhead with dark bellies, torn open in a
+// long rift around the low sun so its light pours through; edges facing the
+// sun take a burning rim. Shafts fan out of the rift where the cloud is thin.
+fn storm_sky(rd: vec3<f32>, base: vec3<f32>, sd: f32) -> vec3<f32> {
+    let s = sun_dir();
+    let az = atan2(rd.x, rd.z) - atan2(s.x, s.z);
+    let el = rd.y - s.y;
+    let uv = rd.xz / (max(rd.y, 0.0) + 0.09) * 0.32 + vec2<f32>(scene.clock.x * 0.0025, 0.0);
+    let n = 0.62 * fbm(uv * vec2<f32>(1.1, 1.9)) + 0.38 * fbm(uv * 3.7 + vec2<f32>(3.1, 7.7));
+    let rift = exp(-(az * az / 0.07 + el * el / 0.0035));
+    let low = smoothstep(-0.03, 0.05, rd.y);
+    let cover = smoothstep(0.30, 0.52, n + 0.16 * smoothstep(0.1, 0.5, rd.y) - 0.62 * rift) * low;
+    let thick = smoothstep(0.42, 0.8, n - 0.3 * rift);
+    let rim = cover * (1.0 - cover) * 4.0;
+    let belly = M.cloud_a * mix(1.15, 0.55, thick);
+    let glow = M.cloud_s * (pow(sd, 28.0) * (0.25 + 1.8 * rim) + 0.05 * pow(sd, 6.0) * rim);
+    var color = mix(base, belly + glow, cover * M.storm);
+    color += M.key_col * 0.09 * shafts(rd) * (1.0 - 0.8 * cover) * M.storm;
+    return color;
+}
+
+// Crepuscular streaks around the sun: angular noise around the sun axis,
+// strongest near the disc. Continuous in angle (no seam below the sun).
+fn shafts(rd: vec3<f32>) -> f32 {
+    let s = sun_dir();
+    let ax = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), s));
+    let ay = cross(s, ax);
+    let a = atan2(dot(rd, ay), dot(rd, ax));
+    let streak = smoothstep(0.40, 0.80, fbm(vec2<f32>(cos(a), sin(a)) * 5.0 + vec2<f32>(scene.clock.x * 0.01, 0.0)));
+    return streak * pow(max(dot(rd, s), 0.0), 4.0);
+}
+
+// Broken light on the land under the storm: 1 in a gap, low under cloud. The
+// walled town keeps its own pool of light, the painting's focus.
+fn cloud_gap(p: vec2<f32>) -> f32 {
+    if M.storm <= 0.0 { return 1.0; }
+    let drift = vec2<f32>(scene.clock.x * 0.35, 0.0);
+    let gap = smoothstep(0.46, 0.64, fbm((p + drift) * 0.011 + vec2<f32>(7.0, 3.0)));
+    let focus = smoothstep(46.0, 18.0, length(p - town()));
+    return mix(1.0, max(0.12 + 0.88 * gap, focus), M.storm);
+}
+
+// Far ranges past the traced grid: four ranks of hills and peaks by azimuth,
+// each paler and cooler than the one before it, mist pooled in the valley at
+// each foot and a rim of light on the ridges that face the sun. The farthest
+// rank is craggy and tall, so the distance reads as vast rather than flat.
 fn backdrop(rd: vec3<f32>) -> vec3<f32> {
     let az = atan2(rd.x, rd.z);
-    let near = 0.004 + 0.045 * fbm(vec2<f32>(az * 7.0 + 3.0, 0.5));
-    let far = 0.02 + 0.07 * pow(fbm(vec2<f32>(az * 4.0, 2.5)), 1.4);
     let haze = fog(rd);
-    if rd.y < near { return haze * vec3<f32>(0.62, 0.62, 0.74); }
-    if rd.y < far {
-        let snow = smoothstep(far - 0.018, far - 0.006, rd.y) * smoothstep(0.06, 0.08, far);
-        return mix(haze * vec3<f32>(0.8, 0.78, 0.88), haze * 1.25, snow);
+    let s = sun_dir();
+    let toward = lobe(max(dot(normalize(rd.xz + vec2<f32>(1e-5)), normalize(s.xz + vec2<f32>(1e-5))), 0.0));
+    let shade = mix(haze * vec3<f32>(0.50, 0.54, 0.66), M.amb_dn * 2.0, 0.25);
+    for (var k = 0; k < 4; k++) {
+        let fk = f32(k) / 3.0;
+        let n = fbm(vec2<f32>(az * mix(9.0, 4.5, fk) + f32(k) * 11.0, 0.5 + 2.0 * f32(k)));
+        let crag = 1.0 - abs(2.0 * fbm(vec2<f32>(az * 6.0 + 4.0, 7.5)) - 1.0);
+        var top = mix(-0.065, -0.012, fk) + mix(0.032, 0.055, fk) * n;
+        if k == 3 { top = 0.008 + 0.05 * n + 0.08 * pow(crag, 2.0) * smoothstep(0.3, 0.75, fbm(vec2<f32>(az * 1.6 + 2.0, 9.5))); }
+        if rd.y < top {
+            var c = mix(shade, haze * 1.04, mix(0.38, 0.86, fk));
+            // Valley mist at the foot of each rank, crisp silhouette at its crest.
+            c = mix(c, haze * 1.12, 0.55 * smoothstep(top - 0.012, top - 0.07, rd.y));
+            if k == 3 {
+                let snow = smoothstep(top - 0.02, top - 0.006, rd.y) * smoothstep(0.075, 0.1, top);
+                c = mix(c, haze * 1.3, snow);
+            }
+            c += M.key_col * (0.02 + 0.07 * fk) * toward * smoothstep(0.004, 0.0, top - rd.y);
+            return c;
+        }
     }
     var color = sky(rd, true);
     // Lift tether: one pixel of sunlit cable from behind the ranges out of
@@ -360,8 +437,11 @@ fn backdrop(rd: vec3<f32>) -> vec3<f32> {
 // Valley haze: violet away from the sun, amber toward it; no disc or cloud.
 fn fog(rd: vec3<f32>) -> vec3<f32> {
     let sd = max(dot(normalize(vec3<f32>(rd.x, 0.0, rd.z)), normalize(vec3<f32>(sun_dir().x, 0.0, sun_dir().z))), 0.0);
-    return mix(M.fog_a, M.fog_s, pow(sd, 3.0));
+    return mix(M.fog_a, M.fog_s, lobe(sd));
 }
+// How far the sun's warmth spreads through sky and haze: broad on a clear
+// evening, a narrow burning core under a storm canopy.
+fn lobe(sd: f32) -> f32 { return pow(sd, 3.0 + 22.0 * M.storm); }
 // Thin air on the hills, mist pooled on the valley floor.
 fn haze(t: f32, y: f32) -> f32 {
     return 1.0 - exp(-t * (0.0011 + 0.0030 * M.mist * exp(-max(y - WATER, 0.0) / 14.0)));
@@ -467,7 +547,7 @@ fn light(h: Hit, pos: vec3<f32>, rd: vec3<f32>, primary: bool) -> vec3<f32> {
         shadow = 0.6;
     }
     let ambient = mix(M.amb_dn, M.amb_up, h.n.y * 0.5 + 0.5);
-    let sun = M.key_col * ndl * shadow;
+    let sun = M.key_col * ndl * shadow * cloud_gap(pos.xz);
     var color = srgb_decode(sf.albedo) * (sun + ambient * ao) + sf.emission;
     return mix(color, fog(rd), haze(h.t, pos.y));
 }
@@ -546,7 +626,12 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
             }
         }
     }
-    color = mix(color, (M.fog_a + M.fog_s) * 0.45 + M.key_col * 0.06, min(smoke, 1.0) * 0.42);
+    let smoke_col = mix((M.fog_a + M.fog_s) * 0.45 + M.key_col * 0.06, fog(rd) * 0.7, M.storm);
+    color = mix(color, smoke_col, min(smoke, 1.0) * 0.42);
+    // Shafts in the valley air between the eye and the land.
+    if M.storm > 0.0 && hit.ok {
+        color += M.key_col * 0.045 * shafts(rd) * (1.0 - exp(-hit.t * 0.006)) * M.storm;
+    }
     // A skein of five birds crossing the upper frame, one pixel each with a wingbeat.
     if M.birds > 0.0 {
         let lead = vec2<f32>(fract(0.60 + t * 0.006), 0.17 + 0.012 * sin(t * 0.21));

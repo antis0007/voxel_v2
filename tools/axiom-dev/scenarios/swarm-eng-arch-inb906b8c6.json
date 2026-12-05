@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-inb906b8c6",
+ "parity": [
+  "ENG-ARCH-INB906B8C6"
+ ],
+ "note": "stormicewake rule (default off): storm cover ticks wake ice under melted snow or bare ice in warm air/torch light; storm_ice_wakes counter in water_probe. Melt ticks NOT measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "storm_ice_wake": false
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule stormicewake true"
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "storm_ice_wake": true,
+    "storm_ice_wakes": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

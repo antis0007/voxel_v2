@@ -32,11 +32,15 @@ pub(in crate::egui_ui) struct Layout {
     pub inventory_label: Pos2,
     pub pack: Pos2,
     pub hotbar: Pos2,
+    /// Recycler slot: a held stack placed here is destroyed for mana.
+    pub recycle: Pos2,
 }
 
 impl Layout {
     pub fn new(bench: bool) -> Self {
         let shared = |crafting_label, grid, grid_cols, arrow, output, armour, figure| Layout {
+            // Survival: under the crafting output. Bench: the free left column.
+            recycle: if bench { pos2(7.0, 52.0) } else { pos2(152.0, 50.0) },
             crafting_label,
             grid,
             grid_cols,
@@ -95,10 +99,11 @@ impl Frame {
     }
 }
 
-/// Points per GUI unit: the largest step that fits, with room for readable three-point units on desktop.
-pub(in crate::egui_ui) fn unit_for(available: egui::Vec2, pixels_per_point: f32) -> f32 {
+/// Points per GUI unit: vanilla's automatic GUI scale (one whole pixel step
+/// per 240 screen pixels of height, never under three points), capped to what fits.
+pub(in crate::egui_ui) fn unit_for(available: egui::Vec2, screen_height: f32, pixels_per_point: f32) -> f32 {
     let ppp = pixels_per_point.max(0.5);
-    let wanted = (3.0 * ppp).floor().max(1.0);
+    let wanted = (screen_height * ppp / 240.0).floor().max((3.0 * ppp).floor()).max(1.0);
     let fit = (available.x * ppp / WIDTH).min(available.y * ppp / HEIGHT).floor().max(1.0);
     wanted.min(fit) / ppp
 }
@@ -126,6 +131,53 @@ pub(in crate::egui_ui) fn panel(p: &Painter, r: Rect, u: f32) {
     let body = r.shrink(u);
     p.rect_filled(body, 0, PANEL);
     p.rect_stroke(body, 0, egui::Stroke::new(1.0, PANEL_LIGHT), egui::StrokeKind::Inside);
+}
+
+/// The panel body as an egui frame, for laid-out content beside a painted panel.
+pub(in crate::egui_ui) fn panel_frame(ctx: &egui::Context, pad: f32) -> egui::Frame {
+    let (fill, edge) = if super::super::themes::get(ctx) != 0 {
+        let theme = super::super::themes::current(ctx);
+        (theme.panel, theme.edge.gamma_multiply(0.65))
+    } else {
+        (PANEL, PANEL_LIGHT)
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, edge))
+        .outer_margin(egui::Margin::same(1))
+        .inner_margin(egui::Margin::same(pad.round() as i8))
+}
+
+/// Square, flat widgets in the container's palette: recessed controls, a raised
+/// selected state with a gold edge, so sub-tabs and buttons match the icon tabs.
+pub(in crate::egui_ui) fn container_visuals(ui: &mut egui::Ui) {
+    let (panel, recess, edge) = if super::super::themes::get(ui.ctx()) != 0 {
+        let theme = super::super::themes::current(ui.ctx());
+        (theme.panel, theme.recess, theme.edge)
+    } else {
+        (PANEL, WELL, PANEL_LIGHT)
+    };
+    let gold = crate::egui_ui::grimoire::GOLD;
+    let v = ui.visuals_mut();
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered,
+        &mut v.widgets.active, &mut v.widgets.open]
+    {
+        w.corner_radius = egui::CornerRadius::ZERO;
+        w.expansion = 0.0;
+    }
+    v.widgets.inactive.bg_fill = recess;
+    v.widgets.inactive.weak_bg_fill = recess;
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, edge.gamma_multiply(0.55));
+    v.widgets.hovered.bg_fill = panel;
+    v.widgets.hovered.weak_bg_fill = panel;
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, edge);
+    v.widgets.active.bg_fill = panel;
+    v.widgets.active.weak_bg_fill = panel;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, gold);
+    v.selection.bg_fill = panel;
+    v.selection.stroke = egui::Stroke::new(1.0, gold);
+    v.window_corner_radius = egui::CornerRadius::ZERO;
+    v.menu_corner_radius = egui::CornerRadius::ZERO;
 }
 
 /// Separate, fully outlined cells with a small gutter on every side.
@@ -249,6 +301,21 @@ pub(in crate::egui_ui) fn globe_glyph(p: &Painter, at: Pos2, u: f32) {
         (1.0, 8.0, 1.0, 1.0), (9.0, 8.0, 1.0, 1.0), (1.0, 9.0, 2.0, 1.0), (8.0, 9.0, 2.0, 1.0),
         (3.0, 10.0, 5.0, 1.0), (5.0, 1.0, 1.0, 9.0), (1.0, 5.0, 9.0, 1.0)]);
     cells(p, at, u, crate::egui_ui::grimoire::GOLD, &[(2.0, 3.0, 2.0, 2.0), (6.0, 6.0, 3.0, 2.0), (7.0, 2.0, 1.0, 2.0)]);
+}
+
+/// A clipboard: board, gold clip and two lines of a plan.
+pub(in crate::egui_ui) fn projects_glyph(p: &Painter, at: Pos2, u: f32) {
+    glyph(p, at, u, &[(2.0, 1.0, 7.0, 1.0), (2.0, 1.0, 1.0, 9.0), (8.0, 1.0, 1.0, 9.0), (2.0, 9.0, 7.0, 1.0),
+        (4.0, 4.0, 3.0, 1.0), (4.0, 6.0, 3.0, 1.0)]);
+    cells(p, at, u, crate::egui_ui::grimoire::GOLD, &[(4.0, 0.0, 3.0, 2.0)]);
+}
+
+/// An 8-unit diagonal cross in `colour`: the recycler slot's mark.
+pub(in crate::egui_ui) fn cross_glyph(p: &Painter, at: Pos2, u: f32, colour: C) {
+    for i in 0..8 {
+        let row = i as f32;
+        cells(p, at, u, colour, &[(row, row, 1.0, 1.0), (7.0 - row, row, 1.0, 1.0)]);
+    }
 }
 
 /// Three bars, longest first.

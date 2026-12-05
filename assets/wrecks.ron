@@ -1,0 +1,7 @@
+(
+    cargo: [
+        (id: "grain_hold", weight: 3, mass_per_item: 1.0, owner: "ship", salvage_claim: true, stacks: [("Grain", 24, 64)]),
+        (id: "ore_hold", weight: 2, mass_per_item: 3.0, owner: "ship", salvage_claim: true, stacks: [("Iron ore", 16, 48)]),
+        (id: "empty_hold", weight: 1, mass_per_item: 1.0, owner: "none", salvage_claim: false, stacks: []),
+    ],
+)

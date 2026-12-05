@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inb93acd1d",
+ "parity": [
+  "ENG-ARCH-INB93ACD1D"
+ ],
+ "note": "Weather air film: water_probe adds cave A/B (probe-only sheltered climate); cave ice with wind+rain must melt like still air. Owner: compare cave vs surface melt ticks; NOT measured",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_weather_air_film.cave_boosted_faces": 0,
+    "ice_melt_weather_air_film.cave_matches_still": true,
+    "ice_melt_weather_air_film.cave_sheltered_steps": {
+     "gt": 0
+    },
+    "ice_melt_weather_air_film.cave_melted": true
+   }
+  }
+ ]
+}

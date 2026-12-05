@@ -75,7 +75,7 @@ pub(super) fn install(world: &mut World, s: &mut Station, budget: &mut usize) {
             *slot = Some(ItemStack::new(item, count));
         }
         let id = world.caches.len();
-        world.caches.push(containers::Cache { cells, slots });
+        world.caches.push(containers::Cache { cells, slots, share: None });
         id
     };
     s.cache = Some(id);

@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-obs57205924",
+ "parity": [
+  "ENG-ARCH-OBS57205924"
+ ],
+ "note": "anchor_probe {ids,tick} reply gains disabled_is_zero (anchor_index 0 when rotation env is off). Compiles; not run or measured here. Owner: call with env unset and set.",
+ "steps": [
+  {
+   "op": "anchor_probe",
+   "ids": [
+    1,
+    2,
+    3
+   ],
+   "tick": 5,
+   "expect": {
+    "disabled_is_zero": true,
+    "count": 3,
+    "all_distinct": true
+   }
+  }
+ ]
+}

@@ -17,10 +17,10 @@ pub(super) fn draw(ctx: &egui::Context, view: &View) {
                 ui.set_width(slot.width.unwrap_or(WIDTH));
                 ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
                 let (title, color) = if view.housing.is_some() {
-                    if view.complete() { ("Housing Ready", style::JADE) }
+                    if view.complete() { ("Housing Ready", crate::comfort::success_colour(style::JADE)) }
                     else { ("Settlement", style::AMBER) }
                 } else if view.complete() {
-                    ("Settlement Established", style::JADE)
+                    ("Settlement Established", crate::comfort::success_colour(style::JADE))
                 } else { ("Settlement Start", style::AMBER) };
                 ui.label(RichText::new(title).size(13.0).color(color));
                 if let Some(housing) = &view.housing {
@@ -34,7 +34,7 @@ pub(super) fn draw(ctx: &egui::Context, view: &View) {
                     }
                 }
                 ui.label(RichText::new(format!("First Meal: {} / 1", u8::from(view.meal_served)))
-                    .size(11.0).color(if view.meal_served { style::JADE } else { style::PAPER }));
+                    .size(11.0).color(if view.meal_served { crate::comfort::success_colour(style::JADE) } else { style::PAPER }));
                 if view.unloaded > 0 {
                     ui.label(RichText::new("Site Unloaded").size(11.0).color(style::MUTED));
                 } else {

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l050",
+ "parity": [
+  "L050"
+ ],
+ "note": "Drone op reads drones.ron (3 classes, 7 widgets, station rate 40); the earlier empty table came from the old parse failure, now fixed. Compiles; not run in engine.",
+ "steps": [
+  {
+   "op": "drone",
+   "expect": {
+    "class_count": 3,
+    "widget_count": 7,
+    "station_charge_rate": 40,
+    "roboport_reach": 16
+   }
+  }
+ ]
+}

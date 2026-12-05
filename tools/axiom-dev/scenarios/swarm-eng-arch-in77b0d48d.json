@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-in77b0d48d",
+ "parity": [
+  "ENG-ARCH-IN77B0D48D"
+ ],
+ "note": "headless_proof with frame_steps 1 vs 4 over 60 ticks: both report the requested frame_steps, tick count 60 and no failures, and both give the same hash.",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "frame_steps": 1,
+   "ticks": 60,
+   "expect": {
+    "frame_steps": 1,
+    "ticks": 60,
+    "failures": {
+     "eq": []
+    }
+   }
+  },
+  {
+   "op": "headless_proof",
+   "frame_steps": 4,
+   "ticks": 60,
+   "expect": {
+    "frame_steps": 4,
+    "ticks": 60,
+    "failures": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

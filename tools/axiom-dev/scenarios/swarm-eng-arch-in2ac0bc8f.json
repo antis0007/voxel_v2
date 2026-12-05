@@ -1,0 +1,54 @@
+{
+ "id": "swarm-eng-arch-in2ac0bc8f",
+ "parity": [
+  "ENG-ARCH-IN2AC0BC8F"
+ ],
+ "note": "rigid_probe reply now has counters{bodies,awake,contacts,flood_checks_skipped} from rigid::counters(). Compiles; NOT measured: asleep<=600 and p95/max ratios in rigid_collapse.ron",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "reset_counters": true,
+   "spawn": {
+    "cells": [
+     [
+      0,
+      60,
+      0
+     ],
+     [
+      1,
+      60,
+      0
+     ]
+    ],
+    "velocity": [
+     0,
+     0,
+     0
+    ]
+   },
+   "expect": {
+    "count": {
+     "ge": 1
+    },
+    "counters.bodies": {
+     "ge": 0
+    },
+    "counters.contacts": {
+     "ge": 0
+    },
+    "counters.awake": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "counters.flood_checks_skipped": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

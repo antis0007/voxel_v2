@@ -1,0 +1,33 @@
+{
+ "id": "swarm-a14-027",
+ "parity": [
+  "A14-027"
+ ],
+ "note": "ports op: Pipe with beam=true looks Beam, beam=false Solid; non-conduit Crusher with beam=true stays Solid.",
+ "steps": [
+  {
+   "op": "ports",
+   "kind": "Pipe",
+   "beam": true,
+   "expect": {
+    "kind.channel_look": "Beam"
+   }
+  },
+  {
+   "op": "ports",
+   "kind": "Pipe",
+   "beam": false,
+   "expect": {
+    "kind.channel_look": "Solid"
+   }
+  },
+  {
+   "op": "ports",
+   "kind": "Crusher",
+   "beam": true,
+   "expect": {
+    "kind.channel_look": "Solid"
+   }
+  }
+ ]
+}

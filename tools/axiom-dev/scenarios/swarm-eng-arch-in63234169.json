@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in63234169",
+ "parity": [
+  "ENG-ARCH-IN63234169"
+ ],
+ "note": "Wind-film boost step counter: water_probe ice_melt_wind_convection reports boosted steps calm(0) vs breezy(>0) + boost_only_when_breezy. Default off. Melt ticks NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_wind_convection.boost_only_when_breezy": true,
+    "ice_melt_wind_convection.boosted_steps_off_and_calm": 0,
+    "ice_melt_wind_convection.boosted_steps_breezy": {
+     "gt": 0
+    },
+    "ice_melt_wind_convection.breezy_faster": true,
+    "ice_melt_wind_convection.deterministic": true
+   }
+  }
+ ]
+}

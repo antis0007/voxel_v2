@@ -367,6 +367,9 @@ mod ruin_layer;
 #[path = "tests_view.rs"]
 mod view;
 
+#[path = "tests_climb.rs"]
+mod climb_gate;
+
 /// Generator 72: the engine works rolls, and its maze pays its dead ends.
 #[test]
 fn engine_works_mazes_hold_caches_and_a_relic() {

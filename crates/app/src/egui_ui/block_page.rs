@@ -2,7 +2,7 @@
 use super::presentation as style;
 use super::slot_grid::SlotGrid;
 use crate::world::block_data::{self};
-use crate::world::inventory::{ItemStack, PACK_SLOTS, SlotAddr};
+use crate::world::inventory::{ItemStack, SlotAddr};
 use crate::world::{BlockId, World, scanner};
 use engine_content::shaped;
 use glam::{IVec3, Mat4, Vec3};
@@ -59,7 +59,7 @@ fn text_page(ctx: &egui::Context, open: &mut Option<IVec3>, world: &mut World, p
             for line in &mut draft.1 {
                 ui.add(egui::TextEdit::singleline(line).char_limit(chars).desired_width(chars as f32 * 9.0).font(egui::TextStyle::Monospace));
             }
-            done = ui.button("Done").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            done = ui.button(crate::text::tr("ui.common.done", "Done")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
         });
     if done {
         block_data::set_text(world, p, &draft.1);
@@ -89,7 +89,23 @@ pub(super) fn paint_slot(ui: &egui::Ui, rect: egui::Rect, response: egui::Respon
         if stack.count > 1 {
             painter.text(rect.right_bottom() - egui::vec2(2.0, 1.0), egui::Align2::RIGHT_BOTTOM, stack.count.to_string(), egui::FontId::proportional(if rect.width() < 32.0 { 9.0 } else { 11.0 }), style::PAPER);
         }
-        return response.on_hover_text(format!("{} × {}", stack.item.name(), stack.count));
+        let head = format!("{} × {}", stack.item.name(), stack.count);
+        if let crate::world::inventory::Item::Block(block) = stack.item {
+            let physics = block.material().physics;
+            return response.on_hover_ui(|ui| {
+                ui.label(head);
+                if ui.input(|i| i.modifiers.shift) {
+                    ui.label(format!("Hardness {:.1}", physics.hardness));
+                    ui.label(format!("Density {:.2}", physics.density));
+                    ui.label(format!("Friction {:.2}", physics.friction));
+                    ui.label(format!("Form: {:?}", physics.matter_state));
+                    ui.small(if physics.hardness >= 3.0 { "Next: needs a sturdy tool to break." } else { "Next: breaks quickly by hand or with any tool." });
+                } else {
+                    ui.label(format!("Hardness {:.1} · hold Shift for more", physics.hardness));
+                }
+            });
+        }
+        return response.on_hover_text(head);
     }
     response
 }
@@ -111,6 +127,7 @@ pub(super) fn grid(ui: &mut egui::Ui, name: &str, stacks: &[Option<ItemStack>]) 
 
 fn chest_page(ctx: &egui::Context, open: &mut Option<IVec3>, world: &mut World, p: IVec3, eye_m: Vec3, network: bool) {
     let slots = world.block_data.chest(p);
+    let pack_slots = world.inventory.pack.len();
     let pack: Vec<Option<ItemStack>> = world.inventory.pack.iter().chain(world.inventory.hotbar.iter()).copied().collect();
     let (mut take, mut store, mut done, mut bulk) = (None, None, false, None);
     egui::Window::new("Chest")
@@ -147,16 +164,16 @@ fn chest_page(ctx: &egui::Context, open: &mut Option<IVec3>, world: &mut World, 
                     if ui.button("Stack Matching").on_hover_text("Deposit matching items").clicked() {
                         bulk = Some(block_data::ChestAction::StackMatching);
                     }
-                    if ui.button("Sort").clicked() {
+                    if ui.button(crate::text::tr("ui.common.sort", "Sort")).clicked() {
                         bulk = Some(block_data::ChestAction::Sort);
                     }
                 });
                 ui.separator();
                 ui.strong("Inventory");
-                store = compact_grid(ui, "chest_pack", &pack[..PACK_SLOTS]);
+                store = compact_grid(ui, "chest_pack", &pack[..pack_slots]);
                 ui.add_space(3.0);
-                if let Some((i, gesture)) = compact_grid(ui, "chest_hotbar", &pack[PACK_SLOTS..]) {
-                    store = Some((PACK_SLOTS + i, gesture));
+                if let Some((i, gesture)) = compact_grid(ui, "chest_hotbar", &pack[pack_slots..]) {
+                    store = Some((pack_slots + i, gesture));
                 }
                 ui.separator();
                 egui::CollapsingHeader::new("Slot Controls").show(ui, |ui| {
@@ -171,7 +188,7 @@ fn chest_page(ctx: &egui::Context, open: &mut Option<IVec3>, world: &mut World, 
         });
     let request = take.map(|(i, g)| block_data::ChestAction::Chest(i, g))
         .or_else(|| store.map(|(i, g)| block_data::ChestAction::Player(
-            if i < PACK_SLOTS { SlotAddr::Pack(i) } else { SlotAddr::Hotbar(i - PACK_SLOTS) }, g)))
+            if i < pack_slots { SlotAddr::Pack(i) } else { SlotAddr::Hotbar(i - pack_slots) }, g)))
         .or(bulk);
     if let Some(request) = request {
         if network {

@@ -1,0 +1,23 @@
+// Warp stones: travel endpoints of the link network. Read by
+// crates/app/src/world/factory/transmission.rs (WarpRules).
+//
+// range:              farthest pair distance in blocks.
+// global_range_free:  true lets two shared-channel stones ignore `range`.
+// durability:         uses a new stone has as a source before it is worn out.
+// wear_per_use:       durability the source loses per jump.
+// cooldown_ticks:     fixed simulation steps before the source can be used again.
+// base_cost:          energy per jump before distance.
+// cost_per_block:     extra energy per block travelled (distance rounded up).
+// admissions_per_tick: jumps one owner and channel may start in one batch.
+//
+// Values are Axiom's own provisional balance; the reference mechanics are unverified.
+(
+    range: 40,
+    global_range_free: false,
+    durability: 64,
+    wear_per_use: 1,
+    cooldown_ticks: 600,
+    base_cost: 20,
+    cost_per_block: 1,
+    admissions_per_tick: 8,
+)

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs4aa0b35f",
+ "parity": [
+  "ENG-ARCH-OBS4AA0B35F"
+ ],
+ "note": "New read-only op circle_probe{} returns active, purging, centre, radius, ring, sustain, has_block, cells, placed, ritual, ritual_total, cast_rate, upkeep, runes. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "circle_probe",
+   "expect": {
+    "active": false,
+    "purging": false
+   }
+  }
+ ]
+}

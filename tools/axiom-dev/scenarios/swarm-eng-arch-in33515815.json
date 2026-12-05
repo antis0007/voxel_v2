@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in33515815",
+ "parity": [
+  "ENG-ARCH-IN33515815"
+ ],
+ "note": "Engine accepts reset and describe requests carrying revision (prior failure was missing revision); weak liveness check only, screen-size cull itself not observable headlessly.",
+ "steps": [
+  {
+   "op": "reset",
+   "revision": 0,
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "op": "describe",
+   "revision": 0,
+   "expect": {
+    "ok": true
+   }
+  }
+ ]
+}

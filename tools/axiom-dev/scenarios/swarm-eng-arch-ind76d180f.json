@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-ind76d180f",
+ "parity": [
+  "ENG-ARCH-IND76D180F"
+ ],
+ "note": "Planet terrain probe with explicit seed and generator 737 (so no loaded Planet world is needed) runs the klippe_outliers_ab A/B. It expects the A/B reply to include a delta.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 737,
+   "radius_m": 2000,
+   "step_m": 100,
+   "x": 0,
+   "z": 0,
+   "klippe_outliers_ab": true,
+   "expect": {
+    "klippe_outliers_ab.applies": {
+     "ne": false
+    },
+    "klippe_outliers_ab.delta": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

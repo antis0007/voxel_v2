@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in7188d74f",
+ "parity": [
+  "ENG-ARCH-IN7188D74F"
+ ],
+ "note": "planet_terrain_probe with seed (forces Planet cfg) and joint_clefts_ab: checks near64 riser_gain>0 and footprint.horizon_changed=0.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 4,
+   "joint_clefts_ab": true,
+   "expect": {
+    "joint_clefts_ab.applies": true,
+    "joint_clefts_ab.near64.riser_gain": {
+     "gt": 0
+    },
+    "joint_clefts_ab.footprint.horizon_changed": 0
+   }
+  }
+ ]
+}

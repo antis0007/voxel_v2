@@ -8,6 +8,13 @@ pub mod synoptic;
 const REFRESH_ROWS: usize = 2;
 const REFRESH_INTERVAL_S: f32 = 1.0 / 60.0;
 const MAX_REFRESH_TICKS: usize = 4;
+/// A clipmap move that exposes more texels than this does not re-sample them in
+/// the same frame: the window moves at once and its rows are re-sampled over the
+/// next frames. A whole-level jump (local weather resuming after the globe owned
+/// the view, or orbital speed) re-sampled up to 49k texels in one frame (~90 ms).
+const RELOCATE_SAMPLE_BUDGET: usize = 2048;
+/// Deferred rows re-sampled per update, shared by all levels (finest first).
+const STALE_ROWS_PER_UPDATE: usize = 16;
 /// `CLOUD_ADVECTION_SPEED_SCALE * cloud_layer_speed_mult(low)` in cloud_shader.wgsl.
 const LOW_LAYER_WIND_MULT: f32 = 8.0 * 1.65;
 
@@ -19,15 +26,22 @@ pub struct WeatherClock {
     /// Synced weather day, `synoptic::days`.
     pub days: f64,
     pub(crate) planet: Option<engine_voxel::WorldSampleConfig>,
+    /// Flat surface worlds: the ground climate the clouds answer to.
+    pub(crate) climate: Option<engine_voxel::WorldSampleConfig>,
 }
 
 impl WeatherClock {
     pub fn new(controls: &CloudControls, sky_time_s: f32, days: f64) -> Self {
-        Self { drift_m: wind_offset(controls, sky_time_s), days, planet: None }
+        Self { drift_m: wind_offset(controls, sky_time_s), days, planet: None, climate: None }
     }
 
     pub fn with_planet(mut self, cfg: engine_voxel::WorldSampleConfig) -> Self {
-        self.planet = engine_worldgen::planetary::active(&cfg).then_some(cfg);
+        let planet = engine_worldgen::planetary::active(&cfg);
+        self.planet = planet.then_some(cfg);
+        // Open-sky surface worlds without a planet solve still have a climate
+        // map under the clouds; realms and hell keep their authored skies.
+        self.climate = (!planet && !cfg.is_hell() && cfg.world_type.realm().is_none()
+            && super::sky_air::biome_sky_enabled()).then_some(cfg);
         self
     }
 }
@@ -275,6 +289,10 @@ pub struct WeatherClipmapLevel {
     last_time_s: f32,
     clock: WeatherClock,
     refresh_row: usize,
+    /// Rows still holding samples from before a deferred move (see `RELOCATE_SAMPLE_BUDGET`).
+    stale_rows: usize,
+    /// Copied from the owning field each update.
+    defer_large_moves: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -301,6 +319,10 @@ pub struct CloudWeatherField {
     /// Level whose rows the next update re-samples.
     refresh_level: usize,
     next_refresh_s: f32,
+    /// Spread large window moves over later updates (`RELOCATE_SAMPLE_BUDGET`).
+    /// Only the per-frame game field opts in; a bare field (globe shell bake,
+    /// tests) samples every move at once so one update leaves it complete.
+    defer_large_moves: bool,
 }
 
 pub struct WeatherRuntimeState {
@@ -310,9 +332,11 @@ pub struct WeatherRuntimeState {
 
 impl WeatherRuntimeState {
     pub fn new(seed: u32) -> Self {
+        let mut field = CloudWeatherField::new(seed);
+        field.defer_large_moves = true;
         Self {
             simulation_time_s: 0.0,
-            field: CloudWeatherField::new(seed),
+            field,
         }
     }
 
@@ -368,6 +392,8 @@ impl WeatherClipmapLevel {
             last_time_s: -1.0,
             clock: WeatherClock::default(),
             refresh_row: 0,
+            stale_rows: 0,
+            defer_large_moves: false,
         };
         level.update(Vec2::ZERO, 0.0, CloudControls::default(), seed, WeatherClock::default(), 0);
         level
@@ -414,7 +440,10 @@ impl WeatherClipmapLevel {
         // so time changes do not require a texture rebuild.
 
         if !(origin_changed || seed_changed || controls_changed) {
-            self.refresh_rows(refresh_rows, controls, weather_seed);
+            // A deferred move owns the row cursor until it has caught up.
+            if self.stale_rows == 0 {
+                self.refresh_rows(refresh_rows, controls, weather_seed);
+            }
             return;
         }
 
@@ -425,10 +454,25 @@ impl WeatherClipmapLevel {
                 ((snapped_origin.x - self.region.origin_m.x) / texel_size_m).round() as i32,
                 ((snapped_origin.y - self.region.origin_m.y) / texel_size_m).round() as i32,
             );
-            self.scroll_to_origin(snapped_origin, time_s, texel_offset, controls, weather_seed);
+            let resolution = self.region.resolution as usize;
+            let dx = (texel_offset.x.unsigned_abs() as usize).min(resolution);
+            let dy = (texel_offset.y.unsigned_abs() as usize).min(resolution);
+            // A move during a deferred drain also defers: the cursor restarts so
+            // no row keeps samples registered to an older origin.
+            if self.defer_large_moves
+                && (self.stale_rows > 0 || resolution * (dx + dy) - dx * dy > RELOCATE_SAMPLE_BUDGET)
+            {
+                self.region.origin_m = snapped_origin;
+                self.refresh_row = 0;
+                self.stale_rows = resolution;
+                self.mark_full_level_dirty();
+            } else {
+                self.scroll_to_origin(snapped_origin, time_s, texel_offset, controls, weather_seed);
+            }
         } else {
             // Seed or controls changed — full rebuild required.
             self.full_refresh(snapped_origin, time_s, controls, weather_seed);
+            self.stale_rows = 0;
         }
 
         self.last_controls = controls;
@@ -786,6 +830,7 @@ impl CloudWeatherField {
             }),
             refresh_level: 0,
             next_refresh_s: 0.0,
+            defer_large_moves: false,
         }
     }
 
@@ -818,7 +863,19 @@ impl CloudWeatherField {
         let refreshing = self.refresh_level;
         for (i, level) in self.levels.iter_mut().enumerate() {
             let rows = if i == refreshing { REFRESH_ROWS * ticks } else { 0 };
+            level.defer_large_moves = self.defer_large_moves;
             level.update(center_world_xz_m, time_s, controls, weather_seed, clock, rows);
+        }
+        // A stalled level may lose its round-robin slot above; harmless, since
+        // this drain re-samples every one of its rows.
+        let mut stale_budget = STALE_ROWS_PER_UPDATE;
+        for level in &mut self.levels {
+            let rows = level.stale_rows.min(stale_budget);
+            if rows > 0 {
+                level.refresh_rows(rows, controls, weather_seed);
+                level.stale_rows -= rows;
+                stale_budget -= rows;
+            }
         }
         if ticks > 0 {
             self.refresh_level = (refreshing + 1) % WEATHER_CLIPMAP_LEVEL_COUNT;
@@ -826,7 +883,9 @@ impl CloudWeatherField {
     }
 
     pub fn reset(&mut self, seed: u32) {
+        let defer = self.defer_large_moves;
         *self = Self::new(seed);
+        self.defer_large_moves = defer;
     }
 
     /// World position and stored coverage of one clipmap texel.
@@ -838,6 +897,28 @@ impl CloudWeatherField {
 
     pub fn gpu_meta(&self) -> [WeatherClipmapGpuMeta; WEATHER_CLIPMAP_LEVEL_COUNT] {
         std::array::from_fn(|level| self.levels[level].gpu_meta())
+    }
+
+    /// Precipitation the low deck drops on ground point `ground_xz_m`: the
+    /// finest clipmap's stored value, bilinear, as the terrain and cloud
+    /// shaders read it. Rain streaks, wet ground and the distant curtains
+    /// then all answer the same cloud bank.
+    pub fn precipitation_at_ground(&self, ground_xz_m: Vec2) -> f32 {
+        let level = &self.levels[0];
+        let res = level.region.resolution as usize;
+        if res == 0 || level.shadow_rgba.len() < res * res {
+            return 0.0;
+        }
+        let texel = (ground_xz_m + level.clock.drift_m - level.region.origin_m)
+            / level.texel_size_m() - Vec2::splat(0.5);
+        let texel = texel.clamp(Vec2::ZERO, Vec2::splat((res - 1) as f32));
+        let (x0, y0) = (texel.x as usize, texel.y as usize);
+        let (x1, y1) = ((x0 + 1).min(res - 1), (y0 + 1).min(res - 1));
+        let f = texel - texel.floor();
+        let at = |x: usize, y: usize| level.shadow_rgba[level.texel_index(x, y)][3];
+        let near = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * f.x;
+        let far = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * f.x;
+        near + (far - near) * f.y
     }
 
     pub fn take_gpu_upload_manifest(&mut self) -> Option<CloudWeatherUploadManifest> {
@@ -887,14 +968,16 @@ impl CloudWeatherField {
 /// advected position `q` under the controls the synoptic state gives the
 /// ground point beneath it, `q - clock.drift_m`.
 fn canonical_sample(q: Vec2, clock: WeatherClock, controls: CloudControls, weather_seed: u32) -> WeatherSample {
-    let mut sample = canonical_sample_raw(q, clock, controls, weather_seed);
-    // On planets the march stores the shell's front coverage, so descending
-    // through the handoff band keeps one deck instead of two weather maps.
-    if clock.planet.is_some() && let Some(cover) = fronts(weather_seed) {
+    let (mut sample, sky_density) = canonical_sample_raw(q, clock, controls, weather_seed);
+    // The storm catalogue is available before the pressure worker starts.
+    // Layer its smaller circulation anomaly over the current storm position.
+    if let Some(density) = sky_density {
         let dir = synoptic::body_dir(q.as_dvec2() - clock.drift_m.as_dvec2());
+        let circulation = fronts(weather_seed).map_or(0.0, |cover| cover(dir));
         let previous_cover = sample.primary[0];
-        sample.primary[0] = crate::render::globe::shell::front_coverage(sample.primary[0],
-            sample.secondary[0], cover(dir), controls.coverage, true);
+        let cover = crate::render::globe::shell::synoptic_cover(density, circulation);
+        sample.primary[0] = crate::render::globe::shell::front_coverage(previous_cover,
+            cover, controls.coverage, true);
         // Keep cloud amount and its shadow attached to the same front. Merely
         // replacing coverage left the old random deck active in clear slots.
         let amount = sample.primary[0] / previous_cover.max(0.02);
@@ -905,7 +988,31 @@ fn canonical_sample(q: Vec2, clock: WeatherClock, controls: CloudControls, weath
     sample
 }
 
-/// Pressure-solver cover the orbital shell bakes from, per weather seed.
+/// Clouds answer the ground beneath them, the way each biome in a hand-made
+/// world has its own sky: towering convection over rainforest, a clear sky
+/// with high wisps over desert, stratus sheets over cold wet ground and low
+/// grey decks over fen and marsh. The climate fields are smooth at the scale
+/// of a biome, so the sky changes across a border the way the land does.
+/// Share of a storm's cumulonimbus (and so its rain, snow and lightning) that
+/// fully dry ground removes.
+const DRY_STORM_CUT: f32 = 0.85;
+
+fn biome_sky(cfg: &engine_voxel::WorldSampleConfig, ground_m: glam::DVec2, mut c: CloudControls) -> CloudControls {
+    let [desert, tropic, boreal, wetland] = super::sky_air::sky_climate(cfg, ground_m.x as f32, ground_m.y as f32);
+    c.coverage = (c.coverage * (1.0 - 0.65 * desert)
+        + 0.24 * tropic + 0.14 * boreal + 0.18 * wetland).clamp(0.02, 0.98);
+    c.cumulus = (c.cumulus + 0.42 * tropic - 0.25 * boreal - 0.20 * wetland).clamp(0.0, 1.0);
+    // Dry air starves a storm: desert rain is rare, not absent.
+    c.cumulonimbus = (c.cumulonimbus * (1.0 - DRY_STORM_CUT * desert) + 0.32 * tropic * c.coverage).clamp(0.0, 1.0);
+    c.stratus = (c.stratus * (1.0 - 0.7 * tropic) + 0.45 * boreal + 0.40 * wetland).clamp(0.0, 1.0);
+    c.cirrus = (c.cirrus + 0.40 * desert + 0.10 * boreal).clamp(0.0, 1.0);
+    c.altocumulus = (c.altocumulus + 0.15 * tropic).clamp(0.0, 1.0);
+    c.density = (c.density + 0.25 * tropic + 0.15 * boreal + 0.10 * wetland - 0.25 * desert).clamp(0.0, 1.0);
+    c.layer_thickness = (c.layer_thickness * (1.0 + 0.60 * tropic - 0.30 * boreal - 0.25 * wetland)).clamp(0.05, 3.0);
+    c
+}
+
+/// Pressure-solver circulation anomaly the orbital shell bakes from, per weather seed.
 pub(crate) type FrontCover = std::sync::Arc<dyn Fn(glam::DVec3) -> f32 + Send + Sync>;
 static FRONTS: std::sync::RwLock<Option<(u32, FrontCover)>> = std::sync::RwLock::new(None);
 
@@ -918,11 +1025,11 @@ fn fronts(weather_seed: u32) -> Option<FrontCover> {
     FRONTS.read().ok()?.as_ref().filter(|(seed, _)| *seed == weather_seed).map(|(_, cover)| cover.clone())
 }
 
-fn canonical_sample_raw(q: Vec2, clock: WeatherClock, controls: CloudControls, weather_seed: u32) -> WeatherSample {
-    use engine_core::cube_sphere::{Face, atlas};
-    let ground = q.as_dvec2() - clock.drift_m.as_dvec2();
-    let dir = synoptic::body_dir(ground);
-    let mut local = synoptic::apply(controls, synoptic::regional_at(clock.planet, dir, clock.days, weather_seed));
+/// Synoptic controls `local` as the ground under them shapes the sky: relief,
+/// humidity and coast on a planet, the biome climate on a flat surface world.
+/// The drawn cloud field and the ground weather (`storms`) both read this, so
+/// rain, snow and lightning fall only from the cloud that is drawn.
+fn answer_ground(clock: &WeatherClock, weather_seed: u32, ground: glam::DVec2, dir: glam::DVec3, mut local: CloudControls) -> CloudControls {
     if let Some(site) = clock.planet.as_ref().and_then(|cfg| engine_worldgen::planetary::ready_weather_site(cfg, dir)) {
         // The prevailing zonal wind is in body space, so lee and windward
         // sides remain consistent through chart edges and camera motion.
@@ -938,7 +1045,31 @@ fn canonical_sample_raw(q: Vec2, clock: WeatherClock, controls: CloudControls, w
         local.coverage = (local.coverage + change).max(local.cumulonimbus * 0.9).clamp(0.02, 0.98);
         local.stratus = (local.stratus + (0.12 * coast + 0.18 * lift.max(0.0) * site.relief) * room).clamp(0.0, 1.0);
         local.cumulus = (local.cumulus + 0.20 * humid * (1.0 - lat) * room).clamp(0.0, 1.0);
+        let dry = site.land * (1.0 - smoothstep(0.12, 0.35, site.moisture));
+        local.cumulonimbus *= 1.0 - DRY_STORM_CUT * dry;
     }
+    if let Some(cfg) = clock.climate.as_ref() {
+        local = biome_sky(cfg, ground, local);
+    }
+    local
+}
+
+/// Controls in force over ground point `xz_m` of world `cfg`: the synoptic
+/// state and the ground's own climate, without the cloud texture.
+pub(crate) fn ground_controls(day: &super::DayNightCycle, cfg: engine_voxel::WorldSampleConfig, xz_m: glam::DVec2) -> CloudControls {
+    let clock = WeatherClock { days: synoptic::days(day), ..WeatherClock::default() }.with_planet(cfg);
+    let dir = synoptic::body_dir(xz_m);
+    let local = synoptic::apply(day.cloud_controls(), synoptic::regional_at(clock.planet, dir, clock.days, day.weather_seed()));
+    answer_ground(&clock, day.weather_seed(), xz_m, dir, local)
+}
+
+fn canonical_sample_raw(q: Vec2, clock: WeatherClock, controls: CloudControls, weather_seed: u32) -> (WeatherSample, Option<f32>) {
+    use engine_core::cube_sphere::{Face, atlas};
+    let ground = q.as_dvec2() - clock.drift_m.as_dvec2();
+    let dir = synoptic::body_dir(ground);
+    let (regional, density) = synoptic::regional_with_density(clock.planet, dir, clock.days, weather_seed);
+    let local = synoptic::apply(controls, regional);
+    let local = answer_ground(&clock, weather_seed, ground, dir, local);
     let largest = dir.abs().max_element();
     let mut result = WeatherSample::default();
     let mut total = 0.0;
@@ -969,7 +1100,7 @@ fn canonical_sample_raw(q: Vec2, clock: WeatherClock, controls: CloudControls, w
         result.secondary[channel] /= total;
         result.shadow[channel] /= total;
     }
-    result
+    (result, density)
 }
 
 /// Coverage the clipmap stores at advected position `q`: the globe shell bakes from it.
@@ -977,13 +1108,55 @@ pub fn coverage_at(q: Vec2, clock: WeatherClock, controls: CloudControls, weathe
     canonical_sample(q, clock, controls, weather_seed).primary[0]
 }
 
-/// Local coverage and storm before the fronts; the shell applies its own snapshot.
-pub(crate) fn cloud_shell_sample_raw(q: Vec2, clock: WeatherClock, controls: CloudControls, weather_seed: u32) -> (f32, f32) {
-    let sample = canonical_sample_raw(q, clock, controls, weather_seed);
-    (sample.primary[0], sample.secondary[0])
+/// Local texture before the shell applies its own synoptic snapshot.
+pub(crate) fn cloud_shell_sample_raw(q: Vec2, clock: WeatherClock, controls: CloudControls, weather_seed: u32) -> f32 {
+    canonical_sample_raw(q, clock, controls, weather_seed).0.primary[0]
 }
 
 /// Precipitation the clipmap stores at advected position `q`, 0..1.
+const LOCAL_RAIN_SIDE: usize = 5;
+const LOCAL_RAIN_STEP_M: f32 = 12.0;
+/// Precipitation around the camera, published by the renderer each frame from
+/// the clipmap it draws the clouds with.
+static LOCAL_RAIN: std::sync::RwLock<Option<(Vec2, [f32; LOCAL_RAIN_SIDE * LOCAL_RAIN_SIDE])>> =
+    std::sync::RwLock::new(None);
+
+/// Records the rain field around `eye_xz_m`; `None` clears it (no sky drawn).
+pub(crate) fn publish_local_rain(field: Option<&CloudWeatherField>, eye_xz_m: Vec2) {
+    let grid = field.map(|field| {
+        let half = (LOCAL_RAIN_SIDE / 2) as f32;
+        let origin = eye_xz_m - Vec2::splat(half * LOCAL_RAIN_STEP_M);
+        (origin, std::array::from_fn(|i| {
+            let cell = Vec2::new((i % LOCAL_RAIN_SIDE) as f32, (i / LOCAL_RAIN_SIDE) as f32);
+            field.precipitation_at_ground(origin + cell * LOCAL_RAIN_STEP_M)
+        }))
+    });
+    if let Ok(mut slot) = LOCAL_RAIN.write() {
+        *slot = grid;
+    }
+}
+
+/// Rain share (0..1) falling on `xz_m` from the cloud actually overhead, or
+/// `None` where no renderer has published the field (headless, far away).
+pub(crate) fn local_rain(xz_m: Vec2) -> Option<f32> {
+    let slot = LOCAL_RAIN.read().ok()?;
+    let (origin, grid) = slot.as_ref()?;
+    let max = (LOCAL_RAIN_SIDE - 1) as f32;
+    let p = (xz_m - *origin) / LOCAL_RAIN_STEP_M;
+    if p.min_element() < -1.0 || p.max_element() > max + 1.0 {
+        return None;
+    }
+    let p = p.clamp(Vec2::ZERO, Vec2::splat(max));
+    let (x0, y0) = (p.x as usize, p.y as usize);
+    let (x1, y1) = ((x0 + 1).min(LOCAL_RAIN_SIDE - 1), (y0 + 1).min(LOCAL_RAIN_SIDE - 1));
+    let f = p - p.floor();
+    let at = |x: usize, y: usize| grid[y * LOCAL_RAIN_SIDE + x];
+    let near = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * f.x;
+    let far = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * f.x;
+    // The stored field peaks near 0.45 under a full storm core.
+    Some(((near + (far - near) * f.y) * 2.4).clamp(0.0, 1.0))
+}
+
 pub fn precipitation_at(q: Vec2, clock: WeatherClock, controls: CloudControls, weather_seed: u32) -> f32 {
     canonical_sample(q, clock, controls, weather_seed).shadow[3]
 }

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs06512c0e",
+ "parity": [
+  "ENG-ARCH-OBS06512C0E"
+ ],
+ "note": "New read-only op contact_probe{} -> warm_enabled,cache_len,cache_cap (thread-local cache; may read 0 off-thread). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "contact_probe",
+   "expect": {
+    "warm_enabled": false,
+    "cache_len": 0,
+    "cache_cap": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

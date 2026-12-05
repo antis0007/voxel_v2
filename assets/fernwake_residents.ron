@@ -48,6 +48,7 @@
         records: [
             (title: "Shipping Register", text: "Orrin inherited a shipping register with seven ports crossed out and their fees carefully retained. Beside the lowest port, a clerk wrote: 'Cargo returned. Vessel returned. River disputed.' The next page has been cut away."),
             (title: "Imperial Soundings", text: "Orrin says the old river survey measured depth by lowering a clerk on a rope. The method ended when one returned with seniority. He tells this as a joke, but will not sell the lead weights from that expedition."),
+            (title: "Depth Log", text: "Orrin keeps a log of how far each rope went down and what it found: pale fish at the first mark, drowned stairs at the second, and nothing he will write at the third. Carry light and a way back."),
         ],
     ),
     (

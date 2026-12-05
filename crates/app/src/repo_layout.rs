@@ -13,6 +13,8 @@ mod tests {
         ".gitattributes",
         ".gitignore",
         "CLAUDE.md",
+        "AGENTS.md",
+        "ART_DIRECTION.md",
         "Cargo.toml",
         "Cargo.lock",
         "justfile",
@@ -35,6 +37,7 @@ mod tests {
         "saves",
         "target",
         "tools",
+        "vendor",
     ];
 
     /// Two levels above this crate (`crates/app`).
@@ -75,8 +78,9 @@ mod tests {
     #[test]
     fn every_wgsl_file_is_included_by_shader_sources() {
         let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-        let registry =
-            fs::read_to_string(src.join("shader_sources.rs")).expect("read shader_sources.rs");
+        let registry: std::collections::BTreeSet<_> = crate::shader_sources::shader_input_paths()
+            .map(|path| path.strip_prefix("src/").expect("shader input under src"))
+            .collect();
         let mut unregistered = Vec::new();
         let mut pending = vec![src.clone()];
         while let Some(dir) = pending.pop() {
@@ -90,7 +94,7 @@ mod tests {
                         .expect("path under src")
                         .to_string_lossy()
                         .replace('\\', "/");
-                    if !registry.contains(&format!("include_str!(\"{relative}\")")) {
+                    if !registry.contains(relative.as_str()) {
                         unregistered.push(relative);
                     }
                 }

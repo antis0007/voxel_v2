@@ -1,0 +1,29 @@
+{
+ "id": "swarm-a05-02",
+ "parity": [
+  "A05-02"
+ ],
+ "note": "climate_probe home at 0 m: PlanetConstants serde defaults day_length_s 1200, radiation/mana/magnetic 0, temp_k 288.15.",
+ "steps": [
+  {
+   "op": "climate_probe",
+   "planet": "home",
+   "height_m": 0,
+   "expect": {
+    "id": "home",
+    "day_length_s": 1200,
+    "radiation": 0,
+    "mana": 0,
+    "magnetic": 0,
+    "surface_temp_k": 288.15,
+    "height_m": 0,
+    "temp_k": {
+     "gt": 288
+    },
+    "gravity_ms2": {
+     "gt": 9
+    }
+   }
+  }
+ ]
+}

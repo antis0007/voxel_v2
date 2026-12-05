@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obsc90b7d8e",
+ "parity": [
+  "ENG-ARCH-OBSC90B7D8E"
+ ],
+ "note": "discovery_drop_roll also replies slot_hit_matches_dropped. Compiles; not run or measured. Owner: check true, plus hits_monotonic and menace_clamped across sites.",
+ "steps": [
+  {
+   "op": "discovery_drop_roll",
+   "site": [
+    0,
+    40,
+    0
+   ],
+   "slot": 1,
+   "menace": 2,
+   "expect": {
+    "slot_hit_matches_dropped": true,
+    "repeatable": true,
+    "hits_le_100": true
+   }
+  }
+ ]
+}

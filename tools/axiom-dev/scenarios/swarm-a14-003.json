@@ -1,0 +1,21 @@
+{
+ "id": "swarm-a14-003",
+ "parity": [
+  "A14-003"
+ ],
+ "note": "chest_io_probe at an empty position reports found:false and the 16/tick transfer_limit from chest_io.",
+ "steps": [
+  {
+   "op": "chest_io_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": false,
+    "transfer_limit": 16
+   }
+  }
+ ]
+}

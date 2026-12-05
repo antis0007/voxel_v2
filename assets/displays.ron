@@ -1,0 +1,3 @@
+[
+    (block: "DisplayPanel", w: 8, h: 8, palette: 16, max_writes_per_step: 16),
+]

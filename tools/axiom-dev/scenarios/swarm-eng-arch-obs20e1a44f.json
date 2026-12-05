@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs20e1a44f",
+ "parity": [
+  "ENG-ARCH-OBS20E1A44F"
+ ],
+ "note": "Op climate_probe{planet,height_m} replies PlanetConstants fields + temp_k, pressure_kpa. Reads planets.ron, not live World; no glide/jetpack gravity (A05-01 unobservable). Compiles; not run.",
+ "steps": [
+  {
+   "op": "climate_probe",
+   "planet": "home",
+   "height_m": 0,
+   "expect": {
+    "gravity_ms2": 9.81,
+    "tropopause_m": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

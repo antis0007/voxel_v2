@@ -1,0 +1,21 @@
+// Counted thermal work for a small lava drop on flat ground. Lava is heat-active,
+// so every stepped lava cell feeds `thermal_cells`. Floors only; the owner pins
+// measured totals after a run.
+Scenario(
+    name: "lava_work_counters",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    // Pinned: the hash covers terrain, and each generator bump would move it.
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Lava"),
+        Place(offset: (1, 4, 0), block: "Lava"),
+        Advance(ticks: 600),
+        Expect(Work(max_cells_per_step: 8192, max_exhausted_steps: 0)),
+        // Floors: the placed lava must reach the cell and thermal counters.
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 2, min_thermal_cells: 1)),
+        Expect(Finite),
+    ],
+)

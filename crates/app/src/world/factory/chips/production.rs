@@ -150,6 +150,168 @@ pub const OPERATIONS: &[Operation] = &[
         seconds: 4,
         power: 2,
     },
+    // Carbon-feed gasifier: one measured coal feed yields fuel gas. Residue and
+    // recovered-heat streams are not modelled yet (no Supply kinds for them).
+    Operation {
+        name: "Coal Gasification",
+        raw: &[(Item::Resource(3), 1)],
+        inputs: &[],
+        outputs: &[(Gas, 16)],
+        seconds: 6,
+        power: 2,
+    },
+    // Propellant burn: coal and fuel gas feed a thrust burn that vents hot exhaust gas.
+    // Pad heating and staging are not modelled yet.
+    Operation {
+        name: "Propellant Burn",
+        raw: &[(Item::Resource(3), 2)],
+        inputs: &[],
+        outputs: &[(Gas, 48)],
+        seconds: 3,
+        power: 1,
+    },
+    // Second-stage burn: a larger coal load for a longer burn, leaving soot residue (Crude).
+    Operation {
+        name: "Staged Propellant Burn",
+        raw: &[(Item::Resource(3), 4)],
+        inputs: &[],
+        outputs: &[(Gas, 80), (Crude, 4)],
+        seconds: 5,
+        power: 1,
+    },
+    // Special-input route: sand flux with coal. Slower, and part of the feed
+    // leaves as residue (Crude), so it is below the plain coal yield per coal.
+    Operation {
+        name: "Fluxed Gasification",
+        raw: &[(Item::Block(BlockId::Sand), 1), (Item::Resource(3), 2)],
+        inputs: &[],
+        outputs: &[(Gas, 24), (Crude, 4)],
+        seconds: 8,
+        power: 3,
+    },
+    // Disclosed direct route to cleaning solvent from coal feed, as an
+    // alternative to the Reagent Order barter. Appended: recipe ids are saved.
+    Operation {
+        name: "Solvent Distillation",
+        raw: &[(Item::Resource(3), 2)],
+        inputs: &[],
+        outputs: &[(Solvent, 24)],
+        seconds: 6,
+        power: 3,
+    },
+    // Disclosed route to resist from solvent and coal feed. Appended.
+    Operation {
+        name: "Resist Blending",
+        raw: &[(Item::Resource(3), 1)],
+        inputs: &[(Solvent, 4)],
+        outputs: &[(Resist, 8)],
+        seconds: 8,
+        power: 3,
+    },
+    // Lossy gas reforming: crude residue plus coal feed gives less gas than the
+    // plain coal route per coal. Appended: recipe ids are saved.
+    Operation {
+        name: "Residue Reforming",
+        raw: &[(Item::Resource(3), 1)],
+        inputs: &[(Crude, 4)],
+        outputs: &[(Gas, 12)],
+        seconds: 7,
+        power: 3,
+    },
+    // Heat-recovering gasifier: process heat preheats the feed, so power draw is
+    // lower than plain gasification and some residue is left. Appended.
+    Operation {
+        name: "Heat-Recovery Gasification",
+        raw: &[(Item::Resource(3), 2)],
+        inputs: &[],
+        outputs: &[(Gas, 36), (Crude, 2)],
+        seconds: 8,
+        power: 1,
+    },
+    // Special-input reforming: sand flux with crude and no coal; slag loss
+    // leaves 5 gas per 8 crude, below the coal-fed reforming ratio. Appended.
+    Operation {
+        name: "Fluxed Reforming",
+        raw: &[(Item::Block(BlockId::Sand), 1)],
+        inputs: &[(Crude, 8)],
+        outputs: &[(Gas, 5)],
+        seconds: 9,
+        power: 3,
+    },
+    // Solvent recovery: crude residue is stripped back to cleaning solvent with
+    // loss (4 crude -> 6 solvent, below the coal route). Appended.
+    Operation {
+        name: "Solvent Recovery",
+        raw: &[],
+        inputs: &[(Crude, 4)],
+        outputs: &[(Solvent, 6)],
+        seconds: 6,
+        power: 2,
+    },
+    // Solvent wash: spent solvent re-purifies crude with loss. Appended.
+    Operation {
+        name: "Solvent Wash",
+        raw: &[],
+        inputs: &[(Solvent, 3), (Crude, 2)],
+        outputs: &[(Pure, 2)],
+        seconds: 8,
+        power: 4,
+    },
+    // Coal-assisted reforming: coal catalyst lifts the crude yield to 7 gas
+    // per 8 crude but the coal is consumed; still lossy. Appended.
+    Operation {
+        name: "Coal Reforming",
+        raw: &[(Item::Resource(3), 1)],
+        inputs: &[(Crude, 8)],
+        outputs: &[(Gas, 7)],
+        seconds: 8,
+        power: 3,
+    },
+    // Double-flux reforming: sand and coal with crude, lossy (2 coal + 1 sand + 12 crude -> 10 gas).
+    Operation {
+        name: "Double Flux Reforming",
+        raw: &[(Item::Block(BlockId::Sand), 1), (Item::Resource(3), 2)],
+        inputs: &[(Crude, 12)],
+        outputs: &[(Gas, 10)],
+        seconds: 10,
+        power: 4,
+    },
+    // Sand-flux reforming: sand with crude, lossy (1 sand + 6 crude -> 4 gas).
+    Operation {
+        name: "Sand Flux Reforming",
+        raw: &[(Item::Block(BlockId::Sand), 1)],
+        inputs: &[(Crude, 6)],
+        outputs: &[(Gas, 4)],
+        seconds: 6,
+        power: 2,
+    },
+    // Pure resist blend: solvent plus pure stock makes resist, lossy. Appended.
+    Operation {
+        name: "Pure Resist Blend",
+        raw: &[],
+        inputs: &[(Solvent, 2), (Pure, 1)],
+        outputs: &[(Resist, 2)],
+        seconds: 6,
+        power: 3,
+    },
+    // Shield recovery: resist stock is rebuilt from pure stock at a high power cost. Appended.
+    Operation {
+        name: "Shield Recovery Batch",
+        raw: &[],
+        inputs: &[(Pure, 2)],
+        outputs: &[(Resist, 1)],
+        seconds: 12,
+        power: 8,
+    },
+    // Solvent distillation: solvent is distilled into pure stock, lossy. Appended.
+    Operation {
+        name: "Solvent Distillation",
+        raw: &[],
+        inputs: &[(Solvent, 3)],
+        outputs: &[(Pure, 1)],
+        seconds: 8,
+        power: 4,
+    },
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -184,11 +346,60 @@ pub struct Production {
     pub lots: Vec<PoweredLot>,
     #[serde(default)]
     pub orders: Vec<Order>,
+    /// Completed (uninterrupted) operation cycles per operation index: demonstrated production.
+    #[serde(default)]
+    pub research: std::collections::BTreeMap<u8, u32>,
+    /// Items removed by a void-variant machine; memory only, never saved.
+    #[serde(skip)]
+    pub voided: u64,
+    /// Energy charged for voided items; memory only, never saved.
+    #[serde(skip)]
+    pub voided_energy: u64,
+}
+
+/// Fallback per-item cost of voiding when assets/void_sink.ron cannot be read.
+pub const VOID_COST_PER_ITEM: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct VoidSinkRules {
+    pub enabled: bool,
+    pub cost_per_item: u32,
+}
+
+/// Loaded once; on a malformed file, logs and counts items without charging.
+pub fn void_sink_rules() -> VoidSinkRules {
+    static RULES: std::sync::LazyLock<VoidSinkRules> = std::sync::LazyLock::new(|| {
+        match ron::from_str(include_str!("../../../../../../assets/void_sink.ron")) {
+            Ok(rules) => rules,
+            Err(error) => {
+                eprintln!("void_sink.ron unreadable: {error}");
+                VoidSinkRules { enabled: false, cost_per_item: VOID_COST_PER_ITEM }
+            }
+        }
+    });
+    *RULES
 }
 
 impl Production {
+    /// Adds the voided tally to a report object under `voided_items`.
+    pub fn with_voided(&self, mut report: serde_json::Value) -> serde_json::Value {
+        report["voided_items"] = self.voided.into();
+        report["voided_energy"] = self.voided_energy.into();
+        report
+    }
+    /// Disclosed sink: removes `n` items, records them, returns the energy cost.
+    pub fn void(&mut self, n: u32) -> u64 {
+        let cost = u64::from(n) * u64::from(void_sink_rules().cost_per_item);
+        self.voided += u64::from(n);
+        self.voided_energy += cost;
+        cost
+    }
     pub fn busy(&self, site: Key) -> bool {
         self.jobs.iter().any(|j| j.site == site) || self.lots.iter().any(|l| l.site == site)
+    }
+    /// True once `op` has completed at least `needed` uninterrupted cycles.
+    pub fn demonstrated(&self, op: u8, needed: u32) -> bool {
+        super::sequence::research_met(&self.research, op, needed)
     }
     pub fn owns(&self, site: Key) -> bool {
         self.busy(site) || self.orders.iter().any(|o| o.site == site)
@@ -243,6 +454,13 @@ impl Production {
             }
         }
         *inventory = paid;
+        self.commit_job(site, recipe);
+        Ok(())
+    }
+
+    /// Dev probe: start a job without paying raw items (lab stock is still consumed).
+    pub fn start_unpaid(&mut self, site: (i32, i32, i32), recipe: u8) -> Result<(), &'static str> {
+        self.check_start(site, recipe)?;
         self.commit_job(site, recipe);
         Ok(())
     }
@@ -577,6 +795,22 @@ impl super::super::Factory {
             if job.remaining == 0 {
                 for &(s, n) in op.outputs {
                     production.stock[s as usize] += n;
+                }
+                *production.research.entry(job.recipe as u8).or_insert(0) += 1;
+                // Void variant: an order's surplus above its target is a disclosed sink.
+                if let Some(o) = production.orders.iter().find(|o| o.site == job.site) {
+                    let s = op.outputs[0].0 as usize;
+                    let extra = production.stock[s].saturating_sub(o.target);
+                    if extra > 0 {
+                        production.stock[s] -= extra;
+                        let rules = void_sink_rules();
+                        production.voided += u64::from(extra);
+                        if rules.enabled {
+                            let cost = u64::from(extra) * u64::from(rules.cost_per_item);
+                            production.voided_energy += cost;
+                            used = used.saturating_add(extra.saturating_mul(rules.cost_per_item));
+                        }
+                    }
                 }
             }
         }

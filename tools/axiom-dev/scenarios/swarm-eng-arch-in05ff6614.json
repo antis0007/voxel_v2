@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in05ff6614",
+ "parity": [
+  "ENG-ARCH-IN05FF6614"
+ ],
+ "note": "--trace-subsystem-hash simulation digest now covers sandbox rigid bodies (pos/vel/spin/settle). Owner: identical digests over 2 budgeted runs + 4-core p95; NOT measured",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "step_budget": 8,
+   "reset_counters": true,
+   "expect": {
+    "counters.rigid_step_budget": 8,
+    "counters.rigid_contacts_capped_total": 0
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "step_budget": 0,
+   "expect": {
+    "counters.rigid_step_budget": 0
+   }
+  }
+ ]
+}

@@ -1,11 +1,26 @@
 // Cloud shell, cloud shadow and night lights; appended to globe_shader.wgsl.
 
+// Each layer extends GLOBE_SHELL_MARGIN of a face edge past every side
+// (render/globe/shell.rs SHELL_MARGIN). Face uv 0..1 maps inside the margin,
+// so the overlap blend below reads real data past the edge instead of
+// switching hard to the neighbour's disagreeing bake.
+const GLOBE_SHELL_MARGIN: f32 = 0.0625;
+
+fn globe_shell_tex(uv: vec2<f32>) -> vec2<f32> {
+    return (uv + GLOBE_SHELL_MARGIN) / (1.0 + 2.0 * GLOBE_SHELL_MARGIN);
+}
+
+// Texels across one face (without the margins), for footprint LODs.
+fn globe_shell_face_texels() -> f32 {
+    return f32(textureDimensions(shell_coverage).x) / (1.0 + 2.0 * GLOBE_SHELL_MARGIN);
+}
+
 // Coverage, shadows and storm effects share the same per-face transition.
 // Cubic B-spline from four bilinear taps. The bake is coarse next to the
 // screen; bilinear reconstruction drew its thresholded texels as squares.
 fn globe_shell_bicubic(uv: vec2<f32>, layer: i32, lod: f32) -> f32 {
     let size = vec2<f32>(textureDimensions(shell_coverage).xy) / exp2(floor(lod));
-    let st = uv * size - 0.5;
+    let st = globe_shell_tex(uv) * size - 0.5;
     let i = floor(st);
     let f = st - i;
     let f2 = f * f;
@@ -26,7 +41,9 @@ fn globe_shell_bicubic(uv: vec2<f32>, layer: i32, lod: f32) -> f32 {
 }
 
 fn globe_shell_sample(uv: vec2<f32>, face: u32, history: u32, lod: f32) -> f32 {
-    if all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0)) {
+    // Bicubic support stays inside the margin.
+    let inner = GLOBE_SHELL_MARGIN * 0.7;
+    if all(uv >= vec2<f32>(-inner)) && all(uv <= vec2<f32>(1.0 + inner)) {
         return globe_shell_bicubic(uv, i32(face + history), lod);
     }
     // Advection can cross a cube edge; clamping to the old face pins a stripe there.
@@ -37,10 +54,10 @@ fn globe_shell_sample(uv: vec2<f32>, face: u32, history: u32, lod: f32) -> f32 {
     let target_face = u32(chart.z);
     let face_meta = select(shell_blend.current[target_face], shell_blend.previous[target_face], history != 0u);
     if face_meta.w < 0.5 {
-        return textureSampleLevel(shell_coverage, shell_sampler, uv, i32(face + history), lod).r;
+        return textureSampleLevel(shell_coverage, shell_sampler, globe_shell_tex(clamp(uv, vec2<f32>(-inner), vec2<f32>(1.0 + inner))), i32(face + history), lod).r;
     }
     let wrapped_uv = (chart.xy + GLOBE_HALF_M) / (2.0 * GLOBE_HALF_M);
-    return textureSampleLevel(shell_coverage, shell_sampler, wrapped_uv, i32(target_face + history), max(lod, face_meta.z)).r;
+    return textureSampleLevel(shell_coverage, shell_sampler, globe_shell_tex(wrapped_uv), i32(target_face + history), max(lod, face_meta.z)).r;
 }
 
 fn globe_shell_weather(uv: vec2<f32>, face: u32, lod: f32) -> f32 {
@@ -69,9 +86,9 @@ fn globe_weather_uv(uv: vec2<f32>, face: u32, history: u32, snapshot: vec4<f32>,
     let axes = globe_axes(face);
     let st = (uv * 2.0 - 1.0) * GLOBE_FRAC_PI_4;
     let n = normalize(axes[1] + tan(st.x) * axes[0] + tan(st.y) * axes[2]);
-    let encoded = textureSampleLevel(shell_coverage, shell_sampler, uv, i32(face + history), snapshot.z).gba;
+    let encoded = textureSampleLevel(shell_coverage, shell_sampler, globe_shell_tex(uv), i32(face + history), snapshot.z).gba;
     let velocity = (encoded * 255.0 - 128.0) * (0.16 / 127.0);
-    let elapsed = clamp(shell_blend.wind_m.z - time, 0.0, 24.0) * 0.12;
+    let elapsed = clamp(shell_blend.wind_m.w - time, 0.0, 1.5);
     let traced = normalize(n - velocity * elapsed);
     let dn = max(dot(traced, axes[1]), 0.1);
     let chart = vec2<f32>(atan(dot(traced, axes[0]) / dn), atan(dot(traced, axes[2]) / dn));
@@ -84,7 +101,7 @@ fn globe_weather_wind(n: vec3<f32>) -> vec3<f32> {
     let snapshot = shell_blend.current[face];
     if snapshot.w < 0.5 { return vec3<f32>(0.0); }
     let uv = (chart.xy + GLOBE_HALF_M) / (2.0 * GLOBE_HALF_M);
-    let encoded = textureSampleLevel(shell_coverage, shell_sampler, uv, i32(face), snapshot.z).gba;
+    let encoded = textureSampleLevel(shell_coverage, shell_sampler, globe_shell_tex(uv), i32(face), snapshot.z).gba;
     let v = (encoded * 255.0 - 128.0) * (0.16 / 127.0);
     return v - n * dot(n, v);
 }
@@ -93,6 +110,13 @@ fn globe_shell_coverage(uv: vec2<f32>, face: u32, lod: f32) -> f32 {
     let chart = (uv * 2.0 - vec2<f32>(1.0)) * GLOBE_HALF_M;
     let dir = globe_dir(face, chart.x, chart.y);
     let largest = max(max(abs(dir.x), abs(dir.y)), abs(dir.z));
+    let satellite = globe_satellite_blend();
+    // Flow warps and streets exist to match the volumetric march at the
+    // handoff; above it they fade with the satellite blend and, once gone,
+    // are skipped (they cost more than the rest of the shell together).
+    var local_weight = 1.0 - satellite;
+    if (globe.flags & 64u) == 0u { local_weight = 1.0 - smoothstep(0.0, 1.0, satellite); }
+    if local_weight < 0.02 { local_weight = 0.0; }
     var coverage = 0.0;
     var total = 0.0;
     // Overlap charts exactly as canonical_sample() does for weather. A vortex
@@ -100,10 +124,19 @@ fn globe_shell_coverage(uv: vec2<f32>, face: u32, lod: f32) -> f32 {
     for (var f = 0u; f < 6u; f++) {
         let axes = globe_axes(f);
         let normal = dot(dir, axes[1]);
-        let weight = smoothstep(0.85, 1.0, normal / largest);
+        // 0.88 keeps the band (~1.08 face half-widths) inside the baked margin.
+        let weight = smoothstep(0.88, 1.0, normal / largest);
         if weight <= 0.0 { continue; }
         let local = vec2<f32>(atan(dot(dir, axes[0]) / normal), atan(dot(dir, axes[2]) / normal))
             / GLOBE_FRAC_PI_4 * GLOBE_HALF_M;
+        if local_weight <= 0.0 {
+            // The baked synoptic field already contains storm circulation.
+            // Leave the spiral geometry to that field in the satellite view.
+            let face_uv = (local + GLOBE_HALF_M) / (2.0 * GLOBE_HALF_M);
+            coverage += globe_shell_weather(face_uv, f, lod) * weight;
+            total += weight;
+            continue;
+        }
         let world_xz = local + vec2<f32>(f32(f) * GLOBE_PITCH_M, 0.0);
         let wind = shell_blend.flow.xy;
         let speed = shell_blend.flow.z;
@@ -117,27 +150,27 @@ fn globe_shell_coverage(uv: vec2<f32>, face: u32, lod: f32) -> f32 {
             flow = cloud_flow_warp_at(world_xz, 0.5, 0, wind, speed, time,
                 shell_blend.flow_shape.x, speed * 8.0 * 1.65);
         }
-        let warped_uv = (local + flow.xy + GLOBE_HALF_M) / (2.0 * GLOBE_HALF_M);
+        let warped_uv = (local + flow.xy * local_weight + GLOBE_HALF_M) / (2.0 * GLOBE_HALF_M);
         let streets = cloud_street_rolls_at(world_xz + flow.xy + shell_blend.wind_m.xy,
             wind, clamp(shell_blend.flow_shape.y, 0.0, 1.0), speed);
-        coverage += clamp(globe_shell_weather(warped_uv, f, lod) * streets, 0.0, 1.0) * weight;
+        coverage += clamp(globe_shell_weather(warped_uv, f, lod) * mix(1.0, streets, local_weight), 0.0, 1.0) * weight;
         total += weight;
     }
     coverage /= max(total, 1e-4);
-    if coverage <= 0.0 || coverage >= 1.0 || globe_satellite_blend() >= 0.999 {
+    if coverage <= 0.0 || coverage >= 1.0 || satellite >= 0.999 {
         return clamp(coverage, 0.0, 1.0);
     }
     let structure = globe_cloud_structure(dir);
     // Preserve clear sky and solid cores; carve the broad transition into
     // broken filaments. Shadows sample this same field, including cube edges.
     return clamp(coverage - structure.x * 4.0 * coverage * (1.0 - coverage)
-        * (1.0 - globe_satellite_blend()), 0.0, 1.0);
+        * (1.0 - satellite), 0.0, 1.0);
 }
 
 fn globe_cloud_lod(dir: vec3<f32>) -> f32 {
     let distance_m = distance(dir * (globe.radius_m + GLOBE_SHELL_M), globe.eye_body.xyz);
     let footprint = distance_m / max(globe.focal_px, 1.0) / (2.0 * GLOBE_HALF_M);
-    return max(log2(max(footprint * f32(textureDimensions(shell_coverage).x), 1.0)), 0.0);
+    return max(log2(max(footprint * globe_shell_face_texels(), 1.0)), 0.0);
 }
 
 // Projection::Tangent::from_sphere: face whose normal is nearest, then face-local chart metres.
@@ -539,6 +572,26 @@ fn globe_orbital_structure(n: vec3<f32>) -> vec2<f32> {
     return vec2<f32>((0.5 - detail) * carve * resolved, mix(0.5, detail, resolved));
 }
 
+// The bake's texels are ~100-200 m, so seen from orbit its bicubic margins
+// read as soft smears or stair-steps. Break the transition band with
+// body-space noise at scales below the texel, then steepen it so banks end
+// in crisp, ragged edges. Cores and clear sky are untouched; thin sheets thin.
+fn globe_shell_edge_detail(n: vec3<f32>, c: f32, metres_per_px: f32) -> f32 {
+    let band = 4.0 * c * (1.0 - c);
+    if band <= 0.01 { return c; }
+    let q = globe_cloud_coordinates(n);
+    let px = metres_per_px / globe_cloud_element_scale();
+    var detail = (globe_cloud_noise(q / 760.0 + vec3<f32>(5.3, -2.9, 8.1)) - 0.5) * 0.62;
+    detail += (globe_cloud_noise(q / 260.0 + vec3<f32>(-6.7, 4.4, 1.9)) - 0.5) * 0.38
+        * (1.0 - smoothstep(40.0, 130.0, px));
+    let eroded = clamp(c + detail * band, 0.0, 1.0);
+    // Edge width tracks the pixel footprint: about one texel of softness at
+    // satellite range; thin margins stay translucent rather than cut out.
+    let softness = clamp(px / 250.0, 0.22, 0.45);
+    let crisp = smoothstep(0.5 - softness, 0.5 + softness, eroded);
+    return mix(eroded, crisp, 0.45);
+}
+
 fn globe_clock() -> f32 {
     return globe.sun_dir_body.w;
 }
@@ -591,6 +644,27 @@ fn globe_sprite(uv: vec2<f32>, face: u32) -> f32 {
     return smoothstep(0.85, 0.95, core) * smoothstep(0.0, 0.003, phase) * exp(-phase * 100.0) * shape;
 }
 
+// Soft coverage for ground cloud shadows: per-face weather with the same
+// cross-face overlap, without the flow warps, streets or erosion. The full
+// lookup per ground pixel cost more than the whole globe draw.
+fn globe_shadow_coverage(dir: vec3<f32>) -> f32 {
+    let lod = globe_cloud_lod(dir) + 1.0;
+    let largest = max(max(abs(dir.x), abs(dir.y)), abs(dir.z));
+    var coverage = 0.0;
+    var total = 0.0;
+    for (var f = 0u; f < 6u; f++) {
+        let axes = globe_axes(f);
+        let normal = dot(dir, axes[1]);
+        let weight = smoothstep(0.88, 1.0, normal / largest);
+        if weight <= 0.0 { continue; }
+        let st = vec2<f32>(atan(dot(dir, axes[0]) / normal), atan(dot(dir, axes[2]) / normal))
+            / GLOBE_FRAC_PI_4;
+        coverage += globe_shell_weather(st * 0.5 + 0.5, f, lod) * weight;
+        total += weight;
+    }
+    return globe_cover(clamp(coverage / max(total, 1e-4), 0.0, 1.0));
+}
+
 // Coverage where the ray from `p` toward the sun crosses the shell.
 fn globe_shell_alpha_along(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     let r = globe.radius_m + GLOBE_SHELL_M;
@@ -604,7 +678,8 @@ fn globe_shell_alpha_along(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     if t < 0.0 {
         return 0.0;
     }
-    return globe_shell_alpha(normalize(p + sun * t));
+    if globe_cover(1.0) <= 0.0 { return 0.0; }
+    return globe_shadow_coverage(normalize(p + sun * t));
 }
 
 fn globe_city_glow(p: vec3<f32>) -> vec3<f32> {
@@ -659,7 +734,8 @@ fn vs_shell(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
 @fragment
 fn fs_shell(in: GlobeShellOut) -> GlobeOutput {
     let altitude = length(globe.eye_body.xyz) - globe.radius_m;
-    if (globe.flags & 8u) != 0u || altitude <= GLOBE_HANDOFF_LOW_M || globe_cover(1.0) <= 0.0 {
+    let readiness = globe_cloud_readiness();
+    if (globe.flags & 8u) != 0u || altitude <= GLOBE_HANDOFF_LOW_M || readiness <= 0.0 || globe_cover(1.0) <= 0.0 {
         return GlobeOutput(vec4<f32>(0.0), vec4<f32>(0.0));
     }
     let eye = globe.eye_body.xyz;
@@ -673,7 +749,7 @@ fn fs_shell(in: GlobeShellOut) -> GlobeOutput {
     let n = normalize(p_shell);
     let sun = normalize(globe.sun_dir_body.xyz);
     let footprint = max(length(dpdx(in.uv)), length(dpdy(in.uv)));
-    let lod = max(log2(max(footprint * f32(textureDimensions(shell_coverage).x), 1.0)), 0.0);
+    let lod = max(log2(max(footprint * globe_shell_face_texels(), 1.0)), 0.0);
     let amount = globe_zonal_amount();
     // Above the tops the view ray walks the cloud-top height field, so towers
     // lean and overlap toward the limb instead of lying painted on a sphere.
@@ -696,11 +772,12 @@ fn fs_shell(in: GlobeShellOut) -> GlobeOutput {
     if base_c > 0.0 { structure = globe_cloud_structure(hn); }
     // The volumetric deck fades out over this band (cloud_composite.wgsl) while
     // the shell fades in, so there is one deck at every altitude.
-    let handoff = smoothstep(GLOBE_HANDOFF_LOW_M, GLOBE_HANDOFF_HIGH_M, altitude);
+    let handoff = smoothstep(GLOBE_HANDOFF_LOW_M, GLOBE_HANDOFF_HIGH_M, altitude) * readiness;
     let margin = 4.0 * base_c * (1.0 - base_c)
         * (1.0 - smoothstep(0.55, 0.90, base_c));
-    let c = select(0.0, clamp(base_c - forms.x * mix(0.35, 0.68, handoff)
+    var c = select(0.0, clamp(base_c - forms.x * mix(0.35, 0.68, handoff)
         - structure.x * margin * satellite, 0.0, 1.0), base_c > 0.0);
+    c = globe_shell_edge_detail(hn, c, distance(p_shell, eye) / max(globe.focal_px, 1.0));
     let p = hn * (globe.radius_m + GLOBE_SHELL_M + hit.w);
     let to_eye = normalize(eye - p);
     // A grazing ray crosses more cloud than a vertical ray. Bound the path
@@ -727,7 +804,8 @@ fn fs_shell(in: GlobeShellOut) -> GlobeOutput {
     if alpha <= 0.0 {
         return GlobeOutput(vec4<f32>(sprite_rgb / max(cover, 1e-4), cover), vec4<f32>(0.0));
     }
-    // No probe is bound to the globe; GLOBE_SKY stands in for the probe zenith.
+    // Near the ground the deck takes the game's sun and sky fill like the tiles below it;
+    // by orbit GLOBE_SKY stands in for the sky.
     // Water-droplet albedo and uneven optical depth keep sunlit banks below
     // flat white, with cool creases between their illuminated crowns.
     let relief = smoothstep(0.20, 0.80, structure.y + forms.y);
@@ -752,21 +830,22 @@ fn fs_shell(in: GlobeShellOut) -> GlobeOutput {
         sunward = clamp(-rise * 2.5, 0.0, 1.0);
     }
     var sun_rgb = vec3<f32>(0.0);
-    if sun_angle > 0.0 { sun_rgb = GLOBE_SHELL_SUN * globe_sun_through(p, sun) * shadow; }
+    let orbit_share = globe_orbit_share();
+    if sun_angle > 0.0 { sun_rgb = GLOBE_SHELL_SUN * mix(globe_local_sun(), globe_sun_through(p, sun), orbit_share) * shadow; }
     let direct = sun_rgb * max(sun_angle, 0.0);
     // Thick cores scatter more of their light back out; thin margins seen
     // toward the sun glow with forward scattering.
     let powder = 1.0 - exp(-3.0 * thick);
     let rim = globe_shell_hg(dot(-sun, to_eye), 0.55) * (1.0 - thick) * 0.8;
     let lit = GLOBE_CLOUD_ALBEDO * (direct * mix(0.64, 1.0, relief) * (0.80 + 0.20 * powder) * (1.0 + 0.16 * sunward)
-        + sun_rgb * rim + GLOBE_SKY * 0.19 * (0.75 + 0.25 * thick));
+        + sun_rgb * rim + mix(globe_local_fill(sun), GLOBE_SKY * 0.19, orbit_share) * (0.75 + 0.25 * thick));
     // Moonlit tops are brighter than the ground below them, as the march draws
     // them; with the moon down only a faint sky floor remains.
     let moonlit = GLOBE_CLOUD_ALBEDO * (GLOBE_MOON * 0.15 + globe_moonlight(n));
     // Thin margins lose brightness to the ground showing through, which the
     // alpha already draws; dimming their colour as well left grey smears on
     // a dark sea where sunlit cloud is the brightest thing in the frame.
-    var color = mix(moonlit, lit * (0.88 + 0.12 * thick), day);
+    var color = mix(moonlit, lit * (0.88 + 0.12 * thick), mix(1.0, day, orbit_share));
     if night > 0.0 {
         color += vec3<f32>(0.75, 0.82, 1.0) * 0.6 * night * globe_lightning(in.uv, in.face, c);
     }

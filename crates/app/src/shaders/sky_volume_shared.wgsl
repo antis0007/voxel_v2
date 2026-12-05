@@ -59,34 +59,33 @@ fn sample_sky_probes(probes: texture_3d<u32>, window: SkyVolumeWindow, voxel: ve
     let base = vec3<i32>(floor(q));
     let f = q - floor(q);
     // +y, +x, -x, +z, -z
-    var up = 0.0;
-    var xs = vec2<f32>(0.0);
-    var zs = vec2<f32>(0.0);
+    let f0 = vec3<f32>(1.0) - f;
+    let mask = vec3<i32>(edge - 1);
+    let b0 = base & mask;
+    let b1 = (base + vec3<i32>(1)) & mask;
+    // A face turned down sees no sky directly; how enclosed the space around
+    // it is stands in, so ceilings in caves darken and open eaves do not.
+    let n2 = n * n;
+    let down_w = select(n2.y * 0.25, 0.0, n.y >= 0.0);
+    let w_up = select(0.0, n2.y, n.y >= 0.0);
+    let w_xp = down_w + select(0.0, n2.x, n.x >= 0.0);
+    let w_xn = down_w + select(n2.x, 0.0, n.x >= 0.0);
+    let w_zp = down_w + select(0.0, n2.z, n.z >= 0.0);
+    let w_zn = down_w + select(n2.z, 0.0, n.z >= 0.0);
+    var vis = 0.0;
     var total = 0.0;
     for (var i = 0; i < 8; i += 1) {
         let o = vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        let cell = base + o;
-        let slot = ((cell % vec3<i32>(edge)) + vec3<i32>(edge)) % vec3<i32>(edge);
+        let slot = select(b0, b1, o == vec3<i32>(1));
         let probe = textureLoad(probes, slot, 0);
         if (probe.x >> 8u) != 2u { continue; }
-        let t = select(vec3<f32>(1.0) - f, f, o == vec3<i32>(1));
+        let t = select(f0, f, o == vec3<i32>(1));
         let w = t.x * t.y * t.z;
-        up += f32(probe.x & 255u) * w;
-        xs += vec2<f32>(f32(probe.y & 255u), f32(probe.y >> 8u)) * w;
-        zs += vec2<f32>(f32(probe.z & 255u), f32(probe.z >> 8u)) * w;
+        vis += (f32(probe.x & 255u) * w_up + f32(probe.y & 255u) * w_xp + f32(probe.y >> 8u) * w_xn
+            + f32(probe.z & 255u) * w_zp + f32(probe.z >> 8u) * w_zn) * w;
         total += w;
     }
     if total < 0.02 { return ProbeSample(LocalSky(1.0, 0.0), fade); }
-    let s = 1.0 / (255.0 * total);
-    up *= s;
-    xs *= s;
-    zs *= s;
-    // A face turned down sees no sky directly; how enclosed the space around
-    // it is stands in, so ceilings in caves darken and open eaves do not.
-    let down = (xs.x + xs.y + zs.x + zs.y) * 0.25;
-    let n2 = n * n;
-    let visibility = n2.y * select(down, up, n.y >= 0.0)
-        + n2.x * select(xs.y, xs.x, n.x >= 0.0)
-        + n2.z * select(zs.y, zs.x, n.z >= 0.0);
+    let visibility = vis / (255.0 * total);
     return ProbeSample(LocalSky(clamp(visibility, 0.0, 1.0), fade * smoothstep(0.02, 0.25, total)), fade);
 }

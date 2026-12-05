@@ -1,0 +1,41 @@
+{
+ "id": "swarm-eng-arch-ine586c12b",
+ "parity": [
+  "ENG-ARCH-INE586C12B"
+ ],
+ "note": "fixed_step_sim_quota on: window loop no longer splits grouped FrameSteps at 8ms wall deadline; rigid_probe reports frame_deadline_split. Owner: 1v4 TraceMatches + sim p95; NOT measured",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "rigid_quota.fixed_step_sim_quota": false,
+    "rigid_quota.frame_deadline_split": true
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "fixed_step_sim_quota": true
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "rigid_quota.fixed_step_sim_quota": true,
+    "rigid_quota.frame_deadline_split": false
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "fixed_step_sim_quota": false
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "rigid_quota.frame_deadline_split": true
+   }
+  }
+ ]
+}

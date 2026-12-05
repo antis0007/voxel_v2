@@ -1,0 +1,47 @@
+{
+ "id": "swarm-eng-arch-in3550d8b6",
+ "parity": [
+  "ENG-ARCH-IN3550D8B6"
+ ],
+ "note": "planet_climate round trips celsius->heat01->celsius and heat01->celsius->heat01 within 0.01",
+ "steps": [
+  {
+   "op": "planet_climate",
+   "celsius": 15,
+   "expect": {
+    "celsius_delta": {
+     "lt": 0.01
+    },
+    "heat01_of_celsius": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_climate",
+   "celsius": -20,
+   "heat01": 0.3,
+   "expect": {
+    "celsius_delta": {
+     "lt": 0.01
+    },
+    "heat01_delta": {
+     "lt": 0.01
+    }
+   }
+  },
+  {
+   "op": "planet_climate",
+   "celsius": 40,
+   "heat01": 0.8,
+   "expect": {
+    "celsius_delta": {
+     "lt": 0.01
+    },
+    "heat01_delta": {
+     "lt": 0.01
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ine192ee31",
+ "parity": [
+  "ENG-ARCH-INE192EE31"
+ ],
+ "note": "Wet-melt ramp now also on rain-washed top faces (default off); water_probe ice_melt_wet_melt_ramp_rainy A/B. Owner must measure on<off ticks; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_wet_melt_ramp_rainy.on_not_slower": true,
+    "ice_melt_wet_melt_ramp_rainy.off_faces": 0,
+    "ice_melt_wet_melt_ramp_rainy.on_faces": {
+     "gt": 0
+    },
+    "ice_melt_wet_melt_ramp.enabled": false
+   }
+  }
+ ]
+}

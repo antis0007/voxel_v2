@@ -7,6 +7,8 @@ use crate::{
 use glam::{IVec3, Vec3};
 use std::{collections::HashSet, time::Instant};
 
+mod builder;
+
 const CASES: &[&str] = &[
     "hand-place",
     "hand-break",
@@ -54,6 +56,7 @@ pub struct Review {
     origin: Vec3,
     failures: usize,
     polish: bool,
+    builder: Option<builder::Review>,
 }
 impl Review {
     pub fn from_env(benchmark: bool) -> Option<Self> {
@@ -79,6 +82,7 @@ impl Review {
             origin: Vec3::ZERO,
             failures: 0,
             polish: mode == "polish",
+            builder: (mode == "builder").then(builder::Review::new),
         })
     }
     fn camera(w: &World, p: &mut Player) {
@@ -100,6 +104,10 @@ impl Review {
         matches!(self.phase, 8 | 9 | 23 | 26)
     }
     pub fn install(&mut self, w: &mut World, p: &mut Player, c: &mut CreativeState) {
+        if let Some(review) = &mut self.builder {
+            review.install(w, p, c);
+            return;
+        }
         let n = (1.0 / w.voxel_scale.meters()) as i32;
         let mut edits = Vec::new();
         for y in 96 * n..108 * n {
@@ -140,6 +148,10 @@ impl Review {
         dirty: &mut HashSet<IVec3>,
         chunks: &mut HashSet<IVec3>,
     ) {
+        if let Some(review) = &mut self.builder {
+            review.input(c, input);
+            return;
+        }
         if !self.automatic || self.done {
             return;
         }
@@ -292,6 +304,7 @@ impl Review {
                 })
                 .collect();
             input.place_block = self.place_case();
+            input.place_pressed = self.place_case();
             input.break_block = self.tool_case() && !self.place_case();
             input.cast_spell = !self.tool_case();
             self.fired = true;
@@ -309,7 +322,11 @@ impl Review {
         p: &Player,
         c: &CreativeState,
         preview: &creative::PreviewResult,
+        history: &mut crate::world::edit_history::EditHistory,
     ) -> Option<String> {
+        if let Some(review) = &mut self.builder {
+            return review.observe(w, c, preview, history);
+        }
         if !self.automatic || self.done {
             return None;
         }

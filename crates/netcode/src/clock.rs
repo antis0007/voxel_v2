@@ -122,5 +122,60 @@ impl TickLoad {
     }
 }
 
+/// Ring of recent player poses for host-side lag compensation. Runtime only.
+#[derive(Debug, Clone, Default)]
+pub struct PoseHistory {
+    ring: std::collections::VecDeque<(u64, Vec<(u64, [f32; 3], f32)>)>,
+    pub cap_ticks: u32,
+    pub newest: u64,
+}
+
+impl PoseHistory {
+    pub fn new(cap_ticks: u32) -> Self {
+        Self { ring: Default::default(), cap_ticks: cap_ticks.max(1), newest: 0 }
+    }
+
+    /// Store every player's `(peer, position, half_height)` for `tick`, evicting past the cap.
+    pub fn record(&mut self, tick: u64, poses: &[(u64, [f32; 3], f32)]) {
+        if self.ring.back().is_some_and(|e| e.0 >= tick) {
+            return;
+        }
+        self.ring.push_back((tick, poses.to_vec()));
+        self.newest = tick;
+        while self.ring.len() > self.cap_ticks.max(1) as usize {
+            self.ring.pop_front();
+        }
+    }
+
+    /// Ticks to rewind: `min(cap, ceil((rtt/2 + interp_delay) / tick_ms))`; zero when disabled.
+    pub fn rewind_ticks(enabled: bool, rtt_ms: u32, interp_delay_ms: u32, tick_ms: f32, max_rewind_ms: u32) -> u32 {
+        if !enabled || tick_ms <= 0.0 {
+            return 0;
+        }
+        let ms = (rtt_ms / 2 + interp_delay_ms) as f32;
+        let cap = (max_rewind_ms as f32 / tick_ms).floor() as u32;
+        ((ms / tick_ms).ceil() as u32).min(cap)
+    }
+
+    /// Pose of `peer` at `tick`, linearly interpolated between the nearest entries.
+    pub fn at(&self, peer: u64, tick: u64) -> Option<([f32; 3], f32)> {
+        let find = |e: &(u64, Vec<(u64, [f32; 3], f32)>)| e.1.iter().find(|p| p.0 == peer).map(|p| (e.0, p.1, p.2));
+        let mut prev = None;
+        for e in &self.ring {
+            let Some(cur) = find(e) else { continue };
+            if cur.0 >= tick {
+                let Some(p) = prev.filter(|p: &(u64, [f32; 3], f32)| p.0 < tick && cur.0 > p.0) else {
+                    return Some((cur.1, cur.2));
+                };
+                let t = (tick - p.0) as f32 / (cur.0 - p.0) as f32;
+                let l = |a: f32, b: f32| a + (b - a) * t;
+                return Some(([l(p.1[0], cur.1[0]), l(p.1[1], cur.1[1]), l(p.1[2], cur.1[2])], l(p.2, cur.2)));
+            }
+            prev = Some(cur);
+        }
+        prev.map(|p| (p.1, p.2))
+    }
+}
+
 #[cfg(test)]
 mod tests;

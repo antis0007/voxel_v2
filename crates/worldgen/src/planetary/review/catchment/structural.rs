@@ -165,11 +165,32 @@ impl RockPackage {
     }
 
     pub fn block(self, x: f64, y: f64, z: f64) -> BlockId {
-        match self.unit(x, y, z) {
+        Self::unit_block(self.unit(x, y, z))
+    }
+
+    fn unit_block(unit: usize) -> BlockId {
+        match unit {
             1 | 3 => BlockId::Sandstone,
             5 => BlockId::Limestone,
             _ => BlockId::Stone,
         }
+    }
+
+    /// `block` through gate 740: a thin interbed inside a bounded unit shows
+    /// the rock of the adjacent unit it repeats, read through the shared
+    /// `strata::interbed` lookup on the height above the dipping datum so the
+    /// interbeds follow the package's dip and folds. Older generators are
+    /// unchanged.
+    pub fn block_for(self, seed: u32, generator: u32, x: f64, y: f64, z: f64) -> BlockId {
+        let level = y - self.datum(x, z);
+        let unit = Self::CONTACTS_M.partition_point(|&h| h <= level);
+        if engine_voxel::uses_thin_interbeds(generator) && unit > 0 && unit < Self::CONTACTS_M.len()
+            && let Some((base, top, above)) = crate::planetary::strata::interbed(seed, level)
+            && crate::planetary::strata::interbed_fits(base, top, Self::CONTACTS_M[unit - 1], Self::CONTACTS_M[unit])
+        {
+            return Self::unit_block(if above { unit + 1 } else { unit - 1 });
+        }
+        Self::unit_block(unit)
     }
 }
 

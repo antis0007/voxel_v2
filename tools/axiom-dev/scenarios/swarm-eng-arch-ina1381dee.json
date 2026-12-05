@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-ina1381dee",
+ "parity": [
+  "ENG-ARCH-INA1381DEE"
+ ],
+ "note": "Runs /gamerule waterFollowsAllPlayers true, then checks it was applied by the engine (needs_ui false) and that a second query is also accepted.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule waterFollowsAllPlayers true",
+   "expect": {
+    "needs_ui": false
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule waterFollowsAllPlayers",
+   "expect": {
+    "needs_ui": false
+   }
+  }
+ ]
+}

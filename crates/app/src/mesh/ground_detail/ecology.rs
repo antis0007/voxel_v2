@@ -3,6 +3,7 @@
 //! share a border agree.
 use super::{GeneratedChunk, IVec3, hash};
 use crate::mesh::TreeFootprint;
+use engine_worldgen::TreeCanopy;
 
 pub(super) const PATCH_METRES: f32 = 9.0;
 
@@ -41,6 +42,12 @@ pub(super) struct Column {
     pub shade: f32,
     /// Share shaded by rainforest crowns.
     pub rainforest: f32,
+    /// Share covered by needle- and scale-leaved trees.
+    pub needles: f32,
+    /// Share covered by trees that shed broad leaves.
+    pub leaf_fall: f32,
+    /// Share under woody species, including bare trees.
+    pub wood_fall: f32,
     /// Trampled, root-heavy ring around a trunk.
     pub root: f32,
     /// Light-gap ring just outside a crown, where grass grows tallest.
@@ -74,6 +81,16 @@ impl Column {
             if t.rainforest {
                 c.rainforest = c.rainforest.max(shade);
             }
+            match t.canopy {
+                TreeCanopy::Conifer | TreeCanopy::Redwood | TreeCanopy::Cypress => {
+                    c.needles = c.needles.max(shade);
+                }
+                TreeCanopy::Leafless | TreeCanopy::Fungal => {}
+                _ => c.leaf_fall = c.leaf_fall.max(shade),
+            }
+            if t.canopy != TreeCanopy::Fungal {
+                c.wood_fall = c.wood_fall.max(shade);
+            }
             c.root = c.root.max(1.0 - smoothstep(0.5, 0.5 + reach.min(6.0) * 0.32, d));
             c.edge = c.edge.max(1.0 - ((n - 1.08) / 0.22).abs().min(1.0));
         }
@@ -82,20 +99,44 @@ impl Column {
     }
 }
 
+impl Column {
+    /// Tall-grass pockets on the 23 m sward mosaic, about a third of open turf.
+    pub fn pocket(&self) -> f32 {
+        smoothstep(0.48, 0.72, self.sward)
+    }
+
+    /// Depth of the standing sward, 0..=1. The turf mesh rises by it and the
+    /// blade clumps grow by it, so the mat and the blades are one stand: a
+    /// short open field, deep pockets, a lush light gap outside each crown,
+    /// thin under shade and worn to the soil in bare pockets and trunk rings.
+    pub fn sward_depth(&self) -> f32 {
+        let open = 0.18 + 0.30 * self.meadow * self.local;
+        let stand = open + self.pocket() * (0.42 + 0.25 * self.local) + 0.35 * self.edge;
+        stand.min(1.0)
+            * (1.0 - self.bare)
+            * (1.0 - 0.70 * self.shade)
+            * (1.0 - 0.95 * self.root)
+            * (1.0 - 0.25 * self.dry)
+    }
+}
+
 /// Trees whose crowns touch this chunk's columns.
 pub(super) fn local_trees(chunk: &GeneratedChunk) -> Vec<TreeFootprint> {
+    let mut out = Vec::new();
+    local_trees_into(chunk, &mut out);
+    out
+}
+
+/// Same trees as `local_trees`, in the same order, appended to a caller's
+/// (cleared) buffer so a worker can reuse its allocation.
+pub(super) fn local_trees_into(chunk: &GeneratedChunk, out: &mut Vec<TreeFootprint>) {
     let s = chunk.voxel_meters;
     let lo = (chunk.chunk * 32).as_vec3() * s;
     let hi = lo + glam::Vec3::splat(32.0 * s);
-    chunk
-        .trees
-        .iter()
-        .copied()
-        .filter(|t| {
-            let r = t.reach * 1.35;
-            t.x + r >= lo.x && t.x - r <= hi.x && t.z + r >= lo.z && t.z - r <= hi.z
-        })
-        .collect()
+    out.extend(chunk.trees.iter().copied().filter(|t| {
+        let r = t.reach * 1.35;
+        t.x + r >= lo.x && t.x - r <= hi.x && t.z + r >= lo.z && t.z - r <= hi.z
+    }));
 }
 
 #[cfg(test)]
@@ -103,7 +144,7 @@ mod tests {
     use super::*;
 
     fn tree(x: f32, z: f32) -> TreeFootprint {
-        TreeFootprint { x, z, base_y: 10.0, reach: 5.0, crown_low: 14.0, top: 20.0, rainforest: false }
+        TreeFootprint { x, z, base_y: 10.0, reach: 5.0, crown_low: 14.0, top: 20.0, rainforest: false, canopy: TreeCanopy::Broadleaf }
     }
 
     #[test]

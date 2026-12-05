@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in5167681b",
+ "parity": [
+  "ENG-ARCH-IN5167681B"
+ ],
+ "note": "--lazy-shadow-casters (off by default) defers near cutout + two-sided tuft shadow pipelines to first use; both builds timed via time_pipeline. Owner must measure startup compile count/ms; not measured",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "shadow_pipelines.lazy_casters": false
+   }
+  }
+ ]
+}

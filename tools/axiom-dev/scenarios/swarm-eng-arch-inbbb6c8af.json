@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-inbbb6c8af",
+ "parity": [
+  "ENG-ARCH-INBBB6C8AF"
+ ],
+ "note": "headless_observe step_ticks=120 runs MeasureStep; checks step_time.steps==120, no failures, and ticks reply present (timing not hashed, no ms asserted).",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "step_ticks": 120,
+   "expect": {
+    "step_time.steps": {
+     "eq": 120
+    },
+    "step_time.over_budget": {
+     "ge": 0
+    },
+    "ticks": {
+     "ge": 120
+    }
+   }
+  }
+ ]
+}

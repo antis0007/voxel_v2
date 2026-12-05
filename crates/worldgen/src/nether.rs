@@ -1,5 +1,8 @@
 //! Open-sky Nether regions derived from their parent planet, in world metres.
 use super::*;
+pub mod vertical;
+mod palace;
+pub use palace::origin_plan as palace_origin_plan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Biome {
@@ -47,7 +50,7 @@ fn regions(cfg: &WorldSampleConfig, direction: glam::DVec3) -> (Biome, f64, f64,
 }
 
 pub fn biome(cfg: &WorldSampleConfig, x_m: f32, z_m: f32) -> Option<Biome> {
-    (cfg.world_type == WorldType::Nether && cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR)
+    (cfg.world_type == WorldType::Nether && matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR))
         .then(|| regions(cfg, direction(x_m, z_m)).0)
 }
 
@@ -68,6 +71,25 @@ pub fn profile(cfg: &WorldSampleConfig, x: i32, z: i32) -> Profile {
         temperature: 1.0 - climate.temperature,
         moisture: 1.0 - climate.moisture,
         relief: 1.0 - climate.continentalness,
+    }
+}
+
+/// One owner for Nether dimension constants shared by portal travel, ambient
+/// hazards and generation. Values are unchanged from their original sources.
+pub mod dimension {
+    /// World system switch that makes ambient heat optional.
+    pub const HEAT_SYSTEM: &str = "hell_heat";
+    /// Damage per heat step while Fire or Lava is at the feet, below them or at head height.
+    pub const HEAT_DAMAGE: f32 = engine_content::portal_layout::HELL_HEAT_DAMAGE;
+    pub const HEAT_STEP_SECONDS: f32 = engine_content::portal_layout::HELL_HEAT_STEP_SECONDS;
+    /// Accepted basalt frame opening in metres, independent of voxel scale.
+    pub const GATE_MIN_ACROSS_M: f32 = 2.0;
+    pub const GATE_MAX_ACROSS_M: f32 = 4.0;
+    pub const GATE_MIN_HEIGHT_M: f32 = 3.0;
+    pub const GATE_MAX_HEIGHT_M: f32 = 5.0;
+    pub fn gate_opening(across_m: f32, height_m: f32) -> bool {
+        (GATE_MIN_ACROSS_M..=GATE_MAX_ACROSS_M).contains(&across_m)
+            && (GATE_MIN_HEIGHT_M..=GATE_MAX_HEIGHT_M).contains(&height_m)
     }
 }
 
@@ -215,7 +237,7 @@ fn mirror_column(cfg: &WorldSampleConfig, direction: glam::DVec3) -> ColumnSampl
         seed ^ 0x5249_4654,
     );
     let cut = (fracture - 0.5).abs();
-    let region = (cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR).then(|| regions(cfg, direction));
+    let region = (matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR)).then(|| regions(cfg, direction));
     let mut channel = 0.008 + 0.022 * rain;
     let mut basin_line = 0.16 + 0.38 * ocean;
     let mut lift = 0.0;
@@ -270,13 +292,13 @@ fn mirror_column(cfg: &WorldSampleConfig, direction: glam::DVec3) -> ColumnSampl
 fn ruin_ground(cfg: &WorldSampleConfig, surface: BlockId) -> bool {
     matches!(surface, BlockId::Hellstone | BlockId::Ash)
         || (cfg.hell_mirror() && matches!(surface, BlockId::Gravel | BlockId::Sandstone | BlockId::Clay))
-        || (cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR && matches!(surface, BlockId::Basalt | BlockId::FungalSoil))
+        || (matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR) && matches!(surface, BlockId::Basalt | BlockId::FungalSoil))
 }
 
 /// Soot-dark stalks and low, harvestable amber caps. One deterministic colony
 /// per patch; the footprint is entirely inside that patch at every voxel scale.
 fn hell_growth(cfg: &WorldSampleConfig, p: IVec3, c: ColumnSample) -> BlockId {
-    let max_height = if cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR { 9.0 } else { 5.0 };
+    let max_height = if matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR) { 9.0 } else { 5.0 };
     if (p.y - c.height) as f32 * cfg.voxel_meters() > max_height || c.surface == BlockId::Lava { return BlockId::Air; }
     let scale = cfg.voxel_meters();
     let m = (p.as_vec3() + glam::Vec3::splat(0.5)) * scale;
@@ -410,7 +432,7 @@ pub(super) fn ruin_site(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<(f3
             continue;
         }
         let reach = match style & 6 {
-            4 | 6 if cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR => 5.5,
+            4 | 6 if matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR) => 5.5,
             _ if style & 2 == 0 => 6.0,
             _ => 4.0,
         };
@@ -445,7 +467,7 @@ pub(super) fn ruin_column_with(
     if x >= -2.0 - v * 0.5 && x < -2.0 + v * 0.5 && z >= -3.0 - v * 0.5 && z < -3.0 + v * 0.5 {
         return Some(solid(v, BlockId::SalvageCrate));
     }
-    let regional_layout = cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR;
+    let regional_layout = matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR);
     if regional_layout && style & 6 == 4 {
         // A ruined cultivator shelter. The roof shades ground suitable for caps.
         if ax < 5.5 && az < 4.5 {
@@ -492,6 +514,8 @@ pub(super) fn block_with(cfg: &WorldSampleConfig, p: IVec3, c: ColumnSample, pro
     if p.y <= cfg.min_world_y() + cfg.blocks_for_span(1.0) {
         return BlockId::Bedrock;
     }
+    if let Some(block) = palace::block(cfg, p) { return block; }
+    if let Some(block)=vertical::block(cfg,p){return block;}
     if p.y > c.height {
         let above = p.y - c.height;
         if cfg.hell_ruins()
@@ -537,6 +561,14 @@ pub(super) fn block_with(cfg: &WorldSampleConfig, p: IVec3, c: ColumnSample, pro
     } else { BlockId::Basalt }
 }
 
+const CAMP_ENCOUNTER_Y: i32 = 500;
+const CAMP_ENCOUNTER_Z: i32 = 1;
+
+/// The x component of a camp key packs both grid axes and can span i32.
+pub fn is_camp_encounter_id(id: IVec3) -> bool {
+    id.y == CAMP_ENCOUNTER_Y && id.z == CAMP_ENCOUNTER_Z
+}
+
 /// Camps near the player. Identity is the grid cell, so a clear survives reconnect.
 pub fn encounters(cfg: &WorldSampleConfig, player: glam::Vec3) -> Vec<(IVec3, glam::Vec3, u32)> {
     if cfg.generator_version < crate::SEEDED_REALMS {
@@ -547,7 +579,7 @@ pub fn encounters(cfg: &WorldSampleConfig, player: glam::Vec3) -> Vec<(IVec3, gl
     let mut out = Vec::new();
     for dz in -1..=1 {
         for dx in -1..=1 {
-            let candidate = if cfg.generator_version == engine_voxel::HELL_BIOME_GENERATOR {
+            let candidate = if matches!(cfg.generator_version, engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR) {
                 ruin_site(cfg, ix + dx, iz + dz).map(|(x, z, _)| (x, z))
             } else {
                 camp_at(cfg, ix + dx, iz + dz)
@@ -571,7 +603,8 @@ pub fn encounters(cfg: &WorldSampleConfig, player: glam::Vec3) -> Vec<(IVec3, gl
                 None if cfg.hell_ecology() => [12, 12, 21, 21, 25][roll as usize % 5],
                 None => roll % 6,
             };
-            out.push((IVec3::new(gx.wrapping_mul(4096).wrapping_add(gz), 500, 1), feet, kind));
+            let id = IVec3::new(gx.wrapping_mul(4096).wrapping_add(gz), CAMP_ENCOUNTER_Y, CAMP_ENCOUNTER_Z);
+            out.push((id, feet, kind));
         }
     }
     out

@@ -62,7 +62,7 @@ const ROMAN: [&str; 5] = ["I", "II", "III", "IV", "V"];
 const LOCKED: Color32 = Color32::from_rgb(0xd8, 0x7a, 0x5c);
 
 /// A rune above the held wand's tier. With no wand held nothing is locked.
-fn locked(rune: &engine_content::runes::Rune, wand: u32) -> bool {
+pub(super) fn locked(rune: &engine_content::runes::Rune, wand: u32) -> bool {
     wand > 0 && rune.tier as u32 > wand
 }
 
@@ -93,7 +93,7 @@ fn hue_name(hue: Hue) -> &'static str {
 }
 
 /// Tooltip of one rune: name, then at most three stat lines read straight off the table.
-fn tooltip(ui: &mut egui::Ui, id: RuneId, sight: bool, wand: u32) {
+pub(super) fn tooltip(ui: &mut egui::Ui, id: RuneId, sight: bool, wand: u32) {
     let rune = runes::TABLE.rune(id);
     ui.label(RichText::new(&rune.name).strong().color(ink(id, sight)));
     let mut kind = role_name(rune.role).to_owned();

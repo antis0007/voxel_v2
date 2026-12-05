@@ -1,0 +1,43 @@
+{
+ "id": "swarm-eng-ux-11",
+ "parity": [
+  "ENG-UX-11"
+ ],
+ "note": "voice_probe: with the switch forced off the speaker is not heard; with it as-is, reports distance 4 m and, with samples, one rendered stream.",
+ "steps": [
+  {
+   "op": "voice_probe",
+   "offset_m": [
+    4,
+    0,
+    0
+   ],
+   "rules_proximity_voice": false,
+   "expect": {
+    "heard": false,
+    "distance_m": {
+     "gt": 3.9
+    },
+    "range_m": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "voice_probe",
+   "offset_m": [
+    4,
+    0,
+    0
+   ],
+   "samples": 64,
+   "expect": {
+    "rendered.samples": 64,
+    "rendered.streams": 1,
+    "distance_m": {
+     "lt": 4.1
+    }
+   }
+  }
+ ]
+}

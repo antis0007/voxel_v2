@@ -8,7 +8,7 @@ use crate::protocol::PlayerId;
 use crate::social;
 
 mod world;
-pub use world::{Coord, DAY_TICKS, StatusOp, Weather, WorldChange, day_fraction, ticks};
+pub use world::{CityOp, Coord, DAY_TICKS, StatusOp, Weather, WorldChange, day_fraction, ticks};
 
 pub const MAX_REASON: usize = 96;
 
@@ -252,6 +252,7 @@ pub fn parse_for(line: &str, names: &[String]) -> Result<Command, String> {
         "weather" => Ok(Command::World { target: None, change: world::weather(&rest)? }),
         "gamerule" => Ok(Command::World { target: None, change: world::gamerule(&rest)? }),
         "summon" => Ok(Command::World { target: None, change: world::summon(&rest)? }),
+        "city" => Ok(Command::World { target: None, change: world::city(&rest)? }),
         "worldborder" => Ok(Command::World { target: None, change: world::border(&rest)? }),
         "effect" => Ok(Command::World { target: None, change: world::status(&rest)? }),
         "give" => {
@@ -327,7 +328,7 @@ pub fn execute(actor: PlayerId, command: &Command, view: &dyn ServerView) -> Out
                         .to_owned(),
                 );
                 outcome.private.push(
-                    "/weather <clear|rain|thunder> /gamerule <rule> [true|false] /give [player] <item> [count] /summon <creature> /worldborder <metres|off> /effect <give <name> <seconds> [level]|clear>"
+                    "/weather <clear|rain|thunder> /gamerule <rule> [true|false] /give [player] <item> [count] /summon <creature> /city [sell <item> [count]|buy [count]] /worldborder <metres|off> /effect <give <name> <seconds> [level]|clear>"
                         .to_owned(),
                 );
                 outcome.private.push(

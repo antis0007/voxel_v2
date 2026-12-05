@@ -30,11 +30,10 @@ pub(super) fn action(world: &mut World, player: Vec3, action: Action) {
         return;
     }
     let k = (site.x, site.y, site.z);
-    let node = world
-        .factory
-        .nodes
-        .get_mut(&site)
-        .expect("checked fabricator");
+    let Some(node) = world.factory.nodes.get_mut(&site) else {
+        world.expedition.say("Nearby Fabricator Required");
+        return;
+    };
     let production = Arc::make_mut(&mut world.factory.chips.production);
     let mut moved_from = None;
     let result: Result<&str, &str> = (|| {
@@ -143,7 +142,7 @@ pub(super) fn action(world: &mut World, player: Vec3, action: Action) {
                     .iter()
                     .position(|o| o.site == k)
                     .ok_or("No Production Order")?;
-                let sand = production.orders[index].sand;
+                let sand = production.orders.get(index).ok_or("No Production Order")?.sand;
                 let mut inventory = world.inventory.clone();
                 if sand > 0
                     && inventory

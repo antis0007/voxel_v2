@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-obsd235af31",
+ "parity": [
+  "ENG-ARCH-OBSD235AF31"
+ ],
+ "note": "Read-only op habitat_observe{cell,night,danger,roll,kind} replies realm,biome,night,danger,rows,admitted,pick,mutation. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "habitat_observe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "night": true,
+   "danger": 0,
+   "roll": 0,
+   "expect": {
+    "night": true,
+    "rows": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

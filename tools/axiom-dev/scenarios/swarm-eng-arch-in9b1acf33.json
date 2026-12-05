@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in9b1acf33",
+ "parity": [
+  "ENG-ARCH-IN9B1ACF33"
+ ],
+ "note": "replay reply always adds residency{chunks_a,chunks_b,hash_a,hash_b,same}; shared residency_digest reuses fnv1a. Compiles; owner must measure same over 1200 ticks; NOT measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "residency"
+   ],
+   "expect": {
+    "same": true,
+    "residency.same": true,
+    "residency.chunks_a": 0,
+    "residency.chunks_b": 0
+   }
+  }
+ ]
+}

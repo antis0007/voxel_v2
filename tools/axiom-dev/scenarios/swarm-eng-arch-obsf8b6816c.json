@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsf8b6816c",
+ "parity": [
+  "ENG-ARCH-OBSF8B6816C"
+ ],
+ "note": "New read-only op crew_probe{} replies enabled,crew_size,members,spirits,constructors,with_task,cargo,planks,magic,capacity. No summon action. Compiles; NOT measured in engine.",
+ "steps": [
+  {
+   "op": "crew_probe",
+   "expect": {
+    "spirits": 0,
+    "capacity": 64
+   }
+  }
+ ]
+}

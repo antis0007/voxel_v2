@@ -1,0 +1,37 @@
+{
+ "id": "swarm-a08-08",
+ "parity": [
+  "A08-08"
+ ],
+ "note": "industry_probe plasma_release_cells: 1000K→0, 1500K→1, 3000K→4, 20000K→8 cap.",
+ "steps": [
+  {
+   "op": "industry_probe",
+   "kelvin": 1000,
+   "expect": {
+    "plasma_release_cells": 0
+   }
+  },
+  {
+   "op": "industry_probe",
+   "kelvin": 1500,
+   "expect": {
+    "plasma_release_cells": 1
+   }
+  },
+  {
+   "op": "industry_probe",
+   "kelvin": 3000,
+   "expect": {
+    "plasma_release_cells": 4
+   }
+  },
+  {
+   "op": "industry_probe",
+   "kelvin": 20000,
+   "expect": {
+    "plasma_release_cells": 8
+   }
+  }
+ ]
+}

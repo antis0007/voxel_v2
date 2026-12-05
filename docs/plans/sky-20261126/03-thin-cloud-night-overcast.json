@@ -1,0 +1,160 @@
+{
+ "action": "create",
+ "objective": "Add the optical effects of thin cloud that the reference photographs show and the engine lacks or fakes: an ice veil and long cirrus fibres, moonlight as reflected sunlight, forward-scattered moonlit cloud, the diffraction corona, iridescence from droplet size, a physical 22 degree halo, transmitted overcast light, and stratiform bands. Run after 02-cloud-light (it uses that mission's droplet phase function and per-layer droplet diameter). Rules for every step: colour must come out of transport (transmittance LUT, phase function, optical depth, irradiance). Do not add or keep a tint, palette, hue mix, saturation or grade to reach a reference colour. Extend the named function; do not add a second atmosphere, cloud or sun model. A WGSL struct is declared once. Tunables go in the named RON table, not in Rust. Reference photographs and measured targets: docs/art/SKY_REFERENCE_20261126.md.",
+ "paths": [
+  "crates/app/src/shaders/cloud_shader.wgsl",
+  "crates/app/src/shaders/sky_shader.wgsl",
+  "crates/app/src/shaders/cloud_morphology.wgsl",
+  "crates/app/src/world.rs",
+  "assets/atmosphere.ron"
+ ],
+ "steps": [
+  {
+   "title": "Cirrostratus veil and long cirrus fibres",
+   "task": "The high layer is at most 240 m thick, marched in 24 steps, with fibres deliberately shortened (see the comment 'Long fibres fan out from the zenith under perspective' in sample_cirrus_density), and it is cut by 55% under low cloud (`w.high_amount *= 1.0 - smoothstep(0.30, 0.90, w.low_amount) * 0.55`). The reference skies need two forms the layer cannot make: a wide featureless ice veil of optical depth 0.05 to 0.3 that greys the upper sky and carries the sun's glow, and isolated bright fibre streaks tens of kilometres long. In cirrus_form_weights add a veil form with smooth density and kilometre-scale variation only. For fibres, raise the along-wind to cross-wind aspect to at least 40:1 and fade fibre contrast with elevation above 50 degrees instead of shortening them everywhere. Remove the high-layer suppression under low cover: an observer under broken low cloud still sees cirrus through the gaps; occlusion already handles the rest.",
+   "acceptance": "cirrus_form_weights returns a veil weight; the high_amount suppression line is gone; step count for the high layer unchanged. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S4 -Label cirrus-veil, before and after, same executable settings. Target from photos 20261124_162841/162845: grey-green upper sky from the veil, and one cream fibre streak about 25 degrees long and under 1 degree thick, brighter than the sky behind it.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/cloud_morphology.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 825
+    },
+    {
+     "path": "crates/app/src/shaders/cloud_morphology.wgsl",
+     "line": 183
+    }
+   ]
+  },
+  {
+   "title": "Moonlight is reflected sunlight",
+   "task": "Moon colour is an authored blue `[0.46, 0.58, 0.84]` in world.rs and the flat-world moon is always opposite the sun (`moon_dir = -sun_dir`), so it is always full. Derive moon irradiance instead: sun irradiance * lunar albedo (0.106, 0.094, 0.080, slightly red) * (moon angular radius)^2 * phase_function(phase angle), with the Lommel-Seeliger phase already used by cel_moon, then atmospheric transmittance from the LUT along the moon direction (a low moon is orange). Put the albedo in assets/atmosphere.ron on the preset. Do not change moon_dir in this step. The moon disc in sky_shader.wgsl must use the same irradiance and transmittance so the disc and the light it casts agree.",
+   "acceptance": "`rg -n \"0\\.46, 0\\.58, 0\\.84\" crates/app/src` returns nothing; moon colour has one derivation used by the disc, the ground light and the cloud march. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S7 -Label moonlight, before and after, same executable settings. Target from photo 20261123_180022: disc white, the lit cloud around it warm grey (#87856c in the photo), no blue cast.",
+   "paths": [
+    "crates/app/src/world.rs",
+    "crates/app/src/shaders/sky_shader.wgsl",
+    "assets/atmosphere.ron",
+    "crates/app/src/render/atmosphere.rs"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/world.rs",
+     "line": 469
+    },
+    {
+     "path": "crates/app/src/shaders/sky_shader.wgsl",
+     "line": 213
+    }
+   ]
+  },
+  {
+   "title": "Moon lights the clouds with the droplet phase",
+   "task": "The moon term in march_layer_core is `moon_light * (beer0 * phase_moon * 0.55 + beer1 * 0.020)` with a Cornette-Shanks g of 0.45: no forward peak, an authored 0.55, and no multiple scattering. Use the same lighting function as the sun: the layer's droplet phase function from mission 02 (cirrus_phase for the high layer), the same scattering orders, and the moon irradiance from the previous step. The light march already switches to the moon direction when night > 0.7; make that switch choose whichever of sun and moon delivers more irradiance at the sample so there is no dark gap at dusk.",
+   "acceptance": "The sun and moon contributions call the same lighting code with different (direction, irradiance); the literals 0.55 and 0.020 are gone. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S7 -Label moon-cloud, before and after, same executable settings. Target from photo 20261123_180022: thin cloud within 10 degrees of the moon glows by forward scattering, texture visible, falling to black beyond about 20 degrees.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 1681
+    }
+   ]
+  },
+  {
+   "title": "Diffraction corona through thin cloud",
+   "task": "The moon's `halo` and `corona` are pow() lobes (`pow(cos_angle, 280) * 0.12`, `pow(cos_angle, 18) * 0.022`). Replace both with the diffraction corona of water droplets, for the sun and the moon. For a ray within 15 degrees of the body that crosses cloud of optical depth tau: L = E_body * tau * exp(-tau) * P(theta), where per colour channel P = (2 * J1(x) / x)^2 * (x^2 / (4 * pi)) normalised, x = pi * d * sin(theta) / lambda, lambda = 680, 550, 440 nm, d the layer droplet diameter. Average three values of d (0.85 d, d, 1.15 d) so the rings stay soft. Use a rational or polynomial J1 valid for x in 0 to 40 (Abramowitz and Stegun 9.4.4 and 9.4.6); put it in one shared function. tau along the view ray is the cloud pass's (1 - alpha) transmittance: use -log of it. Add the term where the body is composited over cloud, not inside the march.",
+   "acceptance": "`rg -n \"280\\.0|, 18\\.0\\)\" crates/app/src/shaders/sky_shader.wgsl` returns nothing; one bessel_j1 function exists. With d = 14 micrometres the first red maximum falls 3 to 4 degrees from the body. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S7 -Label corona, before and after, same executable settings. Target from photo 20261123_180022: blue-white inner aureole about 3 disc diameters wide, brown-orange ring outside it, no corona in clear sky.",
+   "paths": [
+    "crates/app/src/shaders/sky_shader.wgsl",
+    "crates/app/src/shaders/cloud_composite.wgsl",
+    "crates/app/src/shaders/atmosphere_shared.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/sky_shader.wgsl",
+     "line": 222
+    }
+   ]
+  },
+  {
+   "title": "Iridescence from droplet size",
+   "task": "Iridescent cloud is the same diffraction as the corona, seen farther from the sun on cloud whose droplets are small and nearly one size; the colour bands follow lines of equal droplet size, which follow the cloud's edge. Reuse the corona function. Give the mid and high layers a local droplet diameter d(x) = mix(d_edge, d_core, smoothstep(0, 0.35, density / layer_peak_density)) with d_edge 2 micrometres and d_core the layer value, using the density the march already has. Accumulate in the march, for samples with tau_from_camera < 1 and angle to the sun between 5 and 40 degrees, the single scatter term E_sun * T_sun * sigma * P(theta, d(x)) with no size averaging. Enable only where the existing lenticular or wave-cloud form weight is non-zero, so ordinary cumulus stays white.",
+   "acceptance": "No colour ramp, hue rotation or palette is used: colour appears only through the three wavelengths in x. The term is zero where the wave-cloud weight is zero. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S8 -Label iridescence, before and after, same executable settings. Target from photo ed6rgbq2n97c1: pastel pink, green and cyan bands that run parallel to the cloud edge, strongest 10 to 25 degrees from the sun, on cloud that is still sunlit while lower cloud is dark.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/cloud_morphology.wgsl",
+    "crates/app/src/shaders/atmosphere_shared.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 916
+    }
+   ]
+  },
+  {
+   "title": "Ice halo scales with optical depth",
+   "task": "cirrus_phase adds the 22 degree halo as `exp(-pow((cos_theta - 0.9272) / 0.040, 2)) * 0.08 * halo_elev_weight`, for the sun only, at a fixed strength. A halo is single scattering by hexagonal ice: it is visible only through thin cloud and has a sharp inner edge and a soft outer edge. Make the strength tau * exp(-tau) of the cirrus along the view ray, apply it for the moon as well, and shape it with a one-sided profile: zero inside 21.7 degrees, peak at 22.0, exponential fall to 26 degrees. Split by wavelength with inner edges at 21.54 (680 nm), 21.84 (550 nm) and 22.37 (440 nm) degrees so the inner rim is red by refraction, not by tint. Drop halo_elev_weight if it has no physical meaning.",
+   "acceptance": "The halo term has no fixed 0.08 strength and is computed for whichever body lights the layer. Inner edge is red, outer blue-white. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S4 -Label halo, before and after, same executable settings. With the veil from step 1 a faint ring appears at 22 degrees; with no cirrus there is none.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 710
+    }
+   ]
+  },
+  {
+   "title": "Overcast light is transmitted, not dimmed",
+   "task": "Under a full deck the ground is lit by `sun_intensity *= 1.0 - sun_occlusion * 0.65` plus authored overcast_ambient, overcast_top and overcast_horizon colours in world.rs. Replace them with the two-stream diffuse transmittance of the deck: T = (2/3 + mu0 + (2/3 - mu0) * exp(-tau / mu0)) / (4/3 + (1 - g) * tau) for conservative scattering (Meador and Weaver 1980, Eddington), mu0 the sun's cosine, g = 0.85, tau the deck optical depth from the same weather summary the cloud shadow uses (find it; do not add a second coverage value). The direct beam is exp(-tau / mu0); the rest of T arrives as diffuse light from the deck underside with the CIE overcast distribution L(theta) = Lz * (1 + 2 sin(theta)) / 3. Colour is the sun's transmittance colour at deck altitude plus the sky above, both already computed. Delete the three authored overcast colours.",
+   "acceptance": "`rg -n \"overcast_ambient|overcast_top|overcast_horizon|sun_occlusion \\* 0\\.65\" crates/app/src` returns nothing. Ground irradiance under tau = 20, mu0 = 0.3 is 8 to 12% of clear sky. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S6 -Label overcast, before and after, same executable settings. Target from photos 20261125_173450/173540/173558: sky luminance within 15% from horizon to zenith, no shadows, ground and water take the sky's neutral blue-grey.",
+   "paths": [
+    "crates/app/src/world.rs",
+    "crates/app/src/shaders/world_shader.wgsl",
+    "crates/app/src/shaders/cloud_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/world.rs",
+     "line": 604
+    }
+   ]
+  },
+  {
+   "title": "Stratiform bands with lens edges",
+   "task": "Photos 20261123_175615 and 175654 show the cloud form that dominates the owner's dusk references: long flat bands, each a thin lens tapering to nothing at both edges, stacked at slightly different heights and all parallel. sample_mid_density (altocumulus and altostratus) has no such form. Add a band form to the mid layer: coverage stretched at least 12:1 along the layer wind, vertical profile sqrt(1 - r^2) across the band so thickness goes smoothly to zero at the edges, two or three band sub-decks 150 to 400 m apart inside the existing mid slab bounds, and no small-scale billow. Drive its weight from the existing altostratus weather weight; do not add a weather channel.",
+   "acceptance": "The mid layer bounds and step count are unchanged; no new weather texture channel or uniform. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S1 -Label bands, before and after, same executable settings. Target: at least three separate horizontal bands within 15 degrees of the horizon whose ends feather out, each under 1.5 degrees thick, with open sky between them.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/cloud_morphology.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 916
+    }
+   ]
+  }
+ ],
+ "sourceContextVersion": 1,
+ "settings": {
+  "provider": "claude",
+  "publication": "review",
+  "checks": "compile",
+  "maxAttempts": 12,
+  "maxMinutes": 60
+ }
+}

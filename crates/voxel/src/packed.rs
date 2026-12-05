@@ -3,13 +3,15 @@
 //! Palette order is first appearance, so equal inputs pack to equal bytes.
 use engine_content::BlockId;
 
-/// Widest palette stored as indices; a wider one costs more than plain ids.
-pub const MAX_PALETTE: usize = 16;
+/// Widest palette stored as indices. An index is at most a byte, half a plain id, so every array
+/// with this many distinct blocks or fewer packs smaller than dense.
+pub const MAX_PALETTE: usize = 256;
 
 /// Block array held as one value, palette indices or plain ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackedBlocks {
     Uniform { block: BlockId, len: usize },
+    /// `bits` (1, 2, 4 or 8) per cell, low cell first in each word.
     Indexed { palette: Box<[BlockId]>, bits: u8, words: Box<[u64]>, len: usize },
     Dense(Box<[BlockId]>),
 }
@@ -18,42 +20,45 @@ fn index_bits(distinct: usize) -> u8 {
     match distinct {
         0..=2 => 1,
         3..=4 => 2,
-        _ => 4,
+        5..=16 => 4,
+        _ => 8,
     }
 }
+
+/// Palette slot not yet assigned. Wider than a slot so no real slot equals it.
+const NO_ENTRY: u16 = u16::MAX;
 
 impl PackedBlocks {
     /// Packs `blocks` into the smallest of the three forms.
     pub fn pack(blocks: &[BlockId]) -> Self {
-        let mut slot = [u8::MAX; BlockId::COUNT];
-        let mut palette = Vec::with_capacity(MAX_PALETTE);
+        let Some(&first) = blocks.first() else { return Self::Dense(Box::default()) };
+        // One value is the common case for sky and deep rock; it needs no table.
+        if blocks.iter().all(|&block| block == first) {
+            return Self::Uniform { block: first, len: blocks.len() };
+        }
+        let mut slot = [NO_ENTRY; BlockId::COUNT];
+        let mut palette = Vec::with_capacity(16);
         for &block in blocks {
             let entry = &mut slot[block as usize];
-            if *entry == u8::MAX {
+            if *entry == NO_ENTRY {
                 if palette.len() == MAX_PALETTE {
                     return Self::Dense(blocks.into());
                 }
-                *entry = palette.len() as u8;
+                *entry = palette.len() as u16;
                 palette.push(block);
             }
         }
-        match palette.as_slice() {
-            [] => Self::Dense(Box::default()),
-            &[block] => Self::Uniform { block, len: blocks.len() },
-            _ => {
-                let bits = index_bits(palette.len());
-                let per_word = 64 / usize::from(bits);
-                let words = blocks
-                    .chunks(per_word)
-                    .map(|cells| {
-                        cells.iter().enumerate().fold(0u64, |word, (k, &block)| {
-                            word | u64::from(slot[block as usize]) << (k * usize::from(bits))
-                        })
-                    })
-                    .collect();
-                Self::Indexed { palette: palette.into(), bits, words, len: blocks.len() }
-            }
-        }
+        let bits = index_bits(palette.len());
+        let per_word = 64 / usize::from(bits);
+        let words = blocks
+            .chunks(per_word)
+            .map(|cells| {
+                cells.iter().enumerate().fold(0u64, |word, (k, &block)| {
+                    word | u64::from(slot[block as usize]) << (k * usize::from(bits))
+                })
+            })
+            .collect();
+        Self::Indexed { palette: palette.into(), bits, words, len: blocks.len() }
     }
 
     pub fn len(&self) -> usize {
@@ -84,10 +89,10 @@ impl PackedBlocks {
             Self::Uniform { block, .. } => Some(*block),
             Self::Dense(blocks) => blocks.get(index).copied(),
             Self::Indexed { palette, bits, words, .. } => {
-                let bits = usize::from(*bits);
-                let per_word = 64 / bits;
-                let word = words.get(index / per_word)?;
-                let entry = (word >> ((index % per_word) * bits)) & ((1 << bits) - 1);
+                // `bits` is a power of two, so the word and the offset in it are a shift and a mask.
+                let shift = bits.trailing_zeros();
+                let word = words.get(index >> (6 - shift))?;
+                let entry = (word >> ((index & ((64 >> shift) - 1)) << shift)) & ((1u64 << bits) - 1);
                 palette.get(entry as usize).copied()
             }
         }
@@ -101,7 +106,7 @@ impl PackedBlocks {
             Self::Dense(blocks) => out.extend_from_slice(blocks),
             Self::Indexed { palette, bits, words, len } => {
                 let Some(&first) = palette.first() else { return };
-                // A full table lets the masked lookup skip its bounds check.
+                // A full table indexed by a byte needs no bounds check.
                 let mut table = [first; MAX_PALETTE];
                 for (entry, &block) in table.iter_mut().zip(palette.iter()) {
                     *entry = block;
@@ -112,9 +117,7 @@ impl PackedBlocks {
                 out.reserve_exact(*len);
                 for (&word, start) in words.iter().zip((0..*len).step_by(per_word)) {
                     let cells = per_word.min(*len - start);
-                    out.extend((0..cells).map(|k| {
-                        table[((word >> (k * bits)) & mask) as usize % MAX_PALETTE]
-                    }));
+                    out.extend((0..cells).map(|k| table[usize::from(((word >> (k * bits)) & mask) as u8)]));
                 }
             }
         }
@@ -130,8 +133,8 @@ impl PackedBlocks {
     pub fn allocation_bytes(&self) -> usize {
         match self {
             Self::Uniform { .. } => 0,
-            Self::Indexed { palette, words, .. } => palette.len() + words.len() * 8,
-            Self::Dense(blocks) => blocks.len(),
+            Self::Indexed { palette, words, .. } => size_of_val(&palette[..]) + size_of_val(&words[..]),
+            Self::Dense(blocks) => size_of_val(&blocks[..]),
         }
     }
 }
@@ -168,7 +171,7 @@ mod tests {
 
     #[test]
     fn palette_widths_follow_the_distinct_count() {
-        for (distinct, bits) in [(2, 1), (3, 2), (4, 2), (5, 4), (16, 4)] {
+        for (distinct, bits) in [(2, 1), (3, 2), (4, 2), (5, 4), (16, 4), (17, 8), (200, 8)] {
             let packed = round_trips(&striped(distinct, PADDED));
             let PackedBlocks::Indexed { bits: got, words, .. } = &packed else {
                 panic!("{distinct} ids should be indexed, got {packed:?}");
@@ -179,10 +182,12 @@ mod tests {
     }
 
     #[test]
-    fn seventeen_ids_stay_dense() {
+    fn a_byte_palette_is_half_of_dense_and_bytes_count_the_id_width() {
         let packed = round_trips(&striped(17, PADDED));
-        assert!(matches!(packed, PackedBlocks::Dense(_)));
-        assert_eq!(packed.allocation_bytes(), PADDED);
+        assert!(matches!(packed, PackedBlocks::Indexed { bits: 8, .. }));
+        let dense = PADDED * size_of::<BlockId>();
+        assert!(packed.allocation_bytes() <= dense / 2 + 64, "{} of {dense}", packed.allocation_bytes());
+        assert_eq!(PackedBlocks::Dense(striped(17, PADDED).into()).allocation_bytes(), dense);
     }
 
     #[test]

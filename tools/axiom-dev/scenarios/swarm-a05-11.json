@@ -1,0 +1,29 @@
+{
+ "id": "swarm-a05-11",
+ "parity": [
+  "A05-11"
+ ],
+ "note": "Places a MiningDrill in bore mode 3 via quarry_probe live and checks live.mode==3. The 512-cell body cap is not asserted: the space-system enable syntax and drill power setup were not confirmed.",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "MiningDrill",
+   "shape": 0,
+   "width": 3,
+   "length": 3,
+   "target": 0,
+   "mode": 3,
+   "facing": 0,
+   "live": true,
+   "ticks": 120,
+   "expect": {
+    "live.mode": 3
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-k02",
+ "parity": [
+  "ENG-ARCH-K02"
+ ],
+ "note": "Recomposes world_shader.wgsl via shader_check and asserts the shadow-side fill ambient code still compiles/validates (ok true). Luminance A/B not measurable headless.",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "ok": true
+   }
+  }
+ ]
+}

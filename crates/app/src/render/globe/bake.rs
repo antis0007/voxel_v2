@@ -64,7 +64,7 @@ pub fn material_index(surface: BlockId) -> u8 {
         // Crater lakes report Water; the bed colour shows where shore samples blend.
         BlockId::Mud | BlockId::Clay | BlockId::Water => 6,
         BlockId::Sandstone => 7,
-        BlockId::Leaves | BlockId::PineLeaves => 8,
+        BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves => 8,
         BlockId::Log => 9,
         BlockId::Ice => 10,
         BlockId::Hellstone => 11,

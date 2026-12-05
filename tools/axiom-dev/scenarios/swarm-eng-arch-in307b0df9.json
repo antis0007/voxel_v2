@@ -1,0 +1,47 @@
+{
+ "id": "swarm-eng-arch-in307b0df9",
+ "parity": [
+  "ENG-ARCH-IN307B0DF9"
+ ],
+ "note": "planet_terrain_probe overturned_limbs_ab:true adds same-grid off/on A/B (riser_fraction, bed variety, digest, hinge_share) for --tilted-overturned-limbs. Seed-74 gain NOT measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 16,
+   "overturned_limbs_ab": true,
+   "expect": {
+    "overturned_limbs_ab.applies": true,
+    "overturned_limbs_ab.hinge_share": {
+     "ge": 0
+    },
+    "overturned_limbs_ab.off.riser_fraction": {
+     "ge": 0
+    },
+    "overturned_limbs_ab.on.riser_fraction": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 16,
+   "overturned_limbs_ab": true,
+   "expect": {
+    "overturned_limbs_ab.applies": true,
+    "overturned_limbs_ab.hinge_share": {
+     "le": 1
+    }
+   }
+  }
+ ]
+}

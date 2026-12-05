@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l009",
+ "parity": [
+  "L009"
+ ],
+ "note": "Probes hell_gate_probe in the default world: expects non-Nether (heat gated off) and full-positive health, so ambient heat can't hurt.",
+ "steps": [
+  {
+   "op": "hell_gate_probe",
+   "expect": {
+    "nether": false,
+    "health": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

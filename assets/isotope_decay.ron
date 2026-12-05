@@ -1,0 +1,55 @@
+// Decay chains for stored industrial waste (owner M14, system `radiation_decay`).
+// Read by crates/app/src/world/industry/radiation.rs; assets/isotopes.ron is the separation table.
+//
+// packed:          row a packed waste item starts as (1000 atoms per item).
+// half_life_ticks: fixed 120 Hz steps; 0 = stable.
+// decay_to:        id of the daughter row; None ends the chain.
+// emit:            dose per 1000 atoms, before shielding and distance.
+// heat_mw:         milliwatts of decay heat per 1000 atoms.
+// heat:            heat pass, once per decay period; a lot warms the machine it was packed at.
+//   mw_ticks_per_energy: milliwatt-steps that make one stored energy unit; 0 or omitted = no charging.
+//   charge_cap:          decay heat stops charging a machine at this stored energy.
+//   generator_charge_cap: cap used instead of charge_cap when the host is a Generator, at most 2000 (its output buffer), so stored waste runs it as a decay generator; 0 or omitted = charge_cap.
+//   share_neighbours:    true = heat the full host cannot hold charges the six machines beside it, to the same cap; false or omitted = dropped.
+// ledger:          per-chunk exposure, 0 to 255 per chunk column; not saved.
+//   period_ticks:        steps between passes; each pass adds, then every chunk falls by 1. 0 or omitted = off.
+//   dose_per_exposure:   unshielded dose (emit x atoms / 1000) in a chunk that adds 1 exposure per pass.
+//   harm_above:          a player in a chunk holding more exposure than this is harmed.
+//   harm_period_ticks:   steps between harm; 0 or omitted = chunk exposure never harms.
+//   harm_milli:          thousandths of a health point per harm, at most 2000; 0 or omitted = none.
+//   gear_cut_percent:    percent of that harm each worn armour piece removes, to 100 in total; 0 or omitted = gear does nothing.
+// beam:            beam rings; omitted = off. A ring is a closed one-level loop of enabled ring_kind machines, each touching exactly two others. Beams are not saved.
+//   ring_kind:           machine kind name, as the machine list shows it; "" = off.
+//   period_ticks:        steps between passes; 0 = off.
+//   min_ring:            fewest machines in a ring, at least 4.
+//   cost_per_lap:        stored energy every ring machine pays per lap; 0 = off.
+//   laps_per_pass:       most laps gained per pass.
+//   lap_cap:             a beam stops gaining at this many laps; a ring with an empty machine loses its beam.
+//   energy_per_lap:      beam energy per lap held; omitted = 0.
+// plane:           shielded spread into the dose plane, once per decay period; needs the planes rule.
+//   spread_cells:        machine cells a lot's dose spreads through, at most 8; 0 or omitted = own voxel only.
+//   sight_tier:          head gear tier that shows the dose cells while worn; None or omitted = debug overlay only.
+// shield:          percent of dose removed per crossed solid cell; open cells remove none.
+// exposure:        emission pass, once per decay period (20 steps) at the player's machine cell.
+//   reach_cells:         sources farther than this (largest axis distance) are ignored; at most 64.
+//   safe_dose:           dose per period that does no harm.
+//   hurt_milli_per_dose: thousandths of a health point per dose above safe_dose, capped at 2 per period.
+//   gear_cut_percent:    percent of that harm each worn armour piece removes, to 100 in total; 0 or omitted = gear does nothing.
+// gear:            armour tiers whose pieces shield more or less than a plain piece; omitted = all pieces equal.
+//   tier:                armour tier name, as in the inventory (Copper, Steel, Lumen, ...).
+//   percent_of_cut:      percent of both gear_cut_percent values one piece of this tier counts for, at most 500; unlisted = 100.
+// sealed_tier:     Some(tier) = a full set of that tier (head, chest, legs, feet) removes all dose and exposure harm; None or omitted = no sealed set.
+(
+    gear: [(tier: Steel, percent_of_cut: 150)],
+    packed: "waste_a",
+    sealed_tier: Some(Hazmat),
+    exposure: (reach_cells: 12, safe_dose: 50, hurt_milli_per_dose: 1, gear_cut_percent: 20),
+    heat: (mw_ticks_per_energy: 6000, charge_cap: 1000, share_neighbours: true),
+    ledger: (period_ticks: 600, dose_per_exposure: 10, harm_above: 32, harm_period_ticks: 100, harm_milli: 1000, gear_cut_percent: 20),
+    plane: (spread_cells: 4, sight_tier: Some(Survey)),
+    rows: [
+        (id: "waste_a", half_life_ticks: 72000, decay_to: Some("waste_b"), emit: 40, heat_mw: 5, shield: (rock: 60, metal: 90, default: 10)),
+        (id: "waste_b", half_life_ticks: 864000, decay_to: Some("waste_inert"), emit: 8, heat_mw: 1, shield: (rock: 60, metal: 90, default: 10)),
+        (id: "waste_inert", half_life_ticks: 0, decay_to: None, emit: 0, heat_mw: 0, shield: (rock: 60, metal: 90, default: 10)),
+    ],
+)

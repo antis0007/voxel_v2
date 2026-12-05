@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in5c2a6dbb",
+ "parity": [
+  "ENG-ARCH-IN5C2A6DBB"
+ ],
+ "note": "Perf panel streaming section adds Mesh Time p50/p95/Max ms + Meshes Per Second rows from live ring. Compiles; NOT measured: p95 ms/chunk+meshes/s flying far view (windowed)",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "streaming"
+   ],
+   "expect": {
+    "streaming.live_mesh.samples": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

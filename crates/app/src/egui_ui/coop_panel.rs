@@ -3,9 +3,22 @@
 use super::front_end::action;
 use egui::{Color32, RichText};
 
-const MUTED: Color32 = Color32::from_rgb(156, 148, 170);
-const BRIGHT: Color32 = Color32::from_rgb(236, 226, 204);
-const WARN: Color32 = Color32::from_rgb(230, 130, 110);
+pub(super) const MUTED: Color32 = Color32::from_rgb(156, 148, 170);
+pub(super) const BRIGHT: Color32 = Color32::from_rgb(236, 226, 204);
+pub(super) const WARN: Color32 = Color32::from_rgb(230, 130, 110);
+/// Shared in-game panel spacing, in points (1.5 px each at 1440p and 150 %).
+pub(super) const SPACE_ROW: f32 = 4.0;
+pub(super) const SPACE_GROUP: f32 = 12.0;
+pub(super) const SPACE_COLUMN: f32 = 18.0;
+/// Large monospace readouts such as board altitude and clock.
+pub(super) const READOUT: f32 = 22.0;
+
+/// One strong outline for keyboard focus and pointer hover on plain egui controls.
+pub(super) fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
+    if response.has_focus() || (response.hovered() && response.enabled()) {
+        ui.painter().rect_stroke(response.rect.expand(2.0), 2.0, egui::Stroke::new(2.0, BRIGHT), egui::StrokeKind::Outside);
+    }
+}
 
 /// Vector controls stay legible with every UI font and scale.
 #[derive(Clone, Copy)]
@@ -214,7 +227,24 @@ fn status_line(ui: &mut egui::Ui, view: &View) {
             ui.label(RichText::new(label).size(14.0).color(if pending || status == "Reply Accepted" { MUTED } else { WARN }))
                 .on_hover_text(status);
         });
+        // A failure label alone hides the fix; show the first line of its cause beneath it.
+        if let Some(cause) = failure_cause(status) {
+            ui.label(RichText::new(cause).size(12.0).color(MUTED)).on_hover_text(status);
+        }
     }
+}
+
+/// The cause of a failed join or open, as one short sentence-cased line.
+fn failure_cause(status: &str) -> Option<String> {
+    let cause = status.strip_prefix("Join Failed:").or_else(|| status.strip_prefix("Open Failed:"))?;
+    let line = cause.lines().next()?.trim();
+    let mut chars = line.chars();
+    let first = chars.next()?;
+    let mut text: String = first.to_uppercase().chain(chars).collect();
+    if text.chars().count() > 96 {
+        text = text.chars().take(95).collect::<String>() + "\u{2026}";
+    }
+    Some(text)
 }
 
 fn code_row(ui: &mut egui::Ui, code: &str) {
@@ -245,15 +275,24 @@ fn join_row(ui: &mut egui::Ui, state: &mut PanelState, request: &mut Option<Requ
         let width = ui.available_width().min(160.0);
         let field = ui.add(egui::TextEdit::singleline(&mut state.code).hint_text("Invite Code")
             .char_limit(engine_net::punch::CODE_LIMIT).desired_width(width));
+        focus_ring(ui, &field);
         if field.changed() { state.clipboard_error = None; }
-        if ui.button("Paste & Join").clicked() { state.paste = Some(PasteTarget::Invite); }
+        let paste = ui.button("Paste & Join");
+        focus_ring(ui, &paste);
+        if paste.clicked() { state.paste = Some(PasteTarget::Invite); }
         let submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let valid = looks_like_code(&state.code);
-        if ui.add_enabled(valid, egui::Button::new("Join Friend")).clicked() || (valid && (submit || pasted_invite)) {
+        let join = ui.add_enabled(valid, egui::Button::new("Join Friend"));
+        focus_ring(ui, &join);
+        if join.clicked() || (valid && (submit || pasted_invite)) {
             *request = Some(Request::Join { code: invite_text(&state.code).to_owned() });
         }
     });
-    if let Some(error) = state.clipboard_error { ui.label(RichText::new(error).color(WARN)); }
+    let invalid = !state.code.trim().is_empty() && !looks_like_code(&state.code);
+    if let Some(error) = state.clipboard_error.or(invalid.then_some("Code Invalid")) {
+        ui.add_space(SPACE_ROW);
+        ui.label(RichText::new(error).color(WARN));
+    }
 }
 
 fn host_options(ui: &mut egui::Ui, state: &mut PanelState, request: &mut Option<Request>) {
@@ -343,6 +382,8 @@ pub fn pause_page(ui: &mut egui::Ui, state: &mut PanelState) -> Option<Request> 
             ui.label(RichText::new(format!("Players {}", view.players + 1)).color(MUTED));
             if view.phase == Phase::Hosting && action(ui, "Stop Hosting", false).clicked() {
                 request = Some(Request::Close);
+            } else if view.phase == Phase::Fixed {
+                ui.label(RichText::new("Session Fixed").color(WARN));
             }
         }
         Phase::Joined => {

@@ -12,6 +12,9 @@ pub struct Food {
     pub saturation: f32,
     #[serde(default)]
     pub effects: Vec<crate::world::progression::effects::Grant>,
+    /// Vessel handed back after eating (e.g. a bowl); dropped at the feet if the pack is full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns: Option<super::Item>,
     /// Explicit item-sheet slot; absent on legacy food definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<u16>,

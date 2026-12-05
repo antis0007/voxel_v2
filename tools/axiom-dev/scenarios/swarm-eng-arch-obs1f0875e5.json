@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs1f0875e5",
+ "parity": [
+  "ENG-ARCH-OBS1F0875E5"
+ ],
+ "note": "Calls pacing_probe directly (default rate, 60 frames); expects bytes/messages sent >0 and realtime_bytes 64 from the probe's note_realtime(64).",
+ "steps": [
+  {
+   "op": "pacing_probe",
+   "frames": 60,
+   "message_bytes": 880,
+   "expect": {
+    "messages_sent": {
+     "ge": 1
+    },
+    "bytes_sent": {
+     "ge": 1
+    },
+    "realtime_bytes": 64,
+    "realtime_messages": 1
+   }
+  }
+ ]
+}

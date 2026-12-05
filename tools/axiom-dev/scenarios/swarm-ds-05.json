@@ -1,0 +1,17 @@
+{
+ "id": "swarm-ds-05",
+ "parity": [
+  "DS-05"
+ ],
+ "note": "Registered marine_families world system (bit 16, default off) in systems.ron so the Claw family gate resolves. Not compiled or run in game.",
+ "steps": [
+  {
+   "op": "systems",
+   "expect": {
+    "systems": {
+     "ne": []
+    }
+   }
+  }
+ ]
+}

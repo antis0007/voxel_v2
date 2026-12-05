@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inb031e3fc",
+ "parity": [
+  "ENG-ARCH-INB031E3FC"
+ ],
+ "note": "terrain_near_first: off/on A/B totals (lists, draws, draws_per_list) in culling.indirect.near_first_ab to confirm identical drawn count. Owner A/B stage_ms view 64; NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.indirect.near_first": false,
+    "culling.indirect.near_first_ab.on.lists": 0,
+    "culling.indirect.near_first_ab.on.draws": 0
+   }
+  }
+ ]
+}

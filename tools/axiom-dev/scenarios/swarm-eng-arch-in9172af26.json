@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in9172af26",
+ "parity": [
+  "ENG-ARCH-IN9172AF26"
+ ],
+ "note": "MeasureStep adds cellular_deferred_ticks (catch_up_deferred rose: shared budget starved cellular); headless_observe phase_work adds factory_total/max + it. FrameSteps 1/4 NOT measured.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "step_ticks": 60,
+   "expect": {
+    "step_time.steps": 60,
+    "step_time.phase_work.cellular_deferred_ticks": {
+     "ge": 0
+    },
+    "step_time.phase_work.factory_total": {
+     "ge": 0
+    },
+    "step_time.phase_work.factory_max": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

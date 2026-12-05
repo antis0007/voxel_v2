@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-meta-19",
+ "parity": [
+  "ENG-META-19"
+ ],
+ "note": "Calls blueprint_library on a fresh world; checks count is >=0 and entries is reported (read-only listing; import itself is not wired).",
+ "steps": [
+  {
+   "op": "blueprint_library",
+   "expect": {
+    "count": {
+     "ge": 0
+    },
+    "shown": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

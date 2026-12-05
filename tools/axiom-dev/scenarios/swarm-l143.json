@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l143",
+ "parity": [
+  "L143"
+ ],
+ "note": "Added home_capacity (2 per tier) and home_jobs; inspect civilization reports citizen_home_jobs_tier3 (6). Compiles; untested. Real homes and save field remain.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.citizen_home_jobs_tier3": 6
+   }
+  }
+ ]
+}

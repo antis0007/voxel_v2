@@ -1,0 +1,25 @@
+{
+ "id": "swarm-a08-04",
+ "parity": [
+  "A08-04"
+ ],
+ "note": "Pile at max heat with fuel and 100 buffered energy, no water, one tick: meltdown, breached, disabled, buffered energy zeroed, fuel gone.",
+ "steps": [
+  {
+   "op": "pile_probe",
+   "heat": 1000,
+   "fuel": 100,
+   "water": 0,
+   "energy": 100,
+   "ticks": 1,
+   "expect": {
+    "melted_down": true,
+    "breached": true,
+    "enabled": false,
+    "energy": 0,
+    "fuel": 0,
+    "status": "Meltdown"
+   }
+  }
+ ]
+}

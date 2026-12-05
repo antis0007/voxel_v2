@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in3efdc7ae",
+ "parity": [
+  "ENG-ARCH-IN3EFDC7AE"
+ ],
+ "note": "Deferred/prewarmed present pipeline now built via shared disk pipeline cache; startup op adds present_cache_backed. Default unchanged. Warm-cache first-use ms NOT measured.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_postprocess_pipelines": false,
+    "present_cache_backed": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

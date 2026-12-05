@@ -1,0 +1,49 @@
+{
+ "id": "swarm-eng-arch-in3df571fa",
+ "parity": [
+  "ENG-ARCH-IN3DF571FA"
+ ],
+ "note": "Wired VOXEL_RIGID_SLEEP_STAGGER=1 env fallback without CLI clobber and added rigid_probe probe_sleep_stagger verification; compiles. NOT measured here; owner bench sleeping bodies on vs off.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "sleep_flood_stagger": false,
+   "reset_counters": true,
+   "probe_sleep_stagger": true,
+   "expect": {
+    "sleep_flood_stagger": false,
+    "sleep_probe.sleep_flood_stagger": false,
+    "sleep_probe.dry_skips": 0,
+    "sleep_probe.dry_probes": 8,
+    "sleep_probe.dry_still_asleep": true,
+    "sleep_probe.water_woke": true,
+    "sleep_probe.water_wake_ticks": 1
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "sleep_flood_stagger": true,
+   "reset_counters": true,
+   "probe_sleep_stagger": true,
+   "expect": {
+    "sleep_flood_stagger": true,
+    "sleep_probe.sleep_flood_stagger": true,
+    "sleep_probe.dry_skips": 6,
+    "sleep_probe.dry_probes": 2,
+    "sleep_probe.dry_still_asleep": true,
+    "sleep_probe.water_woke": true,
+    "sleep_probe.water_wake_ticks": 4
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "sleep_flood_stagger": false,
+   "reset_counters": true,
+   "expect": {
+    "sleep_flood_stagger": false,
+    "sleep_flood_skips": 0,
+    "sleep_flood_probes": 0
+   }
+  }
+ ]
+}

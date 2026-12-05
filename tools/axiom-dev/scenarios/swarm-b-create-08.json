@@ -1,0 +1,23 @@
+{
+ "id": "swarm-b-create-08",
+ "parity": [
+  "B-CREATE-08"
+ ],
+ "note": "Lists world systems and checks the replay is deterministic with the contraptions gate in place. The reply field names for systems are not documented, so the expects are minimal.",
+ "steps": [
+  {
+   "op": "systems"
+  },
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

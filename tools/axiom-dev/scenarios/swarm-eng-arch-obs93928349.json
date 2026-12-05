@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs93928349",
+ "parity": [
+  "ENG-ARCH-OBS93928349"
+ ],
+ "note": "observe op reply gains render{terrain_prepass,integrated_gpu}. Compiles; NOT measured. Covers PF013 only; L142, ARCH-18 and L10 not observable headless.",
+ "steps": [
+  {
+   "op": "observe",
+   "expect": {
+    "render.terrain_prepass": 0,
+    "render.integrated_gpu": false
+   }
+  }
+ ]
+}

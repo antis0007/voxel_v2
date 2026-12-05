@@ -1,0 +1,6 @@
+(
+    // Placeholder values pending trade/link design owners.
+    offers: [
+        (id: "mana_for_energy", give: 10, take: 8, stock: 64, refresh_ticks: 12000),
+    ],
+)

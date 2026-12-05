@@ -1,0 +1,56 @@
+// Shared controller VM caps (no world mutation). Default caps: 256 instructions,
+// 32 stack, 8 actions, 512 program.
+// counter: one action [1,3,41] per run, every run ends Yielded.
+// spin: a bare Jump(0) loop stops on the 256-instruction cap (BudgetExhausted) each run.
+// nine_emits: the ninth Emit faults with ActionLimit on the first run.
+// stack_overflow: pushing past max_stack (2) faults with StackOverflow on the first run.
+// glyph_emit: compiles hex-stroke glyph patterns (Push(3), Emit(1)) via compile_glyphs.
+Scenario(
+    name: "controller_vm_caps",
+    world: Hills,
+    scale: OneMeter,
+    seed: 7,
+    generator_version: Some(52),
+    steps: [
+        ControllerProgram(
+            name: "counter",
+            ops: [Query(0), Push(1), Add, Emit(3), Yield, Jump(0)],
+            slots: [40],
+            runs: 4,
+            expect_end: Some("Yielded"),
+            expect_actions_total: Some(4),
+        ),
+        ControllerProgram(
+            name: "spin",
+            ops: [Jump(0)],
+            runs: 2,
+            expect_end: Some("BudgetExhausted"),
+            expect_actions_total: Some(0),
+        ),
+        ControllerProgram(
+            name: "nine_emits",
+            ops: [
+                Push(1), Emit(0), Push(2), Emit(0), Push(3), Emit(0),
+                Push(4), Emit(0), Push(5), Emit(0), Push(6), Emit(0),
+                Push(7), Emit(0), Push(8), Emit(0), Push(9), Emit(0),
+            ],
+            runs: 2,
+            expect_end: Some("Faulted"),
+        ),
+        ControllerProgram(
+            name: "stack_overflow",
+            ops: [Push(1), Push(2), Push(3)],
+            caps: Some(Caps(max_stack: 2)),
+            runs: 1,
+            expect_end: Some("Faulted"),
+            expect_actions_total: Some(0),
+        ),
+        ControllerProgram(
+            name: "glyph_emit",
+            glyphs: [[4, 0], [0, 0, 0], [4, 2], [0]],
+            runs: 1,
+            expect_end: Some("Halted"),
+            expect_actions_total: Some(1),
+        ),
+    ],
+)

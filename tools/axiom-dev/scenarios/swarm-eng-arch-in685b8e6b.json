@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in685b8e6b",
+ "parity": [
+  "ENG-ARCH-IN685B8E6B"
+ ],
+ "note": "Aged-pass rule moved to shared aged_due (live drain uses it); budget_check replay checks aged pass: 4 staged at run 59, 5/7 at run 60. Default off. Owner A/B p95/p99 2048 vs 0 NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.upload_drain.budget_check.pass": true,
+    "culling.upload_drain.budget_check.staged": 4,
+    "culling.upload_drain.budget_check.deferred": 8,
+    "culling.upload_drain.budget_check.pre_aged_staged": 4,
+    "culling.upload_drain.budget_check.aged_staged": 5,
+    "culling.upload_drain.budget_check.aged_deferred": 7,
+    "culling.upload_drain.budget_check.aged_first_frame": 60,
+    "culling.upload_drain.budget_check.uncapped_staged": 12,
+    "culling.upload_budget_flag": "none"
+   }
+  }
+ ]
+}

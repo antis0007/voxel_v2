@@ -1,0 +1,51 @@
+// Ordered utility steps: (id, [(action, input_cost, required_condition)]).
+// Conditions: "input_ready", "output_room", "powered", "arena_lit", "arena_sealed", "boss_engaged".
+[
+    (id: "compact_process", steps: [
+        (action: "load", input_cost: 1, condition: "input_ready"),
+        (action: "process", input_cost: 0, condition: "powered"),
+        (action: "unload", input_cost: 0, condition: "output_room"),
+    ]),
+    // Sigil utility: same step rules as machines; input_cost is mana.
+    (id: "sigil_mend", steps: [
+        (action: "attune", input_cost: 0, condition: "sigil_attuned"),
+        (action: "mend", input_cost: 30, condition: "powered"),
+    ]),
+    (id: "sigil_ward", steps: [
+        (action: "attune", input_cost: 0, condition: "sigil_attuned"),
+        (action: "ward", input_cost: 26, condition: "powered"),
+    ]),
+    // Guardian lead: opens only after demonstrated production research.
+    (id: "guardian_lead", steps: [
+        (action: "reveal_lead", input_cost: 0, condition: "research_met"),
+        (action: "engage", input_cost: 0, condition: "boss_engaged"),
+    ]),
+    // Chaos island guardian: research lead, lit and sealed arena, then engage.
+    (id: "chaos_island_open", steps: [
+        (action: "reveal_lead", input_cost: 0, condition: "research_met"),
+        (action: "light_arena", input_cost: 0, condition: "arena_lit"),
+        (action: "seal_arena", input_cost: 0, condition: "arena_sealed"),
+        (action: "engage", input_cost: 0, condition: "boss_engaged"),
+    ]),
+    // Boss encounter: responses open or close with arena state.
+    (id: "golem_haul", steps: [
+        (action: "fetch", input_cost: 1, condition: "input_ready"),
+        (action: "deliver", input_cost: 0, condition: "output_room"),
+    ]),
+    (id: "relic_gate", steps: [
+        (action: "open_gate", input_cost: 0, condition: "plate_pressed"),
+        (action: "close_gate", input_cost: 0, condition: "powered"),
+    ]),
+    (id: "boss_encounter", steps: [
+        (action: "light_pillars", input_cost: 0, condition: "arena_lit"),
+        (action: "seal_floor", input_cost: 0, condition: "arena_sealed"),
+        (action: "engage", input_cost: 0, condition: "boss_engaged"),
+    ]),
+    (id: "reactor_containment", steps: [
+        (action: "study_containment", input_cost: 0, condition: "research_met"),
+        (action: "power_ready", input_cost: 0, condition: "powered"),
+        (action: "hold_field", input_cost: 0, condition: "contained"),
+        (action: "vent_waste", input_cost: 0, condition: "output_room"),
+        (action: "recheck_field", input_cost: 0, condition: "contained"),
+    ]),
+]

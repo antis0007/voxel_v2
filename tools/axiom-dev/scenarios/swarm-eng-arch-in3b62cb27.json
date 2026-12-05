@@ -1,0 +1,63 @@
+{
+ "id": "swarm-eng-arch-in3b62cb27",
+ "parity": [
+  "ENG-ARCH-IN3B62CB27"
+ ],
+ "note": "No code change; wind table already wired in soundscape. Scenario uses ge/le bounds instead of exact f32 equality (bed .4875, force .05/.425). Not measured here.",
+ "steps": [
+  {
+   "op": "wind_scale_probe",
+   "speed": 3,
+   "expect": {
+    "bed": {
+     "ge": 0.4874
+    }
+   }
+  },
+  {
+   "op": "wind_scale_probe",
+   "speed": 3,
+   "expect": {
+    "bed": {
+     "le": 0.4876
+    }
+   }
+  },
+  {
+   "op": "wind_scale_probe",
+   "speed": 10,
+   "expect": {
+    "force": {
+     "ge": 0.0499
+    }
+   }
+  },
+  {
+   "op": "wind_scale_probe",
+   "speed": 10,
+   "expect": {
+    "force": {
+     "le": 0.0501
+    }
+   }
+  },
+  {
+   "op": "wind_scale_probe",
+   "speed": 25,
+   "expect": {
+    "force": {
+     "ge": 0.4249
+    }
+   }
+  },
+  {
+   "op": "wind_scale_probe",
+   "speed": 25,
+   "expect": {
+    "force": {
+     "le": 0.4251
+    }
+   }
+  }
+ ]
+}

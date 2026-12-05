@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-inee802d0e",
+ "parity": [
+  "ENG-ARCH-INEE802D0E"
+ ],
+ "note": "view op gains advance:true sweep driver: waits until settled, files a missing 8/16/32/64 target or moves to the next. Compile check only; perf sweep NOT measured.",
+ "steps": [
+  {
+   "op": "view",
+   "revert": true,
+   "expect": {
+    "reverted": true,
+    "saved": false
+   }
+  },
+  {
+   "op": "view",
+   "advance": true,
+   "expect": {
+    "advance": "waiting",
+    "changed": false,
+    "saved": false,
+    "sweep_filed": false
+   }
+  }
+ ]
+}

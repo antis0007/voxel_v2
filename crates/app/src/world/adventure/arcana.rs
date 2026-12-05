@@ -154,7 +154,8 @@ impl Adventure {
             shot.velocity = faster.clamp_length_max(base);
             for e in &mut self.enemies {
                 if e.health > 0.0 && (e.center() - shot.pos).length() < 1.4 {
-                    e.hurt(6.0 * shot.mods.damage_mul * e.affixes.damage_taken());
+                    let kind = shot.mods.element.map_or(1.0, |el| e.element_mul(el));
+                    e.hurt(6.0 * shot.mods.damage_mul * kind * e.affixes.damage_taken());
                     e.flash = 0.12;
                 }
             }
@@ -210,7 +211,8 @@ impl Adventure {
             for e in &mut self.enemies {
                 let d = (e.center() - at).length();
                 if e.health > 0.0 && d < 2.6 && line(world, at, e.center()) {
-                    e.hurt(20.0 * (1.0 - 0.5 * d / 2.6) * shot.mods.damage_mul * e.affixes.damage_taken());
+                    let kind = shot.mods.element.map_or(1.0, |el| e.element_mul(el));
+                    e.hurt(20.0 * (1.0 - 0.5 * d / 2.6) * shot.mods.damage_mul * kind * e.affixes.damage_taken());
                     e.flash = 0.18;
                     e.stagger = e.stagger.max(0.35);
                 }

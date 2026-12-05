@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs5d15f3f0",
+ "parity": [
+  "ENG-ARCH-OBS5D15F3F0"
+ ],
+ "note": "train_probe reply adds next_station_holder (rival id holding next stop). Compiles; NOT measured in engine. Scratch Train only; no rail block.",
+ "steps": [
+  {
+   "op": "train_probe",
+   "stops": [
+    1,
+    2
+   ],
+   "rival_station": 1,
+   "ticks": 3,
+   "expect": {
+    "next_station_holder": 99
+   }
+  }
+ ]
+}

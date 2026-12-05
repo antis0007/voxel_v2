@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in1bcd8880",
+ "parity": [
+  "ENG-ARCH-IN1BCD8880"
+ ],
+ "note": "water_probe with probe_ice_melt: natural-convection ice melt A/B is deterministic and bounded when on; the fix is adding the missing probe_ice_melt flag.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_natural_convection.deterministic": true,
+    "ice_melt_natural_convection.on_bounded": true,
+    "ice_melt_natural_convection.on_boosted_faces": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

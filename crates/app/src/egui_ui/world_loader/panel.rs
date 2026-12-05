@@ -31,6 +31,8 @@ pub(super) struct Input<'a> {
     pub can_show_detail: bool,
     pub seconds: f32,
     pub still: bool,
+    /// Planet figures under the bar; detail adds the stage table below them.
+    pub ledger: Option<&'a super::ledger::View>,
 }
 
 fn running(rows: &[StageRow]) -> impl Iterator<Item = &StageRow> {
@@ -165,6 +167,19 @@ pub(super) fn draw(p: &Painter, panel: Rect, input: &Input, theme: Palette) {
     // Current stage on the left, time left on the right.
     let status_y = at.y + 38.0;
     if input.ready {
+        // A click anywhere else belongs to the globe (turn, zoom), so the
+        // mouse enters the world only through this prompt.
+        let prompt = Rect::from_min_size(pos2(at.x - 6.0, status_y - 4.0), vec2(170.0, 26.0));
+        let ctx = p.ctx();
+        let (pointer, clicked) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_clicked()));
+        let hovered = pointer.is_some_and(|q| prompt.contains(q));
+        if hovered {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            p.rect_filled(prompt, 3.0, theme.accent.gamma_multiply(0.16));
+            if clicked {
+                ctx.data_mut(|d| d.insert_temp(super::continue_id(), true));
+            }
+        }
         p.text(pos2(at.x, status_y), Align2::LEFT_TOP, "[Any Key] Continue", FontId::proportional(15.0), theme.accent);
     } else {
         let status = live.first().map_or_else(
@@ -192,8 +207,13 @@ pub(super) fn draw(p: &Painter, panel: Rect, input: &Input, theme: Palette) {
     segment_labels(&p, track, &groups, theme);
 
     let body_top = panel.top() + LIVE_Y;
+    let body_bottom = panel.bottom() - 36.0;
+    let figures_bottom = input.ledger.map_or(body_top, |view| (body_top + view.height()).min(body_bottom));
+    if let Some(view) = input.ledger {
+        view.draw(&p, Rect::from_min_max(pos2(at.x, body_top), pos2(right, figures_bottom)), theme);
+    }
     if input.detail {
-        let list = Rect::from_min_max(pos2(at.x, body_top), pos2(right, panel.bottom() - 36.0));
+        let list = Rect::from_min_max(pos2(at.x, figures_bottom), pos2(right, body_bottom));
         stages::table(&p, list, input.rows, input.times);
     }
 

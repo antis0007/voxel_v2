@@ -376,8 +376,11 @@ fn home_layout(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<(u32, f32, f
     }
     if cfg.generator_version >= 39 {
         let (x0, z0, x1, z1) = building.extent();
+        let apron = super::biome::variant_flora::variant(cfg, x as i32, z as i32)
+            .and_then(|v| v.structure_palette)
+            .unwrap_or(B::Cobblestone);
         building = super::architecture::Building::new(building.wings, building.curtains,
-            Some((x0 - 1.0, x1 + 1.0, z0 - 1.0, z1 + 1.0, B::Cobblestone, 12.0)));
+            Some((x0 - 1.0, x1 + 1.0, z0 - 1.0, z1 + 1.0, apron, 12.0)));
     }
     Some((seed, x, z, building))
 }
@@ -2028,6 +2031,19 @@ pub fn cavern(cfg: &WorldSampleConfig, p: IVec3, height: i32) -> Option<B> {
         return Some(B::Limestone);
     }
     None
+}
+
+/// Authored sacred ground, including the Holy Mountain landings.
+pub fn sacred_at(cfg: &WorldSampleConfig, m: Vec3) -> bool {
+    if crate::planetary::active(cfg) {
+        return false;
+    }
+    if cfg.generator_version >= 16 && (-17.0..91.0).contains(&m.x) && m.z.abs() < 32.0
+        && super::dungeon::vault_name(cfg, m, shaft_ground(cfg)).is_some()
+    {
+        return true;
+    }
+    boss_access::cavern_block(cfg, m).is_some()
 }
 
 pub fn location(cfg: &WorldSampleConfig, p: Vec3) -> Option<&'static str> {

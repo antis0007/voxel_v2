@@ -19,9 +19,9 @@ The loading globe reads height and boundary snapshots from the same solve at
 10 Myr intervals.
 
 History length is per world: `history_duration_myr(cfg)` is the one source
-(240 Myr; from deep-time generator 287 the `VOXEL_HISTORY_MYR` development
-override, then the world's history slider value `PlanetSettings::history_myr`
-of 20 to 720 Myr kept by save 73 and the `-Hnnn` recipe segment, then 720 Myr).
+(240 Myr for older generators). From generator 287, the recipe owns the
+20–720 Myr history length through save 73 and the `-Hnnn` recipe segment.
+`VOXEL_HISTORY_MYR` applies to recipe-less review worlds.
 Only the full 720 Myr history uses the geology cache and snapshot. The loading screen's
 Myr counter reads it. `DRIFT_MYR` is the legacy 240 Myr constant only; the
 chronicle provenance still records it for every generator (see

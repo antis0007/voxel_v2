@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-cbbaf0517",
+ "parity": [
+  "ENG-ARCH-CBBAF0517"
+ ],
+ "note": "Tune op still replies ok (encode path no longer unwraps) and perf op replies ok; the new error branches are not hit.",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "particles": 0.5
+   },
+   "expect": {
+    "ok": true,
+    "protocol": 1
+   }
+  },
+  {
+   "op": "perf",
+   "expect": {
+    "ok": true
+   }
+  }
+ ]
+}

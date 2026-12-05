@@ -40,6 +40,7 @@ pub enum RenderDebugView {
     SkyStars,
     SkyVisibility,
     SurfaceDistance,
+    Fertility,
 }
 
 impl RenderDebugView {
@@ -83,6 +84,7 @@ impl RenderDebugView {
             Self::SkyStars => 35,
             Self::SkyVisibility => 36,
             Self::SurfaceDistance => 37,
+            Self::Fertility => 38,
         }
     }
 
@@ -126,10 +128,11 @@ impl RenderDebugView {
             Self::SkyStars => "Sky: star field alone",
             Self::SkyVisibility => "Ambient Sky Visibility (blue: column only)",
             Self::SurfaceDistance => "Surface Distance: <128m red / 128-256m orange / 256-512m yellow / 512-1024m green / 1-2km cyan / 2-4km blue / >4km magenta",
+            Self::Fertility => "Fertility: green fertile / grey neutral / red barren",
         }
     }
 
-    pub fn all() -> [Self; 38] {
+    pub fn all() -> [Self; 39] {
         [
             Self::None,
             Self::WeatherClipmapNear,
@@ -169,6 +172,7 @@ impl RenderDebugView {
             Self::SkyStars,
             Self::SkyVisibility,
             Self::SurfaceDistance,
+            Self::Fertility,
         ]
     }
 }

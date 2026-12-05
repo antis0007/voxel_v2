@@ -1,0 +1,7 @@
+// Assembler tier admission: recipe name -> minimum drive upgrade level.
+// Recipes not listed run at any level. Names must match assets/recipes.ron.
+[
+    (recipe: "Steel cladding", min_drive: 1),
+    (recipe: "Circuit board", min_drive: 1),
+    (recipe: "Steel chest", min_drive: 2),
+]

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-mp20-10",
+ "parity": [
+  "MP20-10"
+ ],
+ "note": "freight_probe only reads state, so it can't trigger Seeder Plant (hitch 6). Missing op: one that calls freight::hitch(6) (e.g. freight_act). The scenario checks initial attachment/seed_stock only.",
+ "steps": [
+  {
+   "op": "freight_probe",
+   "expect": {
+    "attachment": "None",
+    "seed_stock": 0
+   }
+  }
+ ]
+}

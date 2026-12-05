@@ -35,12 +35,13 @@ static STUDIO: LazyLock<Mutex<Studio>> = LazyLock::new(|| {
     })
 });
 pub fn snapshot() -> Palette {
-    preview_palette().unwrap_or_else(|| STUDIO.lock().unwrap().palette)
+    preview_palette().unwrap_or_else(|| lock_recover(&STUDIO).palette)
 }
 // Engine workbench overrides are transient; never enter per-world autosave.
 static PREVIEW: Mutex<Option<Palette>> = Mutex::new(None);
-pub fn preview_palette() -> Option<Palette> { *PREVIEW.lock().unwrap() }
-pub fn set_preview_palette(palette: Option<Palette>) { *PREVIEW.lock().unwrap() = palette; }
+fn lock_recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+pub fn preview_palette() -> Option<Palette> { *lock_recover(&PREVIEW) }
+pub fn set_preview_palette(palette: Option<Palette>) { *lock_recover(&PREVIEW) = palette; }
 const FAMILIES: &[(usize, &str)] = &[
     (1, "Meadow"),
     (2, "Earth / clay"),
@@ -63,9 +64,7 @@ const FAMILIES: &[(usize, &str)] = &[
 pub fn families() -> &'static [(usize, &'static str)] { FAMILIES }
 static WORLD_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 fn path() -> std::path::PathBuf {
-    WORLD_PATH
-        .lock()
-        .unwrap()
+    lock_recover(&WORLD_PATH)
         .clone()
         .unwrap_or_else(|| crate::world::storage::save_directory().join("material-presets"))
         .join("palette-preset.vmat")
@@ -78,8 +77,8 @@ pub fn bind_world(id: &str) {
     let root = crate::world::storage::save_directory()
         .join("regions")
         .join(id);
-    let mut s = STUDIO.lock().unwrap();
-    let mut active = WORLD_PATH.lock().unwrap();
+    let mut s = lock_recover(&STUDIO);
+    let mut active = lock_recover(&WORLD_PATH);
     if active.as_ref() == Some(&root) {
         return;
     }
@@ -107,7 +106,7 @@ pub fn bind_world(id: &str) {
 }
 pub fn reference_palette(id: &str) {
     bind_world(id);
-    let mut s = STUDIO.lock().unwrap();
+    let mut s = lock_recover(&STUDIO);
     s.palette = Palette::default();
     s.palette.tints[1] = [0.82, 1.0, 0.85, -1.0];
     s.palette.tints[6] = [0.80, 1.0, 0.86, -1.0];
@@ -115,27 +114,27 @@ pub fn reference_palette(id: &str) {
     s.palette.tints[12] = [1.08, 1.02, 0.90, -1.0];
     let pine = 64 + crate::material::BlockId::PineLeaves as usize;
     s.palette.tints[pine] = [0.78, 0.94, 0.91, -1.0];
-    if let Some(root) = WORLD_PATH.lock().unwrap().as_ref() {
+    if let Some(root) = lock_recover(&WORLD_PATH).as_ref() {
         match write_palette(&root.join("materials.vmat"), s.palette) {
             Ok(()) => s.saved = s.palette,
             Err(e) => s.status = e,
         }
     }
 }
-pub fn weather_surface(storm: f32) -> [f32; 4] {
-    let mut s = STUDIO.lock().unwrap();
+pub fn weather_surface(rain: f32) -> [f32; 4] {
+    let mut s = lock_recover(&STUDIO);
     let now = std::time::Instant::now();
     let dt = s
         .weather_tick
         .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.25));
     s.weather_tick = Some(now);
-    let rain = ((storm - 0.10) / 0.65).clamp(0.0, 1.0);
+    let rain = rain.clamp(0.0, 1.0);
     let rate = if rain > s.wetness { 0.24 } else { 0.025 };
     s.wetness += (rain - s.wetness) * (1.0 - (-dt * rate).exp());
     [s.wetness, rain, 0.0, 0.0]
 }
 fn write_palette(path: &std::path::Path, p: Palette) -> Result<(), String> {
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(path.parent().ok_or_else(|| "no parent directory".to_string())?).map_err(|e| e.to_string())?;
     let mut data = String::from("voxel-materials 2\n");
     for i in 0..256 {
         let t = p.tints[i];
@@ -219,7 +218,7 @@ pub fn draw(
         ui.set_width(280.0);
         ui.spacing_mut().item_spacing=egui::vec2(6.0,4.0);
         ui.spacing_mut().button_padding=egui::vec2(6.0,3.0);
-        let mut s=STUDIO.lock().unwrap(); let before=s.palette;
+        let mut s=lock_recover(&STUDIO); let before=s.palette;
         // Only the controls scroll. Presets, history and persistence stay visible.
         egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-210.0).max(80.0)).show(ui,|ui| {
             ui.label(egui::RichText::new("MOSS & EMBER").color(egui::Color32::from_rgb(202,169,112)).strong());
@@ -230,7 +229,7 @@ pub fn draw(
             if s.individual { egui::ComboBox::from_label("Block").selected_text(crate::material::ALL_BLOCK_IDS[s.block].display_name()).show_ui(ui,|ui|{for (id,block) in crate::material::ALL_BLOCK_IDS.iter().enumerate(){ui.selectable_value(&mut s.block,id,block.display_name());}}); }
             if !s.individual {
             egui::ComboBox::from_label("Family")
-                .selected_text(FAMILIES.iter().find(|f|f.0==s.selected).unwrap().1)
+                .selected_text(FAMILIES.iter().find(|f|f.0==s.selected).unwrap_or(&FAMILIES[0]).1)
                 .show_ui(ui,|ui|{for &(id,name) in FAMILIES {ui.selectable_value(&mut s.selected,id,name);}});
             }
             ui.horizontal(|ui|{for (label,hour,rain) in [("Noon",0.5,false),("Sunset",0.73,false),("Night",0.0,false),("Rain",0.5,true)] {
@@ -284,7 +283,7 @@ pub fn draw(
                 Ok(p)=>{let old=s.palette;s.undo.push(old);s.redo.clear();s.palette=p;s.status="Palette loaded".into();},Err(e)=>s.status=e};}
         });
         if !ctx.input(|i|i.pointer.any_down()) && s.palette!=s.saved
-            && let Some(root)=WORLD_PATH.lock().unwrap().as_ref() {
+            && let Some(root)=lock_recover(&WORLD_PATH).as_ref() {
                 match write_palette(&root.join("materials.vmat"),s.palette) {
                     Ok(())=>s.saved=s.palette,Err(e)=>s.status=format!("World palette not saved: {e}"),
                 }
@@ -301,12 +300,14 @@ fn review_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 }
 // Opt-in replay through the same egui pointer event path as user input.
 pub fn review_input(ctx: &egui::Context, input: &mut egui::RawInput) {
-    if std::env::var_os("VOXEL_REVIEW_EDITOR").is_none() {
+    // Runs every UI frame; read the variable once.
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VOXEL_REVIEW_EDITOR").is_some()) {
         return;
     }
     input.focused = true;
     static REPLAY: Mutex<(Option<std::time::Instant>, usize)> = Mutex::new((None, usize::MAX));
-    let mut replay = REPLAY.lock().unwrap();
+    let mut replay = lock_recover(&REPLAY);
     let labels = [
         "Moonstone",
         "Save palette",
@@ -328,7 +329,7 @@ pub fn review_input(ctx: &egui::Context, input: &mut egui::RawInput) {
         replay.1 = 0;
         return;
     }
-    if now.duration_since(replay.0.unwrap()).as_secs_f32() < 0.3 {
+    if replay.0.is_some_and(|t| now.duration_since(t).as_secs_f32() < 0.3) {
         return;
     }
     replay.0 = Some(now);

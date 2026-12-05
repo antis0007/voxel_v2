@@ -6,9 +6,41 @@ use std::sync::LazyLock;
 const RON: &str = include_str!("../../../../../assets/progression.ron");
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "RawItemRow")]
 pub struct ItemRow {
     pub item: Item,
     pub max: u32,
+}
+
+/// A row names its item by number, by key, or both (which must agree).
+#[derive(serde::Deserialize)]
+struct RawItemRow {
+    item: Option<Item>,
+    key: Option<String>,
+    max: u32,
+}
+
+impl TryFrom<RawItemRow> for ItemRow {
+    type Error = String;
+    fn try_from(raw: RawItemRow) -> Result<Self, String> {
+        let from_key = match &raw.key {
+            Some(key) => Some(
+                crate::world::item_keys::ItemKeys::get()
+                    .resolve(key)
+                    .ok_or_else(|| format!("assets/progression.ron: unknown item key {key}"))?,
+            ),
+            None => None,
+        };
+        let item = match (raw.item, from_key) {
+            (Some(a), Some(b)) if a != b => {
+                return Err(format!("assets/progression.ron: item and key disagree for {a:?}"));
+            }
+            (Some(a), _) => a,
+            (None, Some(b)) => b,
+            (None, None) => return Err("assets/progression.ron: row has neither item nor key".into()),
+        };
+        Ok(Self { item, max: raw.max })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -29,14 +61,33 @@ pub struct Table {
     pub durability: Vec<ItemRow>,
     pub armor: Vec<ArmorRow>,
     pub mined_xp: Vec<BlockXp>,
+    /// GAME_DESIGN §6.3 declared reach per single discipline; absent rows declare nothing.
+    #[serde(default)]
+    pub discipline_reach: DisciplineReach,
+}
+
+/// Band names a single-discipline world currently reaches (empty: undeclared).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DisciplineReach {
+    #[serde(default)]
+    pub science_only: String,
+    #[serde(default)]
+    pub magic_only: String,
 }
 
 /// The asset is compiled in and checked by a test; a parse failure leaves every item unbreakable.
 pub static TABLE: LazyLock<Table> = LazyLock::new(|| {
-    ron::from_str(RON).unwrap_or_else(|error| {
+    let table: Table = ron::from_str(RON).unwrap_or_else(|error| {
         eprintln!("[progression] assets/progression.ron: {error}");
         Table::default()
-    })
+    });
+    let keys = crate::world::item_keys::ItemKeys::get();
+    for row in &table.durability {
+        if keys.key_of(row.item).is_none() {
+            eprintln!("[progression] {:?} has no key in assets/items.ron", row.item);
+        }
+    }
+    table
 });
 
 pub fn max_durability(item: Item) -> Option<u32> {

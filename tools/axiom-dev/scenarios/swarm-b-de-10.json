@@ -1,0 +1,18 @@
+{
+ "id": "swarm-b-de-10",
+ "parity": [
+  "B-DE-10"
+ ],
+ "note": "Dormant UnstableOre/UnstableShard ids and material rows: checks the world still inspects cleanly (resident_chunks 0, no generator places them).",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.resident_chunks": 0
+   }
+  }
+ ]
+}

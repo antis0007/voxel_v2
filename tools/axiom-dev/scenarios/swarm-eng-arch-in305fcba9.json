@@ -1,0 +1,39 @@
+{
+ "id": "swarm-eng-arch-in305fcba9",
+ "parity": [
+  "ENG-ARCH-IN305FCBA9"
+ ],
+ "note": "Token-gated dormant arena (boss_token_gate, default off) now shows 'Guardians Remaining' via shared token_gate_closed; boss_state reports token_gated. Compiles; in-play NOT measured.",
+ "steps": [
+  {
+   "op": "boss_state",
+   "expect": {
+    "area_gates.token_gated": false
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "boss_token_gate": true
+   }
+  },
+  {
+   "op": "boss_state",
+   "expect": {
+    "area_gates.token_gated": true
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "boss_token_gate": false
+   }
+  },
+  {
+   "op": "boss_state",
+   "expect": {
+    "area_gates.token_gated": false
+   }
+  }
+ ]
+}

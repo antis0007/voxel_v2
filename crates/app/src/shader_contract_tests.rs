@@ -30,16 +30,12 @@ fn shader_files() -> BTreeSet<String> {
         .collect()
 }
 
-/// Every `shaders/<name>.wgsl` path that src/shader_sources.rs includes.
+/// Shader paths from the same macro-expanded registry used by build validation.
 fn included_shader_files() -> BTreeSet<String> {
-    let source = read(&manifest_dir().join("src").join("shader_sources.rs"));
-    let mut names = BTreeSet::new();
-    for chunk in source.split("include_str!(\"shaders/").skip(1) {
-        if let Some(end) = chunk.find('"') {
-            names.insert(chunk[..end].to_owned());
-        }
-    }
-    names
+    crate::shader_sources::shader_input_paths()
+        .filter_map(|path| path.strip_prefix("src/shaders/"))
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]

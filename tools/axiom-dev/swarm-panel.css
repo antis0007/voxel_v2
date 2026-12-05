@@ -1,0 +1,21 @@
+.sw { padding: 14px 18px; display: grid; gap: 10px; align-content: start; height: 100%; overflow: auto; }
+.sw-top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; }
+.sw-top span { color: var(--muted); }
+.sw-note { margin: 0; min-height: 1.2em; color: var(--muted); }
+.sw-grid { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 1fr) minmax(320px, 1.3fr); gap: 14px; align-items: start; }
+.sw h2 { margin: 10px 0 6px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.sw-col { display: grid; gap: 6px; }
+.sw-card { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel); }
+.sw-card summary { cursor: pointer; }
+.sw-card p { margin: 4px 0; overflow-wrap: anywhere; font-size: 12px; }
+.sw-row { display: flex; gap: 6px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: var(--panel); }
+.sw-row span { flex: 1; overflow-wrap: anywhere; }
+.sw-row small, .sw-card small, .sw-dim { color: var(--muted); }
+.sw-form { display: grid; gap: 6px; }
+.sw-form input, .sw-form textarea, .sw-tools input, .sw-tools select, .sw label input { padding: 5px 8px; color: var(--text); }
+.sw-tools { display: flex; gap: 6px; }
+.sw-tools input { flex: 1; }
+.sw button { padding: 3px 10px; color: var(--text); cursor: pointer; }
+.sw label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.sw-bad, .sw-blocked, .sw-failed { color: #ff8a80; }
+.sw-proven { color: #7ddc9a; }

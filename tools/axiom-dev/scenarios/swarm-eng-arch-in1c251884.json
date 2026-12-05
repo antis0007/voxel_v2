@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in1c251884",
+ "parity": [
+  "ENG-ARCH-IN1C251884"
+ ],
+ "note": "New light_terms dev op: last uploaded sun/ambient terms, direct_fraction, shadow_floor, ambient_saturation and 3x3-median speckle count on last capture. No shader change; baseline not measured.",
+ "steps": [
+  {
+   "op": "light_terms",
+   "expect": {
+    "uploaded": false,
+    "speckle_px": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

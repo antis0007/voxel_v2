@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in22da6fa2",
+ "parity": [
+  "ENG-ARCH-IN22DA6FA2"
+ ],
+ "note": "water_probe adds ice_melt_convection_single: 1m ice@25C melt ticks convection off/on/on, deterministic, wake delta. Default unchanged. Owner must measure ticks and wakes>0; NOT measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_convection_single.deterministic": true,
+    "ice_melt_convection_single.line": {
+     "has": "convection 1m@25C"
+    }
+   }
+  }
+ ]
+}

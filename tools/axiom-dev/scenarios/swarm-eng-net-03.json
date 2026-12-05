@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-net-03",
+ "parity": [
+  "ENG-NET-03"
+ ],
+ "note": "pacing_probe now replies per-peer 'peers' (bytes, messages, deferred, corrections, rejects) from a host-published snapshot. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "pacing_probe",
+   "expect": {
+    "rejects": 1,
+    "lanes": {
+     "has": "lane"
+    }
+   }
+  }
+ ]
+}

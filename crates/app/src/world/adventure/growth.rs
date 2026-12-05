@@ -42,9 +42,24 @@ pub struct Companion {
     pub root_cells: Vec<(IVec3, B)>,
     pub idle_motes: u8,
     pub wait_played: bool,
+    /// Position at the start of the latest step; drawing blends from it.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub drawn_from: Vec3,
 }
 
 impl Companion {
+    pub(crate) fn blend_drawn(&self, vertices: &mut [crate::mesh::Vertex3], alpha: f32) {
+        let travel = self.drawn_from - self.pos;
+        let reach = enemy_presentation::motion::SNAP_MPS * crate::simulation::STEP_SECONDS + 0.5;
+        if alpha >= 1.0 || !travel.is_finite() || travel.length_squared() > reach * reach {
+            return;
+        }
+        let shift = travel * (1.0 - alpha.clamp(0.0, 1.0));
+        for vertex in vertices {
+            vertex.pos = (Vec3::from_array(vertex.pos) + shift).to_array();
+        }
+    }
+
     pub(crate) fn is_rescued(&self) -> bool {
         self.id == lanterncap::ID
     }
@@ -57,6 +72,7 @@ impl Companion {
             rooted: false,
             health: 40.0,
             pos,
+            drawn_from: pos,
             shown: SizeClass::Small.height(),
             crate_mark: None,
             pad_mark: None,
@@ -616,6 +632,7 @@ impl Adventure {
             rooted,
             health,
             pos,
+            drawn_from: pos,
             shown: size.height(),
             crate_mark: None,
             pad_mark: None,

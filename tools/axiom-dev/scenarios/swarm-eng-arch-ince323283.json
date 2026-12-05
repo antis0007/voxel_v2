@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-ince323283",
+ "parity": [
+  "ENG-ARCH-INCE323283"
+ ],
+ "note": "water_probe adds ice_melt_corner_boost_five_face: roofed 5-face ice at 25C, boost off/on, melt ticks + speedup. Rule default off. Melt speedup NOT measured here; owner checks speedup>1.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_corner_boost_five_face.boosted_steps_off": 0,
+    "ice_melt_corner_boost_five_face.boosted_steps_on": {
+     "gt": 0
+    },
+    "ice_melt_corner_boost_five_face.on_faster": true,
+    "ice_melt_corner_boost_five_face.speedup": {
+     "gt": 1
+    },
+    "ice_melt_corner_boost.one_face_unchanged": true,
+    "ice_melt_corner_boost.deterministic": true
+   }
+  }
+ ]
+}

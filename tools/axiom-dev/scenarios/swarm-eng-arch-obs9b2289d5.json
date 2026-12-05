@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs9b2289d5",
+ "parity": [
+  "ENG-ARCH-OBS9B2289D5"
+ ],
+ "note": "wand_draw reply gains within_budget (true if unlimited or draws<=budget). Compiles; not run or measured. Owner: set budget, cast nested wand, check draws<=budget.",
+ "steps": [
+  {
+   "op": "wand_draw",
+   "budget": 8,
+   "expect": {
+    "within_budget": true,
+    "budget_set": true
+   }
+  }
+ ]
+}

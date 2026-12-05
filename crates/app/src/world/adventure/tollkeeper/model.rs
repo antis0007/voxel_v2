@@ -9,6 +9,8 @@ struct Look {
     visor: [f32; 3],
     ember: f32,
 }
+/// Half the fore-aft travel of a boot, metres.
+const STRIDE: f32 = 0.22;
 const LOOKS: [Look; 3] = [
     Look { iron: [0.25, 0.28, 0.29], timber: [0.32, 0.21, 0.12], visor: [0.86, 0.61, 0.28], ember: 0.0 },
     Look { iron: [0.24, 0.42, 0.36], timber: [0.5, 0.4, 0.26], visor: [0.5, 0.95, 0.75], ember: 0.0 },
@@ -27,7 +29,9 @@ pub(in crate::world::adventure) fn model(e: &Enemy, m: &mut Model, time: f32) {
     let dark = tint(e, scaled(look.iron, 0.65));
     let timber = tint(e, look.timber);
     let breath = (time * 1.4).sin();
-    let gait = (e.phase * 5.5).sin();
+    // One bob per footfall, at the planted gait's cadence; still when standing.
+    let drawn = crate::world::adventure::enemy_presentation::gait_phase(e);
+    let gait = (drawn * (std::f32::consts::PI * 0.6 / STRIDE)).sin() * e.gait.clamp(0.0, 1.0);
     let bob = gait.abs() * 0.04;
     // Whole-body lean: back into the coil, forward through the strike.
     let lean = match kind {
@@ -46,10 +50,12 @@ pub(in crate::world::adventure) fn model(e: &Enemy, m: &mut Model, time: f32) {
     let up = |v: Vec3| pelvis + torso_q * v;
     // Legs: thigh, knee guard, shin, boot. Stance widens through the wind-up.
     for side in [-1.0f32, 1.0] {
-        let stride = gait * side * 0.22;
+        // Planted stance: a grounded boot holds still while the body passes over it.
+        let offset = if side > 0.0 { std::f32::consts::PI } else { 0.0 };
+        let (stride, lift) = crate::world::adventure::enemy_presentation::walk(e, STRIDE, 0.1, offset, 1.0 - p.wind);
         let spread = side * (0.22 + 0.1 * p.wind);
         let hip = pelvis + Vec3::new(spread, -0.05, 0.0);
-        let foot = o + Vec3::new(spread * 1.2, 0.1, stride - side * 0.15 * p.wind);
+        let foot = o + Vec3::new(spread * 1.2, 0.1 + lift, stride - side * 0.15 * p.wind);
         let knee = (hip + foot) * 0.5 + Vec3::new(0.0, 0.05, -0.16 - crouch * 0.8);
         m.beam(hip, knee, 0.14, dark, 0.0);
         m.beam(knee, foot, 0.12, iron, 0.0);

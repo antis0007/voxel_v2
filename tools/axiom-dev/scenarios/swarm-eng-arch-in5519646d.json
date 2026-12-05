@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in5519646d",
+ "parity": [
+  "ENG-ARCH-IN5519646D"
+ ],
+ "note": "shadow_stats far_subsurface_cull.ab_view_64: shadow GPU ms by cull off/on, saved_ms and far-ring skips, sampled only at view 64. Owner measures at view 64; NOT measured here.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "far_subsurface_cull.ab_view_64.accept_view_chunks": 64,
+    "far_subsurface_cull.ab_view_64.off.samples": 0,
+    "far_subsurface_cull.ab_view_64.on.samples": 0,
+    "far_subsurface_cull.ab_view_64.chunks_skipped": 0
+   }
+  }
+ ]
+}

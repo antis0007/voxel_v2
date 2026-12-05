@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in8ccfb4c4",
+ "parity": [
+  "ENG-ARCH-IN8CCFB4C4"
+ ],
+ "note": "Globe shell pipeline built on first shell draw under --defer-pipelines (default off: startup build kept). Portal composite already lazy. Startup ms/count not measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "defer_pipelines": false
+   }
+  }
+ ]
+}

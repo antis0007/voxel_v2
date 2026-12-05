@@ -1,0 +1,19 @@
+{
+ "id": "swarm-a14-012",
+ "parity": [
+  "A14-012"
+ ],
+ "note": "inventory_probe on Revolver with an empty start inventory reports can_craft false and missing_now above 0.",
+ "steps": [
+  {
+   "op": "inventory_probe",
+   "alias": "Revolver",
+   "expect": {
+    "can_craft": false,
+    "missing_now": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

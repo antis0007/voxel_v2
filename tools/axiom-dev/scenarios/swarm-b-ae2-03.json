@@ -1,0 +1,28 @@
+{
+ "id": "swarm-b-ae2-03",
+ "parity": [
+  "B-AE2-03"
+ ],
+ "note": "Runs a Crusher machine_test and asserts Tin dust output. Does not isolate export-bus face_allows; no op reaches it directly.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Tin dust": 64
+   }
+  }
+ ]
+}

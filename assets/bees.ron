@@ -1,0 +1,13 @@
+(
+    cycle_steps: 14400,
+    flowers_per_bee: 4,
+    scan_radius_m: 12,
+    smoke_floor_c: 60.0,
+    smoke_radius_m: 6,
+    comb_per_cycle: 2,
+    wax_per_comb_pct: 50,
+    honey_per_comb: 3,
+    habitat_min: 0.25,
+    climate_band_c: (8.0, 30.0),
+    humidity_min: 0.2,
+)

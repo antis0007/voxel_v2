@@ -5,6 +5,7 @@
 use super::{Model, Quat, Vec3, architecture::{part, strut}, megastructures::long_range_since, tether};
 use crate::world::{World, DayNightCycle, terrain_height, orbital::{megastructures::{PENUMBRA_M, PLANET_RADIUS_M}, skyhook::{self, Size}}};
 
+use crate::render::atmosphere_config::StructureHaze;
 use super::palette::{BRAID,STEEL as METAL,CERAMIC as SHELL,CARGO as POD};
 /// Half-width of the dwell window around a port cusp, as a fraction of a tether turn.
 const DWELL_TURNS: f32 = 0.08;
@@ -78,6 +79,9 @@ pub(super) fn build(mesh: &mut Model, world: &World, day: &DayNightCycle, viewer
     if !skyhook::supported(world.sample_config().world_type) { return; }
     let sun = super::observer_sun(day,viewer);
     let centre = Vec3::new(viewer.x, -(PLANET_RADIUS_M as f32), viewer.z);
+    // Distance haze (assets/atmosphere.ron `structure_haze`); off by default.
+    let haze = StructureHaze::shipped();
+    let horizon = haze.enabled.then(|| day.lighting().sky_horizon);
     for c in skyhook::physical_contacts(world.seed,day,viewer,&world.orbital.dynamics) {
         let h = c.hook;
         let mark = mesh.mark();
@@ -164,8 +168,13 @@ pub(super) fn build(mesh: &mut Model, world: &World, day: &DayNightCycle, viewer
             capsule(mesh,at,pod_size,world.orbital.dynamics.cargo_axis(&c,skyhook::clock(day)));
         }
         long_range_since(mesh, mark);
+        let scale = mesh.scale;
         for v in &mut mesh.vertices[mark..] {
-            v.ao_strength = 4.0 + sunlight(Vec3::from_array(v.pos) * mesh.scale, centre, sun);
+            let p = Vec3::from_array(v.pos) * scale;
+            v.ao_strength = 4.0 + sunlight(p, centre, sun);
+            if let Some(horizon) = horizon {
+                v.color = StructureHaze::blend(v.color, horizon, haze.amount((p - viewer).length()));
+            }
         }
     }
 }

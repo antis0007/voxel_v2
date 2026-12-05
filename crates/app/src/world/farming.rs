@@ -3,7 +3,7 @@
 use super::{BlockId as B, World, chunk_coord_from_world_block as chunk_of, effects, inventory::{Item, ItemStack}};
 use engine_core::Budget;
 use glam::{IVec3, Vec3};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 pub(crate) mod sidecar;
 pub(crate) mod watershed;
 pub(crate) mod freight;
@@ -11,12 +11,18 @@ pub(crate) mod planet_freight;
 pub(crate) mod jobs;
 pub(crate) mod base;
 pub(crate) mod pantry;
+pub mod agronomy;
 pub mod flowers;
 pub mod forage;
 pub(crate) mod harvester;
+mod orchard;
+mod planter;
 pub(crate) mod review;
 pub mod sapling;
 mod stage;
+mod support;
+pub(super) use support::support_edited;
+use support::unsupported;
 pub mod table;
 #[cfg(test)]
 mod tests;
@@ -37,6 +43,16 @@ const TILLABLE: [B; 3] = [B::Grass, B::Dirt, B::SnowGrass];
 const BED: B = B::FungalSoil;
 type Key = (i32, i32, i32);
 
+impl State {
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn zone_report(&self) -> (Option<[i32; 3]>, Vec<(u16, [i32; 3], [i32; 3], u8, Vec<String>)>) {
+        self.jobs.zone_report()
+    }
+    pub(crate) fn quarter_state(&self) -> Option<&jobs::quarter::State> {
+        self.jobs.quarter.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     /// Fixed steps counted by `tick`; plot ages and herd timers read it.
@@ -50,16 +66,34 @@ pub struct State {
     pub(crate) base: base::State,
     pub(crate) pantry: Option<pantry::State>,
     pub(crate) plots: BTreeMap<Key, Plot>,
+    orchard: orchard::Orchard,
     /// Generated crop cells that already paid a wild seed; a block put back there pays nothing.
     pub(crate) wild_paid: BTreeSet<Key>,
     cursor: Option<Key>,
+    support_checks: VecDeque<IVec3>,
+    queued_support_checks: HashSet<IVec3>,
+    // Last plot examined by each harvester, kept only for this runtime.
+    harvest_cursors: BTreeMap<Key, Key>,
     /// Mature mist flowers (cell, radius in cells), rebuilt each flower pulse; never saved.
     pub(crate) mist: Vec<(IVec3, i32)>,
     pub(crate) mist_ready: bool,
+    /// Tending flowers reach plots through `world::field` rows instead of their aura radius.
+    /// Off by default and never saved; the `fieldEmitters` rule command sets it.
+    pub(crate) field_emitters: bool,
+    /// Field emitter work done this session while `field_emitters` is on; never saved.
+    pub(crate) field_stats: crate::world::field::Stats,
+    /// Loose stack moves made by the pull row this session; never saved.
+    pub(crate) field_pulled: u64,
 }
 
 fn key(p: IVec3) -> Key {
     (p.x, p.y, p.z)
+}
+
+pub(super) fn orchard_cell_edited(world: &mut World, p: IVec3, old: B) {
+    if matches!(old, B::Log | B::Leaves) {
+        world.farming.orchard.edited(p);
+    }
 }
 
 /// Advances the clock one fixed step and services a bounded slice of plots.
@@ -68,6 +102,7 @@ pub fn tick(world: &mut World, budget: Budget) {
     if world.ca_view.is_some() {
         return;
     }
+    support::service_checks(world, budget);
     freight::service(world);
     planet_freight::service(world);
     pantry::service(world);
@@ -108,6 +143,15 @@ fn known(world: &World, p: IVec3) -> Option<B> {
 }
 
 /// Growth inputs at `p`, or `None` while a cell that could change them is paged out.
+/// Greenhouse override: a roofed crop lit by a torch (level 8+) ignores its season.
+fn greenhouse(world: &World, p: IVec3) -> bool {
+    let lit = world.chunks.get(&chunk_of(p))
+        .map_or(0, |c| c.light.get(super::ChunkData::local_index(p.x, p.y, p.z)) & 0x0F) >= 8;
+    let height = world.sample_config().blocks_for_height(SKY_METRES).max(1);
+    let roofed = (1..=height).any(|y| known(world, p + IVec3::Y * y).is_some_and(|b| !b.is_empty()));
+    lit && roofed
+}
+
 pub fn conditions(world: &World, p: IVec3, crop: &table::Crop) -> Option<Conditions> {
     conditions_with_water(world, p, crop, watershed::irrigation(world, p, crop))
 }
@@ -116,10 +160,10 @@ fn conditions_with_water(world: &World, p: IVec3, crop: &table::Crop, intake: Op
     let mut soil = false;
     for &d in crop.planting.supports() {
         let block = known(world, p + d)?;
-        soil |= crop.soil.contains(&block) || (block == BED && crop.planting == table::Planting::Soil);
+        soil |= crop.grows_in(block) || (block == BED && crop.planting == table::Planting::Soil);
     }
     let torch = world.chunks.get(&chunk_of(p))
-        .map_or(0, |c| c.light[super::ChunkData::local_index(p.x, p.y, p.z)] & 0x0F);
+        .map_or(0, |c| c.light.get(super::ChunkData::local_index(p.x, p.y, p.z)) & 0x0F);
     // Fernwake's high orchard vault still shades the managed Glowcap bed.
     let sky_metres = if intake.is_some() { watershed::SKY_METRES } else { SKY_METRES };
     let height = world.sample_config().blocks_for_height(sky_metres).max(1);
@@ -132,12 +176,18 @@ fn conditions_with_water(world: &World, p: IVec3, crop: &table::Crop, intake: Op
             break;
         }
     }
-    let soil = soil && !super::industry::dirty_soil(world,p-IVec3::Y);
+    // Field planes (rule `planes`, default off): enough Fertility under the crop counts as soil.
+    let soil = (soil || planter::soil_chest(world, p, crop).is_some() || world.plane_fertile(p))
+        && !super::industry::dirty_soil(world,p-IVec3::Y);
     let light = if sky { 15 } else { torch };
     if let Some(wet) = intake {
         return Some(Conditions { light, wet, soil });
     }
     if world.farming.mist.iter().any(|&(m, r)| (m - p).length_squared() <= r * r) {
+        return Some(Conditions { light, wet: true, soil });
+    }
+    // Field planes (rule `planes`, default off): enough Moisture at the crop waters it.
+    if world.plane_wet(p) {
         return Some(Conditions { light, wet: true, soil });
     }
     let mut unknown = false;
@@ -169,12 +219,20 @@ fn conditions_with_water(world: &World, p: IVec3, crop: &table::Crop, intake: Op
     Some(Conditions { light, wet, soil })
 }
 
-/// True when every support cell is known and none can hold the plant: its soil,
-/// log or ceiling was dug out. A support swapped for another solid block only stalls growth.
-fn unsupported(world: &World, p: IVec3, crop: &table::Crop) -> bool {
-    crop.planting.supports().iter().all(|&d| {
-        known(world, p + d).is_some_and(|b| !crop.soil.contains(&b) && !b.is_solid() && b != crop.crop)
-    })
+/// Growth-chance scale from the generated soil under a plot (gate 715 worlds
+/// only): 0.6x on the poorest ground to 1.4x on the best. Natural soil blocks
+/// only; a placed bed, planter or other substrate keeps the table rate.
+fn soil_scale(world: &World, p: IVec3) -> u32 {
+    let cfg = world.sample_config();
+    if !engine_voxel::uses_soil_profiles(cfg.generator_version) {
+        return 1000;
+    }
+    let below = world.get(p - IVec3::Y);
+    if !matches!(below.soil_equivalent(), B::Dirt | B::Grass | B::Mud | B::Clay | B::Sand | B::SnowGrass) {
+        return 1000;
+    }
+    let fertility = engine_worldgen::soil::fertility_at(&cfg, p.x, p.z);
+    600 + (fertility.clamp(0.0, 1.0) * 800.0).round() as u32
 }
 
 fn service(world: &mut World, k: Key, now: u64, changed: &mut Vec<IVec3>) {
@@ -194,14 +252,8 @@ fn service(world: &mut World, k: Key, now: u64, changed: &mut Vec<IVec3>) {
         return;
     }
     if unsupported(world, p, crop) {
-        let room = world.adventure.dirty_voxels.len() + changed.len() < DIRTY_LIMIT;
-        if room && let Ok(commit) = effects::replace(world, p, block, forage::vacated(block)) {
-            commit.publish_voxel(world, changed);
-            world.farming.plots.remove(&k);
-            if world.inventory.dropped.len() < MAX_WILD_DROPS {
-                let pos = (p.as_vec3() + Vec3::splat(0.5)) * world.voxel_scale.meters();
-                world.inventory.dropped.push(super::inventory::DroppedStack { pos, stack: ItemStack::new(Item::Block(crop.crop), 1) });
-            }
+        if world.adventure.dirty_voxels.len() + changed.len() < DIRTY_LIMIT {
+            let _ = support::break_plant(world, p, block, crop, Some(plot), changed);
         }
         return;
     }
@@ -212,8 +264,29 @@ fn service(world: &mut World, k: Key, now: u64, changed: &mut Vec<IVec3>) {
             let due = now.saturating_sub(plot.planted) / u64::from(crop.roll_ticks.max(1));
             plot.rolled = plot.rolled.max(u32::try_from(due.saturating_sub(1)).unwrap_or(u32::MAX));
         }
-        let Some(c) = conditions(world, p, crop) else { return };
-        stage::advance(&mut plot, crop, world.seed, p, now, c, ROLLS_PER_SERVICE);
+        let Some(mut c) = conditions(world, p, crop) else { return };
+        // Frozen or scorched soil stalls a pot or a field alike; intervals still pass.
+        if world.rules.systems.enabled("crop_climate") && !crop.warm_enough(world.sandbox.climate.mean_c(p)) {
+            c.soil = false;
+        }
+        // Out-of-season trees and crops stall; intervals still pass.
+        if world.rules.systems.enabled("crop_climate") && !crop.in_season(world.sandbox.climate.day_index()) && !greenhouse(world, p) {
+            c.soil = false;
+        }
+        let before = plot.stage;
+        // Agronomy (system `crop_agronomy`): derived N/P/K, pH, moisture, tilth and crowding fit.
+        // Agronomy already reads soil fertility; apply soil_scale only when agronomy is off.
+        let scale = if world.rules.systems.enabled("crop_agronomy") {
+            agronomy::scale(world, p, plot.crop, crop, c.wet)
+        } else {
+            soil_scale(world, p)
+        };
+        stage::advance_scaled(&mut plot, crop, world.seed, p, now, c, ROLLS_PER_SERVICE, scale);
+        if let Some(chest) = planter::soil_chest(world, p, crop) {
+            plot.stage = planter::feed(world, chest, before, plot.stage);
+        }
+        // Field planes (rule `planes`, default off): each stage gained uses up Fertility.
+        world.plane_crop_draw(p, plot.stage.saturating_sub(before));
         world.farming.plots.insert(k, plot);
     }
     if crop.tree.is_some() {
@@ -246,6 +319,9 @@ fn service(world: &mut World, k: Key, now: u64, changed: &mut Vec<IVec3>) {
         && let Ok(commit) = effects::replace(world, p, crop.sprout, crop.crop)
     {
         commit.publish_voxel(world, changed);
+    }
+    if plot.stage >= crop.mature() && let Some(chest) = planter::soil_chest(world, p, crop) {
+        planter::reap(world, p, chest, changed);
     }
 }
 
@@ -296,12 +372,16 @@ pub fn interact(
     blocks: &mut HashSet<IVec3>,
     chunks: &mut HashSet<IVec3>,
 ) -> bool {
-    if super::adventure::wildlife::shear(world, eye_m, forward, slot)
+    let scale = world.voxel_scale.meters();
+    let in_reach = |cell: IVec3| ((cell.as_vec3() + Vec3::splat(0.5)) * scale).distance(eye_m) <= REACH_METRES;
+    let release_m = hit
+        .filter(|&(cell, _)| in_reach(cell))
+        .map(|(_, place)| (place.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) * scale);
+    if super::adventure::wildlife::vial(world, eye_m, forward, release_m, slot)
+        || super::adventure::wildlife::shear(world, eye_m, forward, slot)
         || super::adventure::wildlife::feed(world, eye_m, forward, slot) {
         return true;
     }
-    let scale = world.voxel_scale.meters();
-    let in_reach = |cell: IVec3| ((cell.as_vec3() + Vec3::splat(0.5)) * scale).distance(eye_m) <= REACH_METRES;
     if let Some((cell, _)) = hit
         && in_reach(cell)
         && forage::pick(world, cell, blocks, chunks)
@@ -327,7 +407,7 @@ pub fn interact(
     }
     let can_till = item == Item::HOE
         || super::mining::Tool::of(item).is_some_and(|t| t.class == Some(super::mining::ToolClass::Dig));
-    if can_till && TILLABLE.contains(&world.get(cell)) && world.get(place).is_empty()
+    if can_till && TILLABLE.contains(&world.get(cell).soil_equivalent()) && world.get(place).is_empty()
         && let Ok(commit) = effects::replace(world, cell, world.get(cell), BED)
     {
         commit.publish(world, blocks, chunks);
@@ -469,7 +549,11 @@ pub fn harvest_count(seed: u32, p: IVec3, plot: &Plot, crop: &table::Crop) -> u3
     if plot.stage < crop.mature() {
         return 1;
     }
-    crop.yield_min + stage::roll(seed, p, plot.planted ^ 0x7969_656c) % (crop.yield_max - crop.yield_min + 1)
+    let base = crop.yield_min + stage::roll(seed, p, plot.planted ^ 0x7969_656c) % (crop.yield_max - crop.yield_min + 1);
+    // Shared genetics evaluator: a dominant high-yield allele adds one product.
+    let gene_seed = u64::from(seed) ^ (u64::from(p.x as u32) << 8) ^ (u64::from(p.y as u32) << 24) ^ (u64::from(p.z as u32) << 40) ^ (u64::from(crop.mature()) << 56);
+    let ambient = engine_content::genetics::Ambient { temp_c: 20, humidity_per_mille: 500, light: 15, flower: false };
+    base + engine_content::genetics::yield_bonus_for(gene_seed, &ambient)
 }
 
 /// Shows an unripe plot's state instead of uprooting it. True when handled.

@@ -1,0 +1,52 @@
+{
+ "id": "swarm-eng-arch-inbed9d6bd",
+ "parity": [
+  "ENG-ARCH-INBED9D6BD"
+ ],
+ "note": "guidebook_probe: pages parsed, locked page gives blocked line, event unlocks page, All() page unlocks after both prerequisites.",
+ "steps": [
+  {
+   "op": "guidebook_probe",
+   "page": "hand_crafting",
+   "expect": {
+    "page.unlocked": false,
+    "locked": {
+     "has": "hand_crafting"
+    }
+   }
+  },
+  {
+   "op": "guidebook_probe",
+   "event": "crafted_any",
+   "count": 1,
+   "page": "hand_crafting",
+   "expect": {
+    "page.unlocked": true,
+    "page.title": "Hand crafting",
+    "newly_unlocked": {
+     "has": "hand_crafting"
+    }
+   }
+  },
+  {
+   "op": "guidebook_probe",
+   "event": "fuel_run_done",
+   "count": 1,
+   "expect": {
+    "unlocked": {
+     "has": "advanced_fuel"
+    }
+   }
+  },
+  {
+   "op": "guidebook_probe",
+   "event": "crafted_any",
+   "count": 9,
+   "expect": {
+    "unlocked": {
+     "has": "many_crafts"
+    }
+   }
+  }
+ ]
+}

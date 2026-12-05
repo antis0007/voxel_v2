@@ -1,0 +1,54 @@
+{
+ "id": "swarm-eng-own-m10",
+ "parity": [
+  "ENG-OWN-M10"
+ ],
+ "note": "M10: /warp go energy refusal names jump cost and carried energy (reuses WarpTable::preview). Compile check only; reply text, travel, wear, cooldown, save NOT measured in game.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "warp_stones": true
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamemode survival"
+  },
+  {
+   "op": "command",
+   "line": "/tp 0.5 100 0.5"
+  },
+  {
+   "op": "command",
+   "line": "/warp set 7",
+   "expect": {
+    "replies": {
+     "has": "Warp stone set on channel 7, no paired stone yet"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/tp 10.5 100 0.5"
+  },
+  {
+   "op": "command",
+   "line": "/warp set 7",
+   "expect": {
+    "replies": {
+     "has": "Warp stone set on channel 7, pair is 10 blocks away"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/warp go",
+   "expect": {
+    "replies": {
+     "has": "Not enough energy: jump costs 30, you carry 0"
+    }
+   }
+  }
+ ]
+}

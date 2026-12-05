@@ -104,6 +104,11 @@ impl EditHistory {
         }
     }
 
+    /// Discards all edits and in-flight requests while retaining the cell cap.
+    pub fn reset(&mut self) {
+        *self = Self::new(self.cells_cap);
+    }
+
     /// Undo and redo steps available.
     pub fn depth(&self) -> (usize, usize) {
         (self.undo.len() + usize::from(self.open.as_ref().is_some_and(|e| !e.changes.is_empty())), self.redo.len())

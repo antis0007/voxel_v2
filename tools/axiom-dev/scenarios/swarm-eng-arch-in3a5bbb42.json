@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in3a5bbb42",
+ "parity": [
+  "ENG-ARCH-IN3A5BBB42"
+ ],
+ "note": "Diffuse exchange (bounce off at boot) and planar reflection pipelines now queue in prewarm tier 1; built on the spot if needed early. Default unchanged. Cold/warm startup A/B NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "defer_prewarm": false,
+    "prewarm_tier1_jobs": 0
+   }
+  }
+ ]
+}

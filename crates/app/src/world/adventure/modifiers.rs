@@ -45,7 +45,11 @@ fn lane() -> Option<&'static mpsc::SyncSender<Job>> {
 impl Probe {
     fn current(&mut self, cfg: WorldSampleConfig, feet: Vec3) -> SiteModifier {
         if let Some(pending) = self.pending.as_mut() {
-            match pending.get_mut().unwrap().try_recv() {
+            let outcome = match pending.get_mut() {
+                Ok(rx) => rx.try_recv(),
+                Err(_) => Err(mpsc::TryRecvError::Disconnected),
+            };
+            match outcome {
                 Ok(field) => { self.field = Some(field); self.pending = None; }
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
                 Err(mpsc::TryRecvError::Empty) => {}

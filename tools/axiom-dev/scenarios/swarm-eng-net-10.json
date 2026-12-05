@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-net-10",
+ "parity": [
+  "ENG-NET-10"
+ ],
+ "note": "wire_probe: binary pose encodes with tag 31, decode/re-encode roundtrip equal, and stays under the ~100 byte text size.",
+ "steps": [
+  {
+   "op": "wire_probe",
+   "pos": [
+    1.5,
+    64,
+    -3.25
+   ],
+   "yaw": 0.7,
+   "swing": 0.2,
+   "cases": 16,
+   "expect": {
+    "pose_tag": 31,
+    "pose_roundtrip_equal": true,
+    "pose_bytes": {
+     "lt": 64
+    },
+    "flush_panics": 0
+   }
+  }
+ ]
+}

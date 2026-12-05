@@ -78,37 +78,6 @@ impl Tracker {
     }
 }
 
-/// Distance-based stride counter for a body without a walk phase.
-///
-/// For remote players: feed it the horizontal distance a grounded pose moved
-/// and play `Audio::footstep` with the pose position when it returns true.
-/// Not wired in; the multiplayer pose stream lives in files owned elsewhere.
-#[derive(Default)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub struct Stride {
-    travelled_m: f32,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-impl Stride {
-    pub fn advance(&mut self, moved_m: f32, grounded: bool) -> bool {
-        if !grounded || !moved_m.is_finite() || moved_m <= 0.0 {
-            return false;
-        }
-        // Teleports and respawns are not walking.
-        if moved_m > STEP_SPACING_M * 4.0 {
-            self.travelled_m = 0.0;
-            return false;
-        }
-        self.travelled_m += moved_m;
-        if self.travelled_m < STEP_SPACING_M {
-            return false;
-        }
-        self.travelled_m -= STEP_SPACING_M;
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,14 +148,5 @@ mod tests {
         assert_eq!(surface(BlockId::Cobblestone), Surface::Stone);
         let used: std::collections::HashSet<_> = engine_content::ALL_BLOCK_IDS.iter().map(|&b| surface(b)).collect();
         assert_eq!(used.len(), Surface::COUNT, "every surface is reachable");
-    }
-
-    #[test]
-    fn remote_strides_follow_distance_and_ignore_teleports() {
-        let mut stride = Stride::default();
-        let steps = (0..100).filter(|_| stride.advance(0.1, true)).count();
-        assert_eq!(steps, (10.0 / STEP_SPACING_M) as usize);
-        assert!(!stride.advance(50.0, true));
-        assert!(!stride.advance(1.0, false));
     }
 }

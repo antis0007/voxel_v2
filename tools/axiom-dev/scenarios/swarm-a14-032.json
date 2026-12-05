@@ -1,0 +1,37 @@
+{
+ "id": "swarm-a14-032",
+ "parity": [
+  "A14-032"
+ ],
+ "note": "Places a tier-4 bin (Storage mode 3, upgrade 4) and checks bin_network reports capacity 4194304, count 0 and free 4194304.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage",
+   "set": {
+    "mode": 3,
+    "upgrade": 4
+   },
+   "ticks": 1
+  },
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "bin.capacity": 4194304,
+    "bin.upgrade": 4,
+    "bin.count": 0,
+    "bin.free": 4194304
+   }
+  }
+ ]
+}

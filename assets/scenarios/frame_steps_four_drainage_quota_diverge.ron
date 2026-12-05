@@ -1,0 +1,27 @@
+// Drainage quota counterpart of frame_steps_four_diverge.ron: the same water pour at four
+// steps per frame with the fixed 256-cell drainage step quota on ((y, x, z) wake order,
+// over-quota cells carried to the next fixed step). TraceDiverge reruns this script on the
+// inline driver with every FrameSteps forced to 1 and prints first_diverging_tick /
+// diverging_section on a [sim-thread] line and in the summary JSON. Report only.
+// The quota switch is put back when the run ends.
+Scenario(
+    name: "frame_steps_four_drainage_quota_diverge",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TraceDiverge,
+        DrainageStepQuota(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        DrainageStepQuota(on: true),
+        Expect(Finite),
+    ],
+)

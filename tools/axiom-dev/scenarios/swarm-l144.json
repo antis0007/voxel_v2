@@ -1,0 +1,25 @@
+{
+ "id": "swarm-l144",
+ "parity": [
+  "L144"
+ ],
+ "note": "Steps a day of sim then inspects civilization; asserts the section replies (raid resolve runs in daily incident).",
+ "steps": [
+  {
+   "op": "time",
+   "fraction": 0.25
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "world",
+    "civilization"
+   ],
+   "expect": {
+    "world.resident_chunks": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

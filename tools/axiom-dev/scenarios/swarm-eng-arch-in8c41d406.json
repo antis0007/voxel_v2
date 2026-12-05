@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in8c41d406",
+ "parity": [
+  "ENG-ARCH-IN8C41D406"
+ ],
+ "note": "rigid_probe replies structural_shared (false by default, env unset) and support_visits (>=0, no edits yet after reset).",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "structural_shared": false,
+    "support_visits": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

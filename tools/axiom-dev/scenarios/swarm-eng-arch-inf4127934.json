@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inf4127934",
+ "parity": [
+  "ENG-ARCH-INF4127934"
+ ],
+ "note": "Lazy portal composite build now waits for the first frame that draws a window or veil. Default path unchanged. Startup ms A/B and first portal look NOT measured; only cargo check run.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_portal_pipeline": false,
+    "portal_flag_deferred": 0,
+    "portal_flag_first_use_builds": 0
+   }
+  }
+ ]
+}

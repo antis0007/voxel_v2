@@ -47,7 +47,8 @@ pub(super) fn advance(field: &mut Drift, plates: &Plates, edges: &[Edge], myr: u
     budget: &mut HistoryBudget) {
     let Some(state) = &mut field.deep else { return; };
     let inherited = field.crust.clone();
-    let records = &mut field.history.as_mut().expect("deep history").records;
+    let Some(history) = field.history.as_mut() else { return; };
+    let records = &mut history.records;
     state.melt.resize(field.crust.len(), 0.0);
     let mut volcanic = 0.0;
     let mut weathering = 0.0;
@@ -60,14 +61,16 @@ pub(super) fn advance(field: &mut Drift, plates: &Plates, edges: &[Edge], myr: u
         // transport. Mature cratons receive very little further differentiation.
         let edge = &edges[i];
         let compression = edge.stresses()[0].min(1.0);
-        let across = (dir + edge.normal * (edge.boundary + 0.065)).normalize();
-        let (ids, weights) = field.mesh.stencil(across);
-        let other_age: f64 = ids.iter().zip(weights).map(|(&j, w)| inherited[j].ocean_age_myr * w).sum();
-        let other_continent: f64 = ids.iter().zip(weights).map(|(&j, w)| inherited[j].continental * w).sum();
-        let upper = crust.continental > other_continent
-            || ((crust.continental - other_continent).abs() < 0.05 && crust.ocean_age_myr < other_age);
-        let juvenile = if upper { 0.045 * dt * compression * (1.0 - crust.continental)
-            * smooth(15.0, 100.0, other_age) } else { 0.0 };
+        let juvenile = if compression > 0.0 && crust.continental < 1.0 {
+            let across = (dir + edge.normal * (edge.boundary + 0.065)).normalize();
+            let (ids, weights) = field.mesh.stencil(across);
+            let other_age: f64 = ids.iter().zip(weights).map(|(&j, w)| inherited[j].ocean_age_myr * w).sum();
+            let other_continent: f64 = ids.iter().zip(weights).map(|(&j, w)| inherited[j].continental * w).sum();
+            let upper = crust.continental > other_continent
+                || ((crust.continental - other_continent).abs() < 0.05 && crust.ocean_age_myr < other_age);
+            if upper { 0.045 * dt * compression * (1.0 - crust.continental)
+                * smooth(15.0, 100.0, other_age) } else { 0.0 }
+        } else { 0.0 };
         let old_thickness = crust.continental_km;
         crust.continental_km += juvenile;
         crust.continental = (crust.continental_km / 28.0).clamp(0.0, 1.0);

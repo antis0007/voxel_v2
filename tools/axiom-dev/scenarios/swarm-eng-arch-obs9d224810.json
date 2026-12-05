@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs9d224810",
+ "parity": [
+  "ENG-ARCH-OBS9D224810"
+ ],
+ "note": "records_probe {} also replies unlocked_count (popcount of unlocked mask). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "records_probe",
+   "expect": {
+    "unlocked_count": 0
+   }
+  }
+ ]
+}

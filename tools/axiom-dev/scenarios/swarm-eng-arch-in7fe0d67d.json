@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in7fe0d67d",
+ "parity": [
+  "ENG-ARCH-IN7FE0D67D"
+ ],
+ "note": "water_stats op memory now adds p50/p95/max/ring_chunks/single_block_chunks via resident_chunk_stats; old keys unchanged. Compiles only; owner must measure p95+single share, NOT measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "water_stats",
+   "expect": {
+    "memory.ring_chunks": 75,
+    "memory.single_block_chunks": {
+     "le": 75
+    },
+    "memory.p50": {
+     "ge": 0
+    },
+    "memory.p95": {
+     "ge": 0
+    },
+    "memory.max": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

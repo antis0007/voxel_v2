@@ -1,0 +1,35 @@
+{
+ "id": "swarm-eng-arch-obsf792a535",
+ "parity": [
+  "ENG-ARCH-OBSF792A535"
+ ],
+ "note": "bin_network bin reply gains ejecting (outlet on). Compiles; NOT measured. Place bin via place_machine first; give/take change count.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage",
+   "set": {
+    "mode": "Bin"
+   }
+  },
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "resource": 1,
+   "give": 5,
+   "expect": {
+    "bin.count": 5,
+    "given": 5
+   }
+  }
+ ]
+}

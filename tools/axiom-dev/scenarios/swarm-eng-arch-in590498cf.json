@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in590498cf",
+ "parity": [
+  "ENG-ARCH-IN590498CF"
+ ],
+ "note": "Step-work line and phase_work now show active thermal_cell_quota; water_probe shows weak_sim_quota. Owner must measure lava thermal ms/cells drop, deferred>0, equal hash: NOT measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_skips": true,
+   "expect": {
+    "weak_sim_quota": false,
+    "thermal_cell_quota": 0,
+    "thermal_quota_probe.deferred_first": 3,
+    "thermal_quota_probe.used_second": 3,
+    "thermal_quota_probe.equal": true
+   }
+  }
+ ]
+}

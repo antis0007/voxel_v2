@@ -1,0 +1,44 @@
+{
+ "id": "swarm-b-ae2-07",
+ "parity": [
+  "B-AE2-07"
+ ],
+ "note": "link_probe: admit_transfers cap 2 over requests (1,5)x3,(2,5),(1,6) admits first 2 per (owner,freq) key.",
+ "steps": [
+  {
+   "op": "link_probe",
+   "requests": [
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "cap": 2,
+   "expect": {
+    "admitted": [
+     true,
+     true,
+     false,
+     true,
+     true
+    ]
+   }
+  }
+ ]
+}

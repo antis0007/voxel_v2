@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in242f6221",
+ "parity": [
+  "ENG-ARCH-IN242F6221"
+ ],
+ "note": "inspect jobs chunk_stages adds last_sample_age_ms (freshness after teleport). Compiles; NOT measured: Planet view 64 + 500 m teleport p50/p95 non-zero and p95>=sum",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "jobs"
+   ],
+   "expect": {
+    "jobs.chunk_stages.ring_size": 512,
+    "jobs.chunk_stages.has_samples": false
+   }
+  }
+ ]
+}

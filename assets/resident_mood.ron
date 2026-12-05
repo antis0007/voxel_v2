@@ -1,0 +1,11 @@
+(
+    // Mood = 100 - fatigue/fatigue_per_point - social_need/social_per_point (each capped at 50).
+    fatigue_per_point: 1200,
+    social_per_point: 1200,
+    // Mood points a hungry resident loses before tier lookup (0 = hunger has no effect).
+    hunger_penalty: 0,
+    // Highest mood_min first match wins; work_percent scales how fast fatigue accrues (100 = unchanged).
+    tiers: [
+        (mood_min: 0, work_percent: 100),
+    ],
+)

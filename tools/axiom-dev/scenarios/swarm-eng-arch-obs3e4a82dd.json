@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs3e4a82dd",
+ "parity": [
+  "ENG-ARCH-OBS3E4A82DD"
+ ],
+ "note": "profile_probe now also replies legacy_archived (legacy file gone and .vxp.migrated kept). Compiles; not measured.",
+ "steps": [
+  {
+   "op": "profile_probe",
+   "count": 4,
+   "expect": {
+    "legacy_archived": true,
+    "everything_ok": true
+   }
+  }
+ ]
+}

@@ -10,7 +10,8 @@ pub(super) fn is_receipt(name: &str) -> bool { RECEIPTS.contains(&name) }
 
 fn feeds(slots: &Slots, resource: usize, volume: u32) -> Vec<(Item,u32)> {
     let mut out = vec![(Item::Resource(resource as u8),64)];
-    for stack in slots.iter().flatten() {
+    for slot in slots.iter() {
+        let Some(stack) = slot else { continue };
         if let Item::Block(block) = stack.item
             && expedition::ore_resource(block) == Some(resource)
             && !out.iter().any(|(item,_)| *item == stack.item) {

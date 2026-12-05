@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs41e4ac1b",
+ "parity": [
+  "ENG-ARCH-OBS41E4AC1B"
+ ],
+ "note": "burrower_probe reply gains strain_kinds (list of loaded strain kind ids); op request noise 0..1; reply ruckus,strains,bodies,sound_count,warning_cues,sounds[],strain_kinds. Compiles; not run.",
+ "steps": [
+  {
+   "op": "burrower_probe",
+   "noise": 0.5,
+   "expect": {
+    "strains": {
+     "gt": 0
+    },
+    "warning_cues": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

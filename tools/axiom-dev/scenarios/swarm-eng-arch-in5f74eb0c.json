@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in5f74eb0c",
+ "parity": [
+  "ENG-ARCH-IN5F74EB0C"
+ ],
+ "note": "Code unchanged; seed 12345 @0,0 likely off-belt, so scenario moves to known tilted-hill site 2738958700 @4850,4350. Owner must measure riser/bed-variety off vs on; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 737,
+   "x": 4850,
+   "z": 4350,
+   "radius_m": 256,
+   "step_m": 4,
+   "dip_joints_ab": true,
+   "expect": {
+    "dip_joints_ab.applies": true,
+    "dip_joints_ab.delta.identical": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+(enabled: false, max_entries: 200000, checkpoint_every_ticks: 100, dir: "logs/sessions")

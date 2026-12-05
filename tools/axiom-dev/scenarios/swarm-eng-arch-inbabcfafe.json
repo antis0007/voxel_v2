@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inbabcfafe",
+ "parity": [
+  "ENG-ARCH-INBABCFAFE"
+ ],
+ "note": "reload_shaders reply now lists indirect_cull under swaps (not rebuild_required) and adds cull_source_reloaded. Cull reload ms/error round-trip NOT measured.",
+ "steps": [
+  {
+   "op": "reload_shaders",
+   "expect": {
+    "swaps": {
+     "has": "indirect_cull"
+    },
+    "rebuild_required": {
+     "has": "atmosphere"
+    },
+    "cull_source_reloaded": false
+   }
+  }
+ ]
+}

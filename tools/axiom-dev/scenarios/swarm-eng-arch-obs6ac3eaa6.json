@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs6ac3eaa6",
+ "parity": [
+  "ENG-ARCH-OBS6AC3EAA6"
+ ],
+ "note": "turtle_probe {tool?} reply adds felling_tools, mining_tools counts. Compiles; NOT measured in engine.",
+ "steps": [
+  {
+   "op": "turtle_probe",
+   "tool": "nonexistent",
+   "expect": {
+    "behaviour": "Idle",
+    "known": false,
+    "step_cost": 0
+   }
+  }
+ ]
+}

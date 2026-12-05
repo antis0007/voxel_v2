@@ -268,7 +268,7 @@ fn gpu_local_source_changes_cancel_old_gpu_candidates_but_not_unrelated_publicat
         stage(&device,&queue,&mut cache,&mut s,unrelated,far_state.clone());
         let mut changed=original.clone();
         match change {
-            0=>{Arc::make_mut(&mut changed.chunks).insert(IVec3::ZERO,
+            0=>{changed.chunks.insert(IVec3::ZERO,
                 Arc::new(engine_worldgen::generate(&changed.cfg,IVec3::ZERO)));}
             1=>{world.water_levels.insert(IVec3::ZERO,4);changed.water_levels=Arc::new(world.water_levels.snapshot_all());}
             2=>{world.water_levels.remove(&IVec3::ZERO);changed.water_levels=Arc::new(world.water_levels.snapshot_all());}
@@ -303,7 +303,7 @@ fn gpu_local_source_cancellation_discards_uniform_ready_and_late_old_worker_resu
     let mut empty=cpu(&s,0,world.revision(),0,3);empty.mesh=ChunkMesh::empty();empty.lod_invariant=true;
     s.ready_meshes.push_back(empty);
     let old_cancel=Arc::new(AtomicBool::new(false));s.meshing.insert(key,(42,old_cancel.clone()));
-    let mut changed=original.clone();Arc::make_mut(&mut changed.chunks).insert(IVec3::ZERO,
+    let mut changed=original.clone();changed.chunks.insert(IVec3::ZERO,
         Arc::new(engine_worldgen::generate(&changed.cfg,IVec3::ZERO)));
     s.invalidate_changed_sources(&changed,&mut cache);
     assert!(s.ready_meshes.is_empty());assert!(old_cancel.load(Ordering::Relaxed));assert!(!s.meshing.contains_key(&key));

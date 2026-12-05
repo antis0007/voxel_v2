@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsf490e20f",
+ "parity": [
+  "ENG-ARCH-OBSF490E20F"
+ ],
+ "note": "induction_probe replies gain port_count (InductionPort nodes). Compiles; NOT measured. wireless_cell_link binding still missing.",
+ "steps": [
+  {
+   "op": "induction_probe",
+   "expect": {
+    "port_count": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,8 @@
+// Natural deep-sea spawn rows: kind 900+ index, depth below sea level (m), weight.
+[
+    (kind: 900, min_depth: 5.0, max_depth: 40.0, weight: 6),
+    (kind: 904, min_depth: 10.0, max_depth: 50.0, weight: 4),
+    (kind: 901, min_depth: 30.0, max_depth: 120.0, weight: 4),
+    (kind: 902, min_depth: 80.0, max_depth: 400.0, weight: 2),
+    (kind: 903, min_depth: 250.0, max_depth: 2000.0, weight: 1),
+]

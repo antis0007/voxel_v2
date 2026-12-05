@@ -93,7 +93,7 @@ fn unit_direction(direction: Vec3) -> Option<Vec3> {
     }
 }
 
-pub(super) fn place(world: &World, center: Vec3) -> Option<Vec3> {
+fn find_placement(center: Vec3, mut supported: impl FnMut(Vec3) -> bool) -> Option<Vec3> {
     if !finite_position(center) {
         return None;
     }
@@ -108,7 +108,7 @@ pub(super) fn place(world: &World, center: Vec3) -> Option<Vec3> {
         let xz = center + Vec3::new(a.cos() * r, 0.0, a.sin() * r);
         for j in 0..24 {
             let p = xz + Vec3::Y * (3.0 - j as f32 * 0.25);
-            if factory::solid_point(world, p - Vec3::Y * 0.18) && free(world, p, 0) {
+            if supported(p) {
                 return Some(p);
             }
         }
@@ -129,7 +129,102 @@ fn stand_up(world: &World, at: Vec3) -> Vec3 {
         .unwrap_or(Vec3::Y)
 }
 
+/// Status line shown when the reliquary reward `kind` is area-gated, naming the
+/// first missing gate boss; `None` when the area is open or gating is off.
+pub(crate) fn area_gate_refusal(kind: u32, defeated_kinds: &[u32], rule_on: bool) -> Option<String> {
+    let gate = boss_states::area_gate_blocker(kind, defeated_kinds, rule_on)?;
+    if gate == boss_states::UNNAMED_GATE {
+        return Some("The guardian stays dormant. Defeat more guardians first.".into());
+    }
+    let need = bosses::name(bosses::kind(gate));
+    Some(format!("The guardian stays dormant. Defeat {need} first."))
+}
+
+/// Focus prompt for a dormant reliquary: area-gated ones reuse the sealed
+/// prompt so the player is not offered an awaken that will be refused.
+pub(crate) fn dormant_action(gated: bool) -> &'static str {
+    // A state, not a count: only a cleared flag exists, so "Remaining" promised a number it never had.
+    if gated { "Sealed" } else { "[F] Awaken Guardian" }
+}
+
 impl Adventure {
+    /// What-if gate check for the `boss_state` op: refusal line per gated kind
+    /// given `defeated_kinds` instead of the world's records. Read-only.
+    pub fn area_gate_what_if(&self, world: &World, defeated_kinds: &[u32]) -> serde_json::Value {
+        let rule_on = world.rules.systems.enabled("boss_area_gate");
+        let table = boss_states::boss_gate_table();
+        let mut out = serde_json::Map::new();
+        for a in &table.areas {
+            let line = area_gate_refusal(a.kind, defeated_kinds, rule_on);
+            let opens = boss_states::areas_opened_by(a.kind, defeated_kinds, rule_on);
+            out.insert(a.kind.to_string(), serde_json::json!({"open": line.is_none(), "prompt": dormant_action(line.is_some()), "line": line, "opens": opens}));
+        }
+        // A kind with no area row is never gated.
+        out.insert("ungated".into(), serde_json::json!({"open": area_gate_refusal(u32::MAX, defeated_kinds, rule_on).is_none()}));
+        serde_json::Value::Object(out)
+    }
+
+    /// True when the `boss_token_gate` rule is on and reward `kind`'s arena
+    /// still needs more victory tokens (assets/boss_token_gates.ron).
+    fn token_gate_closed(&self, world: &World, kind: u32) -> bool {
+        if !world.rules.systems.enabled("boss_token_gate") || bosses::kind(kind) != 8 {
+            return false;
+        }
+        let tokens = self.records.values().filter(|s| **s & BOSS_DEFEATED != 0).count() as u32;
+        !bosses::gate_open("queen_arena", tokens)
+    }
+
+    /// Reward kinds of reliquaries whose guardians are defeated.
+    fn defeated_reward_kinds(&self, world: &World) -> Vec<u32> {
+        let cfg = world.sample_config();
+        self.records
+            .iter()
+            .filter(|(_, s)| **s & BOSS_DEFEATED != 0)
+            .map(|(site, _)| sites::reward_kind(&cfg, *site))
+            .collect()
+    }
+
+    /// Area gate state for the `boss_state` engine op: whether gating applies
+    /// and, per gated reward kind, the missing gate boss kind (null = open).
+    pub fn area_gate_json(&self, world: &World) -> serde_json::Value {
+        let rule_on = world.rules.systems.enabled("boss_area_gate");
+        let table = boss_states::boss_gate_table();
+        let defeated = self.defeated_reward_kinds(world);
+        let areas: Vec<serde_json::Value> = table
+            .areas
+            .iter()
+            .map(|a| {
+                let blocker = boss_states::area_gate_blocker(a.kind, &defeated, rule_on);
+                serde_json::json!({"kind": a.kind, "area": a.area, "open": blocker.is_none(), "blocker": blocker})
+            })
+            .collect();
+        serde_json::json!({"active": table.enforce || rule_on, "defeated": defeated, "areas": areas, "token_gated": self.token_gate_closed(world, 8)})
+    }
+
+    /// Read-only record dump for the `reliquary_probe` op (max 32 rows).
+    pub fn reliquary_probe_json(&self, world: &World, site: Option<[i32; 3]>) -> serde_json::Value {
+        let want = site.map(|s| IVec3::new(s[0], s[1], s[2]));
+        let cfg = world.sample_config();
+        let rows: Vec<_> = self.records.iter().filter(|(s, _)| want.map_or(true, |w| **s == w)).collect();
+        let shown: Vec<serde_json::Value> = rows.iter().take(32).map(|(s, st)| serde_json::json!({
+            "site": [s.x, s.y, s.z], "kind": sites::reward_kind(&cfg, **s), "state": **st,
+            "boss_defeated": **st & BOSS_DEFEATED != 0, "guardians_cleared": **st & GUARDIANS_CLEARED != 0,
+            "awakened": **st & AWAKENED != 0, "claimed": **st & CLAIMED != 0})).collect();
+        let defeated = rows.iter().filter(|(_, st)| **st & BOSS_DEFEATED != 0).count();
+        let research_met = world.factory.chips.production.demonstrated(0, 1);
+        let boss_rows = crate::world::factory::chips::sequence::sequences().iter()
+            .find(|s| s.id == "boss_encounter").map_or(0, |s| s.steps.len());
+        serde_json::json!({"count": rows.len(), "shown": shown.len(), "records": shown,
+            "research_met": research_met, "boss_encounter_rows": boss_rows,
+            "guardians_cleared": rows.iter().filter(|(_, st)| **st & GUARDIANS_CLEARED != 0).count(),
+            "claimed": rows.iter().filter(|(_, st)| **st & CLAIMED != 0).count(),
+            "awakened": rows.iter().filter(|(_, st)| **st & AWAKENED != 0).count(),
+            "total_records": self.records.len(),
+            "truncated": rows.len() > shown.len(),
+            "boss_encounter_present": boss_rows > 0,
+            "boss_defeated": defeated, "area_gates": self.area_gate_json(world)})
+    }
+
     fn valid_relic_kind(&self, kind: u32) -> bool {
         // Use the actual field width; the parent owns the discovery mask's type.
         let discovery_bits = (std::mem::size_of_val(&self.discoveries) * 8) as u32;
@@ -162,24 +257,18 @@ impl Adventure {
             self.stations.clear();
             self.relic_focus = None;
         }
-        let Some(candidates) = self.relic_discovery.take(cfg, feet) else { return; };
+        let Some(result) = self.relic_discovery.take(cfg, feet) else { return; };
+        if !std::sync::Arc::ptr_eq(&result.snapshot.regions.root, &world.regions.view.root) {
+            return;
+        }
         // Keep the independently admitted Observatory until its next live refresh.
         self.reliquaries.retain(|relic| observatory::is_site(relic.site));
-        let nearby: Vec<IVec3> = candidates.iter().map(|candidate| candidate.site).collect();
-        let shell = (world.world_type == crate::world::WorldType::Manyfold)
-            .then(|| engine_worldgen::manyfold::shell_curve(world.generator_version))
-            .flatten();
-        for discovery::Candidate { site, centre: center, kind } in candidates {
+        let nearby: Vec<IVec3> = result.candidates.iter().map(|candidate| candidate.site).collect();
+        for discovery::Candidate { site, placement, kind } in result.candidates {
             if !self.valid_relic_kind(kind) {
                 continue;
             }
-            // The stand sits in the hollow. A world-Y search walks around the
-            // cylinder and the relic jumps as new columns stream in.
-            let Some(pos) = shell
-                .map(|curve| curve.floor_point(center, 0.04))
-                .filter(|p| finite_position(*p))
-                .or_else(|| place(world, center))
-            else {
+            let Some(pos) = placement.and_then(|plan| plan.current(world, &result.snapshot)) else {
                 continue;
             };
             if !self.admit_record(site, &nearby) {
@@ -200,7 +289,7 @@ impl Adventure {
 
     pub(super) fn update_reliquaries(&mut self, world: &mut World, feet: Vec3) {
         let mut trace = crate::gameplay_trace::Trace::new();
-        self.relic_discovery.request(world.sample_config(), feet);
+        self.relic_discovery.request(world, feet);
         trace.mark("reliquary-site-request");
         self.reliquaries.retain(|relic| !observatory::is_site(relic.site));
         observatory::append(self, world, feet);
@@ -277,8 +366,13 @@ impl Adventure {
                     action: match stage_for(relic, state) {
                         RelicStage::Ready | RelicStage::Claimed if rescue => "[F] Free Lanterncap",
                         RelicStage::Claimed => "[F] Attune · Next Relic",
-                        RelicStage::Sealed => "Guardians Remaining",
-                        RelicStage::Dormant => "[F] Awaken Guardian",
+                        RelicStage::Sealed => "Sealed",
+                        RelicStage::Dormant => {
+                            let rule_on = world.rules.systems.enabled("boss_area_gate");
+                            let gated = boss_states::area_gate_blocker(relic.kind, &self.defeated_reward_kinds(world), rule_on).is_some()
+                                || self.token_gate_closed(world, relic.kind);
+                            dormant_action(gated)
+                        }
                         RelicStage::Awakened => "Guardian Active",
                         RelicStage::Ready if relic.kind == 8 => "[F] Claim Levitation",
                         RelicStage::Ready => "[F] Claim Relic",
@@ -434,6 +528,27 @@ impl Adventure {
             return true;
         }
         if stage == RelicStage::Dormant {
+            // Area gates (assets/boss_gates.ron); inert unless `enforce` or
+            // the `boss_area_gate` world system is on.
+            let area_rule = world.rules.systems.enabled("boss_area_gate");
+            let defeated = self.defeated_reward_kinds(world);
+            if let Some(line) = area_gate_refusal(relic.kind, &defeated, area_rule) {
+                world.expedition.say(line);
+                return true;
+            }
+            if self.token_gate_closed(world, relic.kind) {
+                world.expedition.say("The guardian stays dormant. Defeat more guardians first.");
+                return true;
+            }
+            if world.rules.systems.enabled("boss_phases") {
+                let cell = (relic.pos / world.voxel_scale.meters()).floor().as_ivec3();
+                let lit = crate::world::block_light::level_at(world, cell) >= 8;
+                let (_, actions) = bosses::phase_actions(lit, (1..=12).any(|dy| world.get(cell + glam::IVec3::new(0, dy, 0)).is_opaque()), true, u32::MAX);
+                if actions.is_empty() {
+                    world.expedition.say("The guardian stays dormant.");
+                    return true;
+                }
+            }
             // Keep actor lifetime and death cleanup in the parent adventure system.
             if self.spawn_boss(world, &relic, eye) {
                 self.add_relic_flags(i, AWAKENED);
@@ -465,6 +580,11 @@ impl Adventure {
             self.add_weapon(weapon);
         }
         self.add_relic_flags(i, CLAIMED | PHYSICAL);
+        // Area gates: tell the player once when this defeat opens a gated area.
+        let area_rule = world.rules.systems.enabled("boss_area_gate");
+        if !boss_states::areas_opened_by(relic.kind, &self.defeated_reward_kinds(world), area_rule).is_empty() {
+            world.expedition.say("Another dormant guardian can now awaken.");
+        }
         self.respawn_point = Some(relic.pos + stand_up(world, relic.pos) * 0.45);
         self.health = self.max_health();
         self.mana = self.max_mana();
@@ -506,6 +626,47 @@ impl Adventure {
         let kind = bosses::kind(relic.kind);
         if kind == 0 {
             return false;
+        }
+        if world.rules.systems.enabled("magic") {
+            use crate::world::factory::chips::sequence as seq;
+            // Arena rules: every step of boss_encounter must open. The site is
+            // standing (valid relic) and engaging, so lit/sealed/engaged hold
+            // until per-arena state exists; a missing or blocked row refuses.
+            if let Some(s) = seq::sequences().iter().find(|s| s.id == "boss_encounter") {
+                let c = seq::Conditions { arena_lit: true,
+                    // Sealed floor: the boss needs clear space at the relic.
+                    arena_sealed: free(world, relic.pos, kind),
+                    boss_engaged: true,
+                    // Mastery follows performed experiments, not read pages.
+                    research_met: world.factory.chips.production.demonstrated(0, 1),
+                    // No defeat tracker yet: tier gates stay open until one exists.
+                    boss_tier: u8::MAX,
+                    ..Default::default() };
+                let (mut p, mut stock) = (0usize, 0u32);
+                for _ in 0..s.steps.len() {
+                    let (n, blocked) = seq::advance(s, p, &mut stock, c);
+                    if blocked.is_some() { return false; }
+                    p = n;
+                }
+            }
+        }
+        if world.rules.systems.enabled("automation") {
+            use crate::world::factory::chips::sequence as seq;
+            // Chaos island relics (high altitude) need demonstrated research.
+            for d in seq::chaos_islands().iter().filter(|d| relic.pos.y >= d.min_alt as f32) {
+                if let Some(s) = seq::sequences().iter().find(|s| s.id == "chaos_island_open") {
+                    let c = seq::Conditions { arena_lit: true, arena_sealed: free(world, relic.pos, kind),
+                        boss_engaged: true,
+                        research_met: world.factory.chips.production.demonstrated(d.research_op, d.research_needed),
+                        ..Default::default() };
+                    let (mut p, mut stock) = (0usize, 0u32);
+                    for _ in 0..s.steps.len() {
+                        let (n, blocked) = seq::advance(s, p, &mut stock, c);
+                        if blocked.is_some() { return false; }
+                        p = n;
+                    }
+                }
+            }
         }
         if let Some(enemy) = self
             .enemies

@@ -1,0 +1,12 @@
+// Dialogue graph for resident talk. `part` 0 is the work line, 1 the place line.
+// The first node of a part whose conditions all hold wins. `slot` names a line in fernwake_residents.ron.
+[
+    (part: 0, when: [Issue(Bench)], slot: "bench"),
+    (part: 0, when: [Issue(Water)], slot: "water"),
+    (part: 0, when: [All([NoIssue, Rested])], slot: "rested"),
+    (part: 0, when: [NoIssue], slot: "ready"),
+    (part: 1, when: [Following], slot: "following"),
+    (part: 1, when: [HasHome], slot: "home"),
+    (part: 1, when: [Any([WorksVersion, Not(Not(WorksVersion))])], slot: "works"),
+    (part: 1, when: [], slot: "route"),
+]

@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-obsd9d4cb80",
+ "parity": [
+  "ENG-ARCH-OBSD9D4CB80"
+ ],
+ "note": "world_actions_probe{eye,cell,scale_m,claim} reply gains claim_reject (reason string or null). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "world_actions_probe",
+   "claim": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "expect": {
+    "claim_ok": true,
+    "claim_reject": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn torch_light_survives_exact_solo_save_and_reload_then_reclaims() {
+    use crate::simulation::{WorldSimulation, cpu_region::Region};
+    use crate::world::{block_light::level_at, chunk_coord_from_world_block};
+    use std::collections::HashSet;
+
+    let dir = std::env::temp_dir().join(format!("axiom-c14-{}", crate::world::regions::checkpoint_id()));
+    fs::create_dir(&dir).unwrap();
+    let mut world = World::with_seed_in(WorldType::Superflat, VoxelScalePreset::OneMeter, 31, &dir);
+    let torch = IVec3::new(7, 100, 4);
+    let near = torch + IVec3::X;
+    let coord = chunk_coord_from_world_block(torch);
+    world.resident_edit(coord).unwrap();
+    assert_eq!(world.get(torch), BlockId::Air);
+    world.set(torch, BlockId::Torch);
+    assert_eq!((level_at(&world, torch), level_at(&world, near)), (14, 13));
+    let bytes = world.chunks[&coord].light.allocated_bytes();
+
+    let mut sim = WorldSimulation::new();
+    sim.reset_for_world(world.voxel_scale);
+    let origin = IVec3::new(0, (world.sample_config().max_world_y() + 16).div_euclid(8) * 8, 0);
+    let region = Region::import(&world, origin).unwrap();
+    world.publish_ca_view(region.published.clone(), &mut HashSet::new(), &mut HashSet::new());
+    region.publish_reservations(&mut world);
+    sim.cpu_region = Some(region);
+    let (player, day, input) = (Player::new(), DayNightCycle::default(), crate::player::Input::default());
+    assert!(session::save(&dir, &mut world, &player, &day, &sim, &input).unwrap());
+    drop(world);
+
+    let mut loaded = session::load(&dir).unwrap().saved.world;
+    loaded.resident_edit(coord).unwrap();
+    assert_eq!(loaded.get(torch), BlockId::Torch);
+    assert_eq!((level_at(&loaded, torch), level_at(&loaded, near)), (14, 13));
+    assert_eq!(loaded.chunks[&coord].light.allocated_bytes(), bytes);
+    loaded.set(torch, BlockId::Air);
+    assert_eq!((level_at(&loaded, torch), level_at(&loaded, near)), (0, 0));
+    assert_eq!(loaded.chunks[&coord].light.allocated_bytes(), 0);
+}
+
+#[test]
 fn save_magic_preserves_both_historical_header_shapes() {
     assert_eq!(save_magic(1), *b"VXWSAVE1");
     assert_eq!(save_magic(9), *b"VXWSAVE9");

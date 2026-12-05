@@ -1,0 +1,43 @@
+{
+ "id": "swarm-eng-arch-obsed4928fa",
+ "parity": [
+  "ENG-ARCH-OBSED4928FA"
+ ],
+ "note": "Calls altar_check tier 1 on an empty world and checks the reply has tier=1 and rune_cost>=0; a second call at tier 2 checks tier=2.",
+ "steps": [
+  {
+   "op": "altar_check",
+   "tier": 1,
+   "origin": [
+    0,
+    40,
+    0
+   ],
+   "size": 1,
+   "pieces": [],
+   "expect": {
+    "tier": 1,
+    "rune_cost": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "altar_check",
+   "tier": 2,
+   "origin": [
+    0,
+    40,
+    0
+   ],
+   "size": 1,
+   "pieces": [],
+   "expect": {
+    "tier": 2,
+    "extra_pellets": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

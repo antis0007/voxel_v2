@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in088fa71b",
+ "parity": [
+  "ENG-ARCH-IN088FA71B"
+ ],
+ "note": "--pacer-far-subpixel-cull: added dispatches/culled_total totals to telemetry pacer_far_subpixel; under-load GPU ms and far draw drop at view 64 NOT measured",
+ "steps": [
+  {
+   "op": "cull",
+   "expect": {
+    "terrain_screen_cull.pacer_far_subpixel.enabled": false,
+    "terrain_screen_cull.pacer_far_subpixel.active": false,
+    "terrain_screen_cull.pacer_far_subpixel.dispatches": 0,
+    "terrain_screen_cull.pacer_far_subpixel.culled_total": 0
+   }
+  }
+ ]
+}

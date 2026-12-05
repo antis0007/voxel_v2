@@ -19,6 +19,7 @@ pub(super) fn file(kind: RealmKind) -> &'static str {
         RealmKind::Gilded => "gilded-chart.ron",
         RealmKind::Highfold => "highfold-chart.ron",
         RealmKind::Gloaming => "gloaming-chart.ron",
+        RealmKind::Moon => "moon-chart.ron",
     }
 }
 
@@ -61,7 +62,7 @@ pub enum Shaft {
 }
 
 /// Worlds a shaft can be sunk in: the ordinary surface worlds.
-fn parent_kind(kind: WorldType) -> bool {
+pub(super) fn parent_kind(kind: WorldType) -> bool {
     matches!(kind, WorldType::Hills | WorldType::Ridged | WorldType::Superflat | WorldType::Planet)
 }
 
@@ -125,6 +126,10 @@ pub fn woods(w: &World, player: &Player) -> usize {
 
 /// Why a placed gate will not open here, as a state line; None when it will.
 pub fn entry_block(kind: RealmKind, w: &World, player: &Player) -> Option<&'static str> {
+    // Creative summons gates anywhere; the survival site requirements are waived.
+    if w.rules.mode.creative_tools() {
+        return None;
+    }
     match kind {
         RealmKind::Lightless if !buried(w, player) => Some("Too Shallow: 24 m Rock Required"),
         RealmKind::Highfold if !open_sky(w, player) => Some("Sky Blocked: 48 m Open Air Required"),
@@ -201,10 +206,17 @@ impl Link {
         Ok(Some(link))
     }
     pub fn validate(&self, w: &World) -> Result<()> {
-        ensure!(self.seed == w.seed && self.generator == w.generator_version, "Shaft world mismatch");
+        ensure!(self.seed == w.seed && self.accepts_generator(w), "Shaft world mismatch");
         let here = self.slot(w.world_type);
         ensure!(here.is_empty() || (id_ok(here) && here == w.regions.view.session_name()), "Shaft realm mismatch");
         Ok(())
+    }
+    pub(super) fn accepts_generator(&self, w: &World) -> bool {
+        self.generator == w.generator_version
+            || (w.world_type.realm() == Some(RealmKind::Lightless)
+                && engine_worldgen::lightless::has_arrival_gallery(w.generator_version))
+            || (engine_voxel::is_realm_landscape_generator(w.generator_version)
+                && matches!(w.world_type.realm(), Some(RealmKind::Highfold | RealmKind::Gloaming | RealmKind::Moon)))
     }
     pub fn publish(&self, root: &Path, kind: RealmKind) -> Result<()> {
         ensure!(id_ok(&self.parent) && id_ok(&self.lightless), "Shaft link names are invalid");
@@ -226,6 +238,8 @@ impl Link {
         f.sync_all()?;
         drop(f);
         fs::rename(tmp, path)?;
+        #[cfg(unix)]
+        fs::File::open(root)?.sync_all()?;
         Ok(())
     }
 }
@@ -243,6 +257,7 @@ pub(super) fn arrival(source: &World, link: &Link, shaft: Shaft, kind: RealmKind
                 RealmKind::Gilded => engine_worldgen::gilded::spawn(&cfg),
                 RealmKind::Highfold => engine_worldgen::highfold::spawn(&cfg),
                 RealmKind::Gloaming => engine_worldgen::gloaming::spawn(&cfg),
+                RealmKind::Moon => engine_worldgen::moonscape::spawn(&cfg),
             }
         }
         Shaft::Ascend => Vec3::from_array(link.ret),

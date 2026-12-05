@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-own-m22",
+ "parity": [
+  "ENG-OWN-M22"
+ ],
+ "note": "M22: up field that holds Player undoes a walk/fly step across its edge (noclip exempt); probe reports holds_player. No field = identical. Compile only, NOT measured. Slide, pressure model remain.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "forcefields": true
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "TransmissionTower",
+   "set": {
+    "mode": 8,
+    "enabled": true,
+    "energy": 5000
+   },
+   "ticks": 120,
+   "expect": {
+    "end.status": "Field up",
+    "end.holds_player": true
+   }
+  }
+ ]
+}

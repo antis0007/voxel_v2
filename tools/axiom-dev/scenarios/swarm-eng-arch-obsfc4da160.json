@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obsfc4da160",
+ "parity": [
+  "ENG-ARCH-OBSFC4DA160"
+ ],
+ "note": "Op server_files{max_players?,pvp?} save+reload in scratch dir -> saved_ok,settings_present,access_present,settings_bytes,access_bytes,stray_files,round_trip_equal,max_players,pvp,banned,warnings. Not ",
+ "steps": [
+  {
+   "op": "server_files",
+   "max_players": 5,
+   "pvp": false,
+   "expect": {
+    "saved_ok": true,
+    "stray_files": 0,
+    "round_trip_equal": true,
+    "max_players": 5,
+    "pvp": false,
+    "banned": true,
+    "settings_present": true,
+    "access_present": true
+   }
+  }
+ ]
+}

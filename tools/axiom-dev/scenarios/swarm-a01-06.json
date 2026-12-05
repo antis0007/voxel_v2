@@ -1,0 +1,50 @@
+{
+ "id": "swarm-a01-06",
+ "parity": [
+  "A01-06"
+ ],
+ "note": "Boss spawned at full health gives mood Boss1 (phase 0); at health 1 gives Boss3 (phase 2); after clearing enemies the mood returns to ambient.",
+ "steps": [
+  {
+   "op": "music_mood_probe",
+   "expect": {
+    "mood": "ambient"
+   }
+  },
+  {
+   "op": "spawn_enemy",
+   "kind": "Luxtructosaurus"
+  },
+  {
+   "op": "music_mood_probe",
+   "expect": {
+    "mood": "Boss1",
+    "boss_phase": 0
+   }
+  },
+  {
+   "op": "clear_enemies"
+  },
+  {
+   "op": "spawn_enemy",
+   "kind": "Luxtructosaurus",
+   "health": 1
+  },
+  {
+   "op": "music_mood_probe",
+   "expect": {
+    "mood": "Boss3",
+    "boss_phase": 2
+   }
+  },
+  {
+   "op": "clear_enemies"
+  },
+  {
+   "op": "music_mood_probe",
+   "expect": {
+    "mood": "ambient"
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs85f58b5e",
+ "parity": [
+  "ENG-ARCH-OBS85F58B5E"
+ ],
+ "note": "Op entity_transport_state {ticks,spawn,resource,count,position} -> {surfaces,filter_count,automation,drop_count,drops[{pos,on_surface}]}. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "entity_transport_state",
+   "expect": {
+    "surface_count": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -56,6 +56,8 @@ pub(super) fn sky_and_forest() -> Result<()> {
         }
         let mut realm = cross_chart(&mut surface, &mut player, &day)?;
         ensure!(realm.world_type.realm() == Some(kind), "Arrived in the wrong realm");
+        ensure!(!engine_worldgen::meridian_terminal::enabled(&realm.sample_config()),
+            "Surface elevator generation enabled in {kind:?}");
         eprintln!("[realm-review] entered {kind:?} at {:?}", player.pos);
         let spawn_y = player.pos.y as i32;
         let return_gate = (spawn_y - 10..spawn_y + 10).rev()

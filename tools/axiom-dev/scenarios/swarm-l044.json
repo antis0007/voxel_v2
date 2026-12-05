@@ -1,0 +1,59 @@
+{
+ "id": "swarm-l044",
+ "parity": [
+  "L044"
+ ],
+ "note": "Place Crusher, set face 2 channel to 3 via sides_probe, assert channel reads 3, then change to 1; the other faces stay 0.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher"
+  },
+  {
+   "op": "sides_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": true,
+    "faces.2.channel": 0
+   }
+  },
+  {
+   "op": "sides_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "face": 2,
+   "channel": 3,
+   "expect": {
+    "changed": true,
+    "faces.2.channel": 3,
+    "faces.1.channel": 0
+   }
+  },
+  {
+   "op": "sides_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "face": 2,
+   "channel": 1,
+   "expect": {
+    "changed": true,
+    "faces.2.channel": 1
+   }
+  }
+ ]
+}

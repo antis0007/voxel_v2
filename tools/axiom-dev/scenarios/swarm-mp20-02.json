@@ -1,0 +1,44 @@
+{
+ "id": "swarm-mp20-02",
+ "parity": [
+  "MP20-02"
+ ],
+ "note": "Generator with ports=1 (intake only) reports status 'Port missing'; with ports=3 it does not.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator",
+   "set": {
+    "energy": 0,
+    "ports": 1
+   },
+   "ticks": 60,
+   "expect": {
+    "end.status": "Port missing"
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator",
+   "set": {
+    "ports": 3
+   },
+   "ticks": 60,
+   "expect": {
+    "end.status": {
+     "ne": "Port missing"
+    }
+   }
+  }
+ ]
+}

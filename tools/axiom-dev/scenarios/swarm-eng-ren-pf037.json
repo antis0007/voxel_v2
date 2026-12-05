@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-ren-pf037",
+ "parity": [
+  "ENG-REN-PF037"
+ ],
+ "note": "Checks the composed shaders, cloud shader included, are distinct and each has an entry point, so the lean-march WGSL edit still composes. It doesn't observe the march itself.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "all_distinct": true,
+    "all_have_entry": true,
+    "render_have_fragment": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-indb3e1d62",
+ "parity": [
+  "ENG-ARCH-INDB3E1D62"
+ ],
+ "note": "FineGovernorProbe now runs real MatterStore fine step under FineGovernor; budget_cells is wall-clock microseconds (no cell Budget). Compiles; not measured.",
+ "steps": [
+  {
+   "op": "fine_governor_probe",
+   "steps": 60,
+   "expect": {
+    "final_radius_m": 24,
+    "narrowings": 0,
+    "truncated_ticks": 0,
+    "deterministic": true
+   }
+  }
+ ]
+}

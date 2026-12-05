@@ -39,6 +39,27 @@ pub fn support_offset(b: B) -> Option<IVec3> {
     family.iter().position(|&f| f == b).map(|i| SUPPORT[i])
 }
 
+/// Longest run of ladder cells that may hang from one anchored cell.
+pub const LADDER_MAX_HANG: u32 = 16;
+/// Longest unsupported catwalk/plate span, in cells, from the nearest anchor.
+pub const PLATE_MAX_SPAN: u32 = 4;
+
+/// Support relaxation for a ladder: its wall must be solid, and the run
+/// hanging below the last anchored cell stays within `LADDER_MAX_HANG`.
+pub fn ladder_supported(wall_solid: bool, cells_from_anchor: u32) -> bool {
+    wall_solid && cells_from_anchor <= LADDER_MAX_HANG
+}
+
+/// Support relaxation for a walkway plate: anchored directly, or within the
+/// span limit of an anchor along the walkway. Returns the remaining span.
+pub fn plate_span_left(anchored_below: bool, cells_from_anchor: u32) -> Option<u32> {
+    if anchored_below {
+        Some(PLATE_MAX_SPAN)
+    } else {
+        PLATE_MAX_SPAN.checked_sub(cells_from_anchor)
+    }
+}
+
 /// The member of `b`'s family hung on the face whose outward normal is `normal`.
 pub fn attach(b: B, normal: IVec3) -> Option<B> {
     let family = family(b)?;
@@ -63,20 +84,6 @@ pub fn boxes_scaled(b: B, p: IVec3, metres: f32) -> Vec<(Vec3, Vec3)> {
     }
     let authored: Vec<(Vec3, Vec3)> = if b == B::Bamboo {
         bamboo_parts(p, metres)
-    } else if b == B::BambooShoot {
-        vec![
-            (Vec3::new(0.42, 0.0, 0.42), Vec3::new(0.58, 0.35, 0.58)),
-            (Vec3::new(0.46, 0.35, 0.46), Vec3::new(0.54, 0.6, 0.54)),
-        ]
-    } else if matches!(b, B::Sugarcane | B::SugarcaneShoot) {
-        let height = if b == B::Sugarcane { 1.0 } else { 0.38 };
-        vec![
-            (Vec3::new(0.44, 0.0, 0.44), Vec3::new(0.56, height, 0.56)),
-            (Vec3::new(0.17, height * 0.48, 0.47), Vec3::new(0.46, height * 0.64, 0.54)),
-            (Vec3::new(0.54, height * 0.72, 0.46), Vec3::new(0.84, height * 0.86, 0.53)),
-        ]
-    } else if is_crop(b) {
-        crop_parts(b)
     } else if LADDERS.contains(&b) {
         let mut parts = vec![
             (Vec3::new(0.12, 0.0, 0.875), Vec3::new(0.24, 1.0, 1.0)),
@@ -88,12 +95,6 @@ pub fn boxes_scaled(b: B, p: IVec3, metres: f32) -> Vec<(Vec3, Vec3)> {
         parts
     } else if VINES.contains(&b) {
         vine_parts(p)
-    } else if b == B::Sapling {
-        vec![
-            (Vec3::new(0.45, 0.0, 0.45), Vec3::new(0.55, 0.5, 0.55)),
-            (Vec3::new(0.25, 0.45, 0.44), Vec3::new(0.75, 0.85, 0.56)),
-            (Vec3::new(0.44, 0.45, 0.25), Vec3::new(0.56, 0.85, 0.75)),
-        ]
     } else if b == B::SnowLayer {
         vec![(Vec3::ZERO, Vec3::new(1.0, SNOW_DEPTH, 1.0))]
     } else {
@@ -109,35 +110,6 @@ pub fn boxes_scaled(b: B, p: IVec3, metres: f32) -> Vec<(Vec3, Vec3)> {
             (base + a.min(c), base + a.max(c))
         })
         .collect()
-}
-
-/// Boxes inside the cell for a crop: stalks and ears, leaf tufts, or the shoot.
-fn crop_parts(b: B) -> Vec<(Vec3, Vec3)> {
-    let stalk = |x: f32, z: f32, h: f32| (Vec3::new(x, 0.0, z), Vec3::new(x + 0.07, h, z + 0.07));
-    match b {
-        B::WheatCrop => {
-            let mut parts = Vec::with_capacity(8);
-            for (x, z, h) in [(0.18, 0.2, 0.86), (0.62, 0.16, 0.92), (0.38, 0.55, 0.8), (0.74, 0.66, 0.88)] {
-                parts.push(stalk(x, z, h));
-                parts.push((Vec3::new(x - 0.02, h - 0.2, z - 0.02), Vec3::new(x + 0.09, h, z + 0.09)));
-            }
-            parts
-        }
-        B::CarrotCrop => vec![
-            (Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.8, 0.28, 0.8)),
-            (Vec3::new(0.3, 0.28, 0.3), Vec3::new(0.7, 0.5, 0.7)),
-            (Vec3::new(0.4, 0.5, 0.4), Vec3::new(0.6, 0.62, 0.6)),
-        ],
-        B::BeetCrop => vec![
-            (Vec3::new(0.3, 0.0, 0.3), Vec3::new(0.7, 0.18, 0.7)),
-            (Vec3::new(0.15, 0.18, 0.4), Vec3::new(0.85, 0.46, 0.6)),
-            (Vec3::new(0.4, 0.18, 0.15), Vec3::new(0.6, 0.46, 0.85)),
-        ],
-        _ => vec![
-            (Vec3::new(0.44, 0.0, 0.44), Vec3::new(0.56, 0.22, 0.56)),
-            (Vec3::new(0.3, 0.2, 0.46), Vec3::new(0.7, 0.3, 0.54)),
-        ],
-    }
 }
 
 fn cell_hash(p: IVec3, salt: u32) -> u32 {

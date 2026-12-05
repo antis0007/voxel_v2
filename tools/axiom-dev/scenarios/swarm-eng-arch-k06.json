@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-k06",
+ "parity": [
+  "ENG-ARCH-K06"
+ ],
+ "note": "torch_reach: 3 occlusion rays only under ~2cm/px footprint (per-pixel dissolve); else 1 ray with stable IGN triangular flame jitter, same mean. Unmeasured: owner captures night street+interior",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "failed": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "id": "swarm-eng-arch-in0255a3c0",
+ "parity": [
+  "ENG-ARCH-IN0255A3C0"
+ ],
+ "note": "wand_dim_probe: pref off leaves colour unchanged at 5% mana; on dims it at 5%; on at full mana leaves it unchanged.",
+ "steps": [
+  {
+   "op": "wand_dim_probe",
+   "set": false,
+   "mana": 5,
+   "max_mana": 100,
+   "expect": {
+    "low_mana_wand_dim": false,
+    "changed": false
+   }
+  },
+  {
+   "op": "wand_dim_probe",
+   "set": true,
+   "mana": 5,
+   "max_mana": 100,
+   "expect": {
+    "low_mana_wand_dim": true,
+    "changed": true
+   }
+  },
+  {
+   "op": "wand_dim_probe",
+   "set": true,
+   "mana": 100,
+   "max_mana": 100,
+   "expect": {
+    "changed": false
+   }
+  },
+  {
+   "op": "wand_dim_probe",
+   "set": false
+  }
+ ]
+}

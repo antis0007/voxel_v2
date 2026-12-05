@@ -19,7 +19,15 @@ pub(super) struct Saved {
 }
 
 impl Bay {
+    /// Infallible wrapper: on a serialization failure it writes a zero-length
+    /// block, so loading fails visibly instead of yielding an empty library.
     pub fn encode(&self, bytes: &mut Vec<u8>) {
+        if self.try_encode(bytes).is_err() {
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+    }
+
+    pub fn try_encode(&self, bytes: &mut Vec<u8>) -> Result<()> {
         let saved = Saved {
             production: (*self.production).clone(),
             library: (*self.library).clone(),
@@ -29,7 +37,7 @@ impl Bay {
         // This is plain serializable data. Never replace a failed serialization
         // with an empty library: that would discard paid stock and installed parts.
         let text = ron::to_string(&saved)
-            .expect("validated chip state serializes as RON")
+            .map_err(|e| anyhow::anyhow!("Chip state failed to serialize: {e}"))?
             .into_bytes();
         bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
         for chunk in text.chunks(4) {
@@ -37,6 +45,7 @@ impl Bay {
             w[..chunk.len()].copy_from_slice(chunk);
             bytes.extend_from_slice(&w);
         }
+        Ok(())
     }
 
     pub fn decode(next: &mut impl FnMut() -> Result<u32>) -> Result<Self> {
@@ -62,7 +71,7 @@ impl Bay {
         ensure!(serials.len() == count, "Chip package present twice");
         let mut library = saved.library;
         library.session = session();
-        let mut bay = Self { production: Arc::new(saved.production), library: Arc::new(library), installed: saved.installed.into_iter().collect(), now: saved.now, queue: BinaryHeap::new() };
+        let mut bay = Self { production: Arc::new(saved.production), jobs: std::collections::BTreeMap::new(), library: Arc::new(library), installed: saved.installed.into_iter().collect(), now: saved.now, queue: BinaryHeap::new() };
         let keys: Vec<Key> = bay.installed.keys().copied().collect();
         for k in keys {
             bay.schedule(k);

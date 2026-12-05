@@ -1,0 +1,27 @@
+// Script program limits and the queries and actions a program may name.
+// Read by crates/app/src/world/factory/script.rs.
+//
+// fuel_per_tick:        each statement and each expression node costs 1.
+// max_expr_depth:       deepest expression tree and deepest bracket or `if` nesting.
+// max_actions_per_tick: later requests in the same tick are dropped.
+// reach_cells:          furthest cell offset a query or action may address.
+// max_run_ticks:        most ticks one `/script repeat <ticks>` run may step.
+// cooldown_ticks:       ticks an action is dropped for after a tick that requested it.
+// queries:  at most 2 arguments. block_at(dx, dy) is the block id at that
+//           offset from the program's origin cell, in the origin's X/Y plane.
+// actions:  at most 3 arguments. set_block(dx, dy, block id) uses the same offsets.
+// ids are stable; never reuse or renumber.
+(
+    fuel_per_tick: 200,
+    max_expr_depth: 8,
+    max_stmts: 64,
+    max_actions_per_tick: 4,
+    max_src_bytes: 1024,
+    reach_cells: 8,
+    max_run_ticks: 120,
+    // Programs `/script install` keeps running, and fixed machine steps per program tick.
+    max_installed: 4,
+    install_period_steps: 1,
+    queries: [(id: 0, name: "block_at", args: 2)],
+    actions: [(id: 0, name: "set_block", args: 3, cooldown_ticks: 10)],
+)

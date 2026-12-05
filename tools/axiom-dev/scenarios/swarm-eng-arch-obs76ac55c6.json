@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-obs76ac55c6",
+ "parity": [
+  "ENG-ARCH-OBS76AC55C6"
+ ],
+ "note": "New read-only op factory_act{position,act} -> {acted,message,nodes,storage_nodes}; runs quick_stack/collect on live world. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "kind": "Storage",
+   "position": [
+    0,
+    40,
+    0
+   ]
+  },
+  {
+   "op": "factory_act",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "act": "quick_stack",
+   "expect": {
+    "acted": true,
+    "storage_nodes": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

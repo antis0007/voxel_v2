@@ -161,6 +161,7 @@ impl Gpu {
                     blocks: 0,
                     changed_blocks: result.changed_blocks.wrapping_sub(self.last_changed),
                     stalled_blocks: 0,
+                    skipped_blocks: 0,
                 };
                 self.last_changed = result.changed_blocks;
                 job.result = Some(job.candidate.snapshot(stats));

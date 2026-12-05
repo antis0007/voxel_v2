@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in05680873",
+ "parity": [
+  "ENG-ARCH-IN05680873"
+ ],
+ "note": "shader_check: the composed shaders, including the edited indirect_gather.wgsl, parse and validate with no failures. It cannot observe the constant values.",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "failed": {
+     "eq": []
+    },
+    "checks": {
+     "has": "indirect_gather"
+    }
+   }
+  }
+ ]
+}

@@ -77,18 +77,40 @@ impl Terrain {
             ));
         }
         let Some(coord) = self.schedule.pop() else { return Ok(()); };
-        let snapshot = world.snapshot();
+        let snapshot = world.chunk_pin();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new().name("realm-terrain".into()).spawn(move || {
+        stream_worker()?.send(Box::new(move || {
             let result = snapshot_chunk(&snapshot, IVec3::from_array(coord));
             let _ = tx.send(result);
-        })?;
+        })).map_err(|_| anyhow::anyhow!("Terrain stream worker stopped"))?;
         cells.retain(|p, _| world::chunk_coord_from_world_block(IVec3::from_array(*p)).to_array() != coord);
         self.deferred.remove(&coord);
         self.sending = Some(coord);
         self.worker = Some(rx);
         Ok(())
     }
+}
+
+type StreamJob = Box<dyn FnOnce() + Send>;
+
+/// Read-only summary of the join-baseline chunk pin (`World::chunk_pin`).
+pub(crate) fn pin_summary(w: &crate::world::World) -> serde_json::Value {
+    let pin = w.chunk_pin();
+    serde_json::json!({"pinned_chunks":pin.chunks.len(),"has_chunks":!pin.chunks.is_empty(),
+        "water_levels_empty":true,"ca_view":pin.ca_view.is_some()})
+}
+
+/// One persistent named worker for chunk packing, replacing a thread per chunk.
+fn stream_worker() -> Result<&'static std::sync::mpsc::SyncSender<StreamJob>> {
+    static WORKER: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<StreamJob>>> = std::sync::OnceLock::new();
+    WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<StreamJob>(8);
+        std::thread::Builder::new().name("realm-stream".into()).spawn(move || {
+            while let Ok(job) = rx.recv() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        }).ok().map(|_| tx)
+    }).as_ref().ok_or_else(|| anyhow::anyhow!("Terrain stream worker unavailable"))
 }
 
 pub(super) fn validate_gates(gates: &[world::hell_gate::built::Threshold], scale: VoxelScalePreset) -> Result<()> {
@@ -192,10 +214,14 @@ impl Session {
     }
 
     pub(crate) fn can_cross_realm(&self) -> bool {
+        if engine_net::zone::zones_enabled() && self.failed {
+            return false;
+        }
         !self.failed && self.sidecar.is_some() && matches!(self.role, Role::Host { .. })
     }
 
     pub(crate) fn begin_realm(&mut self, world: &World, host: &Player) -> Result<()> {
+        engine_net::zone::apply_zones(include_str!("../../../../assets/zones.ron"));
         ensure!(self.can_cross_realm(), "Realm travel requires a hosted save");
         ensure!(!self.profiles.values().any(|entry| matches!(profiles::realm_entry(entry), Ok(Some(_)))),
             "Friends must return to this realm before party travel");
@@ -396,7 +422,7 @@ impl Session {
         ensure!(now.duration_since(join.since) < REALM_OPEN_TIMEOUT, "Saved realm loading timed out");
         ensure!(join.realm != self.authority.save, "Saved guest realm matches the host realm");
         if !self.ensure_resident(&join.realm, None)? { return Ok(false); }
-        let resident = &mut self.realms.get_mut(&join.realm).expect("realm is resident").session;
+        let resident = &mut self.realms.get_mut(&join.realm).context("Saved guest realm is not resident")?.session;
         let entry = self.profiles.get(&join.profile).context("Saved guest profile missing")?;
         let (realm, player) = profiles::realm_entry(entry)?.context("Saved guest realm missing")?;
         ensure!(realm == join.realm, "Saved guest realm changed while joining");
@@ -455,7 +481,7 @@ impl Session {
         let mut realm_packets = BTreeMap::<String, Vec<_>>::new();
         for (id, bytes) in packets {
             if self.realm_joins.contains_key(&id) { continue; }
-            if bytes.first() == Some(&10) && !resident_peers.contains_key(&id)
+            if bytes.first() == Some(&super::AppTag::JoinProfile.byte()) && !resident_peers.contains_key(&id)
                 && !self.authority.actors.contains_key(&id) && !self.join_profiles.contains_key(&id) {
                 if let Ok(token) = decode::<String>(&bytes[1..])
                     && gameplay::valid_profile(&token)
@@ -545,7 +571,12 @@ impl Session {
                     Ok(true) => crossed = true,
                     Ok(false) => {
                         if let Some(key) = source {
-                            self.realms.get_mut(&key).expect("source is resident").session.crossings.insert(id, departure_saved);
+                            if let Some(resident) = self.realms.get_mut(&key) {
+                                resident.session.crossings.insert(id, departure_saved);
+                            } else {
+                                // Source realm was unloaded; fall back to the primary queue.
+                                self.crossings.insert(id, departure_saved);
+                            }
                         } else {
                             self.crossings.insert(id, departure_saved);
                         }
@@ -633,10 +664,10 @@ impl Session {
             .context("Guest crossing checkpoint failed")?;
 
         let source_session = match source {
-            Some(key) => &mut self.realms.get_mut(key).expect("source is resident").session,
+            Some(key) => &mut self.realms.get_mut(key).context("source is resident")?.session,
             None => &mut *self,
         };
-        let actor = source_session.authority.actors.remove(&id).expect("crossing actor is present");
+        let actor = source_session.authority.actors.remove(&id).context("crossing actor is present")?;
         source_session.authority.outputs.remove(&id);
         source_session.authority.footsteps.remove(&id);
         source_session.joined_at.remove(&id);
@@ -644,7 +675,7 @@ impl Session {
         source_session.profiles_dirty = true;
         let _ = source_session.board.change(Change::Clear { player: id });
         let target_session = if primary { &mut *self } else {
-            &mut self.realms.get_mut(destination).expect("destination is resident").session
+            &mut self.realms.get_mut(destination).context("destination is resident")?.session
         };
         target_session.profiles.remove(&actor.profile);
         target_session.profiles_dirty = true;
@@ -685,6 +716,7 @@ impl Authority {
         let mut next = Actor::new(staged.player, now);
         next.personal = staged.personal;
         next.profile = actor.profile;
+        next.personal.inventory.loot_mark = world::containers::player_mark(&next.profile);
         next.creative = actor.creative;
         next.restored = true;
         self.actors.insert(id, next);
@@ -693,7 +725,7 @@ impl Authority {
             transfer: Some(transfer.sender), terrain: Terrain::new(transfer.deferred), image: None, image_due: now,
             coherence: Default::default(),
             cells: Default::default(), pace: pacing::Pacer::new(pacing::TRANSFER_BYTES_PER_SECOND),
-            ready: false, started: now, mirror: Default::default(), refreshed: now,
+            ready: false, started: now, mirror: Default::default(), refreshed: now, interest: Default::default(),
             water_resent: now, probe: Default::default(),
         });
     }

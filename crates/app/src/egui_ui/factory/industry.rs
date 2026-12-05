@@ -13,6 +13,16 @@ pub fn readings(ui: &mut egui::Ui, view: &View) {
             ),
         );
     }
+    let s = &view.storage;
+    if s.chemicals.values().any(|&v| v > 0) {
+        ui.small(format!(
+            "Stored  {} items, {} fluid, {} chemical (room {})",
+            s.items,
+            s.fluid_units,
+            s.chemicals.values().sum::<u64>(),
+            s.chemical_free
+        ));
+    }
     if view.contamination_mg > 0 {
         ui.small(format!(
             "Deposited  {:.2} g",
@@ -25,6 +35,12 @@ pub fn panel(ui: &mut egui::Ui, pos: IVec3, n: &Node, view: &View, action: &mut 
     ui.set_width(360.0);
     ui.heading(n.kind.name());
     ui.label(n.status);
+    if machines::analyzer_tank(n) && n.status == "Analyzed" && machines::analyzer_panel_evidence() {
+        for e in machines::analyzer_evidence(n) {
+            ui.small(format!("{}: {}/{} -> {}{}", e.trait_name, e.first, e.second, e.dominant,
+                if e.homozygous { " (pure)" } else { "" }));
+        }
+    }
     let modes = n.kind.modes();
     if !modes.is_empty() {
         egui::ComboBox::from_id_salt("gas_machine_mode")
@@ -32,7 +48,7 @@ pub fn panel(ui: &mut egui::Ui, pos: IVec3, n: &Node, view: &View, action: &mut 
             .show_ui(ui, |ui| {
                 for (i, label) in modes.iter().enumerate() {
                     if ui.selectable_label(n.mode as usize == i, *label).clicked() {
-                        *action = UiAction::Factory(Action::SetRecipe(pos, i as u32));
+                        *action = UiAction::factory(Action::SetRecipe(pos, i as u32));
                     }
                 }
             });
@@ -50,13 +66,17 @@ pub fn panel(ui: &mut egui::Ui, pos: IVec3, n: &Node, view: &View, action: &mut 
             )
             .clicked()
     {
-        *action = UiAction::Factory(Action::RepairGas(pos));
+        *action = UiAction::factory(Action::RepairGas(pos));
     }
     gas_slots(ui, n);
     outlet_controls(ui, pos, n, action);
-    if n.kind == Kind::GasTank || machines::processor(n) {
+    if machines::fills_suit_tank(n) {
+        if ui.button("Fill suit oxygen tank").on_hover_text("Tops up a suit tank or an empty bucket; 16 mg oxygen per second of air").clicked() {
+            *action = UiAction::factory(Action::FillFuelCell(pos));
+        }
+    } else if n.kind == Kind::GasTank || machines::processor(n) {
         if ui.button("Fill jetpack fuel cell").on_hover_text("Requires an empty bucket and 0.51 g fuel gas").clicked() {
-            *action = UiAction::Factory(Action::FillFuelCell(pos));
+            *action = UiAction::factory(Action::FillFuelCell(pos));
         }
     }
     if n.kind == Kind::GasGenerator {
@@ -67,6 +87,13 @@ pub fn panel(ui: &mut egui::Ui, pos: IVec3, n: &Node, view: &View, action: &mut 
             let t = &CONFIG.steam_turbine;
             ui.small(format!("Steam  {} mg / 250 J", t.steam_mg_per_energy));
             ui.small(format!("Output Limit  {} kW", t.max_energy_per_tick));
+            let feed = t.steam_mg_per_energy * t.max_energy_per_tick;
+            for l in &t.layouts {
+                let on = machines::turbine::layout_step(l, feed, true);
+                let off = machines::turbine::layout_step(l, feed, false);
+                ui.small(format!("{}  steam {} mg, {} rpm, {} kW  ·  no load {} rpm{}", l.name, on.steam_mg, on.rpm, on.energy, off.rpm,
+                    if off.bypass { " (steam bypassed)" } else { "" }));
+            }
         }
     }
     if n.kind == Kind::WetScrubber {
@@ -79,7 +106,7 @@ pub fn panel(ui: &mut egui::Ui, pos: IVec3, n: &Node, view: &View, action: &mut 
             ui.horizontal(|ui| {
                 ui.small(format!("Bio-ethanol  {:.2}", n.input[crate::world::factory::ETHANOL] as f32 / 64.0));
                 if ui.button("Load fuel").clicked() {
-                    *action = UiAction::Factory(Action::Load(pos));
+                    *action = UiAction::factory(Action::Load(pos));
                 }
             });
         }
@@ -89,11 +116,11 @@ pub fn panel(ui: &mut egui::Ui, pos: IVec3, n: &Node, view: &View, action: &mut 
     }
     ui.horizontal_wrapped(|ui| {
         if ui.button(if n.enabled { "Pause" } else { "Run" }).clicked() {
-            *action = UiAction::Factory(Action::Toggle(pos));
+            *action = UiAction::factory(Action::Toggle(pos));
         }
         let drain_label = if n.kind == Kind::GasGenerator { "Bottle Condensate" } else if n.water == 0 { "Bottle remaining water" } else { "Drain water" };
         if (n.water > 0 || n.separator_water_mg > 0) && ui.button(drain_label).clicked() {
-            *action = UiAction::Factory(Action::Drain(pos));
+            *action = UiAction::factory(Action::Drain(pos));
         }
     });
     if n.kind == Kind::ExhaustDuct {
@@ -108,6 +135,30 @@ pub(super) fn gas_slots(ui: &mut egui::Ui, n: &Node) {
     let capacity = machines::gas_capacity(n);
     if n.kind == Kind::GasTank {
         ui.small(format!("{} tank", machines::tank_tier_name(n.upgrade)));
+    }
+    if machines::chemical_tank(n) {
+        let capacity = machines::chemical_capacity(n);
+        let class = n.kind.modes().get(n.mode as usize).copied().unwrap_or("Chemical");
+        ui.add(egui::ProgressBar::new(n.chemical as f32 / capacity as f32)
+            .text(format!("{class}  {} / {}", n.chemical, capacity)));
+        if machines::essence_tank(n) {
+            if let Some(row) = crate::world::factory::recipes::process(n.kind, n.mode as usize) {
+                ui.small(format!("1 wild essence → {} essence", row.output.1));
+            }
+            ui.small(format!("Leaks {} per second", machines::ESSENCE_LEAK * 4));
+        }
+        ui.small(n.status);
+    }
+    if machines::pressure_chamber(n) {
+        let need = machines::pressure_threshold(n);
+        ui.small(format!("Pressure  {:.1} g (needs {:.1} g)", mass as f32 / 1000.0, need as f32 / 1000.0));
+        ui.small(format!("Pressure  {:.0}% of tank (needs {:.0}%)", 100.0 * mass as f32 / capacity.max(1) as f32, 100.0 * need as f32 / capacity.max(1) as f32));
+        if matches!(machines::plasma_state(n, 0.0), machines::Plasma::ConfinementLost) {
+            ui.small(format!("Containment lost: hot gas is venting (up to {} hot cells at {:.0} K)", machines::plasma_release_cells(machines::FUSION_MIN_KELVIN), machines::FUSION_MIN_KELVIN));
+        } else {
+            ui.small(format!("{}: needs {:.0} K, enough gas and a sealed tank", machines::plasma_label(&machines::plasma_state(n, 0.0)), machines::FUSION_MIN_KELVIN));
+        }
+        ui.small(n.status);
     }
     ui.add(
         egui::ProgressBar::new(mass as f32 / capacity as f32).text(format!(
@@ -141,13 +192,13 @@ fn waste_controls(ui: &mut egui::Ui, pos: IVec3, n: &Node, action: &mut UiAction
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Load media").clicked() {
-                *action = UiAction::Factory(Action::Load(pos));
+                *action = UiAction::factory(Action::Load(pos));
             }
             if ui.button("Pack waste").clicked() {
-                *action = UiAction::Factory(Action::PackWaste(pos));
+                *action = UiAction::factory(Action::PackWaste(pos));
             }
             if ui.button("Clean ground").clicked() {
-                *action = UiAction::Factory(Action::CleanPollution(pos));
+                *action = UiAction::factory(Action::CleanPollution(pos));
             }
         });
 }
@@ -162,7 +213,7 @@ pub(super) fn outlet_controls(ui: &mut egui::Ui, pos: IVec3, n: &Node, action: &
             .show_ui(ui, |ui| {
                 for (i, label) in sides.iter().enumerate() {
                     if ui.selectable_label(n.gas_vent_side as usize == i, *label).clicked() {
-                        *action = UiAction::Factory(Action::GasOutlet(pos, i as u8, n.gas_vent_species));
+                        *action = UiAction::factory(Action::GasOutlet(pos, i as u8, n.gas_vent_species));
                     }
                 }
             });
@@ -171,7 +222,7 @@ pub(super) fn outlet_controls(ui: &mut egui::Ui, pos: IVec3, n: &Node, action: &
             .show_ui(ui, |ui| {
                 for i in 0..=CONFIG.species.len() {
                     if ui.selectable_label(n.gas_vent_species as usize == i, gas_label(i)).clicked() {
-                        *action = UiAction::Factory(Action::GasOutlet(pos, n.gas_vent_side, i as u8));
+                        *action = UiAction::factory(Action::GasOutlet(pos, n.gas_vent_side, i as u8));
                     }
                 }
             });
@@ -179,7 +230,7 @@ pub(super) fn outlet_controls(ui: &mut egui::Ui, pos: IVec3, n: &Node, action: &
             .button(if n.gas_vent { "Close vent" } else { "Vent gas" })
             .clicked()
         {
-            *action = UiAction::Factory(Action::VentGas(pos));
+            *action = UiAction::factory(Action::VentGas(pos));
         }
     });
 }

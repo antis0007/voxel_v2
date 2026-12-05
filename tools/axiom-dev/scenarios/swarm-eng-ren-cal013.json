@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-ren-cal013",
+ "parity": [
+  "ENG-REN-CAL013"
+ ],
+ "note": "culling.lod_rings adds trim_nearest_depth (nearest depth the far trim selects; guards near look). Switch --far-terrain-trim, default off. Owner measures p95 A/B at hills-orbit; NOT measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.lod_rings.trim_nearest_depth": 0,
+    "culling.lod_rings.far_trim": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in0de13299",
+ "parity": [
+  "ENG-ARCH-IN0DE13299"
+ ],
+ "note": "Auto preset no longer overrides a set VOXEL_PRESET (env_preset_set); switches reply adds preset.env_set. Compiles only; owner: 4-core iGPU header + unit tests NOT measured",
+ "steps": [
+  {
+   "op": "switches",
+   "expect": {
+    "preset.env_set": false,
+    "preset.source": "manual",
+    "preset.applied": false
+   }
+  }
+ ]
+}

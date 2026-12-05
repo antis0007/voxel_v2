@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obsf1bd4f3a",
+ "parity": [
+  "ENG-ARCH-OBSF1BD4F3A"
+ ],
+ "note": "headless_observe gains shark_ticks/shark_start/shark_prey -> reply shark_trial (via proof_shark). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "step_ticks": 4,
+   "expect": {
+    "ticks": {
+     "gt": 0
+    },
+    "failures": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs1b5b8043",
+ "parity": [
+  "ENG-ARCH-OBS1B5B8043"
+ ],
+ "note": "hazard_probe also returns health (w.adventure.health). Compiles; NOT run or measured. No state injection yet for cold/deep water.",
+ "steps": [
+  {
+   "op": "hazard_probe",
+   "expect": {
+    "health": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

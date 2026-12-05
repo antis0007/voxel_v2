@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-rpg-11",
+ "parity": [
+  "ENG-RPG-11"
+ ],
+ "note": "politics_state replies with loss_score after reset; trade completion itself is not drivable by any op.",
+ "steps": [
+  {
+   "op": "politics_state",
+   "expect": {
+    "loss_score": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

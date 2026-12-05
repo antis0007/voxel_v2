@@ -715,6 +715,38 @@
                 blocking: true,
             ),
         ),
+        (
+            id: "plate_vest",
+            display_name: "Plate Vest",
+            parts: [
+                (
+                    kind: "large_plate",
+                    weights: (
+                        durability: 1.5,
+                        mining_speed: 0.0,
+                        attack: 0.0,
+                        mining_level: true,
+                        handle: false,
+                    ),
+                ),
+                (
+                    kind: "binding",
+                    weights: (
+                        durability: 0.25,
+                        mining_speed: 0.0,
+                        attack: 0.0,
+                        mining_level: false,
+                        handle: false,
+                    ),
+                ),
+            ],
+            modifier_slots: 2,
+            capabilities: (
+                mining: None,
+                blocking: false,
+            ),
+            armor_slot: Some(Chest),
+        ),
     ],
     progression: (
         base_xp: 100,

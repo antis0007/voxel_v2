@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-ux-01",
+ "parity": [
+  "ENG-UX-01"
+ ],
+ "note": "systems op lists proximity_voice with offered:false (catalog index 7 by bit order)",
+ "steps": [
+  {
+   "op": "systems",
+   "expect": {
+    "systems.7.id": "proximity_voice",
+    "systems.7.offered": false
+   }
+  }
+ ]
+}

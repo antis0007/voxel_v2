@@ -1,0 +1,5 @@
+(
+    attributes: [(id: "might", label: "Might", base: 1, per_level_x10: 5)],
+    classes: [(id: "survivor", label: "Survivor", bonus: [("might", 2)])],
+    checks: [(id: "melee_strike", attribute: "might", die: 20, base_dc: 10)],
+)

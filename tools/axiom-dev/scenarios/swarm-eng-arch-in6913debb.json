@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in6913debb",
+ "parity": [
+  "ENG-ARCH-IN6913DEBB"
+ ],
+ "note": "chevron_hinges_ab probe now counts chevron fold hits and searches out to ~197 km for a belt column; reply adds fold_hits and search. Default terrain unchanged. Riser/bed gain NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 16,
+   "chevron_hinges_ab": true,
+   "expect": {
+    "chevron_hinges_ab.applies": true,
+    "chevron_hinges_ab.search": {
+     "le": 2
+    },
+    "chevron_hinges_ab.fold_hits": {
+     "gt": 0
+    },
+    "chevron_hinges_ab.delta.identical": false
+   }
+  }
+ ]
+}

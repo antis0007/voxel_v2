@@ -1,0 +1,20 @@
+// Edit fan-out: chunks dirtied per edited cell and remesh cost.
+// `MeasureEdits` writes seeded Stone cells around the feet through `World::set`,
+// marks each edit chunk plus halo with the production dirty-set helper, then
+// times `mesh::measure` over that set. 64 clustered (radius 0) then 64
+// scattered (radius 8) edits. The ceilings are loose placeholders (27 chunks
+// per edit is the worst halo): pin them to the first measured run.
+Scenario(
+    name: "edit_fanout",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 1),
+        MeasureEdits(count: 64, radius: 0),
+        Expect(EditFanout(max_chunks_per_edit_milli: 27000, max_dirty_chunks: Some(27))),
+        MeasureEdits(count: 64, radius: 8),
+        Expect(EditFanout(max_chunks_per_edit_milli: 27000)),
+    ],
+)

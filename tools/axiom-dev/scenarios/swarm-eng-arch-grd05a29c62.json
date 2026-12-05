@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-grd05a29c62",
+ "parity": [
+  "ENG-ARCH-GRD05A29C62"
+ ],
+ "note": "Added runtime set_fast_pressure_head toggle wired via water_probe (default off, dev_switches preserved); compiles. Runtime toggle and skip counts NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "fast_pressure_head": false,
+    "fast_pressure_head_skips": 0
+   }
+  },
+  {
+   "op": "water_probe",
+   "fast_pressure_head": true,
+   "expect": {
+    "fast_pressure_head": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "fast_pressure_head": false,
+   "expect": {
+    "fast_pressure_head": false
+   }
+  }
+ ]
+}

@@ -295,7 +295,7 @@ impl Route {
             while live.load(Ordering::Relaxed) && route_live.load(Ordering::Relaxed) {
                 match reader.recv_from(&mut packet) {
                     Ok((len, from)) if from.ip().is_loopback() => {
-                        let allowed = *endpoint.lock().unwrap().get_or_insert(from) == from;
+                        let allowed = *endpoint.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(from) == from;
                         if allowed {
                             let _ = public.send_to(&packet[..len], peer);
                         }
@@ -385,7 +385,7 @@ fn run(mut mode: Mode, public: UdpSocket, live: Arc<AtomicBool>, incoming: mpsc:
         }) else { continue };
         if len == 41 && packet.starts_with(MAGIC) {
             if packet[8..24] != host_key { continue; }
-            let key: Token = packet[24..40].try_into().unwrap();
+            let Ok(key) = Token::try_from(&packet[24..40]) else { continue };
             if let Some(game) = host_game {
                 if packet[40] != PROBE { continue; }
                 if routes.get(&from).is_some_and(|route| route.key == key) {
@@ -407,7 +407,7 @@ fn run(mut mode: Mode, public: UdpSocket, live: Arc<AtomicBool>, incoming: mpsc:
                 }
             } else if let Some((_, answer)) = &guest && key == answer.guest {
                 if packet[40] == SELECT {
-                    let (socket, _) = guest.take().unwrap();
+                    let Some((socket, _)) = guest.take() else { continue };
                     routes.insert(from, Route::start(&public, socket, from, None, key, &live)?);
                     let _ = events.send(Event::Connected(from));
                 } else if packet[40] == PROBE {
@@ -417,7 +417,7 @@ fn run(mut mode: Mode, public: UdpSocket, live: Arc<AtomicBool>, incoming: mpsc:
             }
         } else if let Some(route) = routes.get_mut(&from) {
             route.seen = Instant::now();
-            if let Some(game) = *route.game.lock().unwrap() { let _ = route.socket.send_to(&packet[..len], game); }
+            if let Some(game) = *route.game.lock().unwrap_or_else(|e| e.into_inner()) { let _ = route.socket.send_to(&packet[..len], game); }
         }
     }
     Ok(())

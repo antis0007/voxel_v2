@@ -6,7 +6,8 @@ struct AtmosphereLutUniform {
     sky_top_reserved: vec4<f32>,
     sky_horizon_reserved: vec4<f32>,
     fog_color_max_altitude: vec4<f32>,
-    // SkyArt haze: x extinction at sea level (1/m), y scale height (m), z fog seam weight.
+    // SkyArt haze: x extinction at sea level (1/m), y scale height (m), z fog seam weight,
+    // w twilight adaptation (0 = none, 1 = the sky keeps its daytime brightness).
     art: vec4<f32>,
     // AtmosphereConfig (assets/atmosphere.ron), all SI units.
     // x planet radius, y atmosphere height, z Rayleigh scale height, w Mie scale height.
@@ -47,20 +48,40 @@ fn ozone_density(altitude_m: f32) -> f32 {
 // that layers distant ridges also brightens the sky toward the sun, and it
 // extinguishes the low sun in the transmittance table. Every LUT includes it:
 // terrain aerial perspective and the horizon sky behind that terrain agree.
+// Solar irradiance at the top of the atmosphere in scene radiance units, for
+// a white sun. The one place sky brightness is set; no colour rides on it.
+const SKY_SUN_IRRADIANCE: f32 = 8.0;
 const HAZE_ALBEDO: f32 = 0.92;
 // Haze forward lobe. Narrower than the background Mie (0.76) so the brightest
 // sky concentrates around the disc instead of saturating a wide sector.
 const HAZE_G: f32 = 0.80;
+// Elevated haze layer, in haze scale heights (centre, Gaussian width) and
+// peak relative to the sea-level haze. See haze_extinction.
+const HAZE_LAYER_CENTRE: f32 = 1.3;
+const HAZE_LAYER_WIDTH: f32 = 0.65;
+const HAZE_LAYER_PEAK: f32 = 1.6;
 
 fn haze_extinction(altitude_m: f32) -> f32 {
-    return params.art.x * exp(-max(altitude_m, 0.0) / max(params.art.y, 1.0));
+    let h = max(altitude_m, 0.0);
+    let scale = max(params.art.y, 1.0);
+    // Plus an elevated layer at the top of the boundary layer (~1.8 km at the
+    // shipped 1.4 km scale height). Slant sky paths cross all of it, so the
+    // sunward sky glows and the anti-sun sky stays dark at sunrise and sunset;
+    // ground-level views of terrain barely enter it (2% at sea level), so
+    // distant ranges do not grey out. Same-pose A/B 2026-11-30, sun 2 degrees
+    // up: sunward / anti-sun sky 3.6x -> 5.5x near the horizon, 1.6x -> 2.1x
+    // mid-sky (CIE clear sky ~4-5x and ~3x). 3.0 milked the sunward foreground.
+    let lifted = (h - HAZE_LAYER_CENTRE * scale) / (HAZE_LAYER_WIDTH * scale);
+    return params.art.x * (exp(-h / scale) + HAZE_LAYER_PEAK * exp(-lifted * lifted));
 }
 
 // Humid, cloudier air is hazier along the view. Applied identically to the
 // sky-view and aerial-perspective tables (rebuilt when cover changes); the
 // startup transmittance table keeps the clear-air haze.
 fn view_haze_gain() -> f32 {
-    return 1.0 + params.sun_color_cloud_cover.w * 0.8;
+    // Overcast thickens the haze, but 1.8x at full cover greyed out land a
+    // few hundred metres away; valleys under cloud should keep their colour.
+    return 1.0 + params.sun_color_cloud_cover.w * 0.35;
 }
 
 // Keep altitude separate from the planetary radius: adding it first rounds
@@ -111,6 +132,41 @@ fn integrate_sun_transmittance(altitude_m: f32, sun_dir_y: f32) -> vec3<f32> {
             + params.beta_ma.xyz * exp(-sample_h / params.planet.w)) * dt;
     }
     return exp(-tau) * visibility;
+}
+
+// Zenith brightness of the single-scattered sky for a sun at `sun_dir_y`,
+// from the camera's altitude: Rayleigh air times the sunlight that reaches
+// it, summed up the column. A proxy for how bright the dome is overall.
+fn zenith_sky_key(sun_dir_y: f32) -> f32 {
+    let base = max(camera.camera_pos.y, 1.0);
+    let top = max(params.planet.y, base + 1.0);
+    var sum = 0.0;
+    for (var i = 0u; i < 12u; i += 1u) {
+        let u0 = f32(i) / 12.0;
+        let u1 = f32(i + 1u) / 12.0;
+        let h = base + (top - base) * (u0 * u0 + u1 * u1) * 0.5;
+        let dh = (top - base) * (u1 * u1 - u0 * u0);
+        let lit = get_sun_transmittance(h, sun_dir_y);
+        sum += dot(params.beta_r_g.xyz * lit, vec3<f32>(0.2126, 0.7152, 0.0722)) * exp(-h / params.planet.z) * dh;
+    }
+    return sum;
+}
+
+// Camera adaptation through twilight. Sky radiance is solved in one fixed
+// unit, and the real sky loses several orders of magnitude between a 15
+// degree sun and nautical twilight; an eye or a camera opens up to follow
+// it. The gain is how much brighter the dome is drawn than the solve says:
+// (key with the sun at 15 degrees / key now) ^ adaptation. It is one scalar
+// for the whole table, so it changes brightness and never hue. Sky view,
+// aerial perspective and (through the table's alpha) clouds share it.
+const ADAPT_REFERENCE_SUN_Y: f32 = 0.26;
+const ADAPT_MAX_GAIN: f32 = 4000.0;
+fn sky_adaptation_gain() -> f32 {
+    let sun_y = normalize(params.sun_dir_daylight.xyz).y;
+    if sun_y >= ADAPT_REFERENCE_SUN_Y || params.art.w <= 0.0 { return 1.0; }
+    let reference = zenith_sky_key(ADAPT_REFERENCE_SUN_Y);
+    let now = max(zenith_sky_key(sun_y), reference / (ADAPT_MAX_GAIN * ADAPT_MAX_GAIN));
+    return clamp(pow(reference / now, clamp(params.art.w, 0.0, 1.0)), 1.0, ADAPT_MAX_GAIN);
 }
 
 fn get_sun_transmittance(altitude_m: f32, sun_dir_y: f32) -> vec3<f32> {
@@ -255,7 +311,7 @@ fn generate_sky_view_lut(@builtin(global_invocation_id) id: vec3<u32>) {
 
         // The transmittance solve already reddens sunlight. Its incident
         // spectrum must not also carry the CPU's legacy sunset color grade.
-        let step_scatter = (s_scatter + m_scatter) * vec3<f32>(1.0, 0.98, 0.96);
+        let step_scatter = s_scatter + m_scatter;
         let extinction = scatter_r + params.beta_m_width.xyz * rho_m + vec3<f32>(haze) + params.beta_o_center.xyz * ozone_density(h)
             + params.beta_ma.xyz * rho_m;
         let segment_trans = exp(-extinction * dt);
@@ -270,7 +326,7 @@ fn generate_sky_view_lut(@builtin(global_invocation_id) id: vec3<u32>) {
     var ground = vec3<f32>(0.0);
     if hit_ground.x > 0.0 {
         let up = normalize(ro + dir * max_dist);
-        let irradiance = vec3<f32>(1.0, 0.98, 0.96) * get_sun_transmittance(0.0, dot(up, sun_dir))
+        let irradiance = get_sun_transmittance(0.0, dot(up, sun_dir))
             * max(dot(up, sun_dir), 0.0);
         let ambient = params.sky_horizon_reserved.rgb * 0.16 + params.sky_top_reserved.rgb * 0.08;
         ground = vec3<f32>(0.16, 0.19, 0.12) * (irradiance + ambient) * ground_trans;
@@ -279,8 +335,16 @@ fn generate_sky_view_lut(@builtin(global_invocation_id) id: vec3<u32>) {
     // takes the day's zenith hue only: the CPU horizon colour carries the
     // sunset palette, and as this floor rises after sunset it dyed the whole
     // blue-hour dome maroon over the physical violet-blue twilight.
-    let night_sky = params.sky_top_reserved.rgb * mix(1.15, 1.0, max(dir.y, 0.0)) * (1.0 - daylight) * 0.65;
-    textureStore(out_tex, id.xy, vec4<f32>(in_scatter * 8.0 + ground + night_sky, 1.0));
+    // It enters only below astronomical twilight (sun under -12 degrees). From
+    // sunset to there the dome is the transport result alone: this palette
+    // colour used to rise from sunset on and turned blue hour mauve. Moonlight
+    // scattering is not solved yet, so deep night still needs this stand-in.
+    let deep_night = 1.0 - smoothstep(-0.31, -0.21, sun_dir.y);
+    let night_sky = params.sky_top_reserved.rgb * mix(1.15, 1.0, max(dir.y, 0.0)) * (1.0 - daylight) * 0.65 * deep_night;
+    // Alpha carries the adaptation gain for passes that light things with the
+    // sun directly (clouds), so they brighten by the same factor as the dome.
+    let adapt = sky_adaptation_gain();
+    textureStore(out_tex, id.xy, vec4<f32>((in_scatter * SKY_SUN_IRRADIANCE + ground) * adapt + night_sky, adapt));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -291,7 +355,7 @@ fn generate_multiscatter_lut(@builtin(global_invocation_id) id: vec3<u32>) {
     let uv = vec2<f32>(id.xy) / (dims - vec2<f32>(1.0));
     let signed_mu = uv.x * 2.0 - 1.0;
     let mu = signed_mu * abs(signed_mu);
-    let h = clamp(uv.y * uv.y * params.fog_color_max_altitude.w, 1.0, 59999.0);
+    let h = clamp(uv.y * uv.y * params.fog_color_max_altitude.w, 1.0, params.fog_color_max_altitude.w - 1.0);
     let sun_dir = vec3<f32>(sqrt(max(1.0 - mu * mu, 0.0)), mu, 0.0);
     let ro = vec3<f32>(0.0, params.planet.x + h, 0.0);
     var incident = vec3<f32>(0.0);
@@ -353,9 +417,10 @@ fn generate_aerial_perspective(@builtin(global_invocation_id) id: vec3<u32>) {
     // u maps azimuth via fract(azimuth/TAU + 0.5 + 1.0) — must match runtime sampler exactly.
     // Reconstruct: azimuth = (uv.x - 0.5) * TAU
     let azimuth = (uv.x - 0.5) * 6.2831853;
-    // v maps view_dir.y linearly: v = dir.y * 0.5 + 0.5 — must match runtime sampler exactly.
-    // Reconstruct: dir.y = (uv.y - 0.5) * 2.0
-    let dir_y = clamp(uv.y * 2.0 - 1.0, -1.0, 1.0);
+    // v maps view_dir.y signed-quadratically: v = 0.5 + 0.5 * sign(y) * sqrt(|y|) — must match runtime sampler exactly.
+    // Reconstruct: dir.y = s * |s| with s = 2v - 1
+    let sv = clamp(uv.y * 2.0 - 1.0, -1.0, 1.0);
+    let dir_y = sv * abs(sv);
     let dir_xz_len = sqrt(max(1.0 - dir_y * dir_y, 0.0));
     let dir = vec3<f32>(dir_xz_len * sin(azimuth), dir_y, dir_xz_len * cos(azimuth));
     
@@ -397,6 +462,7 @@ fn generate_aerial_perspective(@builtin(global_invocation_id) id: vec3<u32>) {
     // veil, which stands in for light the clouds scatter down into the haze.
     let fog_density = params.art.z * 0.000085 * smoothstep(0.35, 0.90, params.sun_color_cloud_cover.w);
     let haze_gain = view_haze_gain();
+    let adapt = sky_adaptation_gain();
 
     for (var i = 0u; i < 16u; i = i + 1u) {
         let p = ro + dir * t;
@@ -422,7 +488,7 @@ fn generate_aerial_perspective(@builtin(global_invocation_id) id: vec3<u32>) {
         // warm sun again made cool storm haze uniformly orange at dusk.
         let m_scatter = (scatter_r + scatter_m)
             * get_multiple_scattering(h, dot(normalize(p), sun_dir));
-        let step_scatter = (s_scatter + m_scatter) * vec3<f32>(1.0, 0.98, 0.96) * 8.0 + scatter_fog;
+        let step_scatter = (s_scatter + m_scatter) * SKY_SUN_IRRADIANCE * adapt + scatter_fog;
         let extinction = scatter_r + params.beta_m_width.xyz * rho_m + vec3<f32>(haze)
             + params.beta_o_center.xyz * ozone_density(h) + vec3<f32>(fog_extinction)
             + params.beta_ma.xyz * rho_m;

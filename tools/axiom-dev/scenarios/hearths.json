@@ -14,5 +14,19 @@
   { "op": "place_shell", "position": [0, 40, 40], "kind": "BlastFurnace" },
   { "op": "set_machine", "position": [0, 40, 40], "input": { "Iron ore": 128, "Coal coke": 32 } },
   { "op": "step_factory", "ticks": 3000, "probe": [[0, 40, 40]],
-    "expect": { "end.status": "Needs coke", "end.in.Iron ore": 128, "end.out.Iron ingots": 0 } }
+    "expect": { "end.status": "Needs coke", "end.in.Iron ore": 128, "end.out.Iron ingots": 0 } },
+  { "op": "place_machine", "position": [0, 40, 60], "kind": "CokeOven" },
+  { "op": "set_machine", "position": [0, 40, 60], "enabled": false, "input": { "Coal": 64 } },
+  { "op": "step_factory", "ticks": 500, "probe": [[0, 40, 60]],
+    "expect": { "end.off": true, "end.status": "Paused", "end.in.Coal": 64, "end.out.Coal coke": 0 } },
+  { "op": "set_machine", "position": [0, 40, 60], "enabled": true },
+  { "op": "step_factory", "ticks": 500, "probe": [[0, 40, 60]],
+    "expect": { "end.status": "Incomplete shell", "end.in.Coal": 64 } },
+  { "op": "place_machine", "position": [0, 40, 80], "kind": "BlastFurnace" },
+  { "op": "set_machine", "position": [0, 40, 80], "enabled": false, "input": { "Iron ore": 128, "Coal coke": 64 } },
+  { "op": "step_factory", "ticks": 500, "probe": [[0, 40, 80]],
+    "expect": { "end.off": true, "end.status": "Paused", "end.in.Iron ore": 128, "end.in.Coal coke": 64, "end.out.Iron ingots": 0 } },
+  { "op": "set_machine", "position": [0, 40, 80], "enabled": true },
+  { "op": "step_factory", "ticks": 500, "probe": [[0, 40, 80]],
+    "expect": { "end.status": "Incomplete shell", "end.in.Iron ore": 128, "end.in.Coal coke": 64 } }
 ] }

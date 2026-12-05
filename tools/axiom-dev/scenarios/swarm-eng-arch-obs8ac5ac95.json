@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-obs8ac5ac95",
+ "parity": [
+  "ENG-ARCH-OBS8AC5AC95"
+ ],
+ "note": "Added read-only purpose_probe op (generator opt) returning purpose table rows/kinds/shapes/strips/active. Compiles; not run or measured; no dungeon generated.",
+ "steps": [
+  {
+   "op": "purpose_probe",
+   "generator": 696,
+   "expect": {
+    "active": true,
+    "rows": 6,
+    "kinds": {
+     "has": "Cistern"
+    }
+   }
+  },
+  {
+   "op": "purpose_probe",
+   "generator": 695,
+   "expect": {
+    "active": false
+   }
+  }
+ ]
+}

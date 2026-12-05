@@ -1,6 +1,7 @@
 //! Metre-authored livestock: wool masses over hide, planted two-link legs.
 use super::*;
 use crate::mesh::models::Model;
+use crate::world::adventure::fauna;
 use crate::world::adventure::enemy_presentation::walk;
 use std::f32::consts::PI;
 
@@ -54,9 +55,9 @@ fn limb(m: &mut Model, e: &Enemy, a: Vec3, b: Vec3, width: f32, color: [f32; 3],
         Quat::from_rotation_arc(Vec3::Y, d.normalize_or_zero()), color, material);
 }
 
-pub(in crate::world::adventure) fn draw(e: &Enemy, m: &mut Model, time: f32) {
-    if e.kind == SALAMANDER { super::cave::draw(e, m, time); return; }
-    if crate::world::adventure::fauna::is_kind(e.kind) { crate::world::adventure::fauna::draw(e, m, time); return; }
+pub(super) fn draw(e: &Enemy, m: &mut Model, time: f32, nether: bool) {
+    if e.kind == SALAMANDER { super::cave::draw(e, m, time, nether); return; }
+    if fauna::is_kind(e.kind) { fauna::draw(e, m, time); return; }
     let mark = m.mark();
     let goat = e.kind == GOAT;
     let l = look(goat);
@@ -92,19 +93,22 @@ pub(in crate::world::adventure) fn draw(e: &Enemy, m: &mut Model, time: f32) {
         limb(m, e, knee, foot, 0.12, l.shin, HIDE);
         part(m, e, foot + Vec3::new(0.0, -0.02, -0.01), Vec3::new(0.15, 0.11, 0.17), Quat::IDENTITY, DARK, HOOF);
     }}
-    // The neck stays with the body; everything from the head up rotates for grazing.
-    part(m, e, Vec3::new(0.0, l.head_at.y - 0.10, l.head_at.z + 0.16) + up, Vec3::new(0.22, 0.26, 0.20),
-        Quat::IDENTITY, if l.fleece { l.coat } else { l.face }, if l.fleece { WOOL } else { HIDE });
+    let dip = fauna::graze(e, time);
+    let joint = fauna::neck(m, e, Vec3::new(0.0, 0.66, -0.38) + up,
+        l.head_at + Vec3::new(0.0, -0.035, 0.11) + up,
+        [l.head.x * 0.77, 0.23], -1.79 * dip, l.coat, body);
     let head_mark = m.mark();
-    let h = l.head_at + up;
-    let front = h.z - l.head.z * 0.5 - 0.01;
+    let h = joint + Vec3::new(0.0, 0.035, -0.11);
     part(m, e, h, l.head, Quat::IDENTITY, l.face, HIDE);
+    fauna::eyes(m, e, h, l.head, 0.049);
+    let muzzle = if goat { [0.29, 0.22, 0.17] } else { [0.74, 0.57, 0.54] };
+    part(m, e, h + Vec3::new(0.0, -0.075, -l.head.z * 0.49),
+        Vec3::new(l.head.x * 0.73, 0.125, 0.11), Quat::IDENTITY, muzzle, HIDE);
     if l.fleece {
         part(m, e, h + Vec3::new(0.0, l.head.y * 0.5 + 0.02, 0.02), Vec3::new(l.head.x + 0.04, 0.10, l.head.z + 0.04),
             Quat::IDENTITY, l.coat, WOOL);
     }
     for side in [-1.0_f32, 1.0] {
-        part(m, e, Vec3::new(side * 0.10, h.y + 0.04, front), Vec3::new(0.05, 0.05, 0.02), Quat::IDENTITY, [0.08, 0.08, 0.09], HOOF);
         if goat {
             part(m, e, Vec3::new(side * (l.head.x * 0.5 + 0.03), h.y + 0.14, h.z + 0.06), Vec3::new(0.06, 0.15, 0.09),
                 Quat::from_rotation_z(-side * 0.55), l.face, HIDE);
@@ -117,16 +121,15 @@ pub(in crate::world::adventure) fn draw(e: &Enemy, m: &mut Model, time: f32) {
     }
     if goat {
         part(m, e, Vec3::new(0.0, h.y - l.head.y * 0.5 - 0.05, h.z - 0.12), Vec3::new(0.09, 0.12, 0.08), Quat::IDENTITY, l.coat, HIDE);
-    } else {
-        part(m, e, Vec3::new(0.0, h.y - 0.09, front), Vec3::new(0.12, 0.06, 0.02), Quat::IDENTITY, [0.74, 0.54, 0.52], HIDE);
     }
-    let grazing = (1.0 - e.alert.clamp(0.0, 1.0)) * (1.0 - e.gait.clamp(0.0, 1.0));
-    let joint = e.pos + Vec3::new(0.0, h.y - l.head.y * 0.5, h.z + l.head.z * 0.5);
-    m.rotate_since(head_mark, joint, Quat::from_rotation_x(-grazing * 1.0));
+    m.rotate_since(head_mark, e.pos + joint, Quat::from_rotation_x(-0.99 * dip));
     let flash = (e.flash / 0.18).clamp(0.0, 1.0) * 0.5;
     if flash > 0.0 {
         for v in &mut m.vertices[mark..] {
-            for (c, tint) in v.color.iter_mut().zip([0.95, 0.85, 0.76]) { *c = *c * (1.0 - flash) + tint * flash; }
+            const TINT: [f32; 3] = [0.95, 0.85, 0.76];
+            for i in 0..3 {
+                v.color[i] = v.color[i] * (1.0 - flash) + TINT[i] * flash;
+            }
         }
     }
     let up = if e.up.length_squared() > 0.5 { e.up.normalize() } else { Vec3::Y };

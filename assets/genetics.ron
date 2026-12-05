@@ -1,0 +1,21 @@
+// Allele pairs: each trait has ordered alleles (earlier = more dominant) and a value per allele.
+// Crops, breeding and mutants all express through crates/content/src/genetics.rs.
+(
+    traits: [
+        (name: "yield", alleles: [("high", 3), ("normal", 2), ("low", 1)]),
+        (name: "resilience", alleles: [("hardy", 3), ("normal", 2), ("frail", 1)]),
+        (name: "speed", alleles: [("fast", 3), ("normal", 2), ("slow", 1)]),
+        (name: "tree_height", alleles: [("tall", 3), ("normal", 2), ("short", 1)]),
+        (name: "sap", alleles: [("rich", 3), ("normal", 2), ("poor", 1)]),
+        (name: "flammability", alleles: [("resistant", 1), ("normal", 2), ("brittle", 3)]),
+    ],
+    // A mutation turns one parent allele into `into` when `parents` both carry `needs`.
+    mutations: [
+        (trait_name: "yield", needs: "normal", into: "high", chance_per_mille: 50, max_temp_c: Some(40)),
+        (trait_name: "sap", needs: "normal", into: "rich", chance_per_mille: 30, max_light: Some(4)),
+        (trait_name: "tree_height", needs: "normal", into: "tall", chance_per_mille: 40, min_light: Some(12), needs_flower: true),
+        (trait_name: "sap", needs: "normal", into: "rich", chance_per_mille: 30, min_humidity_per_mille: Some(600), max_temp_c: Some(30)),
+        (trait_name: "speed", needs: "normal", into: "fast", chance_per_mille: 25, min_temp_c: Some(15), min_light: Some(10)),
+        (trait_name: "resilience", needs: "normal", into: "hardy", chance_per_mille: 20, max_temp_c: Some(5)),
+    ],
+)

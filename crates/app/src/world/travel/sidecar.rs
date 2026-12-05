@@ -11,7 +11,7 @@ const MAX_ROWS: usize = 4096;
 
 fn resident_id(id: u32) -> bool {
     // Authored settlement scenes reserve IDs 0..64, independently of active crew capacity.
-    id < 64 || crate::world::farming::jobs::crew::is_constructor(id)
+    id < 64 || crate::world::farming::jobs::crew::is_constructor(id) || crate::world::farming::jobs::crew::is_spirit(id)
         || engine_worldgen::households::role(id).is_some()
 }
 
@@ -84,10 +84,16 @@ pub fn encode(state: &State) -> Vec<u8> {
             out.extend_from_slice(&value.to_le_bytes());
         }
     }
-    let settlements = ron::to_string(&state.settlements).expect("Settlement ledgers contain plain data");
+    let settlements = ron::to_string(&state.settlements).unwrap_or_else(|e| {
+        eprintln!("[travel] settlements encode failed: {e}");
+        String::new()
+    });
     out.extend_from_slice(&(settlements.len() as u32).to_le_bytes());
     out.extend_from_slice(settlements.as_bytes());
-    let politics = ron::to_string(&state.politics).expect("Politics contains plain data");
+    let politics = ron::to_string(&state.politics).unwrap_or_else(|e| {
+        eprintln!("[travel] politics encode failed: {e}");
+        String::new()
+    });
     out.extend_from_slice(&(politics.len() as u32).to_le_bytes());
     out.extend_from_slice(politics.as_bytes());
     out.extend_from_slice(&state.civilization_scan.to_le_bytes());
@@ -193,5 +199,8 @@ pub fn save(dir: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))
+    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))?;
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }

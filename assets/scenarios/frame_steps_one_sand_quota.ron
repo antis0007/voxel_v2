@@ -1,0 +1,23 @@
+// One-step reference for frame_steps_four_sand_quota.ron: a sand column dropped on
+// superflat with the default-off `fixed_sand_quota` world system on (fixed per-tick
+// sand cell quota). Run this first and keep its summary for the four-step comparison.
+Scenario(
+    name: "frame_steps_one_sand_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedSandQuota(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (2, 4, 0), block: "Sand"),
+        Place(offset: (2, 5, 0), block: "Sand"),
+        Place(offset: (2, 6, 0), block: "Sand"),
+        Place(offset: (3, 6, 1), block: "Sand"),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+    ],
+)

@@ -1,0 +1,20 @@
+{
+ "id": "swarm-a10-03",
+ "parity": [
+  "A10-03"
+ ],
+ "note": "No code change this round. Fixed the scenario: dropped the bad command step and now check civilization.inserter_variants is non-empty. Not tested in game.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.inserter_variants": {
+     "ne": []
+    }
+   }
+  }
+ ]
+}

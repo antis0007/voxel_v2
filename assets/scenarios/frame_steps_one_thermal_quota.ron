@@ -1,0 +1,23 @@
+// One-step reference for frame_steps_four_thermal_quota.ron: the frame_steps_one.ron run
+// with the per-tick thermal cell quota on (512 cells/step). When the quota limits a tick,
+// the thermal order differs from the quota-off frame_steps_one.ron run, so the four-step
+// quota run must be compared against this file to test step invariance alone.
+Scenario(
+    name: "frame_steps_one_thermal_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        ThermalCellQuota(cells: 512),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+    ],
+)

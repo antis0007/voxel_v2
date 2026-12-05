@@ -10,6 +10,8 @@ pub struct Base {
     /// Stays on the same machine until it is removed, so pins keep their place.
     pub anchor: IVec3,
     pub members: Vec<IVec3>,
+    /// Subworld header id this base belongs to; None means the root world.
+    pub subworld: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -109,7 +111,9 @@ impl Bases {
             }
         }
         for (b, counts) in overlap.iter().enumerate() {
-            for (&g, &n) in counts {
+            let mut sorted: Vec<(usize, usize)> = counts.iter().map(|(&g, &n)| (g, n)).collect();
+            sorted.sort_unstable();
+            for (g, n) in sorted {
                 if n > home[b].1 || (n == home[b].1 && g < home[b].0) { home[b] = (g, n); }
             }
         }
@@ -133,7 +137,7 @@ impl Bases {
                 .or_else(|| old_anchor.and_then(|a| cells.iter().copied()
                     .min_by_key(|p| (p.as_vec3().distance_squared(a.as_vec3()) as i64, p.x, p.y, p.z))))
                 .unwrap_or(cells[0]);
-            next.push(Base { id, anchor, members: cells });
+            next.push(Base { id, anchor, members: cells, subworld: None });
         }
         let excess = self.aliases.len().saturating_sub(ALIAS_LIMIT);
         self.aliases.drain(..excess);

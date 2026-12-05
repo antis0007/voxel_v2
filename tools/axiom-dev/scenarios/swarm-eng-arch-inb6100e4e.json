@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inb6100e4e",
+ "parity": [
+  "ENG-ARCH-INB6100E4E"
+ ],
+ "note": "Pipelines report horizon block adds deferred/built/pending/first_use_ms/deferred_shader_modules. Default unchanged. Owner must measure startup ms with/without lazy flag; NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "pipelines"
+   ],
+   "expect": {
+    "pipelines.horizon.lazy_flag": false,
+    "pipelines.horizon.pending": 0,
+    "pipelines.horizon.deferred": 0,
+    "pipelines.horizon.deferred_shader_modules": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

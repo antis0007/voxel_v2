@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-inc0629ada",
+ "parity": [
+  "ENG-ARCH-INC0629ADA"
+ ],
+ "note": "low_power_terrain now also enables adaptive indirect cadence as fallback (own override only); terrain_savers.adaptive_indirect_cadence added. Default unchanged. View-64 A/B NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 1,
+   "low_power_terrain": true,
+   "expect": {
+    "terrain_savers.preference": true,
+    "terrain_savers.adaptive_indirect_cadence": true
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "frames": 1,
+   "low_power_terrain": false,
+   "expect": {
+    "terrain_savers.preference": false,
+    "terrain_savers.adaptive_indirect_cadence": false
+   }
+  }
+ ]
+}

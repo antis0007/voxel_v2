@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-incd435e88",
+ "parity": [
+  "ENG-ARCH-INCD435E88"
+ ],
+ "note": "Startup report adds atmosphere_startup/worker/inline_ms and atmosphere_deferred_jobs (LUT+sky probe) for --defer-atmosphere-pipelines A/B. Default unchanged; startup NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "atmosphere_worker_ms": 0,
+    "atmosphere_inline_ms": 0,
+    "atmosphere_deferred_jobs": 0,
+    "atmosphere_startup_ms": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

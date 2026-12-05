@@ -12,7 +12,7 @@ fn fixture() -> World {
     w.generator_version=287;
     for z in -2..=1 { for y in -1..=1 { for x in -2..=1 {
         w.chunks.insert(IVec3::new(x,y,z),Arc::new(ChunkData {
-            blocks:Box::new([BlockId::Air;32*32*32]),light:Box::new([0;32*32*32]),
+            blocks:Box::new([BlockId::Air;32*32*32]),light: Default::default(),
             torches:Default::default(),modified_bounds:None,structural_bounds:None,
         }));
     }}}
@@ -181,7 +181,7 @@ fn pending_after_prior_axis_progress_keeps_both_outputs_unchanged() {
     assert_eq!(collides_ready_local(&w,q.as_vec3(),(q+IVec3::ONE).as_vec3(),IVec3::ZERO,&mut picker),Readiness::Pending);
     // A current resident edit supersedes the in-flight source without installation.
     w.chunks.insert(IVec3::Y,Arc::new(ChunkData {
-        blocks:Box::new([BlockId::Air;32*32*32]),light:Box::new([0;32*32*32]),
+        blocks:Box::new([BlockId::Air;32*32*32]),light: Default::default(),
         torches:Default::default(),modified_bounds:None,structural_bounds:None,
     }));
     let mut p=Vec3::new(2.5,29.8,2.5);let mut expected=p;let (mut g,mut eg)=(false,false);

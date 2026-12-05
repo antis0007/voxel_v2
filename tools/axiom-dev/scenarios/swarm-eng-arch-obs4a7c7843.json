@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs4a7c7843",
+ "parity": [
+  "ENG-ARCH-OBS4A7C7843"
+ ],
+ "note": "transmute_probe {from?,to?,count?} now also returns from_value,to_value,known,round_trip_back,round_trip_profit,items. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "transmute_probe",
+   "from": "Tin ingots",
+   "to": "Tin dust",
+   "count": 4,
+   "expect": {
+    "round_trip_profit": false
+   }
+  }
+ ]
+}

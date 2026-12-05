@@ -1,0 +1,21 @@
+{
+ "id": "swarm-pk-01",
+ "parity": [
+  "PK-01"
+ ],
+ "note": "Weak check: inspect with explicit sections returns player feet_m; converter bridge heat is not reachable by any op I could confirm.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "player",
+    "location"
+   ],
+   "expect": {
+    "player.feet_m": {
+     "has": ""
+    }
+   }
+  }
+ ]
+}

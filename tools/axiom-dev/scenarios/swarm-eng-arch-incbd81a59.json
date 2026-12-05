@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-incbd81a59",
+ "parity": [
+  "ENG-ARCH-INCBD81A59"
+ ],
+ "note": "Coarse cache: tune lod_cache_reset_counters zeroes hits/misses/evictions; describe engine adds hit_rate; [perf-lodcache] log line per sample. 64 vs 128 MiB fly-line miss/p95 NOT measured.",
+ "steps": [
+  {
+   "op": "describe",
+   "system": "engine",
+   "expect": {
+    "lod_cache.reset_key": "lod_cache_reset_counters",
+    "lod_cache.mib": 64,
+    "lod_cache.hit_rate": {
+     "ge": 0
+    },
+    "lod_cache.default": 64
+   }
+  }
+ ]
+}

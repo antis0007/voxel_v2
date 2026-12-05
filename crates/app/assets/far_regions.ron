@@ -1,0 +1,14 @@
+(steps: [
+    (step: 1, min_chunk_dist: 24, stride_log2: 1),
+    (step: 2, min_chunk_dist: 48, stride_log2: 2),
+    (step: 3, min_chunk_dist: 96, stride_log2: 3),
+],
+// Opt-in low-spec rows (dev switch VOXEL_LOW_SPEC_FAR_TABLE=1): each tier one
+// row earlier, nothing coarser before 2 chunks (64 m at 1 m voxels).
+low_spec: [
+    (step: 1, min_chunk_dist: 2, stride_log2: 1),
+    (step: 2, min_chunk_dist: 24, stride_log2: 2),
+    (step: 3, min_chunk_dist: 48, stride_log2: 3),
+],
+low_spec_hysteresis: 2,
+)

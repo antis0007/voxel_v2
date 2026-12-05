@@ -23,13 +23,28 @@ impl BlueprintTool {
                 push(a, b, SELECTION_COLOR);
             }
         }
-        if let (Some(origin), Some(bp)) = (self.origin, self.clipboard.as_deref()) {
+        if let (Some(origin), Some((bp, ghost))) = (self.origin, self.placement()) {
             let o = origin.as_vec3();
             for [a, b] in box_edges(o, o + bp.size().as_vec3()) {
                 push(a, b, PASTE_BOX_COLOR);
             }
-            for [a, b] in &self.ghost {
+            for [a, b] in ghost {
                 push(o + *a, o + *b, PASTE_COLOR);
+            }
+            if !ghost.is_empty() {
+                let beam_x = crate::material::BlockId::TimberBeamX;
+                let beam_z = crate::world::blueprint::rotate_block(beam_x);
+                for (i, &block) in bp.cells().iter().enumerate() {
+                    let axis = if block == beam_x {
+                        Vec3::X
+                    } else if block == beam_z {
+                        Vec3::Z
+                    } else {
+                        continue;
+                    };
+                    let center = o + bp.local(i).as_vec3() + Vec3::new(0.5, 1.0, 0.5);
+                    push(center - axis * 0.35, center + axis * 0.35, PASTE_COLOR);
+                }
             }
         }
     }

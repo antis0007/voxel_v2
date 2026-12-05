@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in6029c79a",
+ "parity": [
+  "ENG-ARCH-IN6029C79A"
+ ],
+ "note": "Fixed-env scenarios add StepCountedResidency so env source_deferrals follow step count, not worker timing. Owner must measure TraceMatches 1 vs 4; NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "fixed_env_quota": true,
+   "expect": {
+    "fixed_env_quota": true,
+    "env_source_deferrals_total": {
+     "ge": 0
+    },
+    "env_quota_saturated_total": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "granular_quota",
+   "fixed_env_quota": false,
+   "expect": {
+    "fixed_env_quota": false
+   }
+  }
+ ]
+}

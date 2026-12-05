@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-ine1be6aad",
+ "parity": [
+  "ENG-ARCH-INE1BE6AAD"
+ ],
+ "note": "Lazy+disk-cached shadow pipelines existed; added frame_pacer timing to child caster, patch reset, lazy parent. Owner: eager_count/total_ms-lazy_ms drop; NOT measured",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "pipelines.lazy": false
+   }
+  }
+ ]
+}

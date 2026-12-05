@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obsbd661381",
+ "parity": [
+  "ENG-ARCH-OBSBD661381"
+ ],
+ "note": "overview op {seed?} now also returns examples_total and gate_routes_total (full counts; lists capped at 8). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "overview",
+   "expect": {
+    "examples_total": {
+     "gt": 0
+    },
+    "gate_routes_total": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

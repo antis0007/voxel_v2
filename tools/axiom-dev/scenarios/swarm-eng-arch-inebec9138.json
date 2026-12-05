@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-inebec9138",
+ "parity": [
+  "ENG-ARCH-INEBEC9138"
+ ],
+ "note": "planet_terrain_probe seek_low_hill (default off): deterministic 736 low-hill pose seek + above_sea min/max; sea datum was already metres. Owner must measure 737 vs 736 low-hill deltas; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "x": 4850,
+   "z": 4350,
+   "generator": 737,
+   "baseline": 736,
+   "seek_low_hill": true,
+   "step_m": 2,
+   "expect": {
+    "pose.sought": true,
+    "low_hill.samples": {
+     "gt": 0
+    },
+    "delta.high_identical": true,
+    "delta.low_hill.riser_fraction": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

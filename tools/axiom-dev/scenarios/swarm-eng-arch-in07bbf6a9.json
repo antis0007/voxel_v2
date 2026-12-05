@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in07bbf6a9",
+ "parity": [
+  "ENG-ARCH-IN07BBF6A9"
+ ],
+ "note": "terrain_cost_split far_min_indices report adds skipped_indices (indices of far sparse chunks culled last pass). Default unchanged. Skips/indices/ms drop vs 29.5 ms NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "far_min_indices": 96,
+   "expect": {
+    "far_min_indices.min_indices": 96,
+    "far_min_indices.source": "live",
+    "far_min_indices.skipped_indices": 0
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "far_min_indices": -1,
+   "expect": {
+    "far_min_indices.source": "flag",
+    "far_min_indices.min_indices": 0,
+    "far_min_indices.skipped_indices": 0
+   }
+  }
+ ]
+}

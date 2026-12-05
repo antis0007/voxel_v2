@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in8b01b004",
+ "parity": [
+  "ENG-ARCH-IN8B01B004"
+ ],
+ "note": "Gate 737 terrain probe with the default-off flag: riser_fraction and exposed_bed_variety are present and in range. The moat effect itself is not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 1024,
+   "step_m": 32,
+   "expect": {
+    "riser_fraction": {
+     "ge": 0
+    },
+    "exposed_bed_variety": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

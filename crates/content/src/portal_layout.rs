@@ -66,6 +66,10 @@ fn id(value: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// Ambient Hell-dimension heat: damage per fixed step, and seconds per step.
+pub const HELL_HEAT_DAMAGE: f32 = 1.0;
+pub const HELL_HEAT_STEP_SECONDS: f32 = 1.0;
+
 pub fn parse(text: &str) -> Result<Layout, Vec<Diagnostic>> {
     if text.len() > 262_144 {
         return Err(vec![issue("layout", "Layout exceeds 256 KiB")]);
@@ -223,7 +227,22 @@ impl Layout {
     }
 }
 
-pub static LAYOUT: std::sync::LazyLock<Layout> = std::sync::LazyLock::new(|| {
-    parse(include_str!("../../../assets/portal_layout.ron"))
-        .expect("Invalid authored portal layout")
+/// Diagnostics from parsing the authored layout; empty when it is valid. Used by `check_tables`.
+pub fn authored_errors() -> Vec<String> {
+    match parse(include_str!("../../../assets/portal_layout.ron")) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics.iter().map(|d| format!("{}: {}", d.target, d.message)).collect(),
+    }
+}
+
+pub static LAYOUT: std::sync::LazyLock<Layout>= std::sync::LazyLock::new(|| {
+    match parse(include_str!("../../../assets/portal_layout.ron")) {
+        Ok(layout) => layout,
+        Err(diagnostics) => {
+            for d in &diagnostics {
+                eprintln!("Invalid authored portal layout: {}: {}", d.target, d.message);
+            }
+            Layout { version: 0, nodes: Vec::new(), links: Vec::new() }
+        }
+    }
 });

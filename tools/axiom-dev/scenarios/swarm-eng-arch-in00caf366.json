@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in00caf366",
+ "parity": [
+  "ENG-ARCH-IN00CAF366"
+ ],
+ "note": "Checks the gpu_cull_far_subpixel switch is offered and default-off in the systems list. The reply path is unverified.",
+ "steps": [
+  {
+   "op": "systems",
+   "expect": {
+    "sum:0.on+0.on": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

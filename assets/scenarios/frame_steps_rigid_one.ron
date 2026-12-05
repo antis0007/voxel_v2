@@ -1,0 +1,31 @@
+// Rigid steps-per-frame replay check, reference run: one step per frame with the
+// default-off `deterministic_rigid_quota` system on. A 2x2x2 cobblestone mass loses
+// its one-cell pillar and falls as a rigid body. Save the summary of this run and
+// point the TraceMatches path in frame_steps_rigid_four.ron at it. The
+// `[rigid-quota]` line at the end reports applied quotas and peak rigid tick time.
+Scenario(
+    name: "frame_steps_rigid_one",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FrameSteps(steps: 1),
+        DeterministicRigidQuota(on: true),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (4, 0, 4), block: "Cobblestone"),
+        Place(offset: (3, 1, 3), block: "Cobblestone"),
+        Place(offset: (4, 1, 3), block: "Cobblestone"),
+        Place(offset: (3, 1, 4), block: "Cobblestone"),
+        Place(offset: (4, 1, 4), block: "Cobblestone"),
+        Place(offset: (3, 2, 3), block: "Cobblestone"),
+        Place(offset: (4, 2, 3), block: "Cobblestone"),
+        Place(offset: (3, 2, 4), block: "Cobblestone"),
+        Place(offset: (4, 2, 4), block: "Cobblestone"),
+        Place(offset: (4, 0, 4), block: "Air"),
+        Advance(ticks: 600),
+        DeterministicRigidQuota(on: false),
+        Expect(Finite),
+    ],
+)

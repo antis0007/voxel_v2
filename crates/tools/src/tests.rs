@@ -180,6 +180,28 @@ fn assembly_rejects_wrong_parts() {
 }
 
 #[test]
+fn framed_world_save_resolves_every_plate_material_and_preserves_legacy_records() {
+    let vest = ToolAssembly::new("plate_vest", &ids(&["limestone", "wood"])).unwrap();
+    let mut bytes = Vec::new();
+    vest.encode(&mut bytes).unwrap();
+    assert_eq!(ToolAssembly::decode_save_record(&bytes), Ok((vest.clone(), bytes.len())));
+
+    let mut legacy = bytes.clone();
+    // The empty modifier count precedes the nine progression bytes.
+    legacy.remove(legacy.len() - 10);
+    assert_eq!(ToolAssembly::decode_save_record(&legacy), Ok((vest.clone(), legacy.len())));
+
+    let mut invalid = vest;
+    invalid.parts[1].1 = MaterialId::new("missing_material");
+    let mut bytes = Vec::new();
+    invalid.encode(&mut bytes).unwrap();
+    assert_eq!(ToolAssembly::decode_save_record(&bytes), Err(DecodeError::InvalidAssembly(
+        ToolError::UnknownMaterial("missing_material".into()),
+    )));
+    assert_eq!(ToolAssembly::decode(&bytes), Ok((invalid, bytes.len())));
+}
+
+#[test]
 fn xp_thresholds_follow_the_curve() {
     let curve = &PARTS.progression;
     assert_eq!(xp_to_reach(curve, 0), 0);

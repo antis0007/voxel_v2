@@ -9,8 +9,19 @@ pub(super) mod unlocks;
 mod catalogue;
 use crate::world::inventory::{
     ArmorTier, CRAFT_SLOTS, CraftingRecipe, EQUIP_SLOTS, EquipSlot, HAND_GRID, HOTBAR_SLOTS,
-    Item, ItemStack, PACK_SLOTS, PointerRelease, SlotAddr, SurvivalInventory, pointer_release,
+    CraftOutput, Item, ItemStack, PACK_AUGMENT_COST, PACK_ROW, PACK_SLOTS, PointerRelease,
+    SlotAddr, SurvivalInventory, pointer_release,
 };
+
+pub(super) fn craft_output(modifiers: egui::Modifiers) -> CraftOutput {
+    if modifiers.shift {
+        CraftOutput::InventoryMax
+    } else if modifiers.ctrl || modifiers.command {
+        CraftOutput::Inventory
+    } else {
+        CraftOutput::Cursor
+    }
+}
 
 fn category(block: BlockId) -> &'static str {
     let name = block.display_name().to_lowercase();
@@ -100,6 +111,40 @@ fn draw_equipment_silhouette(painter: &egui::Painter, rect: egui::Rect, slot: Eq
     painter.rect_filled(r, 0, egui::Color32::from_rgba_unmultiplied(36, 30, 32, 165));
 }
 
+/// The recycler slot: releasing or clicking a held stack here destroys it for
+/// a small mana refund. Empty, it shows a dim cross; holding a stack, it glows red.
+fn recycle_slot(ui: &mut egui::Ui, survival: &SurvivalInventory, rect: egui::Rect, unit: f32, action: &mut UiAction) {
+    let resp = ui.interact(rect, egui::Id::new("survival_recycle"), egui::Sense::click());
+    let p = ui.painter();
+    screen::well(p, rect, unit);
+    let held = survival.cursor;
+    let hot = held.is_some() && resp.hovered();
+    let colour = match (held.is_some(), hot) {
+        (_, true) => presentation::DANGER,
+        (true, false) => presentation::DANGER.gamma_multiply(0.6),
+        _ => screen::LABEL.gamma_multiply(0.35),
+    };
+    // Whole GUI units from the slot corner, so the mark lands on the pixel grid.
+    screen::cross_glyph(p, rect.min + egui::vec2(5.0, 5.0) * unit, unit, colour);
+    if resp.hovered() {
+        screen::hover(p, rect.shrink(unit), unit);
+    }
+    // Clicks with a held stack, and drags released over the slot, both recycle.
+    let released_here = held.is_some() && resp.hovered() && ui.input(|i| i.pointer.any_released());
+    if held.is_some() && (resp.clicked() || resp.secondary_clicked() || released_here) {
+        *action = UiAction::Gameplay(crate::world_actions::Action::RecycleCursor);
+    }
+    resp.on_hover_ui(|ui| {
+        ui.label("Recycler");
+        let per = crate::world_actions::RECYCLE_MANA_PER_ITEM;
+        let cap = crate::world_actions::RECYCLE_MANA_CAP;
+        ui.label(RichText::new(format!("Mana Refund: {per} / Item · Max {cap:.0}")).color(presentation::MUTED));
+        if let Some(stack) = held {
+            ui.colored_label(presentation::DANGER, format!("Destroys: {}x {}", stack.count, stack.item.name()));
+        }
+    });
+}
+
 fn draw_player_preview(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -124,7 +169,9 @@ fn draw_player_preview(
     );
 
     let cx = inner.center().x;
-    let scale = (inner.height() / 96.0).clamp(0.55, 1.25);
+    // Fill the frame: the figure spans 63 units above the floor and 36 across.
+    // The old 1.25 cap drew it ~80 pt tall inside a ~300 pt frame at GUI scale 4.
+    let scale = ((floor_y - inner.top()) / 68.0).min(inner.width() / 40.0).max(0.55);
     let head = egui::Rect::from_center_size(
         egui::pos2(cx, floor_y - 54.0 * scale),
         egui::vec2(18.0 * scale, 18.0 * scale),
@@ -168,6 +215,7 @@ fn draw_player_preview(
             Some(Item::Armor(_, ArmorTier::Burner)) => Color32::from_rgb(210, 117, 58),
             Some(Item::Armor(_, ArmorTier::Induction)) => Color32::from_rgb(69, 188, 214),
             Some(Item::Armor(_, ArmorTier::Slime)) => Color32::from_rgb(117, 192, 73),
+            Some(Item::Armor(_, ArmorTier::Magnetic)) => Color32::from_rgb(199, 66, 61),
             Some(Item::Armor(_, ArmorTier::Glider)) => Color32::from_rgb(209, 184, 115),
             _ => default,
         }
@@ -237,7 +285,7 @@ fn draw_player_preview(
     }
 
     // Compact stat footer inside character box
-    let def_pct = (inv.armor_reduction() * 100.0).round() as u32;
+    let def_pct = (inv.armor_reduction_with_assemblies(&equipment_view.tool_bank) * 100.0).round() as u32;
     p.text(
         inner.left_bottom() + egui::vec2(4.0, -2.0),
         Align2::LEFT_BOTTOM,
@@ -275,12 +323,42 @@ pub(super) fn show_item_tooltip(resp: &egui::Response, stack: ItemStack, inv: &S
                     .color(presentation::PAPER)
                     .size(13.5),
             );
+            let cells = place_cells(ui.ctx(), stack.item);
             if inv.stack_limit(stack.item) > 1 {
-                ui.weak(format!("({}/{})", stack.count, inv.stack_limit(stack.item)));
+                ui.weak(format!("({}/{})", stack.count / cells, inv.stack_limit(stack.item) / cells));
             }
         });
+        if place_cells(ui.ctx(), stack.item) > 1 {
+            ui.small(format!("Voxels: {}", stack.count));
+        }
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("tooltip_stack_count"), stack.count as u32));
         descriptions::details(ui, stack.item);
+        let gear_name = stack.item.name();
+        if let Some(v) = crate::world::factory::gear_vision(&gear_name) {
+            ui.small(format!("Vision: {v:?}"));
+        }
+        let rad = crate::world::factory::gear_rad_protect(&gear_name);
+        if rad > 0 {
+            ui.small(format!("Radiation protection: {rad}%"));
+        }
+        if let Some((_, k)) = inv.journal.iter().find(|(i, _)| *i == stack.item) {
+            let label = match k {
+                crate::world::inventory::Knowledge::Found => "Journal: found",
+                crate::world::inventory::Knowledge::Read => "Journal: read",
+                crate::world::inventory::Knowledge::Demonstrated => "Journal: demonstrated",
+            };
+            ui.small(label);
+        }
         super::progression_hud::durability_line(ui, addr);
+        // No stack data carries enchants or contents yet: empty inputs add no lines.
+        for line in super::tooltip_schema::tooltip_extra_lines(&[], &[], descriptions::expanded(ui)) {
+            let c = match line.tone {
+                super::tooltip_schema::TipTone::Good => presentation::PAPER,
+                super::tooltip_schema::TipTone::Warn => presentation::DANGER,
+                super::tooltip_schema::TipTone::Normal => presentation::PAPER,
+            };
+            ui.label(RichText::new(line.text).small().color(c));
+        }
         if let Some((before, after)) = inv.armor_comparison(stack.item) {
             let delta = (after - before) * 100.0;
             ui.label(RichText::new(format!("Equipped defence: {:.0}% → {:.0}% ({delta:+.0}%)", before*100.0, after*100.0))
@@ -296,9 +374,78 @@ pub(super) fn show_item_tooltip(resp: &egui::Response, stack: ItemStack, inv: &S
     });
 }
 
+#[cfg(test)]
+#[test]
+fn headless_inventory_hover_shows_material_and_service_action() {
+    use engine_tools::{MaterialId, ToolAssembly};
+    fn text(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(line) => { out.push_str(line.galley.text()); out.push('\n'); }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| text(shape, out)),
+            _ => {}
+        }
+    }
+    let tool = ToolAssembly::new("pickaxe", &["iron", "stone", "wood"].map(MaterialId::new)).unwrap();
+    let tier = tool.head_material().unwrap().props.mining_level;
+    super::held_art::sync_tools(&[tool]);
+    let inv = SurvivalInventory::default();
+    let stack = ItemStack::new(Item::Assembled { id: 0, schema: 0 }, 1);
+    let ctx = egui::Context::default();
+    let frame = |time, pointer, shift| {
+        let mut events = vec![egui::Event::ModifiersChanged(egui::Modifiers { shift, ..Default::default() })];
+        if pointer { events.push(egui::Event::PointerMoved(egui::pos2(30.0, 20.0))); }
+        let output = ctx.run_ui(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 540.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        }, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                let response = ui.allocate_response(egui::vec2(80.0, 36.0), egui::Sense::hover());
+                show_item_tooltip(&response, stack, &inv, SlotAddr::Hotbar(0));
+            });
+        });
+        let mut out = String::new();
+        for shape in &output.shapes { text(&shape.shape, &mut out); }
+        out
+    };
+    frame(0.0, false, false);
+    frame(0.1, true, false);
+    frame(1.0, false, false);
+    let compact = frame(1.1, false, false);
+    let expanded = frame(1.2, false, true);
+    super::held_art::sync_tools(&[]);
+    assert!(compact.contains(&format!("sets base tier {tier}")), "{compact}");
+    assert!(compact.contains("replacements in Service"), "{compact}");
+    assert!(!compact.contains("Base tier contribution"), "{compact}");
+    assert!(expanded.contains(&format!("Base tier contribution: {tier}")), "{expanded}");
+    assert!(expanded.contains("Mining speed contribution:"), "{expanded}");
+}
+
 /// Compact counts share the same width budget in inventory and HUD slots.
+/// World cells one hand placement consumes at the selected build size; set once per frame.
+pub(super) fn set_place_cells(ctx: &egui::Context, cells: u32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("stack_place_cells"), cells.max(1)));
+}
+
+/// Cells per placement for `item`: only plain blocks are spent by volume.
+pub(super) fn place_cells(ctx: &egui::Context, item: Item) -> u32 {
+    if !matches!(item, Item::Block(b) if !b.is_model()) { return 1; }
+    ctx.data_mut(|d| d.get_temp::<u32>(egui::Id::new("stack_place_cells"))).unwrap_or(1).max(1)
+}
+
+/// Slot number for a stack: whole placements left at the selected build size.
+pub(super) fn item_stack_count(painter: &egui::Painter, rect: egui::Rect, unit: f32, stack: ItemStack) {
+    let cells = place_cells(painter.ctx(), stack.item);
+    let text = if stack.count < cells { "<1".to_owned() } else { (stack.count / cells).to_string() };
+    stack_label(painter, rect, unit, stack.count / cells, text);
+}
+
 pub(super) fn stack_count(painter: &egui::Painter, rect: egui::Rect, unit: f32, count: u32) {
-    let text = count.to_string();
+    stack_label(painter, rect, unit, count, count.to_string());
+}
+
+fn stack_label(painter: &egui::Painter, rect: egui::Rect, unit: f32, count: u32, text: String) {
     let mut font = egui::FontId::monospace(rect.height() * 0.30);
     let available = (rect.width() - 3.0 * unit).max(1.0);
     // Reserve four digits even for small stacks so their type size stays stable.
@@ -321,6 +468,31 @@ pub(super) fn stack_count(painter: &egui::Painter, rect: egui::Rect, unit: f32, 
         if prism { Color32::from_rgb(3, 5, 11) } else { presentation::INK });
     painter.text(pos, Align2::RIGHT_BOTTOM, text, font,
         if prism { Color32::from_rgb(243, 247, 255) } else { presentation::PAPER });
+}
+
+/// Wheel notches this frame, positive up. Line and page events count one notch
+/// each; trackpad point deltas accumulate to one notch per 40 points.
+fn wheel_notches(ctx: &egui::Context) -> i32 {
+    let id = egui::Id::new("surv_wheel_points");
+    let (mut notches, mut points) = (0i32, 0.0f32);
+    ctx.input(|i| {
+        for event in &i.events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                match unit {
+                    egui::MouseWheelUnit::Point => points += delta.y,
+                    _ if delta.y != 0.0 => notches += if delta.y > 0.0 { 1 } else { -1 },
+                    _ => {}
+                }
+            }
+        }
+    });
+    if points != 0.0 {
+        let total = ctx.data_mut(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) + points;
+        let whole = (total / 40.0).trunc();
+        ctx.data_mut(|d| d.insert_temp(id, total - whole * 40.0));
+        notches += whole as i32;
+    }
+    notches
 }
 
 fn draw_survival_slot(
@@ -349,7 +521,12 @@ fn draw_survival_slot(
         Some(s) => format!("{} × {}", s.item.name(), s.count),
         None => match addr {
             SlotAddr::Equipment(i) => EquipSlot::from_index(i)
-                .map_or("Equipment", |e| e.label())
+                .map(|e| e.label())
+                .or_else(|| {
+                    let k = i.checked_sub(EQUIP_SLOTS)?;
+                    crate::world::inventory::accessory_slot(k).map(|d| d.label())
+                })
+                .unwrap_or("Equipment")
                 .into(),
             SlotAddr::Hotbar(i) => format!("Hotbar {}", i + 1),
             SlotAddr::Offhand => "Offhand".into(),
@@ -410,10 +587,14 @@ fn draw_survival_slot(
             search::paint(painter, rect, unit, Some(stack.item));
         }
         if stack.count > 1 {
-            stack_count(painter, rect, unit, stack.count);
+            item_stack_count(painter, rect, unit, stack);
         }
         super::progression_hud::wear_bar(painter, rect.shrink(unit), addr);
         show_item_tooltip(&response, stack, inv, addr);
+        // Examining (Shift while hovering) marks the entry as read.
+        if response.hovered() && ui.input(|i| i.modifiers.shift) {
+            inv.journal_note(stack.item, crate::world::inventory::Knowledge::Read);
+        }
     } else if let SlotAddr::Equipment(i) = addr
         && let Some(eq) = EquipSlot::from_index(i) {
             draw_equipment_silhouette(painter, rect, eq);
@@ -428,9 +609,8 @@ fn draw_survival_slot(
     }
 
     // Interactions, matching Minecraft's inventory pointer:
-    // - Left click on an empty hand picks the stack up on release over the same
-    //   slot, so a press that is cancelled or dragged away does nothing. Releasing
-    //   on one other slot later places it all.
+    // - Left press on an empty hand picks the stack up at once. Releasing on the
+    //   same slot keeps it in hand; releasing on one other slot places it all.
     // - Left press while already carrying starts a drag. One slot places the
     //   whole stack on release; several slots split it evenly.
     // - A second press on the same slot within 300ms gathers matching stacks.
@@ -493,8 +673,10 @@ fn draw_survival_slot(
         }
     }
 
-    // Empty-hand pickup fires on release over the slot it was pressed on.
-    if response.clicked() && !shift && !ctrl && inv.cursor.is_none() && inv.slot(addr).is_some() {
+    // Empty-hand pickup fires on the press, as vanilla does. Releasing on the
+    // same slot keeps the stack in hand; releasing on another slot places it,
+    // so both click-click and press-drag-release move a stack.
+    if primary_pressed && over && !shift && !ctrl && inv.cursor.is_none() && inv.slot(addr).is_some() {
         inv.click_slot(addr);
         *drag_slot = Some(addr);
         *lmb_split_origin = None;
@@ -503,12 +685,14 @@ fn draw_survival_slot(
 
     // Mouse Tweaks: Scroll wheel over slot pushes/pulls 1 item (Shift+Wheel transfers whole stack)
     if is_hovered {
-        let scroll_y = ui.ctx().input(|i| i.smooth_scroll_delta.y);
-        if scroll_y.abs() >= 8.0 {
-            if shift {
-                inv.shift_click_slot(addr);
-            } else {
-                inv.wheel_slot(addr, if scroll_y > 0.0 { 1 } else { -1 });
+        // Whole notches from the raw wheel events: the smoothed delta spreads one
+        // notch over several frames and moved a frame-rate-dependent item count.
+        let notches = wheel_notches(ui.ctx());
+        if notches != 0 && shift {
+            inv.shift_click_slot(addr);
+        } else {
+            for _ in 0..notches.unsigned_abs().min(8) {
+                inv.wheel_slot(addr, notches.signum());
             }
         }
     }
@@ -564,14 +748,42 @@ fn draw_survival_slot(
     response
 }
 
-/// The wand board's 468 points plus the body scroll bar.
-const WAND_PAGE_W: f32 = 484.0;
+
+/// Gap between the container and the item list panel.
+const COLUMN_GAP: f32 = 16.0;
+/// Inner margin of the item list panel.
+const LIST_PAD: f32 = 8.0;
 
 /// Points per GUI unit on the survival page: the largest step whose container
-/// fits beside the item list and under the tab row.
+/// fits beside the narrowest item list and under the tab row.
 fn survival_unit(screen: egui::Rect, pixels_per_point: f32) -> f32 {
-    let side = if screen.width() < 720.0 { 0.0 } else { 24.0 + super::recipe_book::SIDEBAR_WIDTH };
-    screen::unit_for(egui::vec2(screen.width() - 48.0 - side, screen.height() - 120.0), pixels_per_point)
+    use super::recipe_book::SIDEBAR_MIN_CELLS;
+    let (span, fixed) = if screen.width() < 720.0 {
+        (screen::WIDTH, 48.0)
+    } else {
+        // The list's cells scale with the unit; its gap, padding and scroll bar do not.
+        (screen::WIDTH + screen::SLOT * SIDEBAR_MIN_CELLS, 48.0 + COLUMN_GAP + 2.0 * LIST_PAD + 16.0)
+    };
+    let width = (screen.width() - fixed).max(1.0) * screen::WIDTH / span;
+    // The wand bar (24 units and a 12 pt gap) is always budgeted, so equipping
+    // a wand never pushes the hotbar out of view or changes the scale.
+    const WAND_BAR: f32 = 24.0;
+    let height = (screen.height() - 120.0 - 12.0).max(1.0) * screen::HEIGHT / (screen::HEIGHT + WAND_BAR);
+    screen::unit_for(egui::vec2(width, height), screen.height(), pixels_per_point)
+}
+
+/// Item list width beside a `unit`-scaled container: the room left after
+/// `reserve` points, in whole slot pitches between the list's bounds.
+fn item_list_width(screen: egui::Rect, unit: f32, reserve: f32) -> f32 {
+    use super::recipe_book::{SIDEBAR_MAX_CELLS, SIDEBAR_MIN_CELLS};
+    let panel_w = screen::WIDTH * unit;
+    if screen.width() < 720.0 {
+        return panel_w;
+    }
+    let cell = screen::SLOT * unit;
+    let bar = 16.0;
+    let room = screen.width() - 48.0 - panel_w - COLUMN_GAP - 2.0 * LIST_PAD - reserve - bar;
+    (room / cell).floor().clamp(SIDEBAR_MIN_CELLS, SIDEBAR_MAX_CELLS) * cell + bar
 }
 
 fn draw_recipe_tooltip(ui: &mut egui::Ui, recipe: &CraftingRecipe, inv: &SurvivalInventory) {
@@ -617,6 +829,29 @@ fn draw_recipe_tooltip(ui: &mut egui::Ui, recipe: &CraftingRecipe, inv: &Surviva
             });
         });
     }
+    let missing = crate::world::inventory::missing_ingredients(recipe, |item| inv.count_item(item));
+    if !missing.is_empty() {
+        let list = missing
+            .iter()
+            .map(|&(item, n)| format!("{n} {}", item.name()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        ui.label(RichText::new(format!("Missing: {list}")).size(12.5).color(presentation::AMBER));
+        let craftable = missing
+            .iter()
+            .filter(|&&(item, _)| {
+                crate::world::inventory::all_recipes().iter().any(|r| r.output.item == item)
+            })
+            .map(|&(item, _)| item.name().to_string())
+            .collect::<Vec<_>>();
+        if !craftable.is_empty() {
+            ui.label(
+                RichText::new(format!("Can be crafted: {}", craftable.join(", ")))
+                    .size(12.0)
+                    .color(presentation::MUTED),
+            );
+        }
+    }
 }
 
 fn draw_survival_pack_view(
@@ -627,6 +862,7 @@ fn draw_survival_pack_view(
     equipment_view: &crate::world::adventure::View,
     action: &mut UiAction,
     unit: f32,
+    list_w: f32,
     open_wand_tab: &mut bool,
     bench: bool,
     size: i32,
@@ -679,19 +915,24 @@ fn draw_survival_pack_view(
 
     // Short screens scroll instead of clipping the top tabs and the hotbar.
     let scroll_h = (ui.ctx().content_rect().height() - 128.0).max(200.0);
-    let panel_size = egui::vec2(screen::WIDTH, screen::HEIGHT) * unit;
+    let extra_rows = survival.pack.len().saturating_sub(PACK_SLOTS) / PACK_ROW;
+    let extra_height = extra_rows as f32 * screen::SLOT;
+    let panel_size = egui::vec2(screen::WIDTH, screen::HEIGHT + extra_height) * unit;
+    // Bars stacked above the container: wand (24 units) and jet fuel, each with the 12 pt row gap.
+    let above = if equipment_view.wand > 0 { 24.0 * unit + 12.0 } else { 0.0 }
+        + if player.traversal.jet != 0 { ui.spacing().interact_size.y + 12.0 } else { 0.0 };
     egui::ScrollArea::vertical()
         .id_salt("survival_page")
         .max_height(scroll_h)
         // The auto-sized window offers only last frame's height, so without a
         // floor the scroll area and window never grow past their first size.
-        .min_scrolled_height((panel_size.y + 8.0).min(scroll_h))
+        .min_scrolled_height((panel_size.y + above + 8.0).min(scroll_h))
         .auto_shrink([false, true])
         .show(ui, |ui| ui.with_layout(
             if ui.ctx().content_rect().width() < 720.0 {
                 egui::Layout::top_down(egui::Align::Min)
             } else { egui::Layout::left_to_right(egui::Align::Min) }, |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(24.0, 12.0);
+        ui.spacing_mut().item_spacing = egui::vec2(COLUMN_GAP, 12.0);
 
         // Left: the vanilla container, every element on the 18-unit slot grid.
         ui.vertical(|ui| {
@@ -708,7 +949,8 @@ fn draw_survival_pack_view(
             if equipment_view.wand > 0 {
                 super::wands::board::inline_bar(ui, equipment_view, action, open_wand_tab, unit);
             }
-            let layout = screen::Layout::new(bench);
+            let mut layout = screen::Layout::new(bench);
+            layout.hotbar.y += extra_height;
             let (panel_rect, _) = ui.allocate_exact_size(panel_size, egui::Sense::hover());
             let frame = screen::Frame { origin: panel_rect.min, unit };
             screen::panel(ui.painter(), panel_rect, unit);
@@ -745,6 +987,16 @@ fn draw_survival_pack_view(
             if let (Some(at), Some(figure)) = (layout.armour, layout.figure) {
                 for i in 0..EQUIP_SLOTS {
                     slot(ui, survival, SlotAddr::Equipment(i), frame.slot(at, 1, i), false);
+                }
+                // Configured accessory slots sit beside the figure, above the offhand.
+                let accessories = crate::world::inventory::accessory_slots()
+                    .take(crate::world::inventory::MAX_ACCESSORY_SLOTS);
+                for (k, def) in accessories.enumerate() {
+                    let rect = frame.slot(egui::pos2(77.0, 7.0), 1, k);
+                    let hint = crate::world::implants::slot_hint(survival, k)
+                        .unwrap_or_else(|| def.label().into());
+                    slot(ui, survival, SlotAddr::Equipment(EQUIP_SLOTS + k), rect, false)
+                        .on_hover_text(hint);
                 }
                 draw_player_preview(ui, frame.rect(figure), unit, survival, equipment_view);
             }
@@ -793,7 +1045,8 @@ fn draw_survival_pack_view(
                     }
                     match survival.grid_craft_batches(true, bench) {
                         Ok(fit) => {
-                            ui.label(RichText::new(format!("[Shift] → Inventory · {}", fit.saturating_mul(recipe.output.count))).size(13.0).color(presentation::MUTED));
+                            ui.label(RichText::new("[Ctrl] / [Cmd] + Click → One batch to inventory").size(13.0).color(presentation::MUTED));
+                            ui.label(RichText::new(format!("[Shift] + Click → Inventory · {}", fit.saturating_mul(recipe.output.count))).size(13.0).color(presentation::MUTED));
                         }
                         Err(crate::world::inventory::CraftBlocker::OutputSpace) => {
                             ui.colored_label(presentation::DANGER, "Inventory Full");
@@ -802,11 +1055,12 @@ fn draw_survival_pack_view(
                     }
                 });
                 if out_resp.clicked() || out_resp.secondary_clicked() {
-                    let bulk = out_resp.clicked()
-                        && ui.ctx().input(|i| {
-                            i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command
-                        });
-                    let _ = survival.craft_from_grid(bulk, bench);
+                    let target = if out_resp.secondary_clicked() {
+                        CraftOutput::Cursor
+                    } else {
+                        ui.input(|input| craft_output(input.modifiers))
+                    };
+                    let _ = survival.craft_from_grid_with_output(target, bench);
                 }
             } else if let Some(rec) = ghost_recipe.and_then(|idx| recipes.get(idx)) {
                 draw_item_icon(ui.painter(), item_rect, rec.output.item);
@@ -816,13 +1070,15 @@ fn draw_survival_pack_view(
                 }
             }
 
+            recycle_slot(ui, survival, frame.slot(layout.recycle, 1, 0), unit, action);
+
             // Vanilla labels the pack only on the bench, where no figure sits above it.
             if bench {
                 label(ui, layout.inventory_label, "Inventory");
             }
             }
             // Small icon buttons on the label row, right-aligned with the pack.
-            for (k, tip) in [(0, "Sort · [L] locks hovered slot"), (1, "Stack Transfer"), (2, "Recover overflow")] {
+            for (k, tip) in [(0, "Sort · [L] locks hovered slot"), (1, "Stack Transfer"), (2, "Recover overflow"), (3, "Pack Augment")] {
                 if k == 2 && survival.overflow.is_empty() { continue; }
                 let at = egui::pos2(160.0 - k as f32 * 11.0, 71.0);
                 let r = frame.rect(egui::Rect::from_min_size(at, egui::vec2(9.0, 9.0)));
@@ -830,24 +1086,40 @@ fn draw_survival_pack_view(
                 screen::well(ui.painter(), r, unit);
                 if k == 0 {
                     screen::sort_glyph(ui.painter(), r.min, unit);
+                } else if k == 3 {
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "+",
+                        egui::FontId::monospace(8.0 * unit), screen::LABEL);
                 } else {
                     screen::transfer_glyph(ui.painter(), r.min, unit);
                 }
                 if resp.hovered() {
                     screen::hover(ui.painter(), r, unit);
                 }
-                if resp.on_hover_text(tip).clicked() {
-                    if k == 0 {
-                        survival.sort_pack();
-                    } else if k == 2 {
-                        survival.recover_overflow();
-                    } else {
-                        survival.quick_stack_to_hotbar();
+                let resp = if k == 3 {
+                    resp.on_hover_ui(|ui| {
+                        ui.label(format!("Pack Augment · +{PACK_ROW} slots"));
+                        ui.label(format!("{} / {} slots", survival.pack.len(), crate::world::inventory::MAX_PACK_SLOTS));
+                        for (item, count) in PACK_AUGMENT_COST {
+                            ui.label(format!("{} / {count} {}", survival.count_item(item), item.name()));
+                        }
+                    })
+                } else {
+                    resp.on_hover_text(tip)
+                };
+                if resp.clicked() {
+                    match k {
+                        0 => survival.sort_pack(),
+                        1 => survival.quick_stack_to_hotbar(),
+                        2 => survival.recover_overflow(),
+                        3 if survival.can_install_pack_augment() => {
+                            *action = UiAction::Gameplay(crate::world_actions::Action::InstallPackAugment);
+                        }
+                        _ => {}
                     }
                 }
             }
-            for idx in 0..PACK_SLOTS {
-                slot(ui, survival, SlotAddr::Pack(idx), frame.slot(layout.pack, 9, idx), false);
+            for idx in 0..survival.pack.len() {
+                slot(ui, survival, SlotAddr::Pack(idx), frame.slot(layout.pack, PACK_ROW, idx), false);
             }
             for s in 0..HOTBAR_SLOTS {
                 let selected = s == creative.selected_slot;
@@ -856,13 +1128,16 @@ fn draw_survival_pack_view(
                     && let Some(ItemStack { item: Item::Food(_), .. }) = survival.hotbar[s]
                 {
                     creative.select_slot(s);
-                    *action = UiAction::Factory(crate::world::factory::Action::EatRation);
+                    *action = UiAction::factory(crate::world::factory::Action::EatRation);
                 }
             }
         });
 
-        // Right: the shared item list, as tall as the container beside it.
-        ui.vertical(|ui| super::recipe_book::sidebar(ui, survival, bench, panel_size.y, size));
+        // Right: the shared item list in its own panel, as tall as the left column.
+        screen::panel_frame(ui.ctx(), LIST_PAD).show(ui, |ui| {
+            ui.vertical(|ui| super::recipe_book::sidebar(
+                ui, survival, bench, panel_size.y + above - 2.0 * LIST_PAD, list_w, screen::SLOT * unit, size));
+        });
     }));
 
     // Save currently hovered item for cross-slot matching highlights on the next frame
@@ -906,7 +1181,7 @@ fn draw_survival_pack_view(
             let full_stack = ui.ctx().input(|i| i.modifiers.ctrl || i.modifiers.command);
             if let Some(st) = survival.take_for_drop(addr, full_stack) {
                 survival.cursor = Some(st);
-                *action = UiAction::DropInventory(creative.selected_slot);
+                *action = UiAction::drop_inventory(creative.selected_slot);
             }
         }
     }
@@ -946,7 +1221,7 @@ fn draw_survival_pack_view(
                         panel_rect.is_some_and(|rect| !rect.contains(pos))
                             && detail_rect.is_none_or(|rect| !rect.contains(pos)));
                     if outside && survival.cursor.is_some() {
-                        *action = UiAction::DropInventory(creative.selected_slot);
+                        *action = UiAction::drop_inventory(creative.selected_slot);
                     }
                 }
                 PointerRelease::Keep => {}
@@ -971,7 +1246,7 @@ fn draw_survival_pack_view(
             Item::Weapon(tier) => {
                 if equipment_view.weapon != tier as u32 {
                     *action =
-                        UiAction::Factory(crate::world::factory::Action::SelectSword(tier as u32));
+                        UiAction::factory(crate::world::factory::Action::SelectSword(tier as u32));
                 }
             }
             _ => {}
@@ -985,11 +1260,11 @@ fn draw_survival_pack_view(
                 egui::Order::Tooltip,
                 egui::Id::new("survival_cursor_item"),
             ));
-            let r =
-                egui::Rect::from_center_size(pos + egui::vec2(10.0, 10.0), egui::vec2(30.0, 30.0));
-            draw_item_icon(&p, r, cursor.item);
+            let slot_size = egui::Vec2::splat(screen::SLOT * unit);
+            let r = egui::Rect::from_center_size(pos + egui::Vec2::splat(3.0 * unit), slot_size);
+            draw_item_icon(&p, r.shrink(unit), cursor.item);
             if cursor.count > 1 {
-                stack_count(&p, r, r.width() / screen::SLOT, cursor.count);
+                item_stack_count(&p, r, unit, cursor);
             }
             let panel_rect = ui
                 .ctx()
@@ -1070,14 +1345,30 @@ pub(super) fn draw(
     // Hidden rather than clipped when pack + chest + window margins do not fit.
     let unit = survival_unit(screen, ctx.pixels_per_point());
     let panel_w = screen::WIDTH * unit;
-    let item_list_w = super::recipe_book::SIDEBAR_WIDTH;
-    let pack_w = if screen.width() < 720.0 { panel_w.max(item_list_w) } else { panel_w + 24.0 + item_list_w };
-    let book_w = (screen.width() - 48.0).clamp(220.0, 1040.0);
-    let side_w = if survival.container.is_none() && chest_focus.is_some() && pack_w + 372.0 + 48.0 <= screen.width() {
+    let list_bound = |reserve| item_list_width(screen, unit, reserve);
+    let list_total = |list_w: f32| list_w + 2.0 * LIST_PAD;
+    let pack_w_for = |list_w: f32| {
+        if screen.width() < 720.0 { panel_w.max(list_total(list_w)) } else { panel_w + COLUMN_GAP + list_total(list_w) }
+    };
+    // The chest panel shares the list's spare width, and hides when even the narrowest list leaves no room.
+    let chest_list = list_bound(372.0);
+    let side_w = if survival.container.is_none() && chest_focus.is_some() && pack_w_for(chest_list) + 372.0 + 48.0 <= screen.width() {
         372.0
     } else {
         0.0
     };
+    let item_list_w = if side_w > 0.0 { chest_list } else { list_bound(0.0) };
+    let pack_w = pack_w_for(item_list_w);
+    // Every page shares the survival page's frame: one width and one body
+    // height, so switching tabs never resizes or restyles the window.
+    let content_w = (pack_w + side_w).min(screen.width() - 36.0);
+    // One inner height for every page, from the scale alone: tab row (11 units),
+    // header gaps and separator, the budgeted wand bar (24 units + 12 pt), the
+    // container (166 units), the survival scroll floor and the row gaps around it
+    // (the last 5 pt measured from 1440p captures).
+    let frame_h = ((11.0 + 24.0 + screen::HEIGHT) * unit + 6.0 + 12.0 + 12.0 + 8.0 + 5.0)
+        .min(screen.height() - 40.0);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("inventory_unit"), unit));
 
     let window = egui::Window::new("Inventory")
         .frame(egui::Frame::new().fill(super::themes::current(ctx).panel)
@@ -1087,52 +1378,29 @@ pub(super) fn draw(
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(if page == 2 {
-            // Pack width + gap + recipe column + window margins.
-            (pack_w + 28.0_f32 + side_w).min(screen.width() - 20.0)
-        } else {
-            (screen.width() - 60.0).clamp(240.0, 520.0)
-        })
+        .default_width(content_w + 16.0)
         .min_width(220.0)
-        .max_width(match page {
-            6 => book_w + 28.0,
-            1 => WAND_PAGE_W + 28.0,
-            _ => (screen.width() - 20.0).max(220.0),
-        })
-        .max_height((screen.height() - 16.0).max(200.0));
+        .max_width(content_w + 16.0)
+        .min_height(frame_h)
+        .max_height(frame_h);
     let window_response = window
         .show(ctx, |ui| {
-            if page != 2 {
-                // Dense baseline for every page but the unit-scaled survival layout.
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-                ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-                ui.spacing_mut().interact_size.y = 22.0;
+            // One frame and one type scale on every page. A fixed width also
+            // keeps the tab strip from claiming the whole screen.
+            ui.set_width(content_w);
+            ui.set_max_width(content_w);
+            for (style, size) in [
+                (egui::TextStyle::Heading, 18.0),
+                (egui::TextStyle::Body, 15.0),
+                (egui::TextStyle::Button, 15.0),
+                (egui::TextStyle::Small, 13.0),
+            ] {
+                ui.style_mut().text_styles.insert(style, egui::FontId::proportional(size));
             }
-            if page == 2 {
-                // The survival page has a fixed width: pack and recipe columns.
-                // Without it the tab strip claims the whole screen.
-                let inv_w = pack_w + side_w;
-                ui.set_width(inv_w);
-                ui.set_max_width(inv_w);
-                // Match catalogue controls to the container's labels instead
-                // of inheriting the much larger menu typography.
-                for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
-                    ui.style_mut().text_styles.insert(style, egui::FontId::proportional(15.0));
-                }
-                ui.spacing_mut().interact_size.y = 26.0;
-            } else if page == 6 {
-                // Fixed, so the detail and item columns divide a known width
-                // instead of growing the auto-sized window past the screen.
-                ui.set_width(book_w);
-                ui.set_max_width(book_w);
-            } else if page == 4 {
-                let catalogue_w = (screen.width() - 80.0).clamp(280.0, 720.0);
-                ui.set_width(catalogue_w);
-                ui.set_max_width(catalogue_w);
-            } else if page == 1 {
-                ui.set_width(WAND_PAGE_W);
-                ui.set_max_width(WAND_PAGE_W);
-            }
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+            ui.spacing_mut().interact_size.y = 26.0;
+            screen::container_visuals(ui);
             if compact {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
                 ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
@@ -1153,7 +1421,7 @@ pub(super) fn draw(
                 && !ui.ctx().egui_wants_keyboard_input()
                 && ui.ctx().input(|i| i.key_pressed(egui::Key::Q))
             {
-                *action = UiAction::DropInventory(creative.selected_slot);
+                *action = UiAction::drop_inventory(creative.selected_slot);
             }
             if page == 4 && !creative.catalogue_open()
                 || !crate::world::systems::Systems::active().tab_visible(page)
@@ -1165,9 +1433,9 @@ pub(super) fn draw(
             let has_nav = machines.workshop.is_some() || machines.count > 0;
             let mut nav_dest = None;
             ui.horizontal(|ui| {
-                if ui.selectable_label(page == 9, if page == 2 && project_return { "‹ Projects" } else { "Projects" }).clicked()
-                {
-                    page = 9;
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if page == 2 && project_return && ui.button("‹").on_hover_text("Back to Projects").clicked() {
+                    page = tabs::PROJECTS;
                     *drag = None;
                 }
                 if let Some(next) = tabs::strip(ui, page, unit, creative.catalogue_open(), unlocks) {
@@ -1181,6 +1449,11 @@ pub(super) fn draw(
                         page = next;
                     }
                     *drag = None;
+                }
+                if has_nav {
+                    // Build / Map / Logistics share the tab row so every page has one header height.
+                    ui.add_space(8.0);
+                    nav_dest = super::workshop::navigation(ui, Some(page));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("×").on_hover_text("Close [E] [Esc]").clicked() {
@@ -1200,17 +1473,6 @@ pub(super) fn draw(
                     }
                 });
             });
-            if has_nav {
-                // Build / Map / Logistics: one slim row of small text under the tabs.
-                nav_dest = ui
-                    .scope(|ui| {
-                        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
-                        ui.spacing_mut().interact_size.y = 16.0;
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        super::workshop::navigation(ui, Some(page))
-                    })
-                    .inner;
-            }
             ui.separator();
 
             match nav_dest {
@@ -1234,9 +1496,12 @@ pub(super) fn draw(
             // Page 2: Minecraft-style Survival Inventory (Armor + Character + 2×2 Craft + 27 Pack + 9 Hotbar)
             if page == 2 {
                 let mut open_wand_tab = false;
+                if side_w == 0.0 && chest_focus.is_some() && ui.small_button("Storage Settings").clicked() {
+                    page = 3;
+                }
                 ui.horizontal_top(|ui| {
                     if side_w > 0.0 && let Some((pos, node)) = chest_focus {
-                        ui.vertical(|ui| super::factory::container_panel(ui, *pos, node, action));
+                        ui.vertical(|ui| super::factory::container_panel(ui, *pos, node, expedition, &machines.focused_network, action));
                         ui.add_space(12.0);
                     }
                     ui.vertical(|ui| {
@@ -1248,6 +1513,7 @@ pub(super) fn draw(
                             equipment,
                             action,
                             unit,
+                            item_list_w,
                             &mut open_wand_tab,
                             machines.bench,
                             machines.cells_per_metre,

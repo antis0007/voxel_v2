@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-in5830197f",
+ "parity": [
+  "ENG-ARCH-IN5830197F"
+ ],
+ "note": "Off-by-default --tilted-cross-fold: 65 m/380 m strike-axis cross-fold in tilted fold (gates 736/737, no new gate); planet_terrain_probe cross_fold_ab A/B. Not measured: owner checks variety/riser delt",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "cross_fold_ab": true,
+   "expect": {
+    "cross_fold_ab.applies": true
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "cross_fold_ab": true,
+   "expect": {
+    "cross_fold_ab.applies": true
+   }
+  }
+ ]
+}

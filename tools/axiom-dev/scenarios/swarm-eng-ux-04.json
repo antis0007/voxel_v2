@@ -1,0 +1,42 @@
+{
+ "id": "swarm-eng-ux-04",
+ "parity": [
+  "ENG-UX-04"
+ ],
+ "note": "photo_mode_probe: F4 hides HUD+freezes+shot; Escape restores HUD and unfreezes; Escape unfrozen is a no-op.",
+ "steps": [
+  {
+   "op": "photo_mode_probe",
+   "keys": [
+    "photo_mode"
+   ],
+   "expect": {
+    "show_hud": false,
+    "freeze": true,
+    "steps.0.shot": true
+   }
+  },
+  {
+   "op": "photo_mode_probe",
+   "keys": [
+    "photo_mode",
+    "escape"
+   ],
+   "expect": {
+    "show_hud": true,
+    "freeze": false,
+    "steps.1.shot": false
+   }
+  },
+  {
+   "op": "photo_mode_probe",
+   "keys": [
+    "escape"
+   ],
+   "expect": {
+    "show_hud": true,
+    "freeze": false
+   }
+  }
+ ]
+}

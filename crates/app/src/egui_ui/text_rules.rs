@@ -53,6 +53,10 @@ const CHECKED: &[&str] = &[
     "crates/app/src/egui_ui/system_map/canvas.rs",
     "crates/app/src/egui_ui/system_map/info.rs",
     "crates/app/src/space_nav/text.rs",
+    "crates/app/src/egui_ui/wands.rs",
+    "crates/app/src/egui_ui/wands/board.rs",
+    "crates/app/src/egui_ui/wands/rune_desk.rs",
+    "crates/app/src/egui_ui/wands/rune_glyphs.rs",
 ];
 
 const BANNED: &[&str] = &[

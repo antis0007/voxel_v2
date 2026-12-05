@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in5ad52002",
+ "parity": [
+  "ENG-ARCH-IN5AD52002"
+ ],
+ "note": "Default-off horizon_resident_disc_cull (bit 36) skips horizon batches inside view-1 chunk disc in draw loop and adaptive cap; reported in terrain_cost_split. Not measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "horizon_adaptive.resident_disc_cull.switch": "horizon_resident_disc_cull",
+    "horizon_adaptive.resident_disc_cull.enabled": false,
+    "horizon_adaptive.resident_disc_cull.margin_chunks": 1,
+    "horizon_adaptive.resident_disc_cull.radius_at_view64_m": 2016,
+    "horizon_adaptive.resident_disc_cull.skipped_total": 0
+   }
+  }
+ ]
+}

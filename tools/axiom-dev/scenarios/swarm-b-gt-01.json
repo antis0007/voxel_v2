@@ -1,0 +1,28 @@
+{
+ "id": "swarm-b-gt-01",
+ "parity": [
+  "B-GT-01"
+ ],
+ "note": "Crusher turns 64 Tin ingots into 64 Tin dust, which checks that the tin dust form is declared and wired into the process table.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Tin dust": 64
+   }
+  }
+ ]
+}

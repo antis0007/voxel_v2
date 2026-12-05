@@ -17,6 +17,25 @@ fn surface_gravity(system: &System, body: BodyId) -> f64 {
     if system.name(body) == "home" { 9.81 } else { system.surface_gravity(body) }
 }
 
+const DROP_HEIGHT_M: f64 = 10.0;
+
+/// Seconds to fall `height_m` from rest under gravity `g`; None when undefined.
+fn drop_time_s(g: f64, height_m: f64) -> Option<f64> {
+    if !(g > 0.0) { return None; }
+    let t = (2.0 * height_m / g).sqrt();
+    t.is_finite().then_some(t)
+}
+
+/// Escape speed at the surface, m/s, from mu = g·r².
+fn escape_speed(system: &System, body: BodyId) -> Option<f64> {
+    let r = space_nav::surface_radius(system, body);
+    if !(r > 0.0) || !r.is_finite() {
+        return None;
+    }
+    let v = engine_space::escape_speed(surface_gravity(system, body) * r * r, r);
+    v.is_finite().then_some(v)
+}
+
 pub(super) fn draw(ui: &mut egui::Ui, system: &System, fix: &Fix, view: &mut View, plan: Option<Transfer>, target: Option<BodyId>) {
     let body = view.selected;
     let kind = system.kind(body);
@@ -26,6 +45,16 @@ pub(super) fn draw(ui: &mut egui::Ui, system: &System, fix: &Fix, view: &mut Vie
     egui::Grid::new("system_map_body").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
         row(ui, "Radius", text::range(space_nav::surface_radius(system, body)));
         row(ui, "Gravity", format!("{:.2} m/s²", surface_gravity(system, body)));
+        if view.show_drop {
+            if let Some(t) = drop_time_s(surface_gravity(system, body), DROP_HEIGHT_M) {
+                row(ui, "Drop 10 m", text::duration(t));
+            }
+        }
+        if view.show_escape {
+            if let Some(v) = escape_speed(system, body) {
+                row(ui, "Escape Speed", text::speed(v));
+            }
+        }
         if let Some(spin) = system.spin(body) {
             row(ui, "Day", text::duration(spin.period_ticks as f64 / TICKS_PER_SECOND));
         }
@@ -78,6 +107,8 @@ pub(super) fn draw(ui: &mut egui::Ui, system: &System, fix: &Fix, view: &mut Vie
         if view.focus != body && ui.button("Focus").clicked() {
             view.focus_on(body);
         }
+        ui.checkbox(&mut view.show_escape, "Show Escape Speed");
+        ui.checkbox(&mut view.show_drop, "Show Drop Time");
     });
 }
 

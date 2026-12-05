@@ -169,8 +169,8 @@ pub(crate) fn tracker(ctx: &egui::Context) {
                 if flash > 0.0
                     && let Some(title) = &view.last_met
                 {
-                    let a = (flash * 255.0) as u8;
-                    let c = style::JADE;
+                    let a = (flash * crate::comfort::flash_scale() * 255.0) as u8;
+                    let c = if crate::comfort::safe_palette() { Color32::from_rgb(90, 160, 255) } else { style::JADE };
                     ui.label(RichText::new(format!("{title} · Done")).size(11.0)
                         .color(Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)));
                 }
@@ -234,7 +234,7 @@ fn ingredient(ui: &mut egui::Ui, item: crate::world::inventory::Item, held: u32,
     let p = ui.painter();
     super::icons::frame(p, icon, false);
     super::inventory::draw_item_icon(p, icon.shrink(2.0), item);
-    let color = if held >= needed { style::JADE } else { style::PAPER };
+    let color = if held >= needed { crate::comfort::success_colour(style::JADE) } else { style::PAPER };
     p.text(egui::pos2(icon.right() + 3.0, rect.center().y), Align2::LEFT_CENTER, text, font, color);
     response.on_hover_text(item.name());
 }
@@ -244,6 +244,9 @@ pub(super) fn next(ui: &mut egui::Ui) {
     if let Some(row) = &view.current {
         ui.label(RichText::new(&row.title).strong().color(style::AMBER));
         ui.label(action_label(&row.action));
+        if let Some(giver) = &row.giver {
+            ui.label(RichText::new(giver).size(11.5).color(style::MUTED));
+        }
         ui.horizontal_wrapped(|ui| {
             if let Some(item) = row.recipe_item {
                 recipe_link(ui, item);
@@ -253,6 +256,19 @@ pub(super) fn next(ui: &mut egui::Ui) {
             }
         });
     }
+    parallel_goals(ui, &view);
+}
+
+/// Parallel optional goals stay visible in open screens without taking over the HUD track.
+fn parallel_goals(ui: &mut egui::Ui, view: &View) {
+    for tier in [Tier::Magic, Tier::Guardian] {
+        if let Some(row) = view.rows.iter().find(|row| row.tier == Some(tier) && row.optional && !row.done) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Extra").size(10.0).color(style::MUTED));
+                ui.label(&row.title).on_hover_text(action_label(&row.action));
+            });
+        }
+    }
 }
 
 /// Completed and available goals.
@@ -261,6 +277,7 @@ pub(super) fn page(ui: &mut egui::Ui) {
     controls(ui);
     let done = view.rows.iter().filter(|r| r.done).count();
     ui.label(RichText::new(format!("Met: {done} / {}", view.rows.len())).color(style::MUTED));
+    parallel_goals(ui, &view);
     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
         for tier in Tier::ALL {
             let rows: Vec<_> = view.rows.iter().filter(|r| r.tier == Some(tier)).collect();
@@ -270,7 +287,7 @@ pub(super) fn page(ui: &mut egui::Ui) {
             for row in rows {
                 let current = view.current.as_ref().is_some_and(|c| c.title == row.title && c.action == row.action);
                 let (mark, color) = match (row.done, current) {
-                    (true, _) => ("Done", style::JADE),
+                    (true, _) => ("Done", crate::comfort::success_colour(style::JADE)),
                     (false, true) => ("Next", style::AMBER),
                     (false, false) if row.optional => ("Extra", style::MUTED),
                     (false, false) => ("Open", style::MUTED),

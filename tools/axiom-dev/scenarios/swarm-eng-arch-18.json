@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-18",
+ "parity": [
+  "ENG-ARCH-18"
+ ],
+ "note": "worker_boundary drops env reads; BoundaryInputs+check(&inputs); observe_main fills it from --worker-tree/--offline/--worker-proxy flags. Supervisor patch is owner's; not measured.",
+ "steps": [
+  {
+   "op": "observe_main",
+   "expect": {
+    "worker_set": false,
+    "check_ok": true,
+    "shared_marker": {
+     "eq": false
+    }
+   }
+  }
+ ]
+}

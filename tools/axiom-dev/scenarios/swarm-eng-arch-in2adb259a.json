@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in2adb259a",
+ "parity": [
+  "ENG-ARCH-IN2ADB259A"
+ ],
+ "note": "New tilted_soft_recess_on getter; soft_recess_ab reply adds switch_on, headless [surface] logs soft_recess=. Owner must measure riser/drainage deltas on 740; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 740,
+   "x": 0,
+   "z": 0,
+   "radius_m": 96,
+   "step_m": 2,
+   "soft_recess_ab": true,
+   "expect": {
+    "soft_recess_ab.applies": true,
+    "soft_recess_ab.switch_on": false,
+    "soft_recess_ab.off.soft_recess_samples": 0,
+    "soft_recess_ab.on.soft_recess_samples": {
+     "gt": 0
+    },
+    "soft_recess_ab.high_digest_changed": true
+   }
+  }
+ ]
+}

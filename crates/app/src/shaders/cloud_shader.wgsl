@@ -486,7 +486,25 @@ fn clip_to_world_pos(clip: vec4<f32>) -> vec3<f32> {
     return world.xyz * inv_w;
 }
 
-fn scene_depth_distance(ndc: vec2<f32>, dir: vec3<f32>) -> f32 {
+// A distant cable is drawn as a two-pixel ribbon at a fraction of a pixel's
+// coverage, but it still writes depth. Taken as a solid occluder it cut the
+// cloud behind it, and the half-resolution march turned that cut into a
+// dashed sky-coloured line that crawled with every camera move. An occluder
+// past this range with open sky a few pixels to both sides is such a sliver:
+// the cloud column behind it is integrated as if it were sky.
+const THIN_OCCLUDER_MIN_M: f32 = 500.0;
+fn thin_far_occluder(lo: vec2<i32>, hi: vec2<i32>, distance: f32) -> bool {
+    if distance < THIN_OCCLUDER_MIN_M { return false; }
+    let last = vec2<i32>(textureDimensions(scene_depth_tex)) - 1;
+    let left = textureLoad(scene_depth_tex, clamp(vec2<i32>(lo.x - 3, lo.y), vec2<i32>(0), last), 0);
+    let right = textureLoad(scene_depth_tex, clamp(vec2<i32>(hi.x + 3, hi.y), vec2<i32>(0), last), 0);
+    if left <= 1e-7 && right <= 1e-7 { return true; }
+    let up = textureLoad(scene_depth_tex, clamp(vec2<i32>(lo.x, lo.y - 3), vec2<i32>(0), last), 0);
+    let down = textureLoad(scene_depth_tex, clamp(vec2<i32>(hi.x, hi.y + 3), vec2<i32>(0), last), 0);
+    return up <= 1e-7 && down <= 1e-7;
+}
+
+fn scene_depth_distance(ndc: vec2<f32>, dir: vec3<f32>, cloud_base: f32) -> f32 {
     let dims_u = textureDimensions(scene_depth_tex);
     let dims   = vec2<f32>(f32(dims_u.x), f32(dims_u.y));
     let max_xy = vec2<i32>(i32(dims_u.x) - 1, i32(dims_u.y) - 1);
@@ -501,14 +519,17 @@ fn scene_depth_distance(ndc: vec2<f32>, dir: vec3<f32>) -> f32 {
     // Reverse-Z: the nearest surface has the largest depth; cleared sky is 0.
     let depth = max(max(d00, d10), max(d01, d11));
 
-    if depth <= 1e-7 {
+    let sky_gap = min(min(d00, d10), min(d01, d11)) <= 1e-7;
+    if depth <= 1e-7 || (sky_gap && cloud_surface_below_deck(depth, dir, cloud_base)) {
         return 1e9;
     }
 
     // Recover view depth analytically, avoiding subtraction of two distant
     // world positions. The basis w components carry projection coefficients.
     let view_depth = cam.ray_up.w / max(depth + cam.ray_right.w, 1e-8);
-    return view_depth / max(dot(dir, cam.camera_forward.xyz), 1e-4);
+    let distance = view_depth / max(dot(dir, cam.camera_forward.xyz), 1e-4);
+    if thin_far_occluder(base, next, distance) { return 1e9; }
+    return distance;
 }
 
 // How far a planet's surface falls below the flat cloud frame at `xz`; zero without a globe.
@@ -523,7 +544,11 @@ fn cloud_planet_drop(xz: vec2<f32>) -> f32 {
 // A march point in the deck's frame: the deck curves down with the planet, so the point rises.
 fn cloud_bent(ro: vec3<f32>, rd: vec3<f32>, t: f32) -> vec3<f32> {
     let p = ro + rd * t;
-    return vec3<f32>(p.x, p.y + cloud_planet_drop(p.xz), p.z);
+    let radius = cam.planet[0].x;
+    if radius <= 0.0 || cam.planet[0].w < -0.5 { return p; }
+    let radial = vec3<f32>(ro.x - cam.camera_pos.x + rd.x * t,
+        radius + p.y, ro.z - cam.camera_pos.z + rd.z * t);
+    return vec3<f32>(p.x, length(radial) - radius, p.z);
 }
 
 // Tangent of the bent ray at `t`, for local slab tests in the deck's frame.
@@ -531,8 +556,25 @@ fn cloud_bent_dir(ro: vec3<f32>, rd: vec3<f32>, t: f32) -> vec3<f32> {
     if cam.planet[0].x <= 0.0 || cam.planet[0].w < -0.5 {
         return rd;
     }
-    let h = ro.xz + rd.xz * t - cam.camera_pos.xz;
-    return vec3<f32>(rd.x, rd.y + dot(h, rd.xz) / cam.planet[0].x, rd.z);
+    let radial = (ro - vec3<f32>(cam.camera_pos.x, -cam.planet[0].x, cam.camera_pos.z)) + rd * t;
+    return vec3<f32>(rd.x, dot(radial, rd) / max(length(radial), 1.0), rd.z);
+}
+
+// Clip the march against the same curved roof used by the density samples.
+// For a tangent ray inside the volume, the flat slab spans the entire view
+// distance. Spending the step budget on that span undersamples nearby clouds.
+fn cloud_roof_interval(ro: vec3<f32>, rd: vec3<f32>, roof: f32) -> vec2<f32> {
+    let radius = cam.planet[0].x;
+    if radius <= 0.0 || cam.planet[0].w < -0.5 {
+        return vec2<f32>(-1e9, 1e9);
+    }
+    let radial = ro - vec3<f32>(cam.camera_pos.x, -radius, cam.camera_pos.z);
+    let tca = -dot(radial, rd);
+    let impact = length(radial + tca * rd);
+    let shell = radius + roof;
+    if impact >= shell { return vec2<f32>(1e9, -1e9); }
+    let half_chord = sqrt((shell - impact) * (shell + impact));
+    return vec2<f32>(tca - half_chord, tca + half_chord);
 }
 
 fn slab_intersection(ro: vec3<f32>, rd: vec3<f32>, y0: f32, y1: f32) -> vec2<f32> {
@@ -1084,19 +1126,22 @@ fn cell_aabb_for_layer(w: CellWeather, layer_id: i32) -> CellAABB {
 fn sample_segment_medium(
     p: vec3<f32>, ray_dir: vec3<f32>, layer_id: i32, footprint: f32,
     wind_offset: vec2<f32>, step_weather: CellWeather, step_bounds: CellAABB,
-    segment_length: f32, jitter: f32, phase: f32, step_index: i32,
+    ray_origin: vec3<f32>, segment_start: f32, segment_length: f32, center: f32,
     quadrature: f32, light_dir: vec3<f32>, layer_thickness: f32,
     trace_shadow: bool, dist_fade: f32, extinction: f32, layer_bounds: vec2<f32>,
+    light_jitter: f32,
 ) -> vec3<f32> {
     let view_taps = select(1, 2, quadrature > 0.0);
-    let light_taps = select(3, 2, layer_id == LAYER_HIGH);
+    // A fourth tap halves the largest cubic segment, and the per-pixel jitter
+    // below moves each tap inside its segment so the remaining step edges
+    // turn into fine noise instead of coherent slabs.
+    let light_taps = select(4, 2, layer_id == LAYER_HIGH);
     let query_count = view_taps + select(0, light_taps, trace_shadow);
     let sigma = select(select(0.022, 0.016, layer_id == LAYER_MID), 0.010, layer_id == LAYER_HIGH);
     var density_first = 0.0;
     var density_second = 0.0;
     var optical_depth = 0.0;
     var reach = 0.0;
-    var shadow_phase = 0.0;
     var alpha = -1.0;
     for (var query = 0; query < query_count; query += 1) {
         let shadow_query = query >= view_taps;
@@ -1107,11 +1152,11 @@ fn sample_segment_medium(
         var shadow_segment = 0.0;
         if !shadow_query {
             if quadrature > 0.0 {
-                let start_p = p - ray_dir * segment_length * jitter;
-                let stratum = fract(phase + f32(step_index) * 0.754877666);
-                let offset = select(mix(jitter, stratum * 0.5, quadrature),
-                    0.5 + fract(stratum + 0.5) * 0.5, query == 1);
-                q = start_p + ray_dir * segment_length * offset;
+                // Both taps stay on the curved ray. Ramp the second weight
+                // and spacing together so the weighted centroid never shifts.
+                let separation = mix(0.28, 0.57735, quadrature);
+                let offset = center + (select(0.0, 1.0, query == 1) - 0.5 * quadrature) * separation;
+                q = cloud_bent(ray_origin, ray_dir, segment_start + segment_length * offset);
                 weather = weather_at_world(q.xz + wind_offset);
                 local_bounds = cell_aabb_for_layer(weather, layer_id);
             }
@@ -1125,9 +1170,9 @@ fn sample_segment_medium(
                 alpha = 1.0 - exp(-density * extinction * segment_length);
                 if alpha <= 0.0002 { break; }
                 let exit_distance = max(slab_intersection(p, light_dir, layer_bounds.x, layer_bounds.y).y, 0.0);
-                reach = min(exit_distance, clamp(layer_thickness * 3.0, 60.0, 900.0));
+                reach = min(exit_distance, clamp(layer_thickness * 3.0, 60.0,
+                select(900.0, 450.0, layer_id == LAYER_LOW)));
                 if reach <= 0.0 { break; }
-                shadow_phase = mix(0.22, 0.78, weather_bank_noise(p.xz / 137.0 + vec2<f32>(8.3, -2.1)));
             }
             let tap_index = query - view_taps;
             let u0 = f32(tap_index) / f32(light_taps);
@@ -1137,18 +1182,24 @@ fn sample_segment_medium(
             // more than its shade side. The first segment is now about 4%.
             let start_t = u0 * u0 * u0 * reach;
             let end_t = u1 * u1 * u1 * reach;
-            let tap = sample_shadow_tap_context(p + light_dir * ((start_t + end_t) * 0.5), layer_id);
+            // Stratified sample position: fraction in (0.1, 0.9) of the segment,
+            // decorrelated per tap with a golden-ratio step.
+            let jit = 0.5 + (fract(light_jitter + f32(tap_index) * 0.754877666) - 0.5) * 0.8;
+            let tap = sample_shadow_tap_context(p + light_dir * mix(start_t, end_t, jit), layer_id);
             if !cell_aabb_valid(tap.aabb) { continue; }
             let hit = slab_intersection(p, light_dir, tap.aabb.y_min, tap.aabb.y_max);
             let start = max(start_t, hit.x);
             let end = min(end_t, hit.y);
             shadow_segment = max(end - start, 0.0);
             if shadow_segment <= 0.0 { continue; }
-            q = p + light_dir * mix(start, end, shadow_phase);
+            q = p + light_dir * mix(start, end, jit);
             weather = tap.weather;
             local_bounds = tap.aabb;
             sample_footprint = max(footprint, shadow_segment * 0.5);
-            if layer_id != LAYER_LOW { sample_footprint = max(sample_footprint, 24.0); }
+            // The 24 m floor blurred mid-deck detail out of its own shadow,
+            // leaving flat slabs. Mid keeps a smaller floor; cirrus is smooth.
+            if layer_id == LAYER_MID { sample_footprint = max(sample_footprint, 10.0); }
+            else if layer_id == LAYER_HIGH { sample_footprint = max(sample_footprint, 24.0); }
         }
         var density: f32;
         if layer_id == LAYER_HIGH {
@@ -1173,7 +1224,7 @@ fn sample_segment_medium(
 // ends once the cloud itself is in the earth's shadow.
 fn cloud_twilight_sun(sun_height: f32, altitude_m: f32) -> vec3<f32> {
     let sun = photographic_cloud_sun(sun_height, altitude_m);
-    let local_sun = sun_height + sqrt(2.0 * max(altitude_m, 0.0) / 6360000.0);
+    let local_sun = sun_height + atmosphere_horizon_dip(altitude_m);
     let lit = smoothstep(-0.03, 0.02, local_sun);
     let storm = saturate1(light.weather_clip_summaries[0].z);
     let w = photographic_twilight(sun_height) * lit * (1.0 - storm);
@@ -1207,17 +1258,11 @@ fn march_layer_core(
     // On a planet the deck falls away, so the flat envelope reaches down to its lowest point in range.
     let env_base = base_y - cloud_planet_drop(cam.camera_pos.xz + vec2<f32>(cam_dist_offset + max_dist, 0.0));
     let env_slab  = slab_intersection(ray_origin, ray_dir, env_base, top_y);
-    var env_enter = max(env_slab.x, 0.0);
-    var env_exit  = min(env_slab.y, max_dist);
-    
-    let cam_inside_slab = ray_origin.y >= env_base && ray_origin.y <= top_y;
-    if cam_inside_slab {
-        env_enter = 0.0;
-        env_exit = min(max(env_slab.y, 0.0), max_dist);
-    } else {
-        if env_exit <= env_enter || env_enter >= max_dist {
-            return CloudSample(vec3<f32>(0.0), 1.0, vec4<f32>(0.0), 0.0);
-        }
+    let roof = cloud_roof_interval(ray_origin, ray_dir, top_y);
+    let env_enter = max(max(env_slab.x, roof.x), 0.0);
+    let env_exit = min(min(env_slab.y, roof.y), max_dist);
+    if env_exit <= env_enter {
+        return CloudSample(vec3<f32>(0.0), 1.0, vec4<f32>(0.0), 0.0);
     }
     
     // ---- Layer ID for per-cell AABB dispatch ----
@@ -1234,9 +1279,8 @@ fn march_layer_core(
 
     // ---- Pre-compute frame constants (shared across all cells) ----
     let grazing_f  = 1.0 - saturate1(abs(ray_dir.y) * 2.5);
-    // Break coherent horizontal integration bands with a small, frame-stable
-    // blue-noise phase. Stratified density taps remain inside their interval.
-    // No animated noise or Bayer grid.
+    // Distant intervals use a small, frame-stable blue-noise shift to break
+    // up coherent bands. Nearby intervals use deterministic quadrature.
     let noise_size = vec2<i32>(textureDimensions(blue_noise_tex));
     let noise_pixel = vec2<i32>(frag_coord) % noise_size;
     let phase = textureLoad(blue_noise_tex, noise_pixel, 0).r;
@@ -1322,7 +1366,19 @@ fn march_layer_core(
     var shadow_cache_reused = false;
 
     // ---- Step budget: sufficient for the shorter march distances.
-    let global_step_budget = select(select(128, 48, mid_layer), 24, cirrus_layer);
+    let weak_gpu = (cam.scene_seed.w & 4u) != 0u;
+    let lean = (cam.scene_seed.w & 8u) != 0u;
+    var empty_run = 0;
+    let low_steps = select(select(128, 96, lean), 56, weak_gpu);
+    // Opt-in lean march trims the mid/cirrus budgets by a quarter, like the
+    // low layer; `need` still spans the slab. Default budgets unchanged.
+    let mid_steps = select(select(48, 36, lean), 20, weak_gpu);
+    let high_steps = select(select(24, 18, lean), 12, weak_gpu);
+    let base_step_budget = select(select(low_steps, mid_steps, mid_layer), high_steps, cirrus_layer);
+    // Opt-in pacer step tier (bits 5-6): 0 keeps the fixed budget, 1 = 0.75x, 2 = 0.5x.
+    let step_tier = (cam.scene_seed.w >> 5u) & 3u;
+    let global_step_budget = select(select(base_step_budget, (base_step_budget * 3) / 4, step_tier == 1u),
+        max(base_step_budget / 2, 1), step_tier >= 2u);
 
     // Fine spacing resolves cloud shape. A solid deck still uses `need` so the
     // march reaches the far side of the slab inside the same step budget.
@@ -1335,26 +1391,37 @@ fn march_layer_core(
     let powder_strength = mix(0.30, 0.62, smoothstep(0.04, 0.42, sun_dir.y));
     let low_sun = 1.0 - smoothstep(0.0, 0.24, sun_dir.y);
     let grazing_sun = 1.0 - smoothstep(0.0, 0.45, sun_dir.y);
+    // Opt-in lean march stops at 96% of the fade distance, where the distance
+    // fade is already below ~2%, skipping the near-invisible tail steps.
+    let fade_cut = fade_dist * select(1.0, 0.96, lean);
     for (var i: i32 = 0; i < global_step_budget; i = i + 1) {
-        if trans <= 0.02 || march_t >= env_exit { break; }
+        if trans <= select(0.02, 0.07, lean) || march_t >= env_exit { break; }
         // The entire segment is beyond the distance fade. Avoid even the
         // weather/AABB lookup when no point on it can contribute.
-        if cam_dist_offset + march_t >= fade_dist { break; }
+        if cam_dist_offset + march_t >= fade_cut { break; }
         let steps_left = max(global_step_budget - i, 1);
         let need = (env_exit - march_t) / f32(steps_left);
         // A pixel spans several metres at range and the density LOD already
         // filters below that, so fine spacing far out buys no detail. Grow it
         // with distance from the camera (rotation invariant), up to 2.2x.
-        // Low layer only: the mid and cirrus layers have short step budgets
-        // and were not re-captured.
-        let far_dt = 1.0 + select(1.2, 0.0, mid_layer || cirrus_layer)
+        // Default: low layer only; the mid and cirrus layers have short step
+        // budgets and were not re-captured. The opt-in lean march also grows
+        // their spacing (up to 2x) so far mid/cirrus columns cost fewer steps.
+        let far_dt = 1.0 + select(select(1.2, 3.0, lean), select(0.0, 1.0, lean), mid_layer || cirrus_layer)
             * smoothstep(150.0, 1000.0, cam_dist_offset + march_t);
-        let dt = max(fine_dt * far_dt, need);
+        // Opt-in lean march: once the view ray is mostly opaque, later samples
+        // barely reach the pixel, so spacing widens (up to 1.6x) as trans falls.
+        let opaque_dt = select(1.0, mix(1.6, 1.0, smoothstep(0.08, 0.3, trans)), lean);
+        let dt = max(fine_dt * far_dt * opaque_dt, need);
 
         let segment_start = march_t;
         let segment_length = min(dt, env_exit - segment_start);
-        let jitter = 0.05 + fract(phase + f32(i) * 0.618033989) * 0.90;
-        var t_cur = segment_start + segment_length * jitter;
+        // Close-by detail must stay stable against camera translation. Use
+        // midpoint quadrature there and a bounded blue-noise shift at range.
+        let sample_distance = cam_dist_offset + segment_start;
+        let dither = smoothstep(140.0, 720.0, sample_distance);
+        let center = 0.5 + dither * (fract(phase + f32(i) * 0.618033989) - 0.5) * 0.28;
+        var t_cur = segment_start + segment_length * center;
         var p = cloud_bent(ray_origin, ray_dir, t_cur);
 
         // ---- PER-STEP: CONTINUOUS WEATHER + AABB ----
@@ -1367,9 +1434,11 @@ fn march_layer_core(
             let dist_m = cam_dist_offset + segment_start;
             // Far jumps stay inside a small puff. A 48 m step cleared the
             // scraps the coarse lattice is no longer responsible for.
-            let jump_cap = select(12.0, 28.0, dist_m > 360.0);
+            empty_run += 1;
+            let longer = lean && empty_run >= 3;
+            let jump_cap = select(12.0, 28.0, dist_m > 360.0) * select(1.0, 2.0, longer);
             let jump_limit = max(dt, min(jump_cap, max(env_exit - segment_start, dt)));
-            let jump = clamp(max(need * 3.0, dt), dt, jump_limit);
+            let jump = clamp(max(need * 3.0 * select(1.0, 1.5, longer), dt), dt, jump_limit);
             if jump > dt + 1.0 {
                 let probe_t = min(segment_start + jump * 0.5, env_exit);
                 let probe_p = ray_origin + ray_dir * probe_t;
@@ -1382,9 +1451,11 @@ fn march_layer_core(
             march_t = segment_start + segment_length;
             continue;
         }
+        empty_run = 0;
         // Integrate the intersection of this march segment and the local
         // vertical volume. A point-only cull skipped entire thin layers when
         // sample spacing exceeded their depth, making clouds switch off.
+        var integration_start = segment_start;
         var integration_length = segment_length;
         let bent_dir = cloud_bent_dir(ray_origin, ray_dir, t_cur);
         if abs(bent_dir.y) > 1e-5 {
@@ -1397,7 +1468,8 @@ fn march_layer_core(
                 march_t = segment_start + segment_length;
                 continue;
             }
-            t_cur = local_start + integration_length * jitter;
+            integration_start = local_start;
+            t_cur = local_start + integration_length * center;
             p = cloud_bent(ray_origin, ray_dir, t_cur);
         } else if p.y < step_aabb.y_min || p.y > step_aabb.y_max {
             total_steps += 1;
@@ -1410,9 +1482,6 @@ fn march_layer_core(
 
         let t_from_cam         = cam_dist_offset + t_cur;
         let cone_footprint_m   = max(t_from_cam * cone_spread, 0.0);
-        // A long ray segment is not a wide pixel. Using its full length for
-        // every texture axis erased all visible detail at shallow elevations.
-        let sample_footprint_m = max(max(min(integration_length * 0.35, 3.0), cone_footprint_m), 1.0);
         let dist_t = saturate1(t_from_cam / max(camera_max_dist, 1.0));
 
         debug_any_aabb = 1.0;
@@ -1425,18 +1494,34 @@ fn march_layer_core(
         // exactly zero, all remaining density and shadow queries are discarded.
         if dist_fade_base <= 0.0 { break; }
 
-        // Stratify the full interval rather than moving a fixed pair of Gauss
-        // taps together. The latter leaves correlated gaps which show up as
-        // horizontal shelves through thin, distant storm condensation floors.
-        let quadrature = smoothstep(8.0, 22.0, integration_length);
+        // Integrate wide segments with two taps and filter frequencies the
+        // remaining tap spacing cannot resolve. A bounded longitudinal term
+        // keeps distant silhouettes sharper than an isotropic full-step mip.
+        // Opt-in lean march: past trans 0.3 the second tap barely reaches the
+        // pixel, so the single-tap weak path is used there. Default unchanged.
+        let quadrature = select(smoothstep(7.0, 18.0, integration_length), 0.0, weak_gpu || (lean && trans < 0.3));
+        let longitudinal = min(integration_length * mix(0.5, 0.32, quadrature), 36.0);
+        let sample_footprint_m = max(max(longitudinal, cone_footprint_m), 1.0);
         let layer_thickness_m = max(step_top_y - step_base_y, 1.0);
-        let macro_blend = max(smoothstep(26.0, 120.0, sample_footprint_m), smoothstep(0.25, 0.80, dist_t));
-        let reuse_shadow = layer_id == LAYER_LOW && shadow_cache_ok
-            && shadow_cache_step == i - 1 && !shadow_cache_reused;
+        // The existing light column gives stable broad shading on the
+        // reduced-resolution path without a second march per view sample.
+        // Opt-in lean march hands far columns to the coarse light column
+        // sooner (footprint 18-90 m, range 0.18-0.65), skipping more local
+        // light taps at range. Default thresholds unchanged.
+        let macro_blend = select(max(smoothstep(select(26.0, 18.0, lean), select(120.0, 90.0, lean), sample_footprint_m),
+            smoothstep(select(0.25, 0.18, lean), select(0.80, 0.65, lean), dist_t)), 1.0, weak_gpu);
+        // Opt-in lean march: once the view ray is mostly opaque, later light
+        // columns barely reach the pixel, so the cached shadow may chain over
+        // consecutive steps; the mid and cirrus layers share the cache (thin
+        // cirrus light columns vary slowly step to step). Default unchanged.
+        let lean_chain = lean && trans < 0.3;
+        let reuse_layer = layer_id == LAYER_LOW || lean;
+        let reuse_shadow = reuse_layer && shadow_cache_ok
+            && shadow_cache_step == i - 1 && (!shadow_cache_reused || lean_chain);
         let medium = sample_segment_medium(p, ray_dir, layer_id, sample_footprint_m,
-            wx_offset_march, step_weather, step_aabb, integration_length, jitter, phase, i, quadrature,
+            wx_offset_march, step_weather, step_aabb, ray_origin, integration_start, integration_length, center, quadrature,
             shadow_dir, layer_thickness_m, macro_blend < 1.0 && !reuse_shadow, dist_fade, extinction,
-            vec2<f32>(base_y, top_y));
+            vec2<f32>(base_y, top_y), fract(phase + f32(i) * 0.618033989 + 0.3247));
         let raw_density = medium.x;
         let sample_density = raw_density * dist_fade;
         debug_density_max = max(debug_density_max, sample_density);
@@ -1493,7 +1578,13 @@ fn march_layer_core(
             // It is coarse, so it adds a soft term rather than a second local
             // occluder.
             if layer_id == LAYER_LOW && bounds.mid_base > p.y {
-                let mid_project = min((bounds.mid_base - p.y) / max(shadow_dir.y, 0.08), 2000.0);
+                // Projecting onto the single mid_base plane drew that plane as
+                // a hard step in the low deck's shading. Jitter the plane
+                // through the deck's thickness (same per-pixel blue noise as
+                // the light taps) so the step becomes fine noise.
+                let plane_jit = fract(phase + f32(i) * 0.618033989 + 0.7549);
+                let mid_plane_y = mix(bounds.mid_base, max(bounds.mid_top, bounds.mid_base), plane_jit);
+                let mid_project = min(max(mid_plane_y - p.y, 0.0) / max(shadow_dir.y, 0.08), 2000.0);
                 let mid_xz = p.xz + shadow_dir.xz * mid_project;
                 shadow_d += shadow_field_at_world(mid_xz).y * 0.30;
             }
@@ -1520,6 +1611,12 @@ fn march_layer_core(
             // sunlit face at golden hour, reading brown. Light entering the
             // sides between taps bounds the depth; noon is unchanged.
             shadow_d = shadow_d / (1.0 + shadow_d * 0.20 * grazing_sun);
+            // Soft knee at every sun height: at a 20-30 degree sun the light
+            // path still crosses the whole deck and depth sat above 8
+            // (cloud-shadow debug view). exp(-0.5 d) then flattened the whole
+            // deck to one dark value, read as slabs. Below d~2 this is a
+            // near-identity (d=1 -> 0.86, d=2 -> 1.5); it asymptotes to 6.
+            shadow_d = shadow_d / (1.0 + shadow_d * (1.0 / 6.0));
             debug_shadow_max = max(debug_shadow_max, shadow_d);
 
             let h_frac     = saturate1(remap01(p.y, step_base_y, step_top_y));
@@ -1573,12 +1670,21 @@ fn march_layer_core(
             let deep = mix(white, sun_rgb, mix(0.30, 0.78, twilight_light));
             let rim_gain = 1.0 + twilight_light * (0.08 - step_weather.storm * 0.16);
             let a2 = albedo * albedo;
-            let sun_scatter = (
+            let sun_lit = (
                     rim  * sun_orders.x * primary_trans * rim_gain
                   + (warm * sun_orders.y * beer1 * albedo
                   + core * sun_orders.z * beer2 * a2
                   + deep * sun_orders.w * beer3 * a2 * albedo) * bounce_gain
                 ) * cloud_solar_irradiance * cirrus_transmittance_atten;
+            // Reddened light does not reach far into a thick body; what shows
+            // on its shaded side came round through the sky-lit flanks. Dim
+            // sun-coloured scatter there is dim orange, which reads brown.
+            // Shaded mass takes the dusk shade hue and sits darker, so gold
+            // crowns stand against slate folds. Zero outside twilight.
+            let buried = smoothstep(0.25, 1.6, shadow_d) * twilight_light;
+            let dusk_shade = radiance_chroma(mix(cloud_shadow_chroma(sun_dir.y, h_frac), vec3<f32>(0.34, 0.42, 0.66), 0.60));
+            let sun_scatter = mix(sun_lit,
+                dusk_shade * dot(sun_lit, vec3<f32>(0.2126, 0.7152, 0.0722)) * 0.80, buried * 0.80);
 
             // A gentle floor on the base. The lobe shadow comes from shadow_d;
             // this only keeps a thick underside from going flat white when the
@@ -1604,7 +1710,7 @@ fn march_layer_core(
             // Sky fill arrives mostly from above, so it falls toward the base
             // (Nubis). Uniform fill washed the underside to the crown's tone.
             let amb_height = mix(select(0.66, 0.85, cirrus_layer), 1.0, smoothstep(0.0, 0.85, h_frac));
-            let sky_amb = shaded_sky * amb_trans * (0.30 + ambient_gain * 0.58) * core_shade * amb_height;
+            let sky_amb = shaded_sky * amb_trans * (0.30 + ambient_gain * 0.58) * core_shade * amb_height * mix(1.0, 2.0, twilight_light);
             let ground_bounce = ground_base * saturate1(1.0 - h_frac * 1.45)
                 * exp(-ambient_od * 0.10) * mix(1.0, 1.40, twilight_light);
             let ambient = sky_amb + ground_bounce
@@ -1616,9 +1722,36 @@ fn march_layer_core(
             // SkyArt.cloud_contrast trades sky fill for sunlight, so lit
             // crowns and cooler occluded mass separate without a global grade.
             let contrast = light.sky_art[1].x;
-            let scatter = sun_scatter * mix(1.0, core_shade, 0.35) * contrast
+            // Biome palette: desert dust warms the undersides, cold wet air
+            // cools them, humid storm country darkens them toward slate.
+            let palette_shade = mix(vec3<f32>(1.0), max(light.cloud_palette[0].rgb, vec3<f32>(0.0)),
+                clamp(light.cloud_palette[0].w, 0.0, 1.0));
+            let palette_lit = mix(vec3<f32>(1.0), max(light.cloud_palette[1].rgb, vec3<f32>(0.0)),
+                clamp(light.cloud_palette[1].w, 0.0, 1.0));
+            // Billow relief. The light taps above span hundreds of metres, so
+            // they shade a whole bank as one body and every swelling on it took
+            // the same value: a cut-out. One short tap toward the light tells
+            // a face turned to the sun (density falls away) from a fold
+            // between two billows (density rises), which is the modelling a
+            // painted cloud is built from. Fades out before a pixel is wider
+            // than the billows it would shade.
+            var billow = 1.0;
+            if layer_id == LAYER_LOW && !weak_gpu && sample_footprint_m < 56.0 {
+                let toward = p + shadow_dir * 38.0;
+                var ahead = 0.0;
+                if toward.y >= step_aabb.y_min && toward.y <= step_aabb.y_max {
+                    ahead = sample_low_density(toward, step_aabb.y_min, step_aabb.y_max, toward.y,
+                        1.0, 0.0, 0.0, true, max(sample_footprint_m, 22.0), step_weather);
+                }
+                let slope = (raw_density - ahead) / max(raw_density + ahead, 0.06);
+                let relief_w = 1.0 - smoothstep(28.0, 56.0, sample_footprint_m);
+                // A broad, gentle response: a steep one turned the march's own
+                // sample jitter into rows of hatching across the bank.
+                billow = mix(1.0, mix(0.56, 1.32, smoothstep(-0.85, 0.75, slope)), relief_w);
+            }
+            let scatter = sun_scatter * billow * mix(1.0, core_shade, 0.35) * contrast * palette_lit
                 + moon_lit
-                + ambient * mix(1.0, 0.62, step_weather.storm) * (2.0 - contrast);
+                + ambient * mix(1.0, 0.62, step_weather.storm) * (2.0 - contrast) * palette_shade;
 
             radiance += pre_step_trans * scatter * step_alpha_cheap;
         }
@@ -1658,11 +1791,77 @@ fn approx_cirrus_transmittance(dir: vec3<f32>) -> f32 {
     return exp(-d_cirrus * 0.045 * 20.0);
 }
 
+// Cloud in the sublime vault (see martin_vault). Cloud near the light blazes
+// in its colour; cloud far from it sinks to slate, so the sky is one vortex of
+// value around the sun instead of evenly lit puffs. Radiance only: coverage
+// and transmittance are untouched.
+fn martin_cloud(radiance: vec3<f32>, opacity: f32, dir: vec3<f32>, sky_color: vec3<f32>) -> vec3<f32> {
+    let sun = normalize(light.sun_dir_intensity.xyz);
+    let up = smoothstep(-0.16, -0.03, sun.y);
+    let low = (1.0 - smoothstep(0.10, 0.46, sun.y)) * up;
+    let d2 = max(2.0 - 2.0 * dot(dir, sun), 0.0);
+    let ring = exp(-d2 / 0.62);
+    let reach = exp(-d2 / 2.1);
+    let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let c0 = radiance / max(opacity, 0.02);
+    let y = dot(c0, lw);
+    // Value against the sky behind it: above it the cloud is a lit form,
+    // below it a shaded mass. Martin separates the two hard, with the lit
+    // faces in the sun's colour and the masses in slate and umber.
+    let day = smoothstep(0.22, 0.60, sun.y);
+    // A noon cloud outshines the blue behind it several times over, so the
+    // split between lit and shaded sits higher than at dusk.
+    let lit = smoothstep(mix(0.55, 1.5, day), mix(1.9, 5.0, day), y / max(dot(sky_color, lw), 1e-4));
+    let amount = max(low, day * 0.45);
+    let lit_hue = mix(vec3<f32>(1.0, 0.97, 0.90), vec3<f32>(1.0, 0.70, 0.50), low);
+    let shade_hue = mix(vec3<f32>(0.58, 0.66, 0.86), vec3<f32>(0.40, 0.39, 0.58), low);
+    // At dusk nearly every cloud outshines the sky behind it and counts as
+    // lit, so a strong recolour painted the whole bank one peach. The march
+    // already separates gold faces from slate folds there; keep most of it.
+    var c = mix(c0, y * radiance_chroma(mix(shade_hue, lit_hue, lit)), amount * mix(0.55, 0.15, low));
+    c *= mix(1.0, mix(mix(0.62, 0.40, low), mix(1.40, 1.25, low), lit), amount * 0.80);
+    // Toward the light the lit faces take fire. At full strength the shaded
+    // hearts went orange too, and dim orange reads brown.
+    c = mix(c, dot(c, lw) * radiance_chroma(vec3<f32>(1.0, 0.62, 0.36)), low * ring * 0.20 * mix(0.15, 1.0, lit));
+    c *= mix(1.0 + 0.10 * ring, 0.62 + 0.24 * reach + 0.44 * ring, low * 0.85);
+    // Thin vapour between the eye and the light burns: every bank turned
+    // toward the sun carries a bright fringe, and its thick heart stays dark.
+    // This is the modelling that makes a painted cloud a solid form.
+    let fringe = opacity * (1.0 - opacity) * 4.0;
+    let heart = smoothstep(0.55, 0.98, opacity);
+    let glow = max(low, day * 0.55);
+    c *= 1.0 + fringe * (0.25 * reach + 1.25 * ring) * glow;
+    c *= 1.0 - heart * (1.0 - lit) * (0.30 - 0.18 * ring) * glow;
+    // Storm cloud: near-black slate-green and umber masses, with the sun's
+    // rift burning pale through them. The flat grey-white deck had no drama.
+    let storm = smoothstep(0.03, 0.22, clamp(light.weather_clip_summaries[0].z, 0.0, 1.0)) * up;
+    if storm > 0.0 {
+        let ys = dot(c, lw);
+        // The same masses and rifts as the vault behind (martin_storm_masses):
+        // the deck is carved into dark bodies and torn pale openings, and the
+        // far light stands in a band along the horizon beneath it.
+        let masses = martin_storm_masses(dir);
+        let body = mix(vec3<f32>(0.16, 0.30, 0.36), vec3<f32>(0.62, 0.44, 0.30), lit);
+        var hue = mix(body, vec3<f32>(0.90, 0.93, 0.88), masses.x * 0.70);
+        hue = mix(hue, vec3<f32>(1.0, 0.86, 0.62), masses.y * 0.75);
+        hue = mix(hue, vec3<f32>(1.0, 0.95, 0.84), ring * 0.85);
+        // The value is carried by the broad masses, which are smooth, so the
+        // march's own jitter is not amplified into stipple.
+        let gain = mix(0.24, 0.40, lit) + 0.62 * masses.x + 0.55 * masses.y + 0.22 * reach + 0.62 * ring;
+        c = mix(c, ys * radiance_chroma(hue) * gain, storm * 0.94);
+    }
+    // The same vortex that winds the open sky is drawn through the cloud, so
+    // banks read as arcs of vapour turning about the light.
+    let wind_up = max(low, storm) * 1.45 + day * 0.40;
+    c *= exp2(martin_swirl(dir, sun) * wind_up * 1.1);
+    return max(c, vec3<f32>(0.0)) * opacity;
+}
+
 fn cloud_with_aerial_perspective(cloud: CloudSample, dir: vec3<f32>, sky_color: vec3<f32>) -> CloudSample {
     if cloud.transmittance >= 0.9999 { return cloud; }
     var result = cloud;
     let ap = aerial_perspective(dir, cloud.mean_distance, cam.world_params.x, sky_color);
-    result.radiance = cloud.radiance * ap.a + ap.rgb * (1.0 - cloud.transmittance);
+    result.radiance = martin_cloud(cloud.radiance, 1.0 - cloud.transmittance, dir, sky_color) * ap.a + ap.rgb * (1.0 - cloud.transmittance);
     return result;
 }
 
@@ -1699,15 +1898,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Clouds occupy independent atmospheric altitudes above the voxel terrain.
-    let unclamped_max_dist = CLOUD_MAX_DISTANCE_M;
-    let scene_dist = scene_depth_distance(in.ndc, dir);
+    let highfold = light.realm[11].y > 0.5 && light.realm[11].w > 0.0;
+    let unclamped_max_dist = select(CLOUD_MAX_DISTANCE_M, 2800.0, highfold);
+    let scene_dist = scene_depth_distance(in.ndc, dir, bounds.low_base);
     let terrain_fade = terrain_streaming_fade(scene_dist * length(dir.xz));
     // Solid mountains keep their depth until the surface itself has dissolved
     // into the sky. Releasing occlusion at a slight fade drew clouds through
     // blocky ridges that were still fully visible.
     let release = smoothstep(0.88, 0.99, terrain_fade);
-    let max_dist = min(unclamped_max_dist,
+    var max_dist = min(unclamped_max_dist,
         mix(max(scene_dist - scale * 2.0, 0.0), unclamped_max_dist, release));
+    if cam.planet[0].x > 0.0 && cam.planet[0].w >= 0.0 && cam.camera_pos.y > 0.0 {
+        // A tile edge or missing depth sample can't reveal a second deck
+        // on the opposite side of the ground under the atmospheric limb.
+        let ground = cloud_roof_interval(cam.camera_pos.xyz, dir, 0.0);
+        if ground.x > 0.0 { max_dist = min(max_dist, ground.x); }
+    }
     let pixel_jitter = in.pos.xy;
 
     if max_dist <= 0.0 {
@@ -1748,9 +1954,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ambient_gains = vec3<f32>(0.72, 0.75, 0.75);
     let phases = vec3<f32>(0.74, 0.70, 0.86);
     var cloud_layers: array<CloudSample, 3>;
+    // Opt-in lean march also skips upper layers hidden behind the low deck
+    // from below, at its own per-layer cutoff (front trans <= 0.07); the
+    // in-layer march already stops there. Default path unchanged.
+    let lean_occl = (cam.scene_seed.w & 8u) != 0u;
+    let occl_skip = ((cam.scene_seed.w & 16u) != 0u || lean_occl) && cam.camera_pos.y < bounds.low_base - 20.0;
+    let occl_cut = select(0.02, 0.07, lean_occl);
+    var front_trans = 1.0;
     for (var layer = 0; layer < 3; layer += 1) {
         cloud_layers[layer] = CloudSample(vec3<f32>(0.0), 1.0, vec4<f32>(0.0), 0.0);
         if !origins[layer].valid { continue; }
+        if occl_skip && front_trans <= occl_cut { continue; }
         cloud_layers[layer] = march_layer_core(
             origins[layer].origin, dir, offsets[layer], sun_dir, moon_dir, pixel_jitter,
             bases[layer], tops[layer], max(max_dist - offsets[layer], 0.0),
@@ -1758,6 +1972,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             layer == LAYER_HIGH, layer == LAYER_MID, select(cirrus_trans, 1.0, layer == LAYER_HIGH),
             cone_spread, frame_sky,
         );
+        front_trans *= cloud_layers[layer].transmittance;
     }
     let low = cloud_layers[LAYER_LOW];
     let mid = cloud_layers[LAYER_MID];
@@ -1772,6 +1987,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let sky_color = atmosphere_color(dir);
         for (var layer = 0; layer < 4; layer += 1) {
             layers[layer] = cloud_with_aerial_perspective(layers[layer], dir, sky_color);
+            if highfold {
+                // Fade the integrated deck, since even thin samples can become
+                // opaque along a grazing ray. Fade before the ray budget ends.
+                let keep = 1.0 - smoothstep(600.0, 2250.0, layers[layer].mean_distance);
+                layers[layer].radiance *= keep;
+                layers[layer].transmittance = mix(1.0, layers[layer].transmittance, keep);
+            }
         }
     }
     

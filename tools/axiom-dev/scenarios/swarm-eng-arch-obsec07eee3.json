@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obsec07eee3",
+ "parity": [
+  "ENG-ARCH-OBSEC07EEE3"
+ ],
+ "note": "footstep_probe op {metres?,crouch?} -> step_spacing_m,steps,first_gain,expected_steps already exists. Tree red on foreign engine_civ import (engine.rs:2585). Not measured.",
+ "steps": [
+  {
+   "op": "footstep_probe",
+   "metres": 10,
+   "expect": {
+    "step_spacing_m": {
+     "gt": 1.3
+    }
+   }
+  }
+ ]
+}

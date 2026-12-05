@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obsc0301f69",
+ "parity": [
+  "ENG-ARCH-OBSC0301F69"
+ ],
+ "note": "New read-only op music_mood_probe{} returns mood,boss_phase,combat,boss_radius_m,combat_radius_m (boss/combat only; day/night/underground need audio). Compiles; not run.",
+ "steps": [
+  {
+   "op": "clear_enemies"
+  },
+  {
+   "op": "music_mood_probe",
+   "expect": {
+    "mood": "ambient",
+    "combat": false,
+    "boss_radius_m": 40
+   }
+  }
+ ]
+}

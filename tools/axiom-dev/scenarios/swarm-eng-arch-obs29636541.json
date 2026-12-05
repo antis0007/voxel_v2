@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs29636541",
+ "parity": [
+  "ENG-ARCH-OBS29636541"
+ ],
+ "note": "player_probe (no request fields) now also returns underwater. Compiles; NOT run or measured. No roll/sit injection; owner rolls/sits in game and reads roll_spent, seated.",
+ "steps": [
+  {
+   "op": "player_probe",
+   "expect": {
+    "underwater": false,
+    "seated": false
+   }
+  }
+ ]
+}

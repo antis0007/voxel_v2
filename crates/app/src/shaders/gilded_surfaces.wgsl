@@ -539,8 +539,13 @@ fn gilded_relief(base: vec3<f32>, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, fp:
     let strap_w = surface_detail_weight(fp * PIXEL_RES / 2.5);
     let cell = floor(t / 20.0);
     let l = t - cell * 20.0 + 0.5 - vec2<f32>(10.0);
-    let field = mix(gc(22.0, 38.0, 108.0), gc(38.0, 60.0, 146.0),
+    let infernal = light.realm[11].y > 0.5 && light.realm[11].w < 0.5;
+    var field = mix(gc(22.0, 38.0, 108.0), gc(38.0, 60.0, 146.0),
         surface_noise_filtered((t + 0.5) / 7.0, fp * PIXEL_RES / 7.0));
+    if infernal {
+        field = mix(gc(38.0, 30.0, 24.0), gc(86.0, 57.0, 29.0),
+            surface_noise_filtered((t + 0.5) / 11.0, fp * PIXEL_RES / 11.0));
+    }
     let hi = gc(255.0, 230.0, 146.0);
     let mid = gc(220.0, 162.0, 34.0);
     let lo = gc(118.0, 76.0, 18.0);
@@ -615,7 +620,9 @@ fn gilded_relief(base: vec3<f32>, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, fp:
     col *= 1.0 + gmacro(p, fp, 6.0) * 0.08;
     gilded_metal = metal * 0.62 * strap_w;
     surface_finish = vec3<f32>(mix(1.0, rough, strap_w), 1.0, 0.0);
-    return mix(base, col, strap_w);
+    // The distant average must share the local palette when the relief resolves away.
+    let distant = select(base, gc(145.0, 102.0, 43.0), infernal);
+    return mix(distant, col, strap_w);
 }
 
 // Pietra dura: polished white marble with grey-blue veins; an inset black
@@ -684,6 +691,10 @@ fn gilded_carved(base: vec3<f32>, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, fp:
     let id = ghash(vec2<f32>(bx, row), 101.0);
     var col = mix(gc(222.0, 160.0, 128.0), gc(236.0, 184.0, 150.0), id);
     col = mix(col, gc(206.0, 132.0, 108.0), smoothstep(0.7, 1.0, id) * 0.5);
+    if light.realm[11].y > 0.5 && light.realm[11].w < 0.5 {
+        // Pale, smoke-stained stone catches a copper rim above the black plinth.
+        col = mix(gc(164.0, 132.0, 89.0), gc(213.0, 184.0, 133.0), id);
+    }
     // Tooling: diagonal chisel strokes two texels apart.
     let tool = select(0.0, 1.0, gmod(local.x + local.y + floor(id * 4.0), 3.0) < 0.5);
     col *= 1.0 - tool * 0.05 * tw;
@@ -715,7 +726,9 @@ fn gilded_carved(base: vec3<f32>, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, fp:
     col = select(col, gc(150.0, 110.0, 92.0), mortar);
     col *= 1.0 + gmacro(p, fp, 8.0) * 0.12;
     surface_finish = vec3<f32>(1.0 + chip * 0.2, 1.0, 0.0);
-    return mix(base, col, course_w);
+    let infernal = light.realm[11].y > 0.5 && light.realm[11].w < 0.5;
+    let distant = select(base, gc(189.0, 157.0, 109.0), infernal);
+    return mix(distant, col, course_w);
 }
 
 // Fish-scale glaze for domes: overlapping scallops 40 cm wide, each lighter at

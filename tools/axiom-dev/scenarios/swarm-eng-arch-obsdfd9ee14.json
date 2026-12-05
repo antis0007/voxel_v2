@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsdfd9ee14",
+ "parity": [
+  "ENG-ARCH-OBSDFD9EE14"
+ ],
+ "note": "hell_gate_probe {} also replies in_focus_zone, gate_floor_m. Cannot enter nether headlessly; L009 unproven. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "hell_gate_probe",
+   "expect": {
+    "nether": false
+   }
+  }
+ ]
+}

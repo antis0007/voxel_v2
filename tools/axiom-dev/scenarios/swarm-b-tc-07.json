@@ -1,0 +1,31 @@
+{
+ "id": "swarm-b-tc-07",
+ "parity": [
+  "B-TC-07"
+ ],
+ "note": "Crucible GasTank mode 10 with heat and copper dust: checks status after 300 steps. Magic-gated, so expects not to read Crucible (runs in default world).",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 10,
+    "energy": 5000,
+    "input": {
+     "Copper dust": 128
+    }
+   },
+   "ticks": 300,
+   "expect": {
+    "end.status": {
+     "ne": "Crucible"
+    }
+   }
+  }
+ ]
+}

@@ -25,6 +25,7 @@ pub fn steps(world: &World, host: &Player, actors: &BTreeMap<PlayerId,Actor>, ou
         *previous=body.pos;
         let block=world.get((body.pos-Vec3::Y*(0.05/scale)).floor().as_ivec3());
         if body.flying||block.is_empty()||distance>4.0 { *accumulated=0.0; continue; }
+        // Remote-player step path: one step per STEP_SPACING_M walked.
         *accumulated+=distance;
         if *accumulated<crate::soundscape::footsteps::STEP_SPACING_M {continue;}
         *accumulated%=crate::soundscape::footsteps::STEP_SPACING_M;
@@ -98,11 +99,11 @@ pub fn distribute(world: &mut World, player: &Player, actors: &BTreeMap<PlayerId
 
 pub fn flush(socket: &Host, id: PlayerId, output: &mut Output) -> Result<()> {
     let contacts:Vec<_>=output.contacts.iter().take(4).copied().collect();
-    if !contacts.is_empty()&&socket.send_data(id,encode(26,&contacts)?).map_err(|error|anyhow::anyhow!(error.to_string()))? {
+    if !contacts.is_empty()&&socket.send_data(id,encode(super::AppTag::AudioContacts,&contacts)?).map_err(|error|anyhow::anyhow!(error.to_string()))? {
         output.contacts.drain(..contacts.len());
     }
     let batch: Vec<_> = output.sounds.iter().take(4).copied().collect();
-    if !batch.is_empty() && socket.send_data(id, encode(25,&batch)?).map_err(|error|anyhow::anyhow!(error.to_string()))? {
+    if !batch.is_empty() && socket.send_data(id, encode(super::AppTag::AudioBatch,&batch)?).map_err(|error|anyhow::anyhow!(error.to_string()))? {
         output.sounds.drain(..batch.len());
     }
     Ok(())

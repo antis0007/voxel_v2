@@ -1,0 +1,30 @@
+{
+ "id": "swarm-a09-02",
+ "parity": [
+  "A09-02"
+ ],
+ "note": "Flag off by default: a mode-64 Generator with fuel does not run the magmatic cycle, so there is no observable effect. Checks the machine_test reply only.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator",
+   "set": {
+    "mode": 64,
+    "input": {
+     "Coal": 8
+    }
+   },
+   "ticks": 120,
+   "expect": {
+    "end.out.Slag": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

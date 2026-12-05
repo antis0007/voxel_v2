@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-own-b09",
+ "parity": [
+  "ENG-OWN-B09"
+ ],
+ "note": "step_factory loop now spawns and steps the contraption body when automation+contraptions are on; fixes assembled_bodies 0. Compile OK; not run in engine.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "automation": true,
+    "contraptions": true
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 240
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.blocked_bodies": 0,
+    "world.assembled_bodies": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

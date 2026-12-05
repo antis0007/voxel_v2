@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-inaf37e524",
+ "parity": [
+  "ENG-ARCH-INAF37E524"
+ ],
+ "note": "shader_check adds indirect_dev check-only module re-reading indirect_shared/camera/crystal_optics/gather; unchecked_count should hit 0. Compiles; edit-to-verdict secs NOT measured",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "unchecked_count": 0,
+    "checks": {
+     "has": "indirect_dev"
+    }
+   }
+  }
+ ]
+}

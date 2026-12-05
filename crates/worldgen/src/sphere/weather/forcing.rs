@@ -23,7 +23,8 @@ impl WeatherSim {
         let axis = self.params.axis;
         let subsolar = axis.subsolar_latitude(self.params.year_fraction);
         // Equator-to-pole belts: -cos(6 lat) is low at 0 and 60 degrees, high at 30 and 90.
-        let belts = |lat: f64| -(6.0 * (lat - 0.35 * subsolar)).cos();
+        let profile = super::belts::Profile::at(&engine_content::climate::storm_dials().belts, subsolar.to_degrees());
+        let belts = |lat: f64| profile.pressure(lat.to_degrees());
         for i in 0..self.ops.len() {
             let lat = axis.latitude(self.ops.centre[i]);
             let now = PlanetAxis::daily_insolation(lat, subsolar);

@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in42d4b1bd",
+ "parity": [
+  "ENG-ARCH-IN42D4B1BD"
+ ],
+ "note": "Perf panel: live toggle and readout (limit, chunks skipped, redraws deferred) for the far caster cap, for view-64 A/B. Owner must measure shadow ms/p95; NOT measured here.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "caster_distance_cap": true,
+   "reset": true,
+   "expect": {
+    "caster_distance_cap.on": true,
+    "caster_distance_cap.limit_chunks": 32
+   }
+  },
+  {
+   "op": "shadow_stats",
+   "caster_distance_cap": false,
+   "expect": {
+    "caster_distance_cap.on": false,
+    "caster_distance_cap.limit_chunks": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

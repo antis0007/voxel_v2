@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-inc459e7c0",
+ "parity": [
+  "ENG-ARCH-INC459E7C0"
+ ],
+ "note": "Draw-list cache key now includes the horizon cull switch, so a live toggle with a still camera rebuilds the list. Perf A/B (drawn chunks, p95 ms) NOT measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.horizon_source": "env",
+    "culling.horizon_env": false
+   }
+  }
+ ]
+}

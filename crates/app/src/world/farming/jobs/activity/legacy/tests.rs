@@ -225,7 +225,7 @@ fn resident_terrain(w: &mut World) {
     blocks[ChunkData::local_index(PILE.x, PILE.y, PILE.z)] = B::Chest;
     blocks[ChunkData::local_index(TARGET.x, TARGET.y, TARGET.z)] = B::Stone;
     w.chunks.insert(IVec3::ZERO, Arc::new(ChunkData { modified_bounds: None,
-        structural_bounds: None, blocks, light: Box::new([0; 32 * 32 * 32]),
+        structural_bounds: None, blocks, light: Default::default(),
         torches: Default::default() }));
 }
 

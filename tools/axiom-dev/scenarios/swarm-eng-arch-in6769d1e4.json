@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in6769d1e4",
+ "parity": [
+  "ENG-ARCH-IN6769D1E4"
+ ],
+ "note": "navigation_probe reply adds per_mob_tick_ms (nav ms per tick per mob). Compiles; NOT measured. Owner: VOXEL_GAMEPLAY_TRACE=1 with mobs, read per_tick_ms and per_mob_tick_ms.",
+ "steps": [
+  {
+   "op": "navigation_probe",
+   "ticks": 10,
+   "expect": {
+    "ticks": 10,
+    "per_mob_tick_ms": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

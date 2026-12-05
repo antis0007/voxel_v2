@@ -13,7 +13,7 @@
 //! passes integrate both tables at local solar elevation and altitude.
 
 pub(crate) use crate::shader_sources::{
-    ATMOSPHERE_LUT_GENERATION_WGSL, cloud_composite_shader_source,
+    cloud_composite_shader_source,
     cloud_shader_source_for_filtering, cloud_temporal_shader_source,
     sky_shader_source_for_filtering,
     world_shader_source_for_filtering,
@@ -38,7 +38,6 @@ pub const MULTISCATTER_LUT_HEIGHT: u32 = 32;
 const ATMOSPHERE_LUT_WORKGROUP_SIZE_X: u32 = 8;
 const ATMOSPHERE_LUT_WORKGROUP_SIZE_Y: u32 = 8;
 
-const TRANSMITTANCE_LUT_MAX_ALTITUDE_M: f32 = 60_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[derive(Default)]
@@ -48,23 +47,26 @@ pub struct AtmosphereRuntimeState {
 }
 
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct AtmosphereRuntimeUniform {
-    // x: atmosphere mode
-    // y: renderer debug surface
-    // z/w: current output surface dimensions
-    mode_debug_surface: [u32; 4],
-    // x: max LUT altitude in meters
-    // y: reciprocal altitude scale
-    transmittance_params: [f32; 4],
+crate::shader_sources::host_struct! {
+    struct AtmosphereRuntimeUniform {
+        // x: atmosphere mode
+        // y: renderer debug surface
+        // z/w: current output surface dimensions
+        mode_debug_surface: [u32; 4],
+        // x: max LUT altitude in meters
+        // y: reciprocal altitude scale
+        transmittance_params: [f32; 4],
+    }
 }
 
 fn atmosphere_uniform(
     state: AtmosphereRuntimeState,
     surface_width: u32,
     surface_height: u32,
+    hell: bool,
+    planet: bool,
 ) -> AtmosphereRuntimeUniform {
+    let (radius, height) = transport_preset(hell, planet).shell();
     AtmosphereRuntimeUniform {
         mode_debug_surface: [
             state.mode.as_u32(),
@@ -72,36 +74,44 @@ fn atmosphere_uniform(
             surface_width.max(1),
             surface_height.max(1),
         ],
-        transmittance_params: [
-            TRANSMITTANCE_LUT_MAX_ALTITUDE_M,
-            TRANSMITTANCE_LUT_MAX_ALTITUDE_M.recip(),
-            0.0,
-            0.0,
-        ],
+        transmittance_params: [height, height.recip(), radius, 0.0],
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct AtmosphereLutGenerationUniform {
-    sun_dir_daylight: [f32; 4],
-    moon_dir_twilight: [f32; 4],
-    sun_color_cloud_cover: [f32; 4],
-    moon_color_reserved: [f32; 4],
-    sky_top_reserved: [f32; 4],
-    sky_horizon_reserved: [f32; 4],
-    fog_color_max_altitude: [f32; 4],
-    /// x: haze extinction 1/m, y: haze scale height m. Transmittance and
-    /// multiscatter are built once at startup, so these are startup constants.
-    art: [f32; 4],
-    /// `AtmospherePreset::uniform_words`: planet, Rayleigh + g, Mie + ozone
-    /// width, ozone + centre, Mie absorption.
-    physics: [[f32; 4]; 5],
+crate::shader_sources::host_struct! {
+    struct AtmosphereLutGenerationUniform {
+        sun_dir_daylight: [f32; 4],
+        moon_dir_twilight: [f32; 4],
+        sun_color_cloud_cover: [f32; 4],
+        moon_color_reserved: [f32; 4],
+        sky_top_reserved: [f32; 4],
+        sky_horizon_reserved: [f32; 4],
+        fog_color_max_altitude: [f32; 4],
+        /// x: haze extinction 1/m, y: haze scale height m. Transmittance and
+        /// multiscatter are built once at startup, so these are startup constants.
+        art: [f32; 4],
+        /// `AtmospherePreset::uniform_words`: planet, Rayleigh + g, Mie + ozone
+        /// width, ozone + centre, Mie absorption.
+        physics: [[f32; 4]; 5],
+    }
 }
 
 fn active_preset() -> &'static AtmospherePreset {
     static ACTIVE: std::sync::OnceLock<AtmospherePreset> = std::sync::OnceLock::new();
     ACTIVE.get_or_init(AtmosphereConfig::shipped_active)
+}
+
+/// The air the transport tables are solved with: Hell's, the spherical planet's on its true
+/// radius, or the flat-chart preset. Without a planet preset the planet keeps the flat one.
+fn transport_preset(hell: bool, planet: bool) -> std::borrow::Cow<'static, AtmospherePreset> {
+    static PLANET: std::sync::OnceLock<Option<AtmospherePreset>> = std::sync::OnceLock::new();
+    if hell {
+        return std::borrow::Cow::Owned(AtmospherePreset::hell());
+    }
+    match PLANET.get_or_init(AtmosphereConfig::shipped_planet) {
+        Some(preset) if planet => std::borrow::Cow::Borrowed(preset),
+        _ => std::borrow::Cow::Borrowed(active_preset()),
+    }
 }
 
 /// `preset` with today's aerosol regime applied to its coefficients.
@@ -116,6 +126,14 @@ fn with_air(preset: &AtmospherePreset, air: crate::world::sky_air::SkyAir) -> At
     let o = air.ozone;
     p.ozone_absorption = (p.ozone_absorption.0 * o, p.ozone_absorption.1 * o, p.ozone_absorption.2 * o);
     p
+}
+
+/// Latest staged cloud cover (f32 bits), read by the capture writer thread for metric lines only.
+static CAPTURE_CLOUD_COVER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Cloud cover (overcast fraction) of the most recently staged atmosphere parameters.
+pub(crate) fn capture_cloud_cover() -> f32 {
+    f32::from_bits(CAPTURE_CLOUD_COVER.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 impl AtmosphereLutGenerationUniform {
@@ -156,15 +174,15 @@ impl AtmosphereLutGenerationUniform {
                 params.fog_color.x,
                 params.fog_color.y,
                 params.fog_color.z,
-                TRANSMITTANCE_LUT_MAX_ALTITUDE_M,
+                transport_preset(params.hell, params.planet).shell().1,
             ],
             art: [
                 SkyArt::active().haze_extinction * if params.hell { 1.0 } else { params.air.density },
                 SkyArt::active().haze_scale_height,
                 SkyArt::active().fog_seam,
-                0.0,
+                SkyArt::active().twilight_adaptation,
             ],
-            physics: if params.hell { AtmospherePreset::hell().uniform_words() } else { with_air(active_preset(), params.air).uniform_words() },
+            physics: if params.hell { AtmospherePreset::hell().uniform_words() } else { with_air(&transport_preset(false, params.planet), params.air).uniform_words() },
         }
     }
 }
@@ -225,10 +243,101 @@ struct AtmosphereLutGenerationResources {
     sky_view_bind_group: wgpu::BindGroup,
     multiscatter_bind_group: wgpu::BindGroup,
     ap_bind_group: wgpu::BindGroup,
-    transmittance_pipeline: wgpu::ComputePipeline,
-    sky_view_pipeline: wgpu::ComputePipeline,
-    multiscatter_pipeline: wgpu::ComputePipeline,
-    ap_pipeline: wgpu::ComputePipeline,
+    /// None only while `--defer-atmosphere-pipelines` waits on the prewarm job.
+    pipelines: Option<AtmosphereLutPipelines>,
+    pending: Option<PendingLutPipelines>,
+}
+
+pub(crate) const ATMOSPHERE_LUT_PIPELINES_LABEL: &str = "atmosphere lut pipelines";
+/// LUT solves skipped while waiting before the pipelines build inline.
+const ATMOSPHERE_LUT_PIPELINE_POLLS: u32 = 240;
+
+struct AtmosphereLutPipelines {
+    transmittance: wgpu::ComputePipeline,
+    sky_view: wgpu::ComputePipeline,
+    multiscatter: wgpu::ComputePipeline,
+    ap: wgpu::ComputePipeline,
+}
+
+/// Owned inputs of the four LUT pipelines, kept for the inline fallback build.
+#[derive(Clone)]
+struct LutPipelineSource {
+    device: wgpu::Device,
+    transmittance_layout: wgpu::PipelineLayout,
+    lut_layout: wgpu::PipelineLayout,
+    multiscatter_layout: wgpu::PipelineLayout,
+    ap_layout: wgpu::PipelineLayout,
+    /// Compiled once by whichever build runs first (prewarm job or inline fallback).
+    /// Shared lazy slot, so the compile lands in the startup ledger
+    /// (`deferred_shader_modules`, `lazy_shader_module_ms`).
+    module: crate::render::pipeline_cache::LazyShaderModule,
+    cache: Option<wgpu::PipelineCache>,
+}
+
+impl LutPipelineSource {
+    fn build(&self) -> AtmosphereLutPipelines {
+        let module = self.module.get(&self.device);
+        build_lut_pipelines(&self.device, &self.transmittance_layout, &self.lut_layout,
+            &self.multiscatter_layout, &self.ap_layout, module, self.cache.as_ref())
+    }
+}
+
+fn create_lut_generation_shader(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("atmosphere lut generation shader"),
+        source: wgpu::ShaderSource::Wgsl(crate::shader_sources::atmosphere_lut_generation_source().into()),
+    })
+}
+
+struct PendingLutPipelines {
+    source: LutPipelineSource,
+    polls: u32,
+    /// `--lazy-atmosphere-pipelines` with no prewarm job: build inline on the first claim.
+    inline_on_first_use: bool,
+}
+
+fn build_lut_pipelines(
+    device: &wgpu::Device,
+    transmittance_pipeline_layout: &wgpu::PipelineLayout,
+    lut_pipeline_layout: &wgpu::PipelineLayout,
+    multiscatter_pipeline_layout: &wgpu::PipelineLayout,
+    ap_pipeline_layout: &wgpu::PipelineLayout,
+    generation_shader: &wgpu::ShaderModule,
+    pipeline_cache: Option<&wgpu::PipelineCache>,
+) -> AtmosphereLutPipelines {
+    let compute = |label: &str, layout: &wgpu::PipelineLayout, entry_point: &str| {
+        super::frame_pacer::time_pipeline(label, || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            module: generation_shader,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: pipeline_cache,
+        }))
+    };
+    // The driver compiles each entry point when its pipeline is created;
+    // the four are independent, so they compile on parallel threads.
+    let (transmittance, sky_view, multiscatter, ap) = std::thread::scope(|scope| {
+        let transmittance = scope.spawn(|| {
+            compute("atmosphere transmittance generation pipeline",
+                transmittance_pipeline_layout, "generate_transmittance_lut")
+        });
+        let sky_view = scope.spawn(|| {
+            compute("atmosphere sky-view generation pipeline",
+                lut_pipeline_layout, "generate_sky_view_lut")
+        });
+        let multiscatter = scope.spawn(|| {
+            compute("atmosphere multiscatter generation pipeline",
+                multiscatter_pipeline_layout, "generate_multiscatter_lut")
+        });
+        let ap = compute("atmosphere ap generation pipeline",
+            ap_pipeline_layout, "generate_aerial_perspective");
+        let join = |handle: std::thread::ScopedJoinHandle<'_, wgpu::ComputePipeline>| {
+            handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        };
+        (join(transmittance), join(sky_view), join(multiscatter), ap)
+    });
+    AtmosphereLutPipelines { transmittance, sky_view, multiscatter, ap }
 }
 
 struct AtmosphereLuts {
@@ -259,8 +368,11 @@ pub struct AtmosphereRuntime {
     last_sky_altitude: f32,
     last_aerial: Option<(f32, f32, AtmosphereParameters)>,
     transport_hell: bool,
+    transport_planet: bool,
     /// Aerosol regime the transport tables were last solved with.
     transport_air: crate::world::sky_air::SkyAir,
+    /// The initial transport and sky-view solve has not run yet (deferred pipelines).
+    luts_pending: bool,
 }
 
 impl AtmosphereRuntime {
@@ -544,11 +656,6 @@ impl AtmosphereRuntime {
             immediate_size: 0,
         });
 
-        let generation_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("atmosphere lut generation shader"),
-            source: wgpu::ShaderSource::Wgsl(ATMOSPHERE_LUT_GENERATION_WGSL.into()),
-        });
-
         let transmittance_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("transmittance pipeline layout"),
@@ -561,39 +668,40 @@ impl AtmosphereRuntime {
                 bind_group_layouts: &[Some(&multiscatter_generation_layout)],
                 immediate_size: 0,
             });
-        let compute = |label: &str, layout: &wgpu::PipelineLayout, entry_point: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                module: &generation_shader,
-                entry_point: Some(entry_point),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: pipeline_cache,
+        let mut pending = None;
+        let lazy = crate::render::pipeline_cache::lazy_atmosphere_pipelines();
+        if crate::render::pipeline_cache::defer_atmosphere_pipelines() || lazy {
+            let source = LutPipelineSource {
+                device: device.clone(),
+                transmittance_layout: transmittance_pipeline_layout.clone(),
+                lut_layout: lut_pipeline_layout.clone(),
+                multiscatter_layout: multiscatter_pipeline_layout.clone(),
+                ap_layout: ap_pipeline_layout.clone(),
+                // The WGSL module compiles inside the prewarm job too, off the startup path.
+                module: crate::render::pipeline_cache::LazyShaderModule::pending_owned(
+                    "atmosphere lut generation shader",
+                    crate::shader_sources::atmosphere_lut_generation_source(),
+                ),
+                cache: pipeline_cache.cloned(),
+            };
+            let job = source.clone();
+            let queued = crate::render::pipeline_cache::defer_atmosphere_pipelines()
+                && crate::render::pipeline_cache::queue_first_tier(ATMOSPHERE_LUT_PIPELINES_LABEL, move || job.build());
+            if queued || lazy {
+                pending = Some(PendingLutPipelines { source, polls: 0, inline_on_first_use: !queued });
+                crate::render::pipeline_cache::note_atmosphere_lut_deferred();
+                crate::render::pipeline_cache::note_deferred_shader_module();
+            }
+        }
+        // Timed under the same label as the deferred build so startup A/B runs compare
+        // the synchronous cost (module + four pipelines) with the prewarmed one.
+        let pipelines = pending.is_none().then(|| {
+            crate::render::pipeline_cache::timed(ATMOSPHERE_LUT_PIPELINES_LABEL, false, || {
+                let generation_shader = create_lut_generation_shader(device);
+                build_lut_pipelines(device, &transmittance_pipeline_layout, &lut_pipeline_layout,
+                    &multiscatter_pipeline_layout, &ap_pipeline_layout, &generation_shader, pipeline_cache)
             })
-        };
-        // The driver compiles each entry point when its pipeline is created;
-        // the four are independent, so they compile on parallel threads.
-        let (transmittance_pipeline, sky_view_pipeline, multiscatter_pipeline, ap_pipeline) =
-            std::thread::scope(|scope| {
-                let transmittance = scope.spawn(|| {
-                    compute("atmosphere transmittance generation pipeline",
-                        &transmittance_pipeline_layout, "generate_transmittance_lut")
-                });
-                let sky_view = scope.spawn(|| {
-                    compute("atmosphere sky-view generation pipeline",
-                        &lut_pipeline_layout, "generate_sky_view_lut")
-                });
-                let multiscatter = scope.spawn(|| {
-                    compute("atmosphere multiscatter generation pipeline",
-                        &multiscatter_pipeline_layout, "generate_multiscatter_lut")
-                });
-                let ap = compute("atmosphere ap generation pipeline",
-                    &ap_pipeline_layout, "generate_aerial_perspective");
-                let join = |handle: std::thread::ScopedJoinHandle<'_, wgpu::ComputePipeline>| {
-                    handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                };
-                (join(transmittance), join(sky_view), join(multiscatter), ap)
-            });
+        });
 
         AtmosphereLutGenerationResources {
             uniform_buffer: generation_uniform_buffer,
@@ -601,10 +709,8 @@ impl AtmosphereRuntime {
             sky_view_bind_group,
             multiscatter_bind_group,
             ap_bind_group,
-            transmittance_pipeline,
-            sky_view_pipeline,
-            multiscatter_pipeline,
-            ap_pipeline,
+            pipelines,
+            pending,
         }
     }
 
@@ -694,7 +800,7 @@ impl AtmosphereRuntime {
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("atmosphere runtime buffer"),
-            contents: bytemuck::bytes_of(&atmosphere_uniform(state, surface_width, surface_height)),
+            contents: bytemuck::bytes_of(&atmosphere_uniform(state, surface_width, surface_height, false, false)),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -763,15 +869,22 @@ impl AtmosphereRuntime {
             last_sky_altitude: f32::NEG_INFINITY,
             last_aerial: None,
             transport_hell: false,
+            transport_planet: false,
             transport_air: last_parameters.air,
+            luts_pending: false,
         };
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("initial atmosphere LUTs"),
-        });
-        runtime.record_transport(&mut encoder);
-        runtime.record_sky_view(&mut encoder, camera_bind_group);
-        queue.submit(Some(encoder.finish()));
+        if runtime.generation.pipelines.is_some() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("initial atmosphere LUTs"),
+            });
+            runtime.record_transport(&mut encoder);
+            runtime.record_sky_view(&mut encoder, camera_bind_group);
+            queue.submit(Some(encoder.finish()));
+        }
+        // Deferred: the first `sync_camera` with pipelines runs the initial solve.
+        let mut runtime = runtime;
+        runtime.luts_pending = runtime.generation.pipelines.is_none();
 
         runtime
     }
@@ -797,6 +910,15 @@ impl AtmosphereRuntime {
             &self.sky_probe_uniform,
             timestamps,
         );
+    }
+
+    /// Copies this frame's probed sun transmittance (one vec4) and sky dome (four vec4s: zenith,
+    /// solar horizon, antisolar horizon, low solar sky) into another pass's uniform.
+    /// Record after `record_sky_probe`.
+    pub fn copy_sun_and_dome(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Buffer, sun_offset: u64, dome_offset: u64) {
+        // SKY_PROBE_SUN_TRANSMITTANCE, then SKY_PROBE_ZENITH through SKY_PROBE_LOW_SOLAR.
+        self.sky_probe.copy_terms(encoder, 0, 1, target, sun_offset);
+        self.sky_probe.copy_terms(encoder, 2, 4, target, dome_offset);
     }
 
     pub fn needs_aerial_perspective(&self) -> bool {
@@ -829,6 +951,7 @@ impl AtmosphereRuntime {
     /// uniform has been written, so flight never uses last frame's altitude.
     pub fn sync_from_lighting(&mut self, lighting: &LightingState, cloud_controls: &CloudControls) {
         self.pending_parameters = AtmosphereParameters::from_lighting(lighting, cloud_controls);
+        CAPTURE_CLOUD_COVER.store(self.pending_parameters.cloud_cover.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn sync_camera(
@@ -839,11 +962,17 @@ impl AtmosphereRuntime {
         camera_altitude: f32,
         world_extent: f32,
     ) {
+        if self.generation.pipelines.is_none() && !self.claim_lut_pipelines() {
+            return;
+        }
         let params = self.pending_parameters;
+        let initial = std::mem::take(&mut self.luts_pending);
         // Keep the existing transport, sky-view and aerial invalidation thresholds.
-        let transport = params.hell != self.transport_hell
+        let transport = initial
+            || params.hell != self.transport_hell
+            || params.planet != self.transport_planet
             || params.air.differs(self.transport_air);
-        let sky_view = self.needs_dynamic_sky_luts()
+        let sky_view = initial || self.needs_dynamic_sky_luts()
             && (transport
                 || !self.last_parameters.approximately_matches(params)
                 || (self.last_sky_altitude - camera_altitude).abs() >= 1.0);
@@ -871,7 +1000,12 @@ impl AtmosphereRuntime {
         });
         if transport {
             self.record_transport(&mut encoder);
-            self.transport_hell = params.hell;
+            if params.hell != self.transport_hell || params.planet != self.transport_planet {
+                self.transport_hell = params.hell;
+                self.transport_planet = params.planet;
+                // The runtime lookups read the solved shell's radius and height.
+                self.write_uniform(queue);
+            }
             self.transport_air = params.air;
             self.last_sky_altitude = f32::NEG_INFINITY;
             self.last_aerial = None;
@@ -881,12 +1015,12 @@ impl AtmosphereRuntime {
             self.last_parameters = params;
             self.last_sky_altitude = camera_altitude;
         }
-        if aerial {
+        if let (true, Some(pipelines)) = (aerial, self.generation.pipelines.as_ref()) {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ap generation pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.generation.ap_pipeline);
+            pass.set_pipeline(&pipelines.ap);
             pass.set_bind_group(0, &self.generation.sky_view_bind_group, &[]);
             pass.set_bind_group(1, camera_bind_group, &[]);
             pass.set_bind_group(2, &self.generation.ap_bind_group, &[]);
@@ -908,10 +1042,42 @@ impl AtmosphereRuntime {
             )
     }
 
+    /// Claims the deferred LUT pipelines: a finished prewarm job, or an inline
+    /// build after `ATMOSPHERE_LUT_PIPELINE_POLLS` misses. False while waiting.
+    fn claim_lut_pipelines(&mut self) -> bool {
+        let Some(pending) = self.generation.pending.as_mut() else {
+            return false;
+        };
+        pending.polls = pending.polls.saturating_add(1);
+        let mut inline = false;
+        let polled = if pending.inline_on_first_use {
+            None
+        } else {
+            crate::render::pipeline_cache::poll_prewarmed::<AtmosphereLutPipelines>(ATMOSPHERE_LUT_PIPELINES_LABEL)
+        };
+        let ready = pending.inline_on_first_use || pending.polls >= ATMOSPHERE_LUT_PIPELINE_POLLS;
+        let built = polled
+            .or_else(|| ready.then(|| {
+                inline = true;
+                let source = &pending.source;
+                crate::render::pipeline_cache::timed(ATMOSPHERE_LUT_PIPELINES_LABEL, true, || source.build())
+            }));
+        let Some(built) = built else {
+            return false;
+        };
+        crate::render::pipeline_cache::note_atmosphere_lut_claimed(pending.polls, inline);
+        self.generation.pipelines = Some(built);
+        self.generation.pending = None;
+        true
+    }
+
     fn record_transport(&self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(pipelines) = self.generation.pipelines.as_ref() else {
+            return;
+        };
         for (pipeline, group, width, height) in [
-            (&self.generation.transmittance_pipeline, &self.generation.transmittance_bind_group, TRANSMITTANCE_LUT_WIDTH, TRANSMITTANCE_LUT_HEIGHT),
-            (&self.generation.multiscatter_pipeline, &self.generation.multiscatter_bind_group, MULTISCATTER_LUT_WIDTH, MULTISCATTER_LUT_HEIGHT),
+            (&pipelines.transmittance, &self.generation.transmittance_bind_group, TRANSMITTANCE_LUT_WIDTH, TRANSMITTANCE_LUT_HEIGHT),
+            (&pipelines.multiscatter, &self.generation.multiscatter_bind_group, MULTISCATTER_LUT_WIDTH, MULTISCATTER_LUT_HEIGHT),
         ] {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("atmosphere transport LUT"),
@@ -932,11 +1098,14 @@ impl AtmosphereRuntime {
         encoder: &mut wgpu::CommandEncoder,
         camera_bind_group: &wgpu::BindGroup,
     ) {
+        let Some(pipelines) = self.generation.pipelines.as_ref() else {
+            return;
+        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("atmosphere sky-view generation pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.generation.sky_view_pipeline);
+        pass.set_pipeline(&pipelines.sky_view);
         pass.set_bind_group(0, &self.generation.sky_view_bind_group, &[]);
         pass.set_bind_group(1, camera_bind_group, &[]);
         pass.dispatch_workgroups(
@@ -954,6 +1123,8 @@ impl AtmosphereRuntime {
                 self.state,
                 self.surface_width,
                 self.surface_height,
+                self.transport_hell,
+                self.transport_planet,
             )),
         );
     }

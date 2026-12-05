@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in40d8d499",
+ "parity": [
+  "ENG-ARCH-IN40D8D499"
+ ],
+ "note": "bed_cycle_ab now reports 25-90 m low-hill riser fraction, bed variety and face bands, off/on/delta. Terrain unchanged. Owner must measure low-hill riser/variety delta; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 737,
+   "x": 4850,
+   "z": 4350,
+   "bed_cycle_ab": true,
+   "expect": {
+    "bed_cycle_ab.applies": true,
+    "bed_cycle_ab.off.low_hill_samples": {
+     "ge": 0
+    },
+    "bed_cycle_ab.on.low_hill_samples": {
+     "ge": 0
+    },
+    "bed_cycle_ab.delta.low_hill_bed_variety": {
+     "ge": -1000
+    }
+   }
+  }
+ ]
+}

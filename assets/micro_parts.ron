@@ -1,0 +1,10 @@
+// Micro-part kinds sharing one block face. `footprint` is a 2x2 quadrant mask
+// (bit0 = low-low, bit1 = high-low, bit2 = low-high, bit3 = high-high) on that face.
+// `cost` is the material units consumed on placement and refunded on removal.
+[
+    (id: "cover_full", footprint: 15, cost: 4, functional: false),
+    (id: "cover_half", footprint: 3, cost: 2, functional: false),
+    (id: "cover_quarter", footprint: 1, cost: 1, functional: false),
+    (id: "face_part_half", footprint: 12, cost: 2, functional: true),
+    (id: "face_part_quarter", footprint: 8, cost: 1, functional: true),
+]

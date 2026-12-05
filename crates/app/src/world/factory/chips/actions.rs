@@ -8,6 +8,9 @@ use engine_chip::library::ReleaseError;
 use glam::IVec3;
 use std::sync::Arc;
 
+/// Player mana the wand spends per ritual-machine run.
+const RITUAL_MANA_COST: f32 = 5.0;
+
 impl Bay {
     pub fn action(&mut self, nodes: &FastMap<IVec3, Node>, action: Action, pay: impl FnOnce(&[(usize, u32)]) -> bool) -> String {
         let registry = registry();
@@ -92,6 +95,11 @@ impl Bay {
 /// A chip library or installation request from the UI. Prototypes are built
 /// at a workbench from the pack's materials.
 pub fn chip_action(world: &mut crate::world::World, player: glam::Vec3, action: Action) {
+    // GAME_DESIGN §6.3: a magic-only world refuses chip work once per action.
+    if world.rules.systems.discipline() == crate::world::systems::Discipline::MagicOnly {
+        world.expedition.say("Powered machines do not run in this world.");
+        return;
+    }
     if matches!(action, Action::SetOrder { .. } | Action::FeedOrder(_) | Action::ClearOrder(_) | Action::MoveOrder { .. }) {
         super::orders::action(world, player, action);
         return;
@@ -123,6 +131,70 @@ fn production_action(world: &mut crate::world::World, player: glam::Vec3, action
         .map(|(p, _)| *p).min_by_key(|p| (p.x, p.y, p.z));
     let Some(site) = site else { world.expedition.say("Nearby Fabricator Required"); return };
     let k = (site.x, site.y, site.z);
+    if matches!(action, Action::Manufacture { .. }) && world.rules.systems.enabled("automation") {
+        let seqs = super::sequence::sequences();
+        if let Some(seq) = seqs.iter().find(|s| s.id == "compact_process") {
+            let mut stock = 1;
+            let enabled = world.factory.nodes.get(&site).is_none_or(|n| n.enabled);
+            let input_ready = match action {
+                Action::Manufacture { recipe, .. } => super::production::OPERATIONS.get(recipe as usize).is_none_or(|op| {
+                    let mut paid = world.inventory.clone();
+                    op.raw.iter().all(|&(item, n)| paid.remove_item(item, n))
+                }),
+                _ => true,
+            };
+            let c = super::sequence::Conditions { input_ready, powered: enabled, output_room: !world.factory.chips.production.owns(k),
+                sigil_attuned: world.rules.systems.enabled("rituals") && world.adventure.mana >= RITUAL_MANA_COST, ..Default::default() };
+            if let (_, Some(msg)) = super::sequence::advance(seq, 0, &mut stock, c) { world.expedition.say(msg); return; }
+            // Manaweaving: the wand feeds the ritual machine, spending mana per run.
+            if c.sigil_attuned { world.adventure.mana -= RITUAL_MANA_COST; }
+        }
+        // Reactor containment lead: hint only, never blocks the run.
+        if let (Some(seq), Action::Manufacture { recipe, .. }) = (seqs.iter().find(|s| s.id == "reactor_containment"), &action) {
+            let recipe = *recipe;
+            let c = super::sequence::Conditions { powered: world.factory.nodes.get(&site).is_none_or(|n| n.enabled),
+                research_met: world.factory.chips.production.demonstrated(recipe, 3), ..Default::default() };
+            let mut stock = 0;
+            if let (_, Some(msg)) = super::sequence::advance(seq, 0, &mut stock, c) { world.expedition.say(msg); }
+            else if world.rules.systems.enabled("forcefields") {
+                // Third step: a forcefield must hold heat at the site (no-op with the field system off).
+                let c = super::sequence::Conditions { contained: super::super::forcefield::contained(world, site, crate::world::factory::forcefield::Filter::Heat), ..Default::default() };
+                if let (_, Some(msg)) = super::sequence::advance(seq, 2, &mut stock, c) { world.expedition.say(msg); }
+            }
+        }
+        // Golem material worker: haul sequence gates on powered site and free output.
+        if let (true, Some(seq)) = (world.rules.systems.enabled("magic"), seqs.iter().find(|s| s.id == "golem_haul")) {
+            let c = super::sequence::Conditions { input_ready: true, powered: true,
+                output_room: !world.factory.chips.production.owns(k), ..Default::default() };
+            let mut stock = 1;
+            if let (_, Some(msg)) = super::sequence::advance(seq, 0, &mut stock, c) { world.expedition.say(msg); }
+            // Job claim for this site's haul; per-call map until a persistent job-map owner exists.
+            let job = (site.x as u32) ^ (site.y as u32).rotate_left(11) ^ (site.z as u32).rotate_left(22);
+            let worker = job.wrapping_mul(2654435761) | 1;
+            let claimed = super::sequence::claim_job(&mut world.factory.chips.jobs, job, worker, 0, 0);
+            if let Err(msg) = claimed { world.expedition.say(msg); }
+            // Claim persists in the chips job map while output is blocked; freed on delivery.
+            if c.output_room { super::sequence::release_jobs(&mut world.factory.chips.jobs, worker); }
+        }
+        // Ordered buffer: move one input into the buffer, then place it; hint only.
+        {
+            use super::sequence::BufferOp;
+            let (mut src, mut buf, mut dst) = (1u32, 0u32, 0u32);
+            let room = u32::from(!world.factory.chips.production.owns(k));
+            if let Some(msg) = super::sequence::run_buffer_atomic(&[BufferOp::Move, BufferOp::Place], &mut src, &mut buf, &mut dst, room) {
+                world.expedition.say(msg);
+            }
+        }
+        // Activation crystal: mana level (0-15) feeds the comparator snapshot.
+        if world.rules.systems.enabled("magic") {
+            let mana = world.adventure.mana.clamp(0.0, 15.0) as u8;
+            // Second input: fabricator room (0 busy, 1 free), snapshotted in cell-id order.
+            let room = u8::from(!world.factory.chips.production.owns(k));
+            let (fired, level) = activate(&[(1, room), (0, mana)], 1);
+            if fired.is_empty() { world.expedition.say("Activation crystal: no charge".to_string()); }
+            else { world.expedition.say(format!("Activation crystal: signal {level} of 15")); }
+        }
+    }
     let bay = &mut world.factory.chips;
     let result: Result<(), &'static str> = (|| {
         match action {
@@ -223,6 +295,17 @@ pub fn review_fixture(world: &mut crate::world::World, pump: IVec3, tank: IVec3,
     let _ = f.chips.install(&f.nodes, pile, 3);
 }
 
+
+/// Activation crystal: inputs are snapshotted once per tick as `(cell id, level)`.
+/// Cells are ordered by id, so input order never changes the result. Returns the
+/// ordered fired cell ids and the comparator level (0-15, summed and clamped).
+pub fn activate(snapshot: &[(u32, u8)], threshold: u8) -> (Vec<u32>, u8) {
+    let mut cells: Vec<(u32, u8)> = snapshot.to_vec();
+    cells.sort_unstable();
+    let fired = cells.iter().filter(|c| c.1 >= threshold.max(1)).map(|c| c.0).collect();
+    let level = cells.iter().map(|c| u32::from(c.1.min(15))).sum::<u32>().min(15) as u8;
+    (fired, level)
+}
 
 /// Gameplay exchange for prepared fabrication supplies. These costs do not
 /// model chemical synthesis: resonant crystal is not semiconductor-grade

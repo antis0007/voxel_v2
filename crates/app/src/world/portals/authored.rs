@@ -11,16 +11,12 @@ pub fn build(layout: &Layout, dimension: Dimension) -> anyhow::Result<Network> {
         .map_err(|e| anyhow::anyhow!("Invalid portal layout: {e:?}"))?;
     let mut result = Network::default();
     for link in layout.links.iter().filter(|link| link.enabled) {
-        let a = layout
-            .nodes
-            .iter()
-            .find(|node| node.id == link.from)
-            .expect("validated source");
-        let b = layout
-            .nodes
-            .iter()
-            .find(|node| node.id == link.to)
-            .expect("validated destination");
+        let Some(a) = layout.nodes.iter().find(|node| node.id == link.from) else {
+            continue;
+        };
+        let Some(b) = layout.nodes.iter().find(|node| node.id == link.to) else {
+            continue;
+        };
         if a.dimension != dimension {
             continue;
         }
@@ -51,17 +47,26 @@ pub fn build(layout: &Layout, dimension: Dimension) -> anyhow::Result<Network> {
 }
 
 pub fn portals(kind: WorldType) -> &'static [Portal] {
+    // A refused layout logs once and publishes no authored portals; it never panics.
+    fn layout_network(dimension: Dimension, name: &str) -> Network {
+        build(&LAYOUT, dimension).unwrap_or_else(|e| {
+            eprintln!("[portals] {name} portal layout refused: {e:#}");
+            Network::default()
+        })
+    }
     static SURFACE: LazyLock<Network> =
-        LazyLock::new(|| build(&LAYOUT, Dimension::Surface).expect("Surface portal layout"));
-    static HELL: LazyLock<Network> =
-        LazyLock::new(|| build(&LAYOUT, Dimension::Hell).expect("Hell portal layout"));
+        LazyLock::new(|| layout_network(Dimension::Surface, "Surface"));
+    static HELL: LazyLock<Network> = LazyLock::new(|| layout_network(Dimension::Hell, "Hell"));
     static MANYFOLD: LazyLock<Network> =
-        LazyLock::new(|| build(&LAYOUT, Dimension::Manyfold).expect("Manyfold portal layout"));
+        LazyLock::new(|| layout_network(Dimension::Manyfold, "Manyfold"));
+    fn slice(n: &'static Network) -> &'static [Portal] {
+        &n.portals
+    }
     match kind {
-        WorldType::Nether => &HELL.portals,
-        WorldType::Manyfold => &MANYFOLD.portals,
+        WorldType::Nether => slice(&HELL),
+        WorldType::Manyfold => slice(&MANYFOLD),
         WorldType::Hall | WorldType::Realm(_) => &[],
-        _ => &SURFACE.portals,
+        _ => slice(&SURFACE),
     }
 }
 

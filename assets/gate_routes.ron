@@ -1,0 +1,53 @@
+// Traversal gates: each lists routes by solution class (technical, magical, physical).
+// A gate needs at least two distinct classes. Read by factory/overview.rs.
+[
+    (gate: "Freight hall shutter", routes: [
+        (class: "technical", how: "Power the shutter with a line"),
+        (class: "physical", how: "Climb the service ladder around it"),
+        (class: "magical", how: "Cross by rune bridge"),
+    ]),
+    (gate: "Flooded crossing", routes: [
+        (class: "technical", how: "Run a pump to drain it"),
+        (class: "physical", how: "Swim with a breathing kit"),
+    ]),
+    (gate: "Collapsed stair", routes: [
+        (class: "physical", how: "Dig around the rubble"),
+        (class: "technical", how: "Span the gap with a lift"),
+        (class: "magical", how: "Float across with a feather charm"),
+    ]),
+    (gate: "Sealed vault door", routes: [
+        (class: "technical", how: "Cut through with a drill rig"),
+        (class: "magical", how: "Unlock with a matching rune"),
+        (class: "physical", how: "Find the side vent and crawl in"),
+    ]),
+    (gate: "Chasm bridge", routes: [
+        (class: "physical", how: "Build a plank bridge across"),
+        (class: "technical", how: "Ride a rail cart over the span"),
+        (class: "magical", how: "Cast a bridge rune"),
+    ]),
+    (gate: "Locked lift shaft", routes: [
+        (class: "technical", how: "Restore power to the lift"),
+        (class: "physical", how: "Climb the shaft with spikes"),
+        (class: "magical", how: "Levitate up the shaft"),
+    ]),
+    (gate: "Blocked tunnel", routes: [
+        (class: "technical", how: "Clear it with a quarry or blast charge"),
+        (class: "physical", how: "Mine a bypass shaft"),
+        (class: "magical", how: "Phase through with a passage rune"),
+    ]),
+    (gate: "Rising lava channel", routes: [
+        (class: "technical", how: "Divert it with a pump and pipe"),
+        (class: "physical", how: "Cool it with water and walk the crust"),
+        (class: "magical", how: "Cross under a fire ward"),
+    ]),
+    (gate: "Overgrown gateway", routes: [
+        (class: "physical", how: "Cut a path with an axe"),
+        (class: "technical", how: "Burn it back with a flame jet"),
+        (class: "magical", how: "Wither it with a growth rune"),
+    ]),
+    (gate: "Barred cellar hatch", routes: [
+        (class: "physical", how: "Break the hinges with a pick"),
+        (class: "technical", how: "Open it with a powered winch"),
+        (class: "magical", how: "Unbar it with a telekinesis rune"),
+    ]),
+]

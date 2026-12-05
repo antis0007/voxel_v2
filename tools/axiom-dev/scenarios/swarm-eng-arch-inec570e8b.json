@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inec570e8b",
+ "parity": [
+  "ENG-ARCH-INEC570E8B"
+ ],
+ "note": "--thermal-rain-melt film now uses local rain intensity Climate::rain_at (rain x column wetness 0.5..1); water_probe adds half-rain melt ticks + intensity_scaled. Not measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_rain_film.intensity_scaled": true,
+    "ice_melt_rain_film.half_rain_melt_ticks": {
+     "ne": null
+    },
+    "ice_melt_rain_film.multiplier_half_rain": {
+     "gt": 3.9
+    },
+    "ice_melt_rain_film.rain_faster": true,
+    "ice_melt_rain_film.deterministic": true
+   }
+  }
+ ]
+}

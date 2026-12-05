@@ -19,6 +19,7 @@ pub(crate) fn select(w: &mut World, s: &Site, primary: [i32; 3], candidate: usiz
     let Some(origin) = terrain::floor(w, q.origin, primary[1]) else { return Ok(None); };
     let Some(hub) = terrain::floor(w, hub, primary[1]) else { return Ok(None); };
     let mut anchors = Vec::new();
+    // `projects` and `project_layers` are Vecs: index order is stable and deterministic.
     for (i, p) in s.projects.iter().enumerate() {
         let high = p.cells.iter().map(|o| p.work_layer(*o)).max().unwrap_or(0);
         if !s.project_layers.get(i).is_some_and(|y| *y > high + 1) { continue; }

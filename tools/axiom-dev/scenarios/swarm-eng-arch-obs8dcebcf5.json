@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs8dcebcf5",
+ "parity": [
+  "ENG-ARCH-OBS8DCEBCF5"
+ ],
+ "note": "habitat_state reply gains birth_total and death_total. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "habitat_state",
+   "expect": {
+    "birth_total": 0,
+    "death_total": 0
+   }
+  }
+ ]
+}

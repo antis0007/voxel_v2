@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in1e299687",
+ "parity": [
+  "ENG-ARCH-IN1E299687"
+ ],
+ "note": "Far-voxel tier-move rebuilds now timed; startup report adds far_voxel_rebuild_ms beside rebuilds/tier_reuses for lazy-flag A/B. Default unchanged. Owner A/B count+ms; NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "far_voxel_rebuild_ms": {
+     "ge": 0
+    },
+    "far_voxel_rebuilds": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

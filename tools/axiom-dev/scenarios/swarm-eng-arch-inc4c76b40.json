@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-inc4c76b40",
+ "parity": [
+  "ENG-ARCH-INC4C76B40"
+ ],
+ "note": "Default-off check: orbital_probe reports booking_channels_env false and booking_label null, so the corridor card keeps 'Requested'. The on state needs the startup env var, which no op can set.",
+ "steps": [
+  {
+   "op": "orbital_probe",
+   "expect": {
+    "booking_channels_env": false,
+    "booking_label": null
+   }
+  }
+ ]
+}

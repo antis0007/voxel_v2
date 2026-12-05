@@ -1,0 +1,72 @@
+{
+ "id": "swarm-b-bot-03",
+ "parity": [
+  "B-BOT-03"
+ ],
+ "note": "Enable magic, place two mana-mode batteries 3 apart, step factory, expect source pool status to show a burst outcome (delivered part lost).",
+ "steps": [
+  {
+   "op": "command",
+   "text": "systems magic on"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Battery"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    3,
+    40,
+    0
+   ],
+   "kind": "Battery"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "mode": 3,
+    "energy": 8000
+   }
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    3,
+    40,
+    0
+   ],
+   "set": {
+    "mode": 3,
+    "energy": 0
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 120
+  },
+  {
+   "op": "machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "status": {
+     "has": "Mana"
+    }
+   }
+  }
+ ]
+}

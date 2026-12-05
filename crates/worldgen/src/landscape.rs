@@ -223,6 +223,15 @@ pub fn lowland_climate(cfg: &WorldSampleConfig, x: f32, z: f32) -> (f32, f32) {
     (heat, wet)
 }
 
+/// Climate heat (0..1) in °C on the scale the world's generator wrote it in:
+/// planet worlds use `Climate::heat01`, every other world the ecology scale.
+pub fn heat_to_celsius(cfg: &WorldSampleConfig, heat: f32) -> f32 {
+    if crate::planetary::active(cfg) {
+        return crate::planet_climate::celsius_of_heat01(f64::from(heat)) as f32;
+    }
+    crate::ecology::heat_celsius(heat)
+}
+
 /// `lowland_climate` heat at `height` metres.
 pub fn lapse_heat(cfg: &WorldSampleConfig, heat: f32, height: f32) -> f32 {
     if crate::planetary::active(cfg) {
@@ -948,10 +957,12 @@ fn build_tile(key: TileKey) -> Tile {
                 // Thermal creep & alpine frost-wedging move unstable scree down steep headwalls,
                 // building natural talus aprons in couloirs and at the base of cliffs.
                 if step % 3 == 0 {
-                    let j = *neighbors
+                    let Some(&j) = neighbors
                         .iter()
                         .min_by(|&&a, &&b| height[a].total_cmp(&height[b]))
-                        .unwrap();
+                    else {
+                        continue;
+                    };
                     let frost_boost = if height[i] > 68.0 { 1.35 } else { 1.0 };
                     let angle_of_repose = if height[i] > 82.0 {
                         SPACING * 0.62
@@ -991,7 +1002,7 @@ fn tile(key: TileKey) -> Arc<Tile> {
     if let Some(hit) = HOT_TILES.with(|hot| {
         let mut hot = hot.borrow_mut();
         let i = hot.iter().position(|(k, _)| *k == key)?;
-        let entry = hot.remove(i).unwrap();
+        let entry = hot.remove(i)?;
         let result = Arc::clone(&entry.1);
         hot.push_back(entry);
         Some(result)
@@ -1016,8 +1027,9 @@ fn tile(key: TileKey) -> Arc<Tile> {
                     .iter()
                     .position(|k| cache.entries.get(k).is_some_and(|c| c.get().is_some()))
                 {
-                    let old = cache.recent.remove(i).unwrap();
-                    cache.entries.remove(&old);
+                    if let Some(old) = cache.recent.remove(i) {
+                        cache.entries.remove(&old);
+                    }
                 }
             let cell = Arc::new(OnceLock::new());
             cache.entries.insert(key, Arc::clone(&cell));
@@ -1085,7 +1097,7 @@ pub fn sample(cfg: &WorldSampleConfig, x: i32, z: i32) -> Landscape {
     classify_landscape(cfg, wx, wz, h, slope, temperature, moisture, sediment)
 }
 
-fn classify_landscape(
+pub(crate) fn classify_landscape(
     cfg: &WorldSampleConfig, wx: f32, wz: f32, h: f32, slope: f32,
     temperature: f32, moisture: f32, sediment: f32,
 ) -> Landscape {
@@ -2038,6 +2050,9 @@ fn column_policy(cfg: &WorldSampleConfig, x: i32, z: i32, s: Landscape, far: boo
             cfg.seed.wrapping_add(45131));
         vegetation *= 0.18 + 0.82 * smoothstep(0.25, 0.62, stand);
     }
+    if super::geo::drylands::active(cfg) {
+        (surface, filler) = super::geo::drylands::cover(cfg, cfg.world_x(x), cfg.world_z(z), s.height, s.slope, surface, filler);
+    }
     let ledge = match outcrop {
         Some(bed) if surface == bed && filler == bed => super::ground_exposure::ledge_blocks(cfg),
         _ => 0,
@@ -2261,8 +2276,20 @@ pub(super) fn geological_stratum(
     } else {
         rock
     };
+    // Generator 731: the plain bed rocks follow the folded strata the surface shows.
+    let host = if super::geo::drylands::active(cfg)
+        && matches!(host, BlockId::Stone | BlockId::Sandstone | BlockId::Limestone)
+    {
+        super::geo::drylands::bedrock(cfg, meters)
+    } else {
+        host
+    };
     let mineral_species = cfg.generator_version >= engine_voxel::ORE_MINERAL_GENERATOR;
-    let deposit = |seed| super::ore_geology::deposit(seed, &tect, meters, below, host, mineral_species);
+    // Gate 646 (and integrated 700) read the planet's deposit profile.
+    let profile = engine_voxel::uses_weighted_deposits(cfg.generator_version)
+        .then(|| cfg.planet_settings().and_then(engine_voxel::PlanetSettings::deposit_profile))
+        .flatten();
+    let deposit = |seed| super::ore_geology::deposit(seed, &tect, meters, below, host, mineral_species, profile);
     if let Some(s) = cfg.planet_settings() {
         let richness = s.unit(9) as f32 * 2.0;
         // Coherent ore bodies, including at fractional richness; no per-voxel salt-and-pepper.

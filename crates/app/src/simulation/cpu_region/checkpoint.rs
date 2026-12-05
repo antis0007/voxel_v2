@@ -124,6 +124,7 @@ fn decode_snapshot(input: &mut Reader<'_>, origin: IVec3) -> Result<Snapshot, St
             blocks: stats[1],
             changed_blocks: stats[2],
             stalled_blocks: stats[3],
+            skipped_blocks: 0,
         },
     })
 }
@@ -273,6 +274,8 @@ impl Region {
                 inventory_bound,
                 tool_slot,
                 tool_after,
+                prelaunch: false,
+                stats: Default::default(),
             },
             player_tick,
         ))

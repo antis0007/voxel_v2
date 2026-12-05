@@ -35,6 +35,12 @@ pub struct Preview {
     pub discharge_km2: Option<Vec<f32>>,
 }
 
+/// Sub-pass label for `VOXEL_SOLVE_TIMING=2`; a reader outside the process timestamps the lines.
+pub(crate) fn solve_note(label: &'static str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("VOXEL_SOLVE_TIMING").is_some_and(|v| v == "2")) { eprintln!("[solve-note] {label}"); }
+}
+
 /// Shared progress of one planet solve; every count is real work done.
 #[derive(Default)]
 pub struct Progress {
@@ -45,7 +51,14 @@ pub struct Progress {
     preview: Mutex<Option<Arc<Preview>>>,
     solve_atlas: Mutex<Option<Arc<crate::planetary::SolveAtlas>>>,
     drift: Mutex<Vec<Arc<crate::planetary::DriftFrame>>>,
+    /// Set when the only requester abandoned this unfinished solve (a stale
+    /// planet-editor preview); the solve thread stops at its next `note`.
+    cancelled: std::sync::atomic::AtomicBool,
 }
+
+/// Unwind payload of an abandoned solve. Raised with `resume_unwind`, so the
+/// panic hook and crash log never see it.
+pub struct SolveCancelled;
 
 impl Progress {
     pub fn stage(&self) -> Stage {
@@ -84,7 +97,41 @@ impl Progress {
         self.drift.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::new(frame));
     }
 
+    /// Prints the wall time of the pass that just ended when
+    /// `VOXEL_SOLVE_TIMING` is set. Diagnostics only; never read by the solve.
+    fn mark(&self, label: String) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var_os("VOXEL_SOLVE_TIMING").is_some()) { return; }
+        let frames = self.drift.lock().unwrap_or_else(|e| e.into_inner()).len();
+        eprintln!("[solve-timing] {label} drift_frames={frames}");
+    }
+
+    /// Sub-pass label for `VOXEL_SOLVE_TIMING`; a reader outside the process timestamps the lines.
+    pub(crate) fn note(&self, label: &'static str) {
+        solve_note(label);
+        if self.cancelled.load(Ordering::Relaxed) {
+            std::panic::resume_unwind(Box::new(SolveCancelled));
+        }
+    }
+
+    /// A requester wants this solve after all: keep it running.
+    pub(crate) fn resume(&self) {
+        self.cancelled.store(false, Ordering::Relaxed);
+    }
+
+    /// Forget an abandoned solve's partial state so a later request starts clean.
+    fn reset(&self) {
+        self.cancelled.store(false, Ordering::Relaxed);
+        self.stage.store(0, Ordering::Relaxed);
+        self.step.store(0, Ordering::Relaxed);
+        self.phase.store(0, Ordering::Relaxed);
+        *self.preview.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.solve_atlas.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.drift.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     pub(crate) fn set_stage(&self, s: Stage) {
+        self.mark(format!("stage={}", s as u8));
         self.phase.store(0, Ordering::Relaxed);
         self.stage.store(s as u8, Ordering::Relaxed);
     }
@@ -97,6 +144,7 @@ impl Progress {
     }
 
     pub(crate) fn set_phase(&self, done: u32, total: u32) {
+        self.mark(format!("stage={} phase={done}/{total}", self.stage.load(Ordering::Relaxed)));
         self.phase.store(u64::from(done.min(total)) << 32 | u64::from(total), Ordering::Relaxed);
     }
 
@@ -145,7 +193,6 @@ fn to_metres(h: &[f64], fixed: &[bool], relief_m: f64) -> Vec<f64> {
 }
 
 pub fn build(seed: u32, p: &PlanetParams, progress: &Progress) -> Planet {
-    let started = std::time::Instant::now();
     let n = p.cells;
     let half = p.face_edge_m * 0.5;
     let grid = Grid { n, cell_m: p.face_edge_m / n as f64, min_m: [-half, -half] };
@@ -195,7 +242,6 @@ pub fn build(seed: u32, p: &PlanetParams, progress: &Progress) -> Planet {
     }
     let history = if p.mountain_erosion {
         let damage = p.fractured_ravines.then(|| {
-            let started = std::time::Instant::now();
             let damage = (0..grid.len()).map(|i| {
                 if fixed[i] { return 0.0; }
                 let [x,z] = grid.at(i);
@@ -204,7 +250,6 @@ pub fn build(seed: u32, p: &PlanetParams, progress: &Progress) -> Planet {
                 let tect = crate::landscape::sample_tectonics(x as f32, z as f32, seed, super::RAVINE_GENERATOR);
                 f64::from((0.75 * tect.fault_plane + 0.25 * tect.rift_graben).clamp(0.0, 1.0))
             }).collect::<Vec<_>>();
-            eprintln!("[worldgen] mountain_fracture_setup ms={:.1}", started.elapsed().as_secs_f64() * 1000.0);
             damage
         });
         super::mountain::weather(&grid, &mut hm, &fixed, &weight, p.erosion, damage.as_deref())
@@ -263,7 +308,7 @@ pub fn build(seed: u32, p: &PlanetParams, progress: &Progress) -> Planet {
     last.discharge_km2 = Some(planet.discharge.iter().map(|a| a / 1.0e6).collect());
     progress.publish(last);
     progress.set_stage(Stage::Done);
-    eprintln!("[worldgen] planet seed={seed} cells={n} glacial={} solve_ms={:.1}", p.glacial_erosion, started.elapsed().as_secs_f64() * 1000.0);
+    eprintln!("[worldgen] planet seed={seed} cells={n} glacial={}", p.glacial_erosion);
     planet
 }
 
@@ -354,9 +399,28 @@ impl Entry {
     pub fn release_prewarm(&self) {
         self.prewarmed.store(false, Ordering::Relaxed);
     }
+
+    /// Stop an unfinished solve nobody needs any more. A finished planet is
+    /// kept; a later `prewarm` or solve request for this slot starts over.
+    pub fn cancel(&self) {
+        if !self.ready() { self.progress.cancelled.store(true, Ordering::Relaxed); }
+    }
+
+    /// Called while an abandoned solve unwinds.
+    pub(crate) fn abandoned(&self) {
+        self.progress.reset();
+        self.release_prewarm();
+    }
 }
 
 static PLANETS: OnceLock<Mutex<Vec<((u32, u64), Arc<Entry>)>>> = OnceLock::new();
+
+/// Drop every cached planet solve for `seed`; callers keep their own `Arc`s.
+pub(crate) fn purge(seed: u32) {
+    if let Some(all) = PLANETS.get() {
+        all.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| k.0 != seed);
+    }
+}
 
 /// The cache slot for a planet; whichever thread builds it reports into its progress.
 pub fn entry(seed: u32, p: &PlanetParams) -> Arc<Entry> {

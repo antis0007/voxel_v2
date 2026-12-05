@@ -1,0 +1,31 @@
+{
+ "id": "swarm-mp20-21",
+ "parity": [
+  "MP20-21"
+ ],
+ "note": "Cultivator mode 6 (compost) with water but no leaves idles with status 'Needs input' and produces no biomass; leaves can't be stocked through machine_test.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Cultivator",
+   "set": {
+    "mode": 6,
+    "energy": 5000,
+    "water": 1000
+   },
+   "ticks": 120,
+   "expect": {
+    "end.mode": 6,
+    "end.status": "Needs input",
+    "end.out": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

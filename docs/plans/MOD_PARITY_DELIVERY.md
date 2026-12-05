@@ -1,6 +1,6 @@
 # Mod inspiration delivery backlog
 
-The [canonical feature matrix](../research/MOD_FEATURE_MATRIX.md) is the full feature backlog for [Addendum A](../specs/MOD_ADDENDUM.md). Its 422 stable IDs cover 153 inherited entries, 131 detailed A.1–A.13 entries, 80 entries for the eight major A.14 systems, 48 other A.14 entries, and 10 shared A.15 requirements. Keep every ID in the delivery ledger, including work blocked by a prerequisite or awaiting a design decision. Use the [research index](../research/README.md#mod-families) for attribution and version evidence, and the [master plan](../MASTER_PLAN.md#5-feature-adoption-routing) for subsystem owners and milestones. Exact inherited balance values require their own design decision before adoption.
+The [canonical feature matrix](../research/MOD_FEATURE_MATRIX.md) is the full feature backlog for [Addendum A](../specs/MOD_ADDENDUM.md). Its 480 stable IDs cover 153 inherited entries, 131 detailed A.1–A.13 entries, 80 entries for the eight major A.14 systems, 48 other A.14 entries, and 10 shared A.15 requirements. Keep every ID in the delivery ledger, including work blocked by a prerequisite or awaiting a design decision. Use the [research index](../research/README.md#mod-families) for attribution and version evidence, and the [master plan](../MASTER_PLAN.md#5-feature-adoption-routing) for subsystem owners and milestones. Exact inherited balance values require their own design decision before adoption.
 
 ## Implementation routes
 

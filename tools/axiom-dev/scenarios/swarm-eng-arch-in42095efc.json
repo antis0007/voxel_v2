@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in42095efc",
+ "parity": [
+  "ENG-ARCH-IN42095EFC"
+ ],
+ "note": "upload_drain.budget_ab adds verdict (capped_cheaper/uncapped_cheaper/even/insufficient, 32 drains/side) and saving_ms. Read-only. Owner A/B p99 at 2048 KB vs 0 on 4-core; NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.upload_drain.budget_ab.verdict": "insufficient",
+    "culling.upload_drain.budget_ab.saving_ms": 0,
+    "culling.upload_drain.budget_ab.min_samples": 32,
+    "culling.upload_budget_flag": "none"
+   }
+  }
+ ]
+}

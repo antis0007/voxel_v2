@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-ind0fa2023",
+ "parity": [
+  "ENG-ARCH-IND0FA2023"
+ ],
+ "note": "Runs /give then /ledger; checks the command reply is handled in-protocol (needs_ui false) and that replies list is present.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/give stone 3",
+   "expect": {
+    "needs_ui": false
+   }
+  },
+  {
+   "op": "command",
+   "line": "/ledger",
+   "expect": {
+    "needs_ui": false,
+    "replies": {
+     "ne": []
+    }
+   }
+  }
+ ]
+}

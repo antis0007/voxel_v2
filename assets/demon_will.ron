@@ -1,0 +1,12 @@
+// Demon Will modifiers and emitter area bounds. Placeholder values: the source
+// mod's exact Will balance is unconfirmed (see docs/research/mod-family-blood-magic.md).
+// No separate will-energy engine: a reagent only adds to the area radius of a field emitter.
+(
+    area_min: 1,
+    area_max: 12,
+    reagents: [
+        (name: "raw", radius_bonus: 0),
+        (name: "corrosive", radius_bonus: 2, drain_bonus: 5),
+        (name: "concentrated", radius_bonus: 4, min_chemical: 500, drain_bonus: 15),
+    ],
+)

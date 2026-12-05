@@ -34,7 +34,10 @@ pub fn console(cfg:&WorldSampleConfig)->IVec3 {
 fn cell(cfg:&WorldSampleConfig,x:f32,z:f32)->IVec3 {(Vec3::new(X+x,floor(cfg),Z+z)*cfg.inv_voxel_meters()).floor().as_ivec3()}
 pub fn workbench(cfg:&WorldSampleConfig)->IVec3 {if cfg.generator_version>=monument::VERSION {cell(cfg,-40.0,-6.0)}else{cell(cfg,-30.0,-7.0)}}
 pub fn smelter(cfg:&WorldSampleConfig)->IVec3 {if cfg.generator_version>=monument::VERSION {cell(cfg,-40.0,-12.0)}else{cell(cfg,-30.0,-12.0)}}
-pub fn enabled(cfg:&WorldSampleConfig)->bool {cfg.generator_version>=VERSION && cfg.world_type!=WorldType::Superflat}
+pub fn enabled(cfg:&WorldSampleConfig)->bool {
+    cfg.generator_version >= VERSION && cfg.world_type != WorldType::Superflat
+        && cfg.world_type.realm().is_none()
+}
 pub fn block(cfg:&WorldSampleConfig,p:IVec3,height:i32)->Option<B> {
     if !enabled(cfg) {return None;}
     if crate::features::legacy_preview(cfg.generator_version, earthport::VERSION) {return earthport::block(cfg,p,height);}

@@ -1,0 +1,41 @@
+{
+ "id": "swarm-eng-arch-in6a4d0bdc",
+ "parity": [
+  "ENG-ARCH-IN6A4D0BDC"
+ ],
+ "note": "Gate-740 interbed tread snap applied last in ground_shaped_height; app check red at peer engine.rs:2195 macro error; worldgen OK. Owner must measure riser_fraction delta>=+0.02 (not measured).",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 740,
+   "x": 4850,
+   "z": 4350,
+   "interbed_ledge_ab": true,
+   "expect": {
+    "interbed_ledge_ab.applies": true,
+    "interbed_ledge_ab.on.interbed_ledge_reach": {
+     "gt": 0
+    },
+    "interbed_ledge_ab.delta.riser_fraction": {
+     "ge": 0.02
+    },
+    "interbed_ledge_ab.delta.exposed_bed_variety": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 739,
+   "x": 4850,
+   "z": 4350,
+   "interbed_ledge_ab": true,
+   "expect": {
+    "interbed_ledge_ab.on.interbed_ledge_reach": 0,
+    "interbed_ledge_ab.delta.identical": true
+   }
+  }
+ ]
+}

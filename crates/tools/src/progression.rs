@@ -46,7 +46,18 @@ impl ToolAssembly {
         if head.id != *material {
             return Err(ToolError::NotHeadMaterial { expected: head.id.0.clone(), found: material.0.clone() });
         }
-        let per_unit = (head.props.durability * crate::PARTS.progression.repair_per_unit).round().max(1.0) as u32;
+        self.restore_durability(head.props.durability, units)
+    }
+
+    /// Repairs the assembly using the material installed in the selected slot.
+    pub fn repair_component(&mut self, slot: usize, units: u32) -> Option<u32> {
+        let (_, id) = self.parts.get(slot)?;
+        let durability = crate::MATERIALS.iter().find(|m| &m.id == id)?.props.durability;
+        self.restore_durability(durability, units).ok()
+    }
+
+    fn restore_durability(&mut self, material_durability: f32, units: u32) -> Result<u32, ToolError> {
+        let per_unit = (material_durability * crate::PARTS.progression.repair_per_unit).round().max(1.0) as u32;
         let full = self.stats()?.durability;
         let missing = full.saturating_sub(self.durability_left);
         let restored = missing.min(per_unit.saturating_mul(units));

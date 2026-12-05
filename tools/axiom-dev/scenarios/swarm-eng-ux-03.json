@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-ux-03",
+ "parity": [
+  "ENG-UX-03"
+ ],
+ "note": "comfort op: after reset, safe_palette (colour-blind palette) defaults false, i.e. default off leaves the original greens; motion/fov percents are numbers.",
+ "steps": [
+  {
+   "op": "comfort",
+   "expect": {
+    "safe_palette": false,
+    "camera_motion_percent": {
+     "le": 100
+    },
+    "fov_effects_percent": {
+     "le": 100
+    }
+   }
+  }
+ ]
+}

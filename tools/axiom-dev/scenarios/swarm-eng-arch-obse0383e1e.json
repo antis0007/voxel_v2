@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obse0383e1e",
+ "parity": [
+  "ENG-ARCH-OBSE0383E1E"
+ ],
+ "note": "Added read-only op ca_region_probe {} replying env_switch, loaded, last_region_step_present, tick, hash, applied_sequence. Compiles; NOT measured. Switch-on behaviour unverified.",
+ "steps": [
+  {
+   "op": "ca_region_probe",
+   "expect": {
+    "env_switch": false,
+    "last_region_step_present": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in5477bf27",
+ "parity": [
+  "ENG-ARCH-IN5477BF27"
+ ],
+ "note": "TerrainProbe gains slope_skew (flank asymmetry); thrust_asym_ab reports off/on/delta slope_skew. Terrain unchanged. Owner: measure riser/bed-variety/slope_skew A/B; not measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "x": 0,
+   "z": 0,
+   "seed": 1234,
+   "radius_m": 128,
+   "step_m": 4,
+   "thrust_asym_ab": true,
+   "expect": {
+    "thrust_asym_ab.applies": true,
+    "thrust_asym_ab.off.slope_skew": {
+     "ge": 0
+    },
+    "thrust_asym_ab.on.slope_skew": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

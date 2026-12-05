@@ -1,0 +1,27 @@
+{
+ "id": "swarm-a14-048",
+ "parity": [
+  "A14-048"
+ ],
+ "note": "biome_variant_probe on taiga and fen: old_growth_taiga and peat_bog have apron Dirt; snowy_taiga has none.",
+ "steps": [
+  {
+   "op": "biome_variant_probe",
+   "family": "taiga",
+   "expect": {
+    "variant_count": 2,
+    "variants.1.id": "old_growth_taiga",
+    "variants.1.apron": "Dirt",
+    "variants.0.apron": null
+   }
+  },
+  {
+   "op": "biome_variant_probe",
+   "family": "fen",
+   "expect": {
+    "variants.1.id": "peat_bog",
+    "variants.1.apron": "Dirt"
+   }
+  }
+ ]
+}

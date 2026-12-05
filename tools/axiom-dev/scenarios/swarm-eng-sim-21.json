@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-sim-21",
+ "parity": [
+  "ENG-SIM-21"
+ ],
+ "note": "Toggles /gamerule waterfronts on, checks it reports true, then off and checks false. It does not measure flow fronts.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule waterfronts",
+   "expect": {
+    "replies": {
+     "has": "waterfronts: false"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule waterfronts true",
+   "expect": {
+    "replies": {
+     "has": "waterfronts: true"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule waterfronts false",
+   "expect": {
+    "replies": {
+     "has": "waterfronts: false"
+    }
+   }
+  }
+ ]
+}

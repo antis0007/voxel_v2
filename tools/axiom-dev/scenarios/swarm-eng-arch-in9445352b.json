@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-in9445352b",
+ "parity": [
+  "ENG-ARCH-IN9445352B"
+ ],
+ "note": "cull op with explicit revision: far_governor on + feed returns far_governor_fed, then off; checks applied live",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 1,
+   "far_governor": true,
+   "far_governor_feed": [
+    20,
+    8
+   ],
+   "expect": {
+    "applied": "live",
+    "far_governor_fed": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "cull",
+   "revision": 2,
+   "far_governor": false,
+   "expect": {
+    "applied": "live"
+   }
+  }
+ ]
+}

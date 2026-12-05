@@ -54,7 +54,10 @@ pub fn place(
     let Some(mut s) = shape::state(b) else {
         return false;
     };
-    let item = Item::Block(shape::canonical(b).unwrap());
+    let Some(canon) = shape::canonical(b) else {
+        return false;
+    };
+    let item = Item::Block(canon);
     if slot
         .is_some_and(|i| !world.inventory.hotbar[i].is_some_and(|s| s.item == item && s.count > 0))
     {
@@ -130,7 +133,19 @@ pub fn interact(
         None => {
             let mut edits = body(world, p);
             set_open(&mut edits, !s.open);
-            commit(world, &edits, player, blocks, chunks);
+            if commit(world, &edits, player, blocks, chunks) && s.shielded
+                && world.adventure.sounds.len() < 64
+            {
+                let vm = world.voxel_scale.meters();
+                let step = shape::step(vm);
+                let base = shape::anchor(p, step) - IVec3::Y * step * i32::from(s.upper);
+                world.adventure.sounds.push(crate::audio::Event {
+                    cue: crate::audio::Cue::Clang,
+                    pos: Some(base.as_vec3() * vm + glam::Vec3::new(0.5, 1.0, 0.5)),
+                    gain: if s.open { 0.8 } else { 0.55 },
+                    pitch: if s.open { 0.63 } else { 0.89 },
+                });
+            }
         }
     }
     true
@@ -138,7 +153,9 @@ pub fn interact(
 
 fn set_open(edits: &mut [(IVec3, B)], open: bool) {
     for (_, block) in edits {
-        let state = shape::state(*block).unwrap();
+        let Some(state) = shape::state(*block) else {
+            continue;
+        };
         *block = shape::block(shape::State { open, ..state });
     }
 }
@@ -204,6 +221,7 @@ pub fn step(
     blocks: &mut HashSet<IVec3>,
     chunks: &mut HashSet<IVec3>,
 ) {
+    station_doors(world, player, blocks, chunks);
     if !player.on_ground || player.flying || player.anchor.is_some() || player.up_dir().y < 0.99
         || world.adventure.is_dead() || !world.rules.mode.interacts() || world.ca_view.is_some()
     {
@@ -246,4 +264,63 @@ pub fn harvest(
         world.sync_from_inventory();
     }
     true
+}
+
+/// Station shield doors open as a crew member walks up and close behind them,
+/// like a starship's sliding doors. Only doors inside a habitat respond, and
+/// only those this opened are closed again, so a door the player propped open
+/// by hand stays open.
+fn station_doors(
+    world: &mut World,
+    player: &crate::player::Player,
+    blocks: &mut HashSet<IVec3>,
+    chunks: &mut HashSet<IVec3>,
+) {
+    const OPEN_M: f32 = 2.2;
+    const CLOSE_M: f32 = 3.0;
+    if world.adventure.is_dead() || !world.rules.mode.interacts() { return; }
+    let v = world.voxel_scale.meters();
+    let feet_m = player.pos * v;
+    let inside = world.orbital.habitats.habitats.iter()
+        .any(|h| h.ready && h.wing.is_some() && h.near(feet_m - h.origin.as_vec3()));
+    if !inside && world.orbital.habitats.auto_doors.is_empty() { return; }
+    let n = shape::step(v);
+    let centre = |a: IVec3| (a.as_vec3() + glam::Vec3::new(0.5, 0.0, 0.5) * n as f32) * v;
+    let horizontal = |a: IVec3| { let d = centre(a) - feet_m; (glam::Vec2::new(d.x, d.z).length(), d.y.abs()) };
+    let mut want: Vec<(IVec3, bool)> = Vec::new();
+    // Close doors this opened once the player has walked on.
+    for &a in &world.orbital.habitats.auto_doors {
+        let (d, dy) = horizontal(a);
+        if d > CLOSE_M || dy > 3.0 { want.push((a, false)); }
+    }
+    if inside {
+        let metre = feet_m.floor().as_ivec3();
+        for dy in -1..=1 { for dz in -2..=2 { for dx in -2..=2 {
+            let a = (metre + IVec3::new(dx, dy, dz)) * n;
+            let Some(s) = shape::state(world.get(a)) else { continue };
+            if !s.shielded || !s.door || s.upper || s.open { continue; }
+            let (d, dy) = horizontal(a);
+            if d < OPEN_M && dy < 1.5 { want.push((a, true)); }
+        }}}
+    }
+    for (a, open) in want {
+        let mut edits = body(world, a);
+        if edits.is_empty() {
+            world.orbital.habitats.auto_doors.retain(|&q| q != a);
+            continue;
+        }
+        set_open(&mut edits, open);
+        // Never shut a door on the player; try again next step.
+        if !open && overlaps(world, &edits, player) { continue; }
+        if effects::fitting_batch(world, &edits, blocks, chunks).is_err() { continue; }
+        if open { world.orbital.habitats.auto_doors.push(a); } else { world.orbital.habitats.auto_doors.retain(|&q| q != a); }
+        if world.adventure.sounds.len() < 64 {
+            world.adventure.sounds.push(crate::audio::Event {
+                cue: crate::audio::Cue::Clang,
+                pos: Some(centre(a) + glam::Vec3::Y),
+                gain: 0.35,
+                pitch: if open { 1.25 } else { 1.1 },
+            });
+        }
+    }
 }

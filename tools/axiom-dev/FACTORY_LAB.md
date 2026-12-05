@@ -9,7 +9,7 @@ node tools/axiom-dev/factory-lab-cli.mjs recipes Crusher      # [recipe, inputs,
 '{"energy":5000,"input":{"Copper ore":64}}' | node tools/axiom-dev/factory-lab-cli.mjs test 0 40 0 Crusher 600
 node tools/axiom-dev/factory-lab-cli.mjs run                  # every scenario; prints failures only
 node tools/axiom-dev/factory-lab-cli.mjs run A09-08           # scenarios tagged with a parity row
-node tools/axiom-dev/parity-cli.mjs verify A09-08             # run them and record evidence in the ledger
+node tools/axiom-dev/parity-cli.mjs verify A09-08             # report results and executable identity
 ```
 
 - 120 steps are one second; one process tick is 0.25 s (30 steps). At most 7200 steps per request.
@@ -38,8 +38,9 @@ a value is a literal or `{eq,ne,lt,le,gt,ge,has,absent}`. Reports omit zero and
 empty fields, so an absent number compares as 0. A `sum:a.b+c.d` key adds
 several paths for conservation checks. `place_shell` builds a coke oven, blast
 furnace or smeltery controller with its complete brick shell. `"ok": false` marks a step that
-must be refused. A scenario is the evidence for a parity row: `parity-cli verify`
-refuses rows without one.
+must be refused. `parity-cli verify` requires at least one tagged scenario and emits
+headless results to stdout. Review those results alongside the row's player-facing
+acceptance criteria before changing its ledger status.
 
 ## Conversion-cycle audit
 

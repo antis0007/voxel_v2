@@ -6,4 +6,5 @@
 
 pub mod agenda;
 pub mod canon;
+pub mod crowd;
 pub mod draw;

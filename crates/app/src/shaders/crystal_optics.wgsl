@@ -261,7 +261,8 @@ fn crystal_interior(entry:vec3<f32>,ray:vec3<f32>,depth:f32,footprint:f32,ice:bo
         let mask=smoothstep(0.35,0.64,optical_noise(p*0.8+f32(i)*19.0));
         let crack=optical_crack(uv,sheet_footprint);
         // A quiet sheet catches grazing light; narrow branches mark its fracture.
-        fracture+=(0.018+crack*1.05)*mask*exp(-d*0.36)*(0.8-f32(i)*0.25)*boundary;
+        // Ice fractures are faint; at gem weight they read as a drawn vector net.
+        fracture+=(0.018+crack*select(1.05,0.35,ice))*mask*exp(-d*0.36)*(0.8-f32(i)*0.25)*boundary;
         if ice {
             // Sparse trapped bubbles on a buried sheet, never on the outer face.
             let bubble_uv=uv*5.0;let cell=floor(bubble_uv);

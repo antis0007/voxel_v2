@@ -1,0 +1,7 @@
+// Sample controller programs for the headless op controller_vm_probe.
+// name: key passed to the op. program: RON text with slots (snapshot) and ops.
+[
+    (name: "sum", program: r#"(slots: [3, 4], ops: [Query(0), Query(1), Add, Emit(1), Halt])"#),
+    (name: "conditional", program: r#"(slots: [0], ops: [Query(0), JumpIfZero(5), Push(7), Emit(2), Halt, Push(9), Emit(3), Halt])"#),
+    (name: "loop", program: r#"(slots: [], ops: [Jump(0)])"#),
+]

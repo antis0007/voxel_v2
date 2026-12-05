@@ -2,16 +2,30 @@
 //! here; the disk codec keeps its separate historical limits in persistence.rs.
 use super::super::KindCounts;
 use super::{
-    INGOT_RESOURCES, Kind, LEGACY_GAS_SPECIES, PLACER_RESOURCES, PRE_PLACER_RESOURCES,
+    FEATHER_RESOURCES, INGOT_RESOURCES, Kind, LEGACY_GAS_SPECIES, PLACER_RESOURCES, PRE_PLACER_RESOURCES,
     RESOURCE_COUNT, SPECIES,
 };
+
+/// Serializes a fixed-width count array as a tuple. serde implements arrays only up to 32
+/// elements; a tuple of N is exactly its wire form, so the format is unchanged for any width.
+pub(crate) fn write_resources<S: serde::Serializer, const N: usize>(
+    values: &[u32; N],
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeTuple;
+    let mut tuple = s.serialize_tuple(N)?;
+    for value in values {
+        tuple.serialize_element(value)?;
+    }
+    tuple.end()
+}
 
 pub(crate) fn read_resources<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<[u32; RESOURCE_COUNT], D::Error> {
     read_counts(
         d,
-        &[PRE_PLACER_RESOURCES, PLACER_RESOURCES, INGOT_RESOURCES],
+        &[PRE_PLACER_RESOURCES, PLACER_RESOURCES, INGOT_RESOURCES, FEATHER_RESOURCES],
     )
 }
 
@@ -54,7 +68,7 @@ impl<'de, const N: usize> serde::de::Visitor<'de> for Counts<'_, N> {
 
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut counts = [0; N];
-        for (index, count) in counts.iter_mut().enumerate() {
+        for index in 0..N {
             match seq.next_element()? {
                 Some(value) => {
                     if let Some((limit, message)) = self.maximum
@@ -62,7 +76,7 @@ impl<'de, const N: usize> serde::de::Visitor<'de> for Counts<'_, N> {
                     {
                         return Err(serde::de::Error::custom(message));
                     }
-                    *count = value;
+                    counts[index] = value;
                 }
                 None if self.previous.contains(&index) => return Ok(counts),
                 None => return Err(serde::de::Error::invalid_length(index, &self)),
@@ -91,7 +105,7 @@ impl<'de> serde::Deserialize<'de> for KindCounts {
         d.deserialize_tuple(
             Kind::COUNT,
             Counts {
-                previous: &[],
+                previous: &[Kind::TransmissionTower as usize, Kind::SteelTransmissionTower as usize, Kind::ServiceTransformer as usize],
                 maximum: Some((4096, "machine count exceeds capacity")),
                 expected: "machine counts",
             },

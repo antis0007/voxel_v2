@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-verf89a443d",
+ "parity": [
+  "ENG-ARCH-VERF89A443D"
+ ],
+ "note": "rigid_collapse failure now lists bodies, awake_end and up to 4 awake bodies (settle, speed, spin, low_y, wet) so the remaining sleep blocker is identifiable. Sleep fix NOT measured.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "counters.bodies": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

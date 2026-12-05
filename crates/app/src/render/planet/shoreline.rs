@@ -2,7 +2,7 @@
 use crate::{mesh::Vertex3, world::BlockId};
 use glam::Vec3;
 use crate::render::horizon::parallel;
-use std::{collections::{HashMap, HashSet}, sync::atomic::AtomicBool};
+use std::{collections::{HashMap, HashSet}, sync::atomic::{AtomicBool, Ordering}};
 
 /// Resolve features below the face grid spacing before clipping the shore.
 /// Sampling must be independent of invocation order.
@@ -23,6 +23,7 @@ pub(super) fn refine(
     dry_relief: Option<&dyn Fn(Vec3) -> bool>,
     precise_scarps: bool,
     workers: usize,
+    cancel: &AtomicBool,
     sample: impl Fn(Vec3, Vec3, f32, bool) -> (Vertex3, f32) + Sync,
 ) {
     const EDGE_LIMIT: usize = 2048;
@@ -53,10 +54,14 @@ pub(super) fn refine(
     let scarp_edge = if precise_scarps { 4.0 } else { 9.0 };
     for _ in 0..if precise_scarps { 6 } else { 3 } {
         let mut candidates = HashMap::new();
-        for &[a, b, c] in triangles.iter() {
+        for (i, &[a, b, c]) in triangles.iter().enumerate() {
+            if i % 1024 == 0 && cancel.load(Ordering::Relaxed) { return; }
             let wet = [a, b, c].map(|id| vertices[id as usize].surface[2] == water);
             let mixed = wet[0] != wet[1] || wet[1] != wet[2];
-            let river = [a, b, c].iter().any(|&id| inland(Vec3::from_array(vertices[id as usize].pos)));
+            let river = [a, b, c].into_iter().zip(wet).any(|(id, wet)| {
+                let p = Vec3::from_array(vertices[id as usize].pos);
+                (wet && p.y > sea) || inland(p)
+            });
             let coast = mixed || [a, b, c].iter().any(|&id| {
                 (beds[(id - base) as usize] - sea).abs() * scale <= SCOUT_BAND_M
             });
@@ -145,14 +150,21 @@ pub(super) fn refine(
             let mut order: Vec<_> = (0..selected.len()).collect();
             order.sort_unstable_by_key(|&i| (probe_locality(selected[i].7, scale), i));
             staged.resize(selected.len(), None);
-            let sampled = parallel::map_blocks(&order, 64, workers, &AtomicBool::new(false), |&i| {
+            let sampled = parallel::map_blocks(&order, 64, workers, cancel, |&i| {
                 let (_, metres, _, _, _, _, dry, p, normal) = selected[i];
                 Some((i, sample(p, normal, metres * 0.5, dry)))
-            }).expect("planet cover probe worker failed");
-            for (i, result) in sampled { staged[i] = Some(result); }
+            });
+            if cancel.load(Ordering::Relaxed) { return; }
+            // A failed worker leaves `staged` empty; each edge then falls back to `sample`.
+            if let Some(sampled) = sampled {
+                for (i, result) in sampled {
+                    if let Some(slot) = staged.get_mut(i) { *slot = Some(result); }
+                }
+            }
         }
         let mut splits = HashMap::new();
         for (i, ((a, b), metres, mixed, shore, scarp, forced, dry, p, normal)) in selected.into_iter().enumerate() {
+            if i % 64 == 0 && cancel.load(Ordering::Relaxed) { return; }
             let va = vertices[a as usize];
             let (vertex, bed) = staged.get(i).copied().flatten().unwrap_or_else(|| sample(p, normal, metres * 0.5, dry));
             let is_water = vertex.surface[2] == water;
@@ -202,7 +214,10 @@ pub(super) fn refine(
                 corners.rotate_left(i);
                 mids.rotate_left(i);
                 let [a, b, c] = corners;
-                let m = mids[0].unwrap();
+                let Some(m) = mids[0] else {
+                    triangles.push([a, b, c]);
+                    continue;
+                };
                 triangles.push([a, m, c]);
                 if let Some(n) = mids[1] {
                     triangles.extend([[m, b, n], [m, n, c]]);
@@ -311,7 +326,10 @@ impl Edges {
         let mut dry = vertices[dry_id as usize];
         let head = wet.pos[1];
         let depth = (head - bed(wet_id)).max(0.05);
-        let clearance = (dry.pos[1] - head).max(0.05);
+        // A dry sample below the wet sample's stage belongs outside this
+        // water body. Treat the height difference as separation as well,
+        // rather than projecting the stage almost all the way to that point.
+        let clearance = (dry.pos[1] - head).abs().max(0.05);
         let mut p =
             Vec3::from_array(wet.pos).lerp(Vec3::from_array(dry.pos), depth / (depth + clearance));
         p.y = head;

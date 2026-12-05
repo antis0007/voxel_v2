@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obsc0f0aac2",
+ "parity": [
+  "ENG-ARCH-OBSC0F0AAC2"
+ ],
+ "note": "Added read-only op guidebook_probe {event?,count?,page?} -> {events,unlocked,locked,newly_unlocked,page_count,page}. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "guidebook_probe",
+   "event": "probe_event",
+   "count": 2,
+   "expect": {
+    "events.probe_event": 2,
+    "page_count": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

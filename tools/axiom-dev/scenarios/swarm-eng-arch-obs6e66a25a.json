@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs6e66a25a",
+ "parity": [
+  "ENG-ARCH-OBS6E66A25A"
+ ],
+ "note": "region_errors{poison,report} reply gains dirty_limit; compiles, not run or measured by me.",
+ "steps": [
+  {
+   "op": "region_errors",
+   "poison": true,
+   "expect": {
+    "poisoned": true,
+    "write_batch_max": 256,
+    "dirty_limit": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

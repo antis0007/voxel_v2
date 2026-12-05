@@ -1,0 +1,17 @@
+{
+ "id": "swarm-b-ae2-09",
+ "parity": [
+  "B-AE2-09"
+ ],
+ "note": "WarpTable/warp_travel is not wired to any system, save field or op. No op can observe it.",
+ "steps": [
+  {
+   "op": "systems",
+   "expect": {
+    "systems": {
+     "has": "x"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in76ca44a7",
+ "parity": [
+  "ENG-ARCH-IN76CA44A7"
+ ],
+ "note": "VOXEL_PARALLEL_SHADER_MODULES=1 now also batches diffuse exchange gather+compose modules (default off = old sequential path). Owner: measure renderer_init_ms/shader_module_compile_ms A/B; NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "parallel_shader_modules": false,
+    "shader_module_batches": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

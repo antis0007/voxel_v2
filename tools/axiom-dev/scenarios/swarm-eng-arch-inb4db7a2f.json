@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inb4db7a2f",
+ "parity": [
+  "ENG-ARCH-INB4DB7A2F"
+ ],
+ "note": "Runs startup op and checks the pipeline report is returned with the globe_shell section; disk-cache timing not observable headless.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "globe_shell.startup_builds": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

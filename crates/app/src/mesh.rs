@@ -1,16 +1,56 @@
 mod boundary;
+mod connected;
 mod connectivity;
-pub use connectivity::ChunkConnectivity;
+pub use connectivity::{CameraFlood, ChunkConnectivity, ChunkVisibility, FaceOpenings};
+pub(crate) use connectivity::CameraVisibility;
+pub(crate) mod visibility_cone;
 mod memory;
 pub mod models;
 pub use memory::{MeshPlan, PLANNING_BYTES, encode_water};
-mod canopy;
+pub use memory::{MeshMemorySnapshot, mesh_memory_snapshot, built_mesh_memory,built_mesh_micros, built_mesh_quantiles, scratch_pool_enabled, scratch_pool_memory, scratch_pool_shrinks, reset_built_mesh_counters, set_scratch_pool_override};
+#[allow(unused_imports)]
+pub use memory::{set_shrink_slack_override, shrink_slack_count, shrink_slack_enabled, shrink_slack_reclaimed_bytes};
+pub use memory::{far_foliage_refills, far_foliage_skipped, far_foliage_split, far_foliage_threshold_m, note_far_foliage_refills, take_far_foliage_due};
+pub use memory::far_canopy_thinning_state;
+pub use memory::foliage_scratch_counts;
+pub use memory::byte_spread;
+#[allow(unused_imports)]
+pub use memory::{compact_ground_detail_enabled, ground_detail_plan_bytes};
+pub use memory::{FAR_COARSE_SEAM_CHUNKS, far_coarse_seams_skipped_counts, skip_far_coarse_seams};
+pub use memory::{FAR_COARSE_LOD_BIAS_M, far_coarse_lod_bias_ab, far_coarse_lod_bias_ab_from,far_coarse_lod_bias_counts, far_coarse_lod_bias_enabled, far_coarse_lod_bias_per_chunk, far_water_skirts_ab, far_water_skirts_skipped_counts, set_far_coarse_lod_bias_override};
+pub use memory::{FAR_GROUND_DETAIL_SKIP_M, far_ground_detail_plan_micros, far_ground_detail_saved_estimate, far_ground_detail_skipped_chunks, set_skip_far_ground_detail_override, skip_far_ground_detail_enabled};
+pub use memory::{FAR_CROWN_SURFACE_M, far_crown_sheds, far_crown_thinned_counts, far_crown_tier_ab, far_crown_tier_micros, far_crown_tier_split, far_crown_tier_vertices, note_far_crown_sheds,
+    take_far_crown_shed, thin_far_crown_surface_enabled};
+pub use memory::{
+    ground_detail_distance_lod_counts, ground_detail_distance_lod_enabled, ground_detail_distance_lod_full_chunks,
+    ground_detail_distance_lod_refills, ground_detail_distance_lod_unbuilt, set_ground_detail_distance_lod_override, take_distance_lod_due,
+    ground_detail_distance_lod_sheds, note_distance_lod_sheds, take_distance_lod_shed,
+    ground_detail_distance_lod_tier_bytes,
+};
+pub use memory::{detail_range_refills, detail_range_sheds, detail_range_skips, note_detail_range_refills, note_detail_range_sheds, take_detail_range_due, take_detail_range_shed};
+pub(crate) mod canopy;
+mod crown_surface;
+mod turf_relief;
+pub use turf_relief::relief_vertices as turf_relief_vertices;
+/// Whether grass tops get turf relief now (env `VOXEL_TURF_RELIEF` wins over the saved level).
+pub fn turf_relief_on() -> bool {
+    turf_relief::enabled()
+}
 mod leaf_sprays;
 mod ground_detail;
+pub use ground_detail::{SurfaceCapture, surface_capture};
+pub use ground_detail::{GroundDetail, ground_detail, set_ground_detail, take_ground_detail_change, set_mesh_listed_torches, mesh_listed_torches, set_near_ground_detail_m, near_ground_detail_m, set_viewer_chunk, near_detail_vertices, near_detail_by_level, near_detail_micros_by_level, ground_detail_forced, reset_near_detail_counters, request_ground_detail_rebuild};
 pub mod mining;
 mod solid;
+pub(crate) mod packed_quad;
+mod hedron;
+pub(crate) mod torch_flame;
+mod torch_body;
+mod fire;
+pub(crate) mod palm_fronds;
 pub mod water_motion;
 pub(crate) mod prop_palette;
+mod macro_normal;
 use glam::{IVec3, Vec3};
 
 use crate::world::{BlockId, CHUNK_SIZE};
@@ -79,11 +119,13 @@ pub struct GeneratedChunk {
     pub voxel_meters: f32,
     /// World generator that built this chunk. Torch meshes read it for local up.
     pub generator_version: u32,
+    /// Material identity is independent of the surface-flora generator gate.
+    pub(crate) material_config: Option<engine_voxel::WorldSampleConfig>,
     pub(crate) flora_config: Option<engine_voxel::WorldSampleConfig>,
     /// Pin this chunk's stair vertices onto the shell cylinder.
     pub manyfold_shell: bool,
-    pub water_levels: std::collections::HashMap<IVec3, u8>,
-    pub water_deficit: std::collections::HashMap<IVec3, u64>,
+    pub water_levels: crate::fast_hash::FastMap<IVec3, u8>,
+    pub water_deficit: crate::fast_hash::FastMap<IVec3, u64>,
     /// Fills the last mesh showed for cells patched since; drives the surface
     /// animation between simulation steps. Empty for freshly built sources.
     pub water_motion: water_motion::WaterMotion,
@@ -105,6 +147,9 @@ pub struct GeneratedChunk {
     /// Generated trees whose crowns can reach this chunk's columns. Ground
     /// cover reads root zones and canopy shade from it. Empty when unknown.
     pub trees: Vec<TreeFootprint>,
+    /// Smoothed slope lattice from the generator (`engine_worldgen::surface_frame`).
+    /// The mesher packs it into natural terrain normals. Empty when unknown.
+    pub surface_frame: Vec<u16>,
 }
 
 /// Trunk base and crown extent of one generated tree, in metres.
@@ -117,6 +162,7 @@ pub struct TreeFootprint {
     pub crown_low: f32,
     pub top: f32,
     pub rainforest: bool,
+    pub canopy: engine_worldgen::TreeCanopy,
 }
 
 impl GeneratedChunk {
@@ -127,6 +173,7 @@ impl GeneratedChunk {
             + self.bed_height.capacity() * std::mem::size_of::<i32>()
             + self.bed_frac.capacity() * std::mem::size_of::<f32>()
             + self.trees.capacity() * std::mem::size_of::<TreeFootprint>()
+            + self.surface_frame.capacity() * std::mem::size_of::<u16>()
             + self.water_levels.capacity() * (std::mem::size_of::<(IVec3, u8)>() + 1) * 2
             + self.water_deficit.capacity() * (std::mem::size_of::<(IVec3, u64)>() + 1) * 2
             + self.water_motion.allocation_bytes()
@@ -136,6 +183,7 @@ impl GeneratedChunk {
         Self {
             voxel_meters: 1.0,
             generator_version: 0,
+            material_config: None,
             flora_config: None,
             manyfold_shell: false,
             chunk,
@@ -144,6 +192,7 @@ impl GeneratedChunk {
             bed_height: Vec::new(),
             bed_frac: Vec::new(),
             trees: Vec::new(),
+            surface_frame: Vec::new(),
             water_levels: Default::default(),
             water_deficit: Default::default(),
             water_motion: Default::default(),
@@ -155,9 +204,10 @@ impl GeneratedChunk {
     }
 
     pub fn water_fill(&self, p: IVec3) -> f32 {
+        let coarse = f32::from(self.water_levels.get(&p).copied().unwrap_or(8)) * 0.125;
+        let Some(&deficit) = self.water_deficit.get(&p) else { return coarse };
         let volume = f64::from(self.voxel_meters).powi(3) * 1_000_000_000.0;
-        (f64::from(self.water_levels.get(&p).copied().unwrap_or(8)) / 8.0
-            - self.water_deficit.get(&p).copied().unwrap_or(0) as f64 / volume) as f32
+        (f64::from(coarse) - deficit as f64 / volume) as f32
     }
 
     /// Torch blocks in this chunk's own cells. The halo belongs to the neighbour,
@@ -220,7 +270,7 @@ impl GeneratedChunk {
     }
 
     fn sky_occluder(block: BlockId) -> bool {
-        block.is_opaque() && !matches!(block, BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush)
+        block.is_opaque() && !block.is_leaf_cutout()
     }
 
     pub fn sky_visibility(&self, pos: Vec3, normal: Vec3) -> f32 {
@@ -377,9 +427,29 @@ struct FaceMaterial {
     color_bits: [u32; 3],
     water_depth_bucket: u8,
     capped_turf: bool,
+    gas_links: u8,
+    /// Connected-texture family override; `None` keeps the material's family.
+    face_family: Option<u8>,
+}
+
+pub(crate) const GAS_LINK_DIRECTIONS: [IVec3; 6] =
+    [IVec3::NEG_X, IVec3::NEG_Y, IVec3::NEG_Z, IVec3::X, IVec3::Y, IVec3::Z];
+
+fn visible_gas(block: BlockId) -> bool {
+    matches!(block, BlockId::Steam | BlockId::Smoke)
 }
 
 impl FaceMaterial {
+    fn crystal_tint(mut self, chunk: &GeneratedChunk, p: IVec3) -> Self {
+        if self.block == BlockId::Crystal
+            && let Some(cfg) = chunk.material_config.as_ref()
+            && let Some(tint) = crate::world::adventure::hedrons::voxel_tint(cfg, p)
+        {
+            self.color_bits = tint.map(f32::to_bits);
+        }
+        self
+    }
+
     fn from_block(block: BlockId, world_pos: IVec3) -> Self {
         Self::from_block_with_water_bucket(block, world_pos, 0)
     }
@@ -421,6 +491,8 @@ impl FaceMaterial {
             color_bits: [color[0].to_bits(), color[1].to_bits(), color[2].to_bits()],
             water_depth_bucket,
             capped_turf: false,
+            gas_links: 0,
+            face_family: None,
         }
     }
 
@@ -428,6 +500,13 @@ impl FaceMaterial {
         let mut surface = self.block.surface();
         if self.capped_turf {
             surface.texture_kind = crate::material::terrain_family::CAPPED_TURF;
+        }
+        if let Some(family) = self.face_family {
+            surface.texture_kind = u32::from(family);
+        }
+        if visible_gas(self.block) {
+            surface.specular = (64 + self.gas_links) as f32;
+            surface.detail_strength = 0.85;
         }
         surface
     }
@@ -441,6 +520,53 @@ impl FaceMaterial {
     }
 }
 
+/// Colour and finish a plain full-cube face of `block` carries per vertex. The
+/// terrain material table (render/terrain_material_table.rs) is built from it.
+pub(crate) fn table_face(block: BlockId) -> ([f32; 3], crate::material::SurfaceDetail) {
+    let face = FaceMaterial::from_block(block, IVec3::ZERO);
+    (face.color(), face.surface())
+}
+
+/// Distance below which the low-spec far table never coarsens terrain.
+pub(crate) const LOW_SPEC_FULL_DETAIL_M: i32 = 64;
+
+/// Dev switch `VOXEL_LOW_SPEC_FAR_TABLE=1`: distance LOD also follows the
+/// `low_spec` rows of `assets/far_regions.ron`. Off by default.
+pub(crate) fn low_spec_far_table_on() -> bool {
+    crate::dev_switches::is("VOXEL_LOW_SPEC_FAR_TABLE", "1")
+}
+
+fn far_region_table() -> &'static engine_voxel::FarRegionTable {
+    static TABLE: std::sync::OnceLock<engine_voxel::FarRegionTable> = std::sync::OnceLock::new();
+    // A malformed table leaves the default (empty) one, so LOD stays unchanged.
+    TABLE.get_or_init(|| ron::from_str(include_str!("../assets/far_regions.ron")).unwrap_or_default())
+}
+
+/// Raise `base` to the low-spec far step at `dist_chunks` (Chebyshev chunk
+/// distance), clamped below `lod_levels`. Never lowers `base` and never
+/// coarsens inside `LOW_SPEC_FULL_DETAIL_M`. Identity when the switch is off.
+pub(crate) fn low_spec_far_lod(dist_chunks: i32, base: u8, lod_levels: u8) -> u8 {
+    if !low_spec_far_table_on() {
+        return base;
+    }
+    low_spec_far_step(dist_chunks, base, lod_levels)
+}
+
+/// The low-spec far step at `dist_chunks` regardless of the switch (the far
+/// governor uses it). Never lowers `base`; identity inside `LOW_SPEC_FULL_DETAIL_M`.
+pub(crate) fn low_spec_far_step(dist_chunks: i32, base: u8, lod_levels: u8) -> u8 {
+    if lod_levels <= 1 {
+        return base;
+    }
+    if dist_chunks.saturating_mul(crate::world::CHUNK_SIZE) < LOW_SPEC_FULL_DETAIL_M {
+        return base;
+    }
+    let table = far_region_table();
+    let dist = u32::try_from(dist_chunks).unwrap_or(0);
+    let step = table.step_for_distance_in(true, dist, base, table.low_spec_hysteresis());
+    base.max(step.min(lod_levels - 1))
+}
+
 /// Water for a submerged plant cell, so its faces mesh as the water it stands in.
 fn water_for_plant(block: BlockId) -> BlockId {
     if engine_content::flora::is_submerged(block) { BlockId::Water } else { block }
@@ -451,10 +577,13 @@ fn face_visible(block: BlockId, neighbor: BlockId) -> bool {
         return false;
     }
 
-    if block.is_liquid() {
+    if visible_gas(block) && visible_gas(neighbor) {
+        false
+    } else if block.is_liquid() {
         block != neighbor && !neighbor.is_solid()
     } else {
-        !neighbor.is_opaque()
+        // Keep the canopy shell, but draw wood and terrain visible through it.
+        !neighbor.is_opaque() || (neighbor.is_leaf_cutout() && !block.is_leaf_cutout())
     }
 }
 
@@ -483,7 +612,40 @@ fn mesh_vertex(chunk_data: &GeneratedChunk, local: [i32; 3]) -> [f32; 3] {
         let metres = Vec3::from_array(out) * chunk_data.voxel_meters;
         out = (curve.project(metres) / chunk_data.voxel_meters).to_array();
     }
+    if let Some(drum) = station_drum(chunk_data) {
+        let metres = f64::from(chunk_data.voxel_meters);
+        out = (drum.project(p.as_dvec3() * metres, chunk_data.voxel_meters) / metres).as_vec3().to_array();
+    }
     out
+}
+
+/// The station drum whose curved hull this chunk's stair corners are pinned to.
+pub(crate) fn station_drum(chunk_data: &GeneratedChunk) -> Option<crate::world::orbital::habitat::drum::Drum> {
+    crate::world::orbital::habitat::drum::for_chunk(chunk_data.chunk, chunk_data.voxel_meters)
+}
+
+/// Hull faces of a station drum take the cylinder's own normal, so treads and
+/// risers pinned to it light as one surface. Endcap faces keep theirs.
+fn drum_normal(
+    chunk_data: &GeneratedChunk,
+    drum: crate::world::orbital::habitat::drum::Drum,
+    quad: [[f32; 3]; 4],
+    axis_normal: [f32; 3],
+) -> Option<[f32; 3]> {
+    if axis_normal[0] != 0.0 { return None; }
+    let centre = quad.iter().fold(glam::DVec3::ZERO, |sum, p| sum + Vec3::from_array(*p).as_dvec3()) * 0.25;
+    let rel = drum.local(centre * f64::from(chunk_data.voxel_meters));
+    let radial = Vec3::new(0.0, rel.y, rel.z).try_normalize()?;
+    let facing = radial.dot(Vec3::from_array(axis_normal));
+    (facing.abs() > 1e-3).then(|| (radial * facing.signum()).to_array())
+}
+
+/// Whether any corner of a face sits in a station drum's stair band.
+fn drum_bends(chunk_data: &GeneratedChunk, locals: &[[i32; 3]; 4]) -> bool {
+    station_drum(chunk_data).is_some_and(|drum| locals.iter().any(|&local| {
+        let metres = world_pos_from_mesh_local(chunk_data, local).as_dvec3() * f64::from(chunk_data.voxel_meters);
+        drum.bends(drum.local(metres), chunk_data.voxel_meters)
+    }))
 }
 
 fn face_normal_from_axis(axis: usize, positive: bool) -> [f32; 3] {
@@ -503,6 +665,17 @@ fn normal_from_quad(quad: [[f32; 3]; 4]) -> [f32; 3] {
     (b - a).cross(c - a).normalize_or_zero().to_array()
 }
 
+/// In-plane growth per quad edge, in cells (mesh positions are cell units).
+pub(super) const T_JUNCTION_SEAL: f32 = 1.0 / 256.0;
+
+/// Pushes each corner of a planar quad outward along both of its edges.
+fn seal_t_junctions(quad: [[f32; 3]; 4], amount: f32) -> [[f32; 3]; 4] {
+    let [a, b, c, d] = quad.map(Vec3::from_array);
+    let eu = (b - a).normalize_or_zero() * amount;
+    let ev = (d - a).normalize_or_zero() * amount;
+    [a - eu - ev, b + eu - ev, c + eu + ev, d - eu + ev].map(|v| v.to_array())
+}
+
 fn emit_greedy_face(
     mesh: &mut ChunkMesh,
     chunk_data: &GeneratedChunk,
@@ -514,6 +687,8 @@ fn emit_greedy_face(
     width: i32,
     height: i32,
     material: FaceMaterial,
+    sculpt_crown: bool,
+    sward_cards: bool,
 ) {
     let u_axis = (axis + 1) % 3;
     let v_axis = (axis + 2) % 3;
@@ -529,10 +704,28 @@ fn emit_greedy_face(
     let mut dv = [0; 3];
     dv[v_axis] = height;
 
-    let mut a = mesh_vertex(chunk_data, base);
-    let mut b = mesh_vertex(chunk_data, add_axes(base, du));
-    let mut c = mesh_vertex(chunk_data, add_axes(add_axes(base, du), dv));
-    let mut d = mesh_vertex(chunk_data, add_axes(base, dv));
+    let locals = [
+        base,
+        add_axes(base, du),
+        add_axes(add_axes(base, du), dv),
+        add_axes(base, dv),
+    ];
+    let crown = crown_surface::applies(material.block).then(|| {
+        locals.map(|local| {
+            crown_surface::CrownCorner::sample(IVec3::from_array(local), 1, |p| {
+                mesh_block_at(chunk_data, p.to_array())
+            })
+        })
+    });
+    let [mut a, mut b, mut c, mut d] = std::array::from_fn(|i| {
+        let local = locals[i];
+        let point = mesh_vertex(chunk_data, local);
+        if let Some(corners) = crown.as_ref().filter(|_| sculpt_crown && !chunk_data.manyfold_shell) {
+            let offset = corners[i].offset(IVec3::from_array(local), 1, chunk_data.voxel_meters);
+            return (Vec3::from_array(point) + offset).to_array();
+        }
+        point
+    });
 
     let surface_inset = match material.block {
         BlockId::Water => WATER_SURFACE_INSET,
@@ -563,15 +756,28 @@ fn emit_greedy_face(
         }
     }
 
+    let turf = (turf_relief::applies(material.block, axis, positive)
+        && !chunk_data.manyfold_shell
+        && station_drum(chunk_data).is_none())
+    .then(|| turf_relief::apply(chunk_data, &locals))
+    .flatten();
     let quad = if positive { [a, b, c, d] } else { [d, c, b, a] };
     let axis_normal = face_normal_from_axis(axis, positive);
-    let face_normal = if chunk_data.manyfold_shell {
+    let drum = station_drum(chunk_data).filter(|_| drum_bends(chunk_data, &locals));
+    let bent = chunk_data.manyfold_shell || drum.is_some();
+    let face_normal = if let Some(normal) = drum.and_then(|drum| drum_normal(chunk_data, drum, quad, axis_normal)) {
+        normal
+    } else if bent {
         let curved = normal_from_quad(quad);
         if Vec3::from_array(curved).length_squared() > 1e-8 { curved } else { axis_normal }
     } else {
         axis_normal
     };
-    let corner_ao = face_corner_ao(chunk_data, axis, positive, plane, u0, v0, width, height);
+    let mut corner_ao = face_corner_ao(chunk_data, axis, positive, plane, u0, v0, width, height);
+    if drum.is_some() && axis != 0 {
+        // The stairs that shaded these corners are gone; a cylinder has no creases.
+        corner_ao = [corner_ao.into_iter().fold(0.0, f32::max); 4];
+    }
 
     let water_top = material.block == BlockId::Water && axis == 1 && positive;
     let border = |coordinate: i32| coordinate == 0 || coordinate == CHUNK_SIZE;
@@ -580,12 +786,6 @@ fn emit_greedy_face(
         if water_top || border(u0 + width) { height } else { 1 },
         if water_top || border(v0 + height) { width } else { 1 },
         if water_top || border(u0) { height } else { 1 },
-    ];
-    let locals = [
-        base,
-        add_axes(base, du),
-        add_axes(add_axes(base, du), dv),
-        add_axes(base, dv),
     ];
     let (locals, steps) = if positive {
         (locals, steps)
@@ -608,6 +808,17 @@ fn emit_greedy_face(
         return;
     }
 
+    // Interior greedy edges are not subdivided, so a large quad meets its
+    // smaller neighbours at T-junctions; rasterisation leaves sub-pixel gaps
+    // there and the sky behind a cave wall sparkles through. Growing the quad
+    // a sliver in its own plane closes them: the overlap is coplanar or tucked
+    // inside solid rock. Liquids keep exact edges for their surface insets.
+    let quad = if surface_inset == 0.0 && !bent {
+        seal_t_junctions(quad, T_JUNCTION_SEAL)
+    } else {
+        quad
+    };
+    let first = mesh.vertices.len();
     push_face(
         &mut mesh.vertices,
         &mut mesh.indices,
@@ -617,6 +828,35 @@ fn emit_greedy_face(
         material.surface(),
         corner_ao,
     );
+    if let Some(turf) = turf {
+        // The floor is the base of the same stand as the blades: worn soil
+        // where the sward is gone, a lighter mat where it is deep, straw
+        // where it is dry. Kept narrow so grass_top and climate tint lead.
+        for (i, vertex) in mesh.vertices[first..].iter_mut().take(4).enumerate() {
+            let (depth, dry) = (turf.depth[i], turf.dry[i]);
+            let worn = 1.0 - (depth / 0.14).min(1.0);
+            let tone = [
+                (0.88 + 0.14 * depth) * (1.0 + 0.10 * dry) * (1.0 - 0.06 * worn),
+                (0.90 + 0.11 * depth) * (1.0 + 0.02 * dry) * (1.0 - 0.18 * worn),
+                (0.93 + 0.05 * depth) * (1.0 - 0.12 * dry) * (1.0 - 0.26 * worn),
+            ];
+            for (channel, gain) in vertex.color.iter_mut().zip(tone) {
+                *channel *= gain;
+            }
+        }
+        // The stand over that floor takes the toned vertices as its own.
+        if sward_cards {
+            turf_relief::push_cards(mesh, chunk_data, first, &locals, &turf);
+        }
+    }
+    if let Some(mut corners) = crown {
+        if !positive {
+            corners.reverse();
+        }
+        for (corner, vertex) in corners.iter().zip(&mut mesh.vertices[first..]) {
+            corner.shade(vertex, !chunk_data.manyfold_shell);
+        }
+    }
 }
 
 fn face_corner_ao(
@@ -735,16 +975,20 @@ fn push_face(
 /// turned a one-voxel trunk into an 8 m pillar and a crown into stacked cubes,
 /// and the halves of a crown on either side of a LOD change no longer matched.
 fn coarse_vegetation(block: BlockId) -> bool {
-    matches!(
-        block,
-        BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush | BlockId::Log
-    )
+    block.is_leaf_cutout() || block == BlockId::Log
 }
 
 /// Chunk-local height (exclusive top) of the highest opaque terrain voxel in
 /// each column, or `i32::MIN` when the column has none.
 fn column_tops(chunk: &GeneratedChunk) -> [i32; (CHUNK_SIZE * CHUNK_SIZE) as usize] {
     let mut tops = [i32::MIN; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+    column_tops_into(chunk, &mut tops);
+    tops
+}
+
+/// `column_tops` written into a caller buffer (reset first), for scratch reuse.
+fn column_tops_into(chunk: &GeneratedChunk, tops: &mut [i32; (CHUNK_SIZE * CHUNK_SIZE) as usize]) {
+    tops.fill(i32::MIN);
     for z in 0..CHUNK_SIZE {
         let mut unfinished = (1u64 << CHUNK_SIZE) - 1;
         let row_start = (z * CHUNK_SIZE) as usize;
@@ -768,7 +1012,6 @@ fn column_tops(chunk: &GeneratedChunk) -> [i32; (CHUNK_SIZE * CHUNK_SIZE) as usi
             }
         }
     }
-    tops
 }
 
 /// Median surface of an XZ coarse column, shared by all of its vertical cells.
@@ -893,6 +1136,10 @@ fn scan_coarse_cell(chunk: &GeneratedChunk, lo: IVec3, hi: IVec3, step: i32) -> 
                 if sample == BlockId::Air {
                     continue;
                 }
+                if sample == BlockId::PalmLeaves
+                    && chunk.generator_version >= engine_voxel::PALM_SPECIES_GENERATOR {
+                    continue;
+                }
                 if sample == BlockId::Log {
                     wood += 1;
                 } else if coarse_vegetation(sample) {
@@ -928,33 +1175,180 @@ pub fn coarsened_mesh(chunk: &GeneratedChunk, lod: u8) -> ChunkMesh {
 }
 
 pub(crate) fn coarsened_dry_mesh(chunk: &GeneratedChunk, lod: u8) -> ChunkMesh {
-    build_coarsened_mesh(chunk, lod, false)
+    // `--far-coarse-lod-bias`: past 64 m mesh one tier coarser (off by default).
+    let biased = memory::far_coarse_lod(chunk, lod);
+    let mut mesh = build_coarsened_mesh(chunk, biased, false);
+    memory::compact_finished_mesh(&mut mesh);
+    if biased != lod {
+        memory::note_far_coarse_lod_biased(&mesh);
+    }
+    mesh
+}
+
+/// Deterministic size of one CPU mesh pass (headless `MeshRing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeshMeasure {
+    pub chunks: u64,
+    pub triangles: u64,
+    pub vertex_bytes: u64,
+    pub index_bytes: u64,
+}
+
+impl MeshMeasure {
+    pub fn add(&mut self, other: MeshMeasure) {
+        self.chunks += other.chunks;
+        self.triangles += other.triangles;
+        self.vertex_bytes += other.vertex_bytes;
+        self.index_bytes += other.index_bytes;
+    }
+}
+
+/// Generates each chunk from `cfg` and meshes it on the calling thread:
+/// the exact planner at LOD 0, or the coarsened mesher at LOD 1 when `coarse`.
+/// Reads generated terrain only, so edits never move the numbers.
+/// Pushes each meshed chunk's report-only mesh wall time (ms, generation excluded)
+/// onto `chunk_ms`; those times never feed a hash or the deterministic sizes.
+pub fn measure(cfg: &engine_voxel::WorldSampleConfig, coords: &[IVec3], coarse: bool, chunk_ms: &mut Vec<f64>) -> MeshMeasure {
+    measure_sized(cfg, coords, coarse, chunk_ms, &mut Vec::new())
+}
+
+/// `measure`, also pushing each meshed chunk's vertex + index bytes onto `chunk_bytes`
+/// (read-only footprint spread for the headless chunk report).
+pub fn measure_sized(cfg: &engine_voxel::WorldSampleConfig, coords: &[IVec3], coarse: bool, chunk_ms: &mut Vec<f64>, chunk_bytes: &mut Vec<u64>) -> MeshMeasure {
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let mut out = MeshMeasure::default();
+    for &coord in coords {
+        let Some(chunk) = crate::world::generate_padded(cfg, coord, &never) else { continue };
+        let started = std::time::Instant::now();
+        let mesh = if coarse {
+            build_coarsened_mesh(&chunk, 1, chunk.blocks.contains(&BlockId::Water))
+        } else {
+            match memory::MeshPlan::for_chunk(&chunk, &never, 0) {
+                Some(plan) if plan.vertices > 0 => plan.build_lod(&chunk, 0),
+                _ => ChunkMesh::empty(),
+            }
+        };
+        chunk_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        out.chunks += 1;
+        out.triangles += mesh.indices.len() as u64 / 3;
+        let vertex_bytes = (mesh.vertices.len() * std::mem::size_of::<Vertex3>()) as u64;
+        let index_bytes = (mesh.indices.len() * std::mem::size_of::<u32>()) as u64;
+        out.vertex_bytes += vertex_bytes;
+        out.index_bytes += index_bytes;
+        chunk_bytes.push(vertex_bytes + index_bytes);
+    }
+    out
 }
 
 fn build_coarsened_mesh(chunk: &GeneratedChunk, lod: u8, has_water: bool) -> ChunkMesh {
-    let step = 1i32 << lod.clamp(1, 3);
-    let terrain = coarse_grid(chunk, step);
-    let canopy = canopy::Canopy::new(chunk);
+    // Report-only wall time for the coarse A/B; never feeds mesh contents.
+    let started = std::time::Instant::now();
+    let mesh = build_coarsened_mesh_inner(chunk, lod, has_water);
+    memory::note_coarse_build(u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX));
+    memory::note_coarse_resident(&mesh);
+    mesh
+}
+
+fn build_coarsened_mesh_inner(chunk: &GeneratedChunk, lod: u8, has_water: bool) -> ChunkMesh {
+    // `--coarse-seam-scratch-reuse` (off by default): build in this worker's
+    // scratch buffers and return an exact-fit copy. Contents are identical.
+    // `--coarse-mesh-scratch` (off by default): also reuse this worker's
+    // coarse cell-occupancy grids. Output is identical and exact-fit.
+    if memory::coarse_mesh_scratch_enabled() {
+        return memory::build_with_coarse_seam_scratch(|mesh| {
+            let (mut terrain, mut foliage) = COARSE_GRID_SCRATCH.with(|cell| cell.take());
+            build_coarsened_with(chunk, lod, has_water, mesh, &mut terrain, &mut foliage);
+            memory::note_coarse_grid_scratch(terrain.capacity() + foliage.capacity());
+            let grid_bytes = (terrain.capacity() + foliage.capacity()) * std::mem::size_of::<BlockId>();
+            COARSE_GRID_SCRATCH.with(|cell| cell.set((terrain, foliage)));
+            memory::note_coarse_aux_scratch_held(grid_bytes + coarse_aux_scratch_bytes());
+        });
+    }
+    if memory::coarse_seam_scratch_reuse_enabled() {
+        // The per-chunk temporary coarse grids also come from this worker's
+        // scratch (cleared, capacity kept). Output is identical.
+        return memory::build_with_coarse_seam_scratch(|mesh| {
+            let (mut terrain, mut foliage) = COARSE_GRID_SCRATCH.with(|cell| cell.take());
+            build_coarsened_with(chunk, lod, has_water, mesh, &mut terrain, &mut foliage);
+            memory::note_coarse_grid_scratch(terrain.capacity() + foliage.capacity());
+            COARSE_GRID_SCRATCH.with(|cell| cell.set((terrain, foliage)));
+        });
+    }
     let mut mesh = ChunkMesh::empty();
-    append_coarsened_layer(chunk, step, &terrain, false, &canopy, &mut mesh);
+    build_coarsened_into(chunk, lod, has_water, &mut mesh);
+    mesh
+}
+
+thread_local! {
+    /// Per-worker terrain and foliage coarse grids for `--coarse-mesh-scratch`.
+    /// Bounded: each holds at most `(CHUNK_SIZE / 2)^3` cells.
+    static COARSE_GRID_SCRATCH: std::cell::Cell<(Vec<BlockId>, Vec<BlockId>)> =
+        const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+    /// Per-worker palm-frond segment list for `--coarse-mesh-scratch`.
+    /// Bounded by the palms resident in one chunk.
+    static COARSE_FROND_SCRATCH: std::cell::Cell<Vec<engine_worldgen::PalmSegment>> =
+        const { std::cell::Cell::new(Vec::new()) };
+}
+
+fn build_coarsened_into(chunk: &GeneratedChunk, lod: u8, has_water: bool, mesh: &mut ChunkMesh) {
+    build_coarsened_with(chunk, lod, has_water, mesh, &mut Vec::new(), &mut Vec::new());
+}
+
+fn build_coarsened_with(
+    chunk: &GeneratedChunk,
+    lod: u8,
+    has_water: bool,
+    mesh: &mut ChunkMesh,
+    terrain: &mut Vec<BlockId>,
+    foliage: &mut Vec<BlockId>,
+) {
+    let step = 1i32 << lod.clamp(1, 3);
+    coarse_grid_into(chunk, step, terrain);
+    let terrain: &[BlockId] = terrain;
+    let canopy = canopy::Canopy::new_coarse(chunk);
+    let frond_ao = BlockId::PalmLeaves.surface().ao_strength;
+    if memory::coarse_mesh_scratch_enabled() {
+        // `--coarse-mesh-scratch`: same segments, kept in this worker's list.
+        let mut segments = COARSE_FROND_SCRATCH.with(|cell| cell.take());
+        let before = segments.capacity();
+        palm_fronds::resident_into(chunk, &mut segments);
+        memory::note_coarse_frond_scratch(segments.capacity() <= before);
+        for segment in segments.iter().copied() {
+            palm_fronds::append(mesh, segment, chunk.voxel_meters, frond_ao);
+        }
+        segments.clear();
+        COARSE_FROND_SCRATCH.with(|cell| cell.set(segments));
+    } else {
+        for segment in palm_fronds::resident(chunk) {
+            palm_fronds::append(mesh, segment, chunk.voxel_meters, frond_ao);
+        }
+    }
+    let terrain_first = mesh.vertices.len();
+    append_coarsened_layer(chunk, step, terrain, false, &canopy, mesh);
+    if let Some(macro_normals) = macro_normal::MacroNormals::new(chunk, step) {
+        for vertex in &mut mesh.vertices[terrain_first..] {
+            macro_normals.pack(vertex);
+        }
+    }
     if has_water {
-        append_water_mesh(&mut mesh, chunk);
+        append_coarse_water_mesh(mesh, chunk);
     }
     // Terrain may simplify to eight-voxel cells. Applying that same grid to
     // thin trunks and crowns inflates trees into boxes and changes their
     // silhouette at every terrain LOD boundary. Keep one bounded forest grid.
     if step == 2 {
-        append_coarsened_layer(chunk, 2, &terrain, true, &canopy, &mut mesh);
+        append_coarsened_layer(chunk, 2, terrain, true, &canopy, mesh);
     } else if chunk.blocks.iter().copied().any(coarse_vegetation) {
-        let foliage = coarse_grid(chunk, 2);
-        append_coarsened_layer(chunk, 2, &foliage, true, &canopy, &mut mesh);
+        coarse_grid_into(chunk, 2, foliage);
+        append_coarsened_layer(chunk, 2, foliage, true, &canopy, mesh);
     }
-    mesh
 }
 
-fn coarse_grid(chunk: &GeneratedChunk, step: i32) -> Vec<BlockId> {
+/// Fill `cells` (cleared first) with the chunk's coarse grid at `step`.
+fn coarse_grid_into(chunk: &GeneratedChunk, step: i32, cells: &mut Vec<BlockId>) {
     let n = CHUNK_SIZE / step;
-    let mut cells = Vec::with_capacity((n * n * n) as usize);
+    cells.clear();
+    cells.reserve((n * n * n) as usize);
     for y in 0..n {
         for z in 0..n {
             for x in 0..n {
@@ -964,7 +1358,6 @@ fn coarse_grid(chunk: &GeneratedChunk, step: i32) -> Vec<BlockId> {
             }
         }
     }
-    cells
 }
 
 fn append_coarsened_layer(
@@ -981,9 +1374,37 @@ fn append_coarsened_layer(
     }
     let n = CHUNK_SIZE / step;
     let origin = chunk.chunk * CHUNK_SIZE;
+    let flat_crowns = vegetation_only && memory::far_foliage_capped(chunk);
+    // `--skip-far-coarse-seams`: outer-ring chunks leave out the seam skirts.
+    let skip_seams = !vegetation_only && memory::far_coarse_seams_skipped(chunk);
+    let mut skipped_skirts = 0usize;
     let index = |x: i32, y: i32, z: i32| ((y * n + z) * n + x) as usize;
-    let mut block = vec![BlockId::Air; cells.len()];
-    let tops = (!vegetation_only).then(|| column_tops(chunk));
+    // `--coarse-mesh-scratch`: reuse this worker's layer occupancy grid.
+    let reuse_layer = memory::coarse_mesh_scratch_enabled();
+    let mut block = if reuse_layer {
+        let mut held = COARSE_LAYER_SCRATCH.with(|cell| cell.take());
+        memory::note_coarse_layer_scratch(held.capacity() >= cells.len());
+        held.clear();
+        held.resize(cells.len(), BlockId::Air);
+        held
+    } else {
+        vec![BlockId::Air; cells.len()]
+    };
+    // `--coarse-mesh-scratch`: also reuse this worker's column-top buffer.
+    let mut held_tops: Option<Box<ColumnTops>> = None;
+    let local_tops: ColumnTops;
+    let tops: Option<&ColumnTops> = if vegetation_only {
+        None
+    } else if reuse_layer {
+        let held = COARSE_TOPS_SCRATCH.with(|cell| cell.take());
+        memory::note_coarse_tops_scratch(held.is_some());
+        let mut held = held.unwrap_or_else(|| Box::new([i32::MIN; (CHUNK_SIZE * CHUNK_SIZE) as usize]));
+        column_tops_into(chunk, &mut held);
+        Some(&**held_tops.insert(held))
+    } else {
+        local_tops = column_tops(chunk);
+        Some(&local_tops)
+    };
     for cz in 0..n {
         for cx in 0..n {
             let mut median_twice = None;
@@ -998,8 +1419,10 @@ fn append_coarsened_layer(
                 if vegetation_only
                     || b.is_liquid()
                     || 2 * cy * step + step < *median_twice.get_or_insert_with(|| {
-                        let tops = tops.as_ref().expect("solid layer has column tops");
-                        terrain_median(tops, cx * step, cz * step, step).saturating_mul(2)
+                        // The solid layer always has tops; the fallback is unreachable.
+                        tops.map_or(i32::MAX, |tops| {
+                            terrain_median(tops, cx * step, cz * step, step).saturating_mul(2)
+                        })
                     })
                     // The lower coarse cell already scanned this exact volume
                     // and prefers an opaque terrain block over every other sample.
@@ -1023,7 +1446,7 @@ fn append_coarsened_layer(
             }
         }
     }
-    if let Some(tops) = tops.as_ref() {
+    if let Some(tops) = tops {
         for cz in 0..n {
             for cx in 0..n {
                 let Some(cy) = (0..n).rev().find(|&cy| {
@@ -1079,13 +1502,26 @@ fn append_coarsened_layer(
                 normal: [f32; 3]| {
         // Keep coarse walls and tops on the same grid plane. Moving only the
         // perimeter wall outward separates its top edge from the cap.
-        let quad = [
-            mesh_vertex(chunk, [x0, y0, z0]),
-            mesh_vertex(chunk, [x1, y1, z1]),
-            mesh_vertex(chunk, [x2, y2, z2]),
-            mesh_vertex(chunk, [x3, y3, z3]),
-        ];
-        let face = FaceMaterial::from_block(material, origin + IVec3::new(x0, y0, z0));
+        let is_crown = crown_surface::applies(material);
+        let locals = [[x0, y0, z0], [x1, y1, z1], [x2, y2, z2], [x3, y3, z3]];
+        let quad = locals.map(|local| {
+            let point = mesh_vertex(chunk, local);
+            let corner = IVec3::from_array(local);
+            // Far-foliage cap: crowns stay on the grid, as at LOD 0.
+            if !is_crown || chunk.manyfold_shell || flat_crowns
+                || crown_surface::on_chunk_rim(corner) {
+                return point;
+            }
+            let sample = crown_surface::CrownCorner::sample(corner, step, |p| {
+                let c = p / step;
+                cells[index(c.x, c.y, c.z)]
+            });
+            let offset = sample.offset(corner, step, chunk.voxel_meters);
+            (Vec3::from_array(point) + offset).to_array()
+        });
+        let face = FaceMaterial::from_block(material, origin + IVec3::new(x0, y0, z0))
+            .crystal_tint(chunk, origin + (Vec3::new((x0+x2) as f32, (y0+y2) as f32, (z0+z2) as f32)
+                * 0.5 - Vec3::from_array(normal) * 0.5).floor().as_ivec3());
         let first = mesh.vertices.len();
         push_face(
             &mut mesh.vertices,
@@ -1096,20 +1532,19 @@ fn append_coarsened_layer(
             material.surface(),
             [0.94; 4],
         );
-        // Use the near mesh's lighting metadata, sampled once per coarse face.
-        // Sample in voxel coordinates before any seam overlap or projection.
-        let center = origin.as_vec3()
-            + Vec3::new((x0 + x2) as f32, (y0 + y2) as f32, (z0 + z2) as f32) * 0.5;
+        // The same world-space field as LOD 0, sampled at shared corners.
         let normal = Vec3::from_array(normal);
-        let sky = 4.0 + chunk.sky_visibility(center, normal);
-        let shade = if canopy.is_empty() {
-            1.0
-        } else {
-            canopy.visibility(center + normal * 0.3)
-        };
-        for vertex in &mut mesh.vertices[first..] {
-            vertex.surface[3] = sky;
-            vertex.ao_strength *= shade;
+        for (local, vertex) in locals.into_iter().zip(&mut mesh.vertices[first..]) {
+            let pos = Vec3::from_array(vertex.pos);
+            vertex.surface[3] = canopy::Canopy::pack_sky(
+                chunk.sky_visibility(pos, normal), canopy.visibility(pos + normal * 0.3));
+            if is_crown {
+                // The true one-voxel halo gives both LODs the same density at shared corners.
+                let corner = crown_surface::CrownCorner::sample(IVec3::from_array(local), 1, |p| {
+                    mesh_block_at(chunk, p.to_array())
+                });
+                corner.shade(vertex, !chunk.manyfold_shell);
+            }
         }
     };
     for cz in 0..n {
@@ -1258,7 +1693,10 @@ fn append_coarsened_layer(
                 // an open strip between the top and the curtain.
                 // An emitted side already spans this exact plane. Add a lip
                 // only where that side was culled. Crowns need no terrain lip.
-                if top_exposed && !material.is_liquid() && !vegetation_only {
+                if skip_seams && top_exposed && !material.is_liquid() {
+                    skipped_skirts += usize::from(cx == 0 && west) + usize::from(cx + 1 == n && east)
+                        + usize::from(cz == 0 && north) + usize::from(cz + 1 == n && south);
+                } else if top_exposed && !material.is_liquid() && !vegetation_only {
                     let drop = s as f32;
                     let hang = |vertices: &mut [Vertex3], drop: f32| {
                         let count = vertices.len();
@@ -1353,6 +1791,58 @@ fn append_coarsened_layer(
             }
         }
     }
+    // Each skirt is one quad: four vertices, six indices.
+    memory::note_coarse_seams_skipped(skipped_skirts * 4, skipped_skirts * 6);
+    if reuse_layer {
+        COARSE_LAYER_SCRATCH.with(|cell| cell.set(block));
+        if let Some(held) = held_tops {
+            COARSE_TOPS_SCRATCH.with(|cell| cell.set(Some(held)));
+        }
+    }
+}
+
+/// Bytes this worker keeps in its coarse layer, column-top, frond and water
+/// scratch (report-only; each buffer is taken and put straight back).
+fn coarse_aux_scratch_bytes() -> usize {
+    let layer = COARSE_LAYER_SCRATCH.with(|cell| {
+        let held = cell.take();
+        let bytes = held.capacity() * std::mem::size_of::<BlockId>();
+        cell.set(held);
+        bytes
+    });
+    let tops = COARSE_TOPS_SCRATCH.with(|cell| {
+        let held = cell.take();
+        let bytes = if held.is_some() { std::mem::size_of::<ColumnTops>() } else { 0 };
+        cell.set(held);
+        bytes
+    });
+    let fronds = COARSE_FROND_SCRATCH.with(|cell| {
+        let held = cell.take();
+        let bytes = held.capacity() * std::mem::size_of::<engine_worldgen::PalmSegment>();
+        cell.set(held);
+        bytes
+    });
+    let water = COARSE_WATER_SCRATCH.with(|cell| {
+        let held = cell.take();
+        let bytes = held.as_ref().map_or(0, |(corners, heights)| {
+            corners.capacity() * std::mem::size_of::<((i32, i32, i32), (glam::Vec2, [f32; 3]))>()
+                + heights.capacity() * std::mem::size_of::<((i32, i32, i32), [f32; 2])>()
+        });
+        cell.set(held);
+        bytes
+    });
+    layer + tops + fronds + water
+}
+
+/// Column tops for one chunk, `CHUNK_SIZE * CHUNK_SIZE` columns.
+type ColumnTops = [i32; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+
+thread_local! {
+    /// Per-worker layer occupancy grid for `--coarse-mesh-scratch`.
+    /// Bounded: at most `(CHUNK_SIZE / 2)^3` cells.
+    static COARSE_LAYER_SCRATCH: std::cell::Cell<Vec<BlockId>> = const { std::cell::Cell::new(Vec::new()) };
+    /// Per-worker column-top buffer for `--coarse-mesh-scratch`. Fixed size.
+    static COARSE_TOPS_SCRATCH: std::cell::Cell<Option<Box<ColumnTops>>> = const { std::cell::Cell::new(None) };
 }
 
 fn emit_oriented_box(
@@ -1451,7 +1941,7 @@ fn flame_offset(axis: Vec3, x: f32, y: f32, z: f32) -> Vec3 {
         return Vec3::new(x, y, z);
     }
     let side = axis.cross(if axis.z.abs() < 0.9 { Vec3::Z } else { Vec3::X }).normalize_or_zero();
-    let binormal = axis.cross(side).normalize_or_zero();
+    let binormal = side.cross(axis);
     side * x + axis * y + binormal * z
 }
 
@@ -1462,7 +1952,7 @@ fn gravity_torch_span(block: BlockId, up: Vec3) -> Option<(Vec3, Vec3, Vec3)> {
         return None;
     }
     let support = block.torch_support_offset().map(|o| o.as_vec3()).unwrap_or(Vec3::NEG_Y);
-    let floor = block == BlockId::Torch || support.normalize_or_zero().dot(-up) > 0.7;
+    let floor = block.torch_shape() == BlockId::Torch || support.normalize_or_zero().dot(-up) > 0.7;
     if floor {
         let foot = Vec3::splat(0.5) - up * 0.44;
         let head = foot + up * 0.66;
@@ -1471,28 +1961,32 @@ fn gravity_torch_span(block: BlockId, up: Vec3) -> Option<(Vec3, Vec3, Vec3)> {
     let wall = support.normalize_or_zero();
     let foot = Vec3::splat(0.5) + wall * 0.42 - up * 0.08;
     let head = foot - wall * 0.16 + up * 0.40;
-    Some((foot, head, head + up * 0.06))
+    Some((foot, head, head + (head - foot).normalize_or_zero() * 0.08))
 }
 
 pub(crate) fn placed_torch_flame(cell: IVec3, block: BlockId, scale: f32, generator: u32, manyfold: bool) -> glam::DVec3 {
     let up = if !manyfold && engine_worldgen::manyfold::shell_curve(generator).is_some() { Vec3::Y } else { (-engine_worldgen::manyfold::acceleration_for(generator, (cell.as_vec3() + Vec3::splat(0.5)) * scale))
         .try_normalize().unwrap_or(Vec3::Y) };
-    let point = gravity_torch_span(block, up).map(|(_, _, flame)| flame).unwrap_or_else(|| match block {
-        BlockId::TorchWallNorth => Vec3::new(0.50, 0.77, 0.73),
-        BlockId::TorchWallSouth => Vec3::new(0.50, 0.77, 0.27),
-        BlockId::TorchWallWest => Vec3::new(0.73, 0.77, 0.50),
-        BlockId::TorchWallEast => Vec3::new(0.27, 0.77, 0.50),
+    let point = gravity_torch_span(block, up).map(|(_, _, flame)| flame).unwrap_or_else(|| match block.torch_shape() {
+        BlockId::TorchWallNorth => Vec3::new(0.50, 0.70, 0.76) + Vec3::new(0.0, 0.40, -0.16).normalize() * 0.08,
+        BlockId::TorchWallSouth => Vec3::new(0.50, 0.70, 0.24) + Vec3::new(0.0, 0.40, 0.16).normalize() * 0.08,
+        BlockId::TorchWallWest => Vec3::new(0.76, 0.70, 0.50) + Vec3::new(-0.16, 0.40, 0.0).normalize() * 0.08,
+        BlockId::TorchWallEast => Vec3::new(0.24, 0.70, 0.50) + Vec3::new(0.16, 0.40, 0.0).normalize() * 0.08,
         _ => Vec3::new(0.50, 0.80, 0.50),
     });
     let anchor = block.torch_anchor();
     (cell.as_dvec3() + anchor.as_dvec3()) * f64::from(scale) + (point - anchor).as_dvec3()
 }
 
-fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8, compact: bool) {
-    for lz in 0..CHUNK_SIZE {
-        for lx in 0..CHUNK_SIZE {
-            for ly in 0..CHUNK_SIZE {
-                let local = [lx, ly, lz];
+fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8, compact: bool, listed: Option<&[[i32; 3]]>) {
+    let scan = || (0..CHUNK_SIZE).flat_map(|lz| (0..CHUNK_SIZE).flat_map(move |lx| (0..CHUNK_SIZE).map(move |ly| [lx, ly, lz])));
+    let cells: Box<dyn Iterator<Item = [i32; 3]> + '_> = match listed {
+        Some(list) => Box::new(list.iter().copied()),
+        None => Box::new(scan()),
+    };
+    {
+        {
+            for local in cells {
                 let block = mesh_block_at(chunk_data, local);
                 if !block.is_torch() {
                     continue;
@@ -1510,9 +2004,9 @@ fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8,
                 let local_up = torch_local_up(chunk_data, base + Vec3::splat(0.5));
                 let flame_axis = local_up;
 
-                let (shaft_start, shaft_end, flame_center) = if let Some((foot, head, flame)) = gravity_torch_span(block, local_up) {
+                let (shaft_start, shaft_end, _) = if let Some((foot, head, flame)) = gravity_torch_span(block, local_up) {
                     (base + foot, base + head, base + flame)
-                } else { match block {
+                } else { match block.torch_shape() {
                     BlockId::Torch => (
                         base + Vec3::new(0.50, 0.06, 0.50),
                         base + Vec3::new(0.50, 0.72, 0.50),
@@ -1545,10 +2039,14 @@ fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8,
                     _ => continue,
                 } };
 
-                emit_oriented_box(mesh, shaft_start, shaft_end, 0.045, wood_color, surface);
+                let axis = (shaft_end - shaft_start).normalize_or_zero();
+                let flame_center = shaft_end + axis * 0.08;
+                if compact || lod >= 2 {
+                    emit_oriented_box(mesh, shaft_start, shaft_end, 0.035, wood_color, surface);
+                }
                 // Dense player builds must fit the minimum worker allowance.
                 // Retain every handle and light position, replacing collar/ring
-                // detail with a bounded emissive volume above 1024 lights/chunk.
+                // detail with a bounded emissive volume when the chunk exceeds its torch budget.
                 if compact {
                     let mut flame = surface;
                     flame.detail_strength = -2.0;
@@ -1570,24 +2068,11 @@ fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8,
                     scale_torch_vertices(mesh, first_vertex, base, block, chunk_data.voxel_meters);
                     continue;
                 }
-                let axis = (shaft_end - shaft_start).normalize_or_zero();
                 let mut metal = surface;
                 metal.roughness = 0.38;
                 metal.specular = 0.65;
                 if lod < 2 {
-                    // A bound leather grip reads clearly even on the angled mounts.
-                    for distance in [0.29, 0.35, 0.41] {
-                        let grip = shaft_end - axis * distance;
-                        emit_oriented_box(
-                            mesh,
-                            grip - axis * 0.022,
-                            grip + axis * 0.022,
-                            0.051,
-                            prop_palette::LEATHER,
-                            surface,
-                        );
-                    }
-                    if block != BlockId::Torch {
+                    if block.torch_shape() != BlockId::Torch {
                         let wall = block.torch_support_offset().unwrap().as_vec3();
                         let plate = base + Vec3::new(0.5, 0.38, 0.5) + wall * 0.475;
                         emit_oriented_box(
@@ -1608,160 +2093,45 @@ fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8,
                         );
                     }
                 }
-                for distance in [0.07, 0.19] {
-                    if lod >= 2 {
-                        continue;
+                if lod < 2 {
+                    let helper=if axis.y.abs()>0.92 {Vec3::X} else {Vec3::Y};
+                    let side=axis.cross(helper).normalize_or_zero();
+                    let across=side.cross(axis).normalize_or_zero();
+                    let length=(shaft_end-shaft_start).length();
+                    for face in torch_flame::body(block.torch_tier().unwrap_or(0)).iter() {
+                        let quad=face.corners.map(|p| {
+                            let along=if p.y<0.72 {(p.y-0.72)*length/0.66} else {p.y-0.72};
+                            (shaft_end+axis*along+side*p.x+across*p.z).to_array()
+                        });
+                        push_face(&mut mesh.vertices,&mut mesh.indices,quad,face.color,
+                            normal_from_quad(quad),if face.metal {metal} else {surface},[1.0;4]);
                     }
-                    let collar = shaft_end - axis * distance;
-                    emit_oriented_box(
-                        mesh,
-                        collar - axis * 0.018,
-                        collar + axis * 0.018,
-                        0.061,
-                        prop_palette::IRON,
-                        metal,
-                    );
+                } else {
+                    emit_oriented_box(mesh,shaft_end,flame_center,0.055,[0.18,0.105,0.065],surface);
                 }
-                let mut ember = surface;
-                ember.detail_strength = -1.0;
-                emit_oriented_box(
-                    mesh,
-                    shaft_end - (shaft_end - shaft_start).normalize_or_zero() * 0.05,
-                    shaft_end + flame_axis * 0.08,
-                    0.065,
-                    ember_color,
-                    ember,
-                );
-
-                // Six-sided tapered volume: a bright belly and an asymmetric tip.
-                // Explicit materials keep wall-mounted flames aligned with their mesh.
-                let rings = [
-                    (-0.08, 0.045, 0.0),
-                    (0.01, 0.10, 0.0),
-                    (0.13, 0.055, 0.018),
-                    (0.27, 0.003, 0.045),
-                ];
-                // Keep the emissive silhouette stable across chunk LOD swaps.
-                // Small non-emissive fittings still disappear in the far mesh.
-                let sides = 6;
-                // One colour per ring; each band interpolates between its two
-                // rings, so the flame runs yellow core -> orange -> red tip with
-                // no flat stripes.
-                let ring_colors = [
-                    [1.0, 0.88, 0.47],
-                    flame_color,
-                    [1.0, 0.42, 0.09],
-                    [1.0, 0.29, 0.055],
-                ];
-                // Height of each ring as a 0..1 lift, measured from the base ring.
-                let ring_lift = rings.map(|ring| (ring.0 - rings[0].0) / (rings[3].0 - rings[0].0));
-                for band in 0..3 {
-                    let mut flame = surface;
-                    flame.detail_strength = -2.0;
-                    for side in 0..sides {
-                        let point = |ring: usize, side: usize| {
-                            let (height, radius, bend) = rings[ring];
-                            let angle = side as f32 * std::f32::consts::TAU / sides as f32;
-                            (flame_center
-                                + flame_offset(
-                                    flame_axis,
-                                    angle.cos() * radius + bend,
-                                    height,
-                                    angle.sin() * radius,
-                                ))
-                            .to_array()
-                        };
-                        let quad = [
-                            point(band, side),
-                            point(band + 1, side),
-                            point(band + 1, side + 1),
-                            point(band, side + 1),
-                        ];
-                        let first_vertex = mesh.vertices.len();
+                let wick = torch_flame::wick();
+                for (quads, color, is_wick) in [
+                    (wick.as_slice(), ember_color, true),
+                    (torch_flame::QUADS.as_slice(), flame_color, false),
+                ] {
+                    for local in quads {
+                        let quad = local.map(|p| {
+                            (flame_center + flame_offset(if is_wick { axis } else { flame_axis }, p.x, p.y, p.z)).to_array()
+                        });
+                        let first = mesh.vertices.len();
                         push_face(
-                            &mut mesh.vertices,
-                            &mut mesh.indices,
-                            quad,
-                            ring_colors[band],
-                            normal_from_quad(quad),
-                            flame,
-                            [1.0; 4],
+                            &mut mesh.vertices, &mut mesh.indices, quad, color,
+                            normal_from_quad(quad), surface, [1.0; 4],
                         );
-                        // quad order is [bottom, top, top, bottom] along the band.
-                        shade_flame_corners(
-                            mesh,
-                            first_vertex,
-                            [
-                                ring_colors[band],
-                                ring_colors[band + 1],
-                                ring_colors[band + 1],
-                                ring_colors[band],
-                            ],
-                            [
-                                ring_lift[band],
-                                ring_lift[band + 1],
-                                ring_lift[band + 1],
-                                ring_lift[band],
-                            ],
-                        );
-                    }
-                }
-                {
-                    // A smaller tongue breaks the single-cone silhouette.
-                    let mut flame = surface;
-                    flame.detail_strength = -2.0;
-                    let foot = flame_center + flame_offset(flame_axis, -0.065, 0.025, 0.0);
-                    let belly = flame_center + flame_offset(flame_axis, -0.105, 0.12, 0.0);
-                    let tip = flame_center + flame_offset(flame_axis, -0.08, 0.225, 0.015);
-                    let lift_at = |height: f32| (height - rings[0].0) / (rings[3].0 - rings[0].0);
-                    let (foot_lift, belly_lift, tip_lift) =
-                        (lift_at(0.025), lift_at(0.12), lift_at(0.225));
-                    for side in 0..4 {
-                        let a = side as f32 * std::f32::consts::FRAC_PI_2;
-                        let b = a + std::f32::consts::FRAC_PI_2;
-                        let va = flame_offset(flame_axis, a.cos(), 0.0, a.sin());
-                        let vb = flame_offset(flame_axis, b.cos(), 0.0, b.sin());
-                        for (index, quad) in [
-                            [
-                                foot + va * 0.025,
-                                belly + va * 0.035,
-                                belly + vb * 0.035,
-                                foot + vb * 0.025,
-                            ],
-                            [
-                                belly + va * 0.035,
-                                tip + va * 0.002,
-                                tip + vb * 0.002,
-                                belly + vb * 0.035,
-                            ],
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            let quad = quad.map(|v| v.to_array());
-                            let quad_first = mesh.vertices.len();
-                            push_face(
-                                &mut mesh.vertices,
-                                &mut mesh.indices,
-                                quad,
-                                [1.0, 0.42, 0.09],
-                                normal_from_quad(quad),
-                                flame,
-                                [1.0; 4],
-                            );
-                            let lifts = if index == 0 {
-                                [foot_lift, belly_lift, belly_lift, foot_lift]
-                            } else {
-                                [belly_lift, tip_lift, tip_lift, belly_lift]
-                            };
-                            shade_flame_corners(mesh, quad_first, [[1.0, 0.42, 0.09]; 4], lifts);
+                        for (vertex, &point) in mesh.vertices[first..].iter_mut().zip(local) {
+                            let [x, z, tag] = torch_flame::fuel_surface(point, is_wick);
+                            vertex.surface[0] = x;
+                            vertex.surface[1] = z;
+                            vertex.surface[3] = tag;
                         }
                     }
                 }
-                // Two embers lift off the flame tip. Each is a pair of crossed
-                // quads that the shader animates. ao_strength carries the corner
-                // id ((quad * 4 + corner + 1) / 8) and surface[0] the spark seed;
-                // surface[3] = -4 marks a spark, so it is not swayed as flame.
+                // Crossed spark quads rise from the sides of the fuel crown.
                 let spark_hash = |spark: usize, k: f32| {
                     ((spark as f32 * 19.19 + k * 7.31 + base.x * 12.9898 + base.z * 78.233).sin()
                         * 43_758.547)
@@ -1770,33 +2140,21 @@ fn append_torch_mesh(mesh: &mut ChunkMesh, chunk_data: &GeneratedChunk, lod: u8,
                 };
                 let mut spark_surface = surface;
                 spark_surface.detail_strength = -4.0;
-                for spark in 0..3 {
-                    let center = flame_center
-                        + flame_offset(
-                            flame_axis,
-                            (spark_hash(spark, 1.0) - 0.5) * 0.05,
-                            // Spawn near the tip (flame top is about 0.27 m) and rise out.
-                            0.20 + spark_hash(spark, 4.0) * 0.04,
-                            (spark_hash(spark, 2.0) - 0.5) * 0.05,
-                        );
+                for spark in 0..6 {
                     let seed = spark_hash(spark, 3.0);
-                    let half = 0.008;
-                    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-                    for quad_kind in 0..2usize {
-                        let quad = corners.map(|(cx, cy)| {
-                            let offset = if quad_kind == 0 {
-                                Vec3::new(cx * half, cy * half, 0.0)
-                            } else {
-                                Vec3::new(0.0, cy * half, cx * half)
-                            };
-                            (center + offset).to_array()
-                        });
+                    let angle = (spark as f32 + seed * 0.4) * std::f32::consts::TAU / 6.0;
+                    let center = flame_center + flame_offset(
+                        flame_axis, angle.cos() * 0.066, 0.015, angle.sin() * 0.066,
+                    );
+                    for quad_kind in 0..2 {
+                        let quad = torch_flame::spark_quad(quad_kind)
+                            .map(|offset| (center + offset).to_array());
                         let quad_first = mesh.vertices.len();
                         push_face(
                             &mut mesh.vertices,
                             &mut mesh.indices,
                             quad,
-                            [1.0, 0.85, 0.45],
+                            torch_flame::SPARK_COLOR,
                             normal_from_quad(quad),
                             spark_surface,
                             [1.0; 4],
@@ -1828,7 +2186,13 @@ fn scale_torch_vertices(
             // Store the offset back to the torch cell for the live flame lookup.
             let owner_offset = cell.as_ivec3() - Vec3::from_array(vertex.pos).floor().as_ivec3();
             let packed = owner_offset + IVec3::splat(8);
-            vertex.surface[1] = -1024.0 - (packed.x + 16 * packed.y + 256 * packed.z) as f32;
+            // Integer part owns the extinguishing lookup; the fractional part
+            // preserves the flame's local z coordinate. Never feed the packed
+            // owner offset into the interpolated procedural fire field.
+            let flame_z = if vertex.surface[3] > -3.5 {
+                0.05 + 0.9 * ((vertex.surface[1] + 2.0) * 0.25).clamp(0.0, 1.0)
+            } else { 0.0 };
+            vertex.surface[1] = -1024.0 - (packed.x + 16 * packed.y + 256 * packed.z) as f32 - flame_z;
         }
     }
 }
@@ -1875,9 +2239,9 @@ fn water_ramp_corner_height(f: water_motion::Fills, x: i32, z: i32, row: i32) ->
         let (mut sum, mut count, mut low, mut high) = (0.0, 0u32, false, false);
         for (cx, cz) in [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)] {
             let top = if water(cx, a + 1, cz) {
-                // A ramp through a solid ledge hides below the bed and tears
-                // against the ground. Keep a waterfall face at solid steps.
-                if chunk.get_world(IVec3::new(cx, a, cz)).is_opaque() {
+                // Ramps join a continuous water column. A solid ledge or an
+                // unsupported upper cell needs a separate spilling face.
+                if !water(cx, a, cz) {
                     continue 'pair;
                 }
                 if water(cx, a + 2, cz) {
@@ -1886,6 +2250,11 @@ fn water_ramp_corner_height(f: water_motion::Fills, x: i32, z: i32, row: i32) ->
                 high = true;
                 a + 1
             } else if water(cx, a, cz) {
+                // Both fill views share the current blocks. Water that was
+                // dry in the previous view leaves room for its old ramp.
+                if !matches!(chunk.get_world(IVec3::new(cx, a + 1, cz)), BlockId::Air | BlockId::Water) {
+                    continue 'pair;
+                }
                 low = true;
                 a
             } else {
@@ -1900,6 +2269,10 @@ fn water_ramp_corner_height(f: water_motion::Fills, x: i32, z: i32, row: i32) ->
         }
     }
     None
+}
+
+fn water_drain_rim(chunk: &GeneratedChunk, p: IVec3) -> bool {
+    chunk.get_world(p) == BlockId::Water && chunk.get_world(p - IVec3::Y).is_opaque()
 }
 
 /// True when a free water surface sits one row above or below a neighbouring
@@ -1939,6 +2312,14 @@ pub fn exact_water_mesh_bytes_upper_bound(chunk: &GeneratedChunk) -> usize {
                     // A ramped free surface can rise above its voxel and need a
                     // wall on any side, including toward an opaque neighbour.
                     faces += 4;
+                    // A draining surface can add one vertex and six indices.
+                    if blocks[i - plane] == BlockId::Water
+                        && [i + 1, i - 1, i + row_stride, i - row_stride].into_iter().any(|side| {
+                            blocks[side] == BlockId::Water && blocks[side - plane].is_opaque()
+                        })
+                    {
+                        faces += 1;
+                    }
                     continue;
                 }
                 for side in [i + 1, i - 1, i + row_stride, i - row_stride] {
@@ -1963,10 +2344,84 @@ pub fn exact_water_mesh_bytes_upper_bound(chunk: &GeneratedChunk) -> usize {
 pub(crate) fn water_mesh(chunk: &GeneratedChunk) -> ChunkMesh {
     let mut mesh=ChunkMesh::empty();
     append_water_mesh(&mut mesh,chunk);
+    memory::compact_finished_mesh(&mut mesh);
     mesh
 }
 
 fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
+    append_water_mesh_skirts(mesh, chunk, false);
+}
+
+/// Water for an LOD build. `--far-coarse-lod-bias` (off by default) leaves out
+/// the interior water-to-water walls at LOD 2 and above beyond 64 m. The tier
+/// is the biased one, so a wet LOD 1 chunk past 64 m counts as LOD 2 here.
+pub(crate) fn append_lod_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk, lod: u8) {
+    let tier = memory::far_coarse_lod(chunk, lod);
+    append_water_mesh_skirts(mesh, chunk, memory::far_water_skirts_skipped(chunk, tier));
+}
+
+/// Water mesh [(triangles, bytes)] with every wall, then with interior
+/// water-to-water walls left out; for the headless A/B, touches no counters.
+pub(crate) fn water_skirt_ab(chunk: &GeneratedChunk) -> [(u64, u64); 2] {
+    let mut out = [(0u64, 0u64); 2];
+    for (slot, skip) in out.iter_mut().zip([false, true]) {
+        let mut mesh = ChunkMesh::empty();
+        let mut skipped = 0usize;
+        append_water_faces(&mut mesh, chunk, skip, &mut skipped);
+        *slot = ((mesh.indices.len() / 3) as u64, memory::mesh_bytes(mesh.vertices.len(), mesh.indices.len()) as u64);
+    }
+    out
+}
+
+fn append_water_mesh_skirts(mesh: &mut ChunkMesh, chunk: &GeneratedChunk, skip_interior_skirts: bool) {
+    let mut skipped_skirts = 0usize;
+    append_water_faces(mesh, chunk, skip_interior_skirts, &mut skipped_skirts);
+    memory::note_far_water_skirts_skipped(skipped_skirts);
+}
+
+/// Water rim-corner caches; cleared every row, so contents never carry over.
+type WaterCornerMaps = (
+    crate::fast_hash::FastMap<(i32, i32, i32), (glam::Vec2, [f32; 3])>,
+    crate::fast_hash::FastMap<(i32, i32, i32), [f32; 2]>,
+);
+
+thread_local! {
+    /// Per-worker water corner caches for coarse builds under `--coarse-mesh-scratch`.
+    /// Bounded: holds at most one water layer's rim corners.
+    static COARSE_WATER_SCRATCH: std::cell::Cell<Option<WaterCornerMaps>> = const { std::cell::Cell::new(None) };
+}
+
+/// Coarse-build water. `--coarse-mesh-scratch` (off by default) reuses this
+/// worker's corner caches; faces are identical to `append_water_mesh`.
+fn append_coarse_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
+    if !memory::coarse_mesh_scratch_enabled() {
+        append_water_mesh(mesh, chunk);
+        return;
+    }
+    let held = COARSE_WATER_SCRATCH.with(|cell| cell.take());
+    memory::note_coarse_water_scratch(held.is_some());
+    let (mut surface_corners, mut corner_heights) = held.unwrap_or_default();
+    let mut skipped_skirts = 0usize;
+    append_water_faces_with(mesh, chunk, false, &mut skipped_skirts, &mut surface_corners, &mut corner_heights);
+    memory::note_far_water_skirts_skipped(skipped_skirts);
+    surface_corners.clear();
+    corner_heights.clear();
+    COARSE_WATER_SCRATCH.with(|cell| cell.set(Some((surface_corners, corner_heights))));
+}
+
+fn append_water_faces(mesh: &mut ChunkMesh, chunk: &GeneratedChunk, skip_interior_skirts: bool, skipped_skirts: &mut usize) {
+    let (mut surface_corners, mut corner_heights) = WaterCornerMaps::default();
+    append_water_faces_with(mesh, chunk, skip_interior_skirts, skipped_skirts, &mut surface_corners, &mut corner_heights);
+}
+
+fn append_water_faces_with(
+    mesh: &mut ChunkMesh,
+    chunk: &GeneratedChunk,
+    skip_interior_skirts: bool,
+    skipped_skirts: &mut usize,
+    surface_corners: &mut crate::fast_hash::FastMap<(i32, i32, i32), (glam::Vec2, [f32; 3])>,
+    corner_heights: &mut crate::fast_hash::FastMap<(i32, i32, i32), [f32; 2]>,
+) {
     const ROW: usize = PADDED_CHUNK_SIZE as usize;
     const PLANE: usize = ROW * ROW;
     // Corners of a unit cell in the order the top quad is emitted.
@@ -1974,9 +2429,19 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
     let now = water_motion::Fills::now(chunk);
     let shown = water_motion::Fills::shown(chunk);
     let clock = chunk.water_motion.vertex_clock();
-    let mut surface_corners = crate::fast_hash::FastMap::default();
     let origin = chunk.chunk * CHUNK_SIZE;
     for y in 0..CHUNK_SIZE {
+        surface_corners.clear();
+        corner_heights.clear();
+        // Top and side faces repeatedly ask for the same shared rim heights.
+        // Keep at most the current row and the two adjoining rows of corners.
+        let corner_heights = std::cell::RefCell::new(&mut *corner_heights);
+        let height_at = |x, z, row| {
+            *corner_heights.borrow_mut().entry((x, z, row)).or_insert_with(|| {
+                let current = water_corner_height(now, x, z, row);
+                [current, shown.map_or(current, |f| water_corner_height(f, x, z, row))]
+            })
+        };
         for z in 0..CHUNK_SIZE {
             let start = GeneratedChunk::local_index(1, y + 1, z + 1);
             let row = &chunk.blocks[start..start + CHUNK_SIZE as usize];
@@ -1992,13 +2457,22 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                     free_water_height(chunk.water_fill(p))
                 };
                 // Surface height at a lattice corner. Submerged water is full height.
-                let top_at = |f: water_motion::Fills, cx: i32, cz: i32| {
+                let top_at = |frame: usize, cx: i32, cz: i32| {
                     if h >= 1.0 {
                         1.0
                     } else {
-                        water_corner_height(f, cx, cz, p.y)
+                        height_at(cx, cz, p.y)[frame]
                     }
                 };
+                // A free jet contracts below the lip. Both cells at a vertical
+                // join use the same pair of rows, including across a chunk halo.
+                let open_sides = |i: usize| [i - 1, i + 1, i - ROW, i + ROW].into_iter()
+                    .all(|side| chunk.blocks[side] == BlockId::Air);
+                let airborne = (h >= 1.0 || chunk.blocks[index - PLANE] == BlockId::Water)
+                    && open_sides(index);
+                let narrow_top = airborne && h >= 1.0 && open_sides(index + PLANE);
+                let narrow_bottom = airborne && chunk.blocks[index - PLANE] == BlockId::Water
+                    && open_sides(index - PLANE);
                 let base = p.as_vec3();
                 for (axis, stride) in [1, PLANE, ROW].into_iter().enumerate() {
                     for positive in [false, true] {
@@ -2006,12 +2480,12 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                         offset[axis] = if positive { 1 } else { -1 };
                         let neighbor_index = if positive { index + stride } else { index - stride };
                         let neighbor = chunk.blocks[neighbor_index];
-                        // A generated channel can end at a ledge above another
-                        // reach. Extend the bottom wall to the receiving pool.
-                        let cascade_floor = if axis != 1 && neighbor == BlockId::Air
+                        // Pull a spill away from the solid shaft wall and into
+                        // the receiving water. A vertical face overlaps the rock.
+                        let local_spill = axis != 1 && neighbor == BlockId::Air
                             && chunk.blocks[index - PLANE].is_opaque()
-                            && chunk.blocks[neighbor_index - PLANE] == BlockId::Water
-                        {
+                            && chunk.blocks[neighbor_index - PLANE] == BlockId::Water;
+                        let cascade_floor = if local_spill {
                             let receiving = p + offset - IVec3::Y;
                             Some(free_water_height(chunk.water_fill(receiving)) - 1.0)
                         } else if axis != 1 && neighbor == BlockId::Air
@@ -2049,11 +2523,11 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                                 if h >= 1.0 {
                                     continue;
                                 }
-                                let top = |f| CELLS.map(|(i, j)| {
-                                    Vec3::new(i as f32, top_at(f, p.x + i, p.z + j), j as f32)
+                                let top = |frame| CELLS.map(|(i, j)| {
+                                    Vec3::new(i as f32, top_at(frame, p.x + i, p.z + j), j as f32)
                                 });
-                                let rel = top(now);
-                                (rel, shown.map_or(rel, top))
+                                let rel = top(0);
+                                (rel, shown.map_or(rel, |_| top(1)))
                             } else {
                                 if !neighbor.is_empty() {
                                     continue;
@@ -2066,27 +2540,33 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                             if neighbor.is_opaque() && above.is_opaque() {
                                 continue;
                             }
+                            // Far LOD bias: a wall between two water cells is a
+                            // sub-cell step inside the body; drop it.
+                            if skip_interior_skirts && neighbor == BlockId::Water {
+                                *skipped_skirts += 1;
+                                continue;
+                            }
                             // The wall's foot is the neighbour's surface at the shared
                             // corners: its free level if it has one, the full voxel
                             // (or a ramp above it) if water sits above it, a lower
                             // neighbour's ramp where it rises into this row, and
                             // the floor if it is dry. Beside an opaque cell only a
                             // ramp risen above this voxel needs a wall.
-                            let floor_at = |f: water_motion::Fills, cx: i32, cz: i32| match neighbor {
+                            let floor_at = |frame: usize, cx: i32, cz: i32| match neighbor {
                                 n if n.is_opaque() => 1.0,
                                 BlockId::Water if above != BlockId::Water => {
-                                    water_corner_height(f, cx, cz, p.y)
+                                    height_at(cx, cz, p.y)[frame]
                                 }
                                 BlockId::Water
                                     if chunk.get_world(p + offset + IVec3::Y * 2)
                                         != BlockId::Water =>
                                 {
-                                    1.0 + water_corner_height(f, cx, cz, p.y + 1)
+                                    1.0 + height_at(cx, cz, p.y + 1)[frame]
                                 }
                                 BlockId::Water => 1.0,
                                 BlockId::Air if let Some(floor) = cascade_floor => floor,
                                 _ if chunk.blocks[neighbor_index - PLANE] == BlockId::Water => {
-                                    (water_corner_height(f, cx, cz, p.y - 1) - 1.0).max(0.0)
+                                    (height_at(cx, cz, p.y - 1)[frame] - 1.0).max(0.0)
                                 }
                                 _ => 0.0,
                             };
@@ -2096,9 +2576,9 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                             } else {
                                 ((p.x, p.z + plane), (p.x + 1, p.z + plane))
                             };
-                            let wall = |f| {
-                                let (b0, b1) = (floor_at(f, e0.0, e0.1), floor_at(f, e1.0, e1.1));
-                                let (t0, t1) = (top_at(f, e0.0, e0.1), top_at(f, e1.0, e1.1));
+                            let wall = |frame| {
+                                let (b0, b1) = (floor_at(frame, e0.0, e0.1), floor_at(frame, e1.0, e1.1));
+                                let (t0, t1) = (top_at(frame, e0.0, e0.1), top_at(frame, e1.0, e1.1));
                                 let pl = plane as f32;
                                 let quad = if axis == 0 {
                                     [
@@ -2117,25 +2597,58 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                                 };
                                 (quad, t0 <= b0 && t1 <= b1)
                             };
-                            let (rel, shared) = wall(now);
+                            let (mut rel, shared) = wall(0);
                             if shared {
                                 // Shared surface on both sides: no wall.
                                 continue;
                             }
-                            (rel, shown.map_or(rel, |f| wall(f).0))
+                            let mut was = shown.map_or(rel, |_| wall(1).0);
+                            if let Some(floor) = cascade_floor.filter(|_| local_spill) {
+                                let mouth = p + offset;
+                                let along = if axis == 0 { IVec3::Z } else { IVec3::X };
+                                let inset = (-floor * 0.35).min(0.25);
+                                // Contributing edges of a shaft meet at the same
+                                // inset corner. Open stretches keep a straight foot.
+                                for (i, side) in [(0, -along), (if axis == 0 { 3 } else { 1 }, along)] {
+                                    let mut inward = offset;
+                                    if water_drain_rim(chunk, mouth + side) {
+                                        inward -= side;
+                                    }
+                                    let shift = inward.as_vec3() * inset;
+                                    rel[i] += shift;
+                                    was[i] += shift;
+                                }
+                            }
+                            (rel, was)
                         };
-                        let (quad, was) = if positive {
+                        let (mut quad, was) = if positive {
                             (rel, was)
                         } else {
                             ([rel[3], rel[2], rel[1], rel[0]], [was[3], was[2], was[1], was[0]])
                         };
                         let first = mesh.vertices.len();
+                        let shaped_jet = axis != 1 && (narrow_top || narrow_bottom);
+                        if shaped_jet {
+                            for corner in &mut quad {
+                                if (narrow_top && corner.y >= 1.0) || (narrow_bottom && corner.y == 0.0) {
+                                    corner.x = corner.x * 0.70 + 0.15;
+                                    corner.z = corner.z * 0.70 + 0.15;
+                                }
+                            }
+                        }
+                        let normal = if local_spill || shaped_jet {
+                            let a = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
+                            let b = (quad[2] - quad[0]).cross(quad[3] - quad[0]);
+                            (a + b).normalize().to_array()
+                        } else {
+                            face_normal_from_axis(axis, positive)
+                        };
                         push_face(
                             &mut mesh.vertices,
                             &mut mesh.indices,
                             quad.map(|c| (base + c).to_array()),
                             BlockId::Water.color(p),
-                            face_normal_from_axis(axis, positive),
+                            normal,
                             BlockId::Water.surface(),
                             [1.0; 4],
                         );
@@ -2150,12 +2663,15 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                                 }
                             }
                         }
-                        // A shoreline on solid ground has no downward current.
-                        // Only a wall beside a lower receiving cell carries a fall.
+                        // Water sheets end at a dry bank and at the streaming
+                        // handoff. Only aerate a wall with a confirmed receiver
+                        // or a free jet, not an exposed side over empty space.
                         let falling = axis != 1
                             && neighbor.is_empty()
                             && (cascade_floor.is_some()
-                                || matches!(chunk.blocks[neighbor_index - PLANE], BlockId::Air | BlockId::Water));
+                                || airborne
+                                || (chunk.blocks[index - PLANE] == BlockId::Water
+                                    && chunk.blocks[neighbor_index - PLANE] == BlockId::Water));
                         for (v, (c, w)) in mesh.vertices[first..].iter_mut().zip(quad.iter().zip(&was)) {
                             let flow = if axis == 1 && positive {
                                 let (cx, cz) = (p.x + c.x as i32, p.z + c.z as i32);
@@ -2174,16 +2690,17 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                                                 .map(|(_, head)| head)
                                         });
                                         let current = water_motion::corner_flow(planned);
+                                        if let Some(head) = planned.into_iter().flatten().reduce(f32::max) {
+                                            let downstream = engine_worldgen::geo::river_direction(
+                                                &cfg, cfg.world_x(cx), cfg.world_z(cz), head * chunk.voxel_meters,
+                                            );
+                                            if downstream.length_squared() > 0.0 {
+                                                let speed = current.dot(downstream).max(0.45);
+                                                return (downstream * speed, normal);
+                                            }
+                                        }
                                         if current.length_squared() > 0.0 {
                                             return (current, normal);
-                                        }
-                                        if planned.iter().any(Option::is_some) {
-                                            let current = engine_worldgen::geo::flat_river_current(
-                                                &cfg, cfg.world_x(cx), cfg.world_z(cz),
-                                            );
-                                            if current.length_squared() > 0.0 {
-                                                return (current, normal);
-                                            }
                                         }
                                     }
                                     (water_motion::corner_flow(surface), normal)
@@ -2197,6 +2714,29 @@ fn append_water_mesh(mesh: &mut ChunkMesh, chunk: &GeneratedChunk) {
                             };
                             v.surface[0] = clock;
                             v.surface[1] = water_motion::pack(w.y - c.y, flow);
+                        }
+                        if axis == 1 && positive && chunk.blocks[index - PLANE] == BlockId::Water
+                            && quad.iter().map(|v| v.y).sum::<f32>() * 0.25 > h + 1.0 / 32.0
+                            && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].into_iter()
+                                .any(|d| water_drain_rim(chunk, p + d))
+                        {
+                            // Keep the shared rim fixed, but pull the middle of
+                            // the draining cell down to its actual fill height.
+                            let mut center = mesh.vertices[first];
+                            center.pos = (base + Vec3::new(0.5, h, 0.5)).to_array();
+                            center.normal = Vec3::Y.to_array();
+                            let old_height = shown.map_or(h, |f| {
+                                if f.is_water(p) { f.level(p) }
+                                else { was.iter().map(|v| v.y).sum::<f32>() * 0.25 }
+                            });
+                            center.surface[1] = water_motion::pack(old_height - h, glam::Vec2::ZERO);
+                            mesh.vertices.push(center);
+                            mesh.indices.truncate(mesh.indices.len() - 6);
+                            let rim = first as u32;
+                            let center = rim + 4;
+                            for i in 0..4 {
+                                mesh.indices.extend_from_slice(&[rim + i, rim + (i + 1) % 4, center]);
+                            }
                         }
                     }
                 }

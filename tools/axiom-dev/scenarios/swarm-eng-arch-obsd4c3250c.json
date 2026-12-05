@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsd4c3250c",
+ "parity": [
+  "ENG-ARCH-OBSD4C3250C"
+ ],
+ "note": "multiplayer_probe also replies move_full_refill_s (cap/rate). Compiles; NOT run or measured. SEC-01/02 still not covered.",
+ "steps": [
+  {
+   "op": "multiplayer_probe",
+   "expect": {
+    "move_full_refill_s": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

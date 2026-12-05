@@ -58,7 +58,7 @@ struct SceneCallback {
     points: [f32; 2],
 }
 
-pub(super) const MOODS: u32 = 4;
+pub(super) const MOODS: u32 = 5;
 pub(super) const POSES: u32 = 3;
 const UNSET: u32 = u32::MAX;
 static FORCED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(UNSET);
@@ -68,7 +68,7 @@ pub(super) fn force(mood: u32, pose: u32) {
     FORCED.store((mood % MOODS) * POSES + pose % POSES, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Hour (dusk, night, dawn, day) and standpoint for this launch. Drawn once
+/// Hour (dusk, night, dawn, day, tempest) and standpoint for this launch. Drawn once
 /// from the wall clock so each start shows another face of the same province;
 /// `VOXEL_MENU_VARIANT=<mood>,<pose>` pins it for review. Presentation only:
 /// nothing in the simulation reads it.
@@ -137,11 +137,72 @@ pub(super) fn paint(p: &Painter, rect: Rect, quiet_edge: f32, dim: f32) {
     }
 }
 
+/// `--lazy-menu-pipelines` on the command line defers the title vista and
+/// loading globe pipelines until their first paint; off keeps eager creation. Read once.
+pub(super) fn lazy_menu_pipelines() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().any(|arg| arg == "--lazy-menu-pipelines"))
+}
+
+static LAZY_HITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Number of menu pipeline sets built on first paint (0 when eager or never painted).
+pub(crate) fn lazy_hits() -> u32 {
+    LAZY_HITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Inspect readout: whether `--lazy-menu-pipelines` is on and how many deferred
+/// sets were built, so "zero hits" on a direct or headless load is unambiguous.
+pub(crate) fn lazy_report() -> serde_json::Value {
+    let enabled = lazy_menu_pipelines();
+    let hits = lazy_hits();
+    let ms = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0;
+    serde_json::json!({"enabled":enabled,"hits":hits,"skipped_at_startup":enabled && hits == 0,
+        "startup_sets":SET_COUNTS[0].load(std::sync::atomic::Ordering::Relaxed),
+        "startup_ms":ms(&SET_MICROS[0]),
+        "first_paint_sets":SET_COUNTS[1].load(std::sync::atomic::Ordering::Relaxed),
+        "first_paint_ms":ms(&SET_MICROS[1])})
+}
+
+/// Build time of menu pipeline sets: index 0 eager at startup, 1 on first paint.
+static SET_MICROS: [std::sync::atomic::AtomicU64; 2] =
+    [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+static SET_COUNTS: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+/// Times one menu pipeline set build (render-side wall clock, readout only).
+pub(super) fn timed_set<T>(first_paint: bool, build: impl FnOnce() -> T) -> T {
+    let start = std::time::Instant::now();
+    let out = build();
+    let micros = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let i = usize::from(first_paint);
+    SET_MICROS[i].fetch_add(micros, std::sync::atomic::Ordering::Relaxed);
+    SET_COUNTS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    out
+}
+
+/// Counts and reports one deferred pipeline set built on first paint.
+pub(super) fn note_lazy_hit(what: &str) {
+    let n = LAZY_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).saturating_add(1);
+    eprintln!("lazy menu pipelines: built {what} on first paint (hit {n})");
+}
+
+/// Marker left in place of `Resources` when creation is deferred.
+struct Deferred(wgpu::TextureFormat);
+
 pub(super) fn install(
     renderer: &mut egui_wgpu::Renderer,
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
 ) {
+    if lazy_menu_pipelines() {
+        renderer.callback_resources.insert(Deferred(format));
+        return;
+    }
+    renderer.callback_resources.insert(timed_set(false, || build(device, format)));
+}
+
+fn build(device: &wgpu::Device, format: wgpu::TextureFormat) -> Resources {
     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Title vista clock"),
         size: 32,
@@ -201,7 +262,7 @@ pub(super) fn install(
             bind_group_layouts: &[Some(layout)],
             immediate_size: 0,
         });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        crate::render::time_pipeline("Meridian room", || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Meridian room"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -224,10 +285,10 @@ pub(super) fn install(
             depth_stencil: None,
             multisample: Default::default(),
             multiview_mask: None,
-            cache: None,
-        })
+            cache: crate::render::pipeline_cache::shared_cache(),
+        }))
     };
-    renderer.callback_resources.insert(Resources {
+    Resources {
         scene: make_pipeline(&shader, &scene_layout, wgpu::TextureFormat::Rgba8Unorm),
         present: make_pipeline(&image_shader, &image_layout, format),
         uniform,
@@ -236,7 +297,7 @@ pub(super) fn install(
         image_bind,
         view,
         size,
-    });
+    }
 }
 
 impl CallbackTrait for SceneCallback {
@@ -248,6 +309,12 @@ impl CallbackTrait for SceneCallback {
         encoder: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        if resources.get::<Resources>().is_none()
+            && let Some(Deferred(format)) = resources.remove::<Deferred>()
+        {
+            resources.insert(timed_set(true, || build(device, format)));
+            note_lazy_hit("title vista");
+        }
         let Some(r) = resources.get_mut::<Resources>() else {
             return Vec::new();
         };

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-net-12",
+ "parity": [
+  "ENG-NET-12"
+ ],
+ "note": "multiplayer_probe replies limits; checks max_join_edited_chunks is 262144 and the baseline byte limit is positive.",
+ "steps": [
+  {
+   "op": "multiplayer_probe",
+   "expect": {
+    "limits.max_join_edited_chunks": 262144,
+    "limits.max_join_baseline_bytes": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

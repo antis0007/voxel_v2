@@ -1,0 +1,24 @@
+{
+ "id": "swarm-qol-21",
+ "parity": [
+  "QOL-21"
+ ],
+ "note": "entity_anim op on default kind: found, 1 variant, variant_name base, index 0.",
+ "steps": [
+  {
+   "op": "entity_anim",
+   "kind": "default",
+   "pos": [
+    3,
+    40,
+    5
+   ],
+   "expect": {
+    "found": true,
+    "variants": 1,
+    "variant_index": 0,
+    "variant_name": "base"
+   }
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "id": "swarm-l093",
+ "parity": [
+  "L093"
+ ],
+ "note": "spell_probe on ids 4,6,7,45 checks Mirror ward/Rift well Arcane, Echo step Air, Blood siphon Dark.",
+ "steps": [
+  {
+   "op": "spell_probe",
+   "ids": [
+    4,
+    6,
+    7,
+    45
+   ],
+   "expect": {
+    "spells.0.found": true,
+    "spells.0.element": {
+     "has": "Arcane"
+    },
+    "spells.1.element": {
+     "has": "Arcane"
+    },
+    "spells.2.element": {
+     "has": "Air"
+    },
+    "spells.3.element": {
+     "has": "Dark"
+    }
+   }
+  }
+ ]
+}

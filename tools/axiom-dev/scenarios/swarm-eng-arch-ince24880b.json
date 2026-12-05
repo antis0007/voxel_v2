@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ince24880b",
+ "parity": [
+  "ENG-ARCH-INCE24880B"
+ ],
+ "note": "Checks the composed gpu_cull shader is nonempty, has a compute entry and is distinct from the other shaders. Indirect slot counts and GPU readback are not reachable headless.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "all_nonempty": true,
+    "all_have_entry": true,
+    "all_distinct": true,
+    "composed_count": {
+     "ge": 9
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in50041fef",
+ "parity": [
+  "ENG-ARCH-IN50041FEF"
+ ],
+ "note": "Cost split adds prepass_cap_ab: last run vs this run for range, ms, prepass chunks, draws, plus draws_same and under 29.5ms. Owner: view-64 cap 0 then 12; NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 4,
+   "expect": {
+    "prepass_cap_ab.target_ms": 29.5,
+    "prepass_cap_ab.range_chunks": 0,
+    "prepass_range_chunks": 0
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "prepass_cap_ab.target_ms": 29.5,
+    "prepass_cap_ab.prepass_chunks": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

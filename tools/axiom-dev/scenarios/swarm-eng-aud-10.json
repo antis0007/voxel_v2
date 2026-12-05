@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-aud-10",
+ "parity": [
+  "ENG-AUD-10"
+ ],
+ "note": "mixer_probe reply: master_volume>=1 default and underruns==0 on headless run; sink kind reported (silent_paced non-Windows).",
+ "steps": [
+  {
+   "op": "mixer_probe",
+   "expect": {
+    "master_volume": {
+     "ge": 1
+    },
+    "underruns": {
+     "le": 0
+    }
+   }
+  }
+ ]
+}

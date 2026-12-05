@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs4af9f910",
+ "parity": [
+  "ENG-ARCH-OBS4AF9F910"
+ ],
+ "note": "New read-only op identity_probe {secret_byte?}: signs a challenge, issues and verifies a cert; replies fingerprint, public_hex, verify_ok, cert_ok, etc. Compiles; NOT measured. Reads no live World sta",
+ "steps": [
+  {
+   "op": "identity_probe",
+   "expect": {
+    "verify_ok": true,
+    "verify_other_challenge": false,
+    "cert_ok": true,
+    "cert_expired_ok": false,
+    "cert_wrong_key_ok": false,
+    "is_fingerprint": true
+   }
+  }
+ ]
+}

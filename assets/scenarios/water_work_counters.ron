@@ -1,0 +1,38 @@
+// Counted cellular work for a small water drop on flat ground. The limits are
+// machine-independent integers: no step may exceed the per-step cell cap and
+// no step may stop early on its budget. Tighten them to the measured summary.
+Scenario(
+    name: "water_work_counters",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    // Pinned: the hash covers terrain, and each generator bump would move it.
+    generator_version: Some(52),
+    steps: [
+        // Session-only chunk sleep stamps; they count, never change the water.
+        SleepStamps(on: true),
+        // Two-run match: record the world hash every 60 ticks into the summary `trace`;
+        // a second run checks it with TraceMatches(path: <first summary>). Report-only.
+        HashTrace(every: 60),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Work(max_cells_per_step: 8192, max_exhausted_steps: 0)),
+        // Loose totals (per-step cap x ticks); tighten to the measured summary.
+        Expect(WorkTotal(max_cells_stepped: 10076160, max_bodies_stepped: 10076160, max_thermal_cells: 10076160)),
+        // Floors: the four placed water cells must reach the counters.
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 4)),
+        // Settled water retires its chunk; a later edit wakes it and reports the gap.
+        Expect(Slept(min_slept: 1, min_woken: 0)),
+        Place(offset: (3, 4, 0), block: "Water"),
+        Advance(ticks: 120),
+        // The chunk slept before the edit, so the wake gap is at least one tick, and it
+        // cannot exceed the 1320 ticks from the first placement (tick 30) to the end (1350).
+        // exact_gap: the latest wake gap equals the ticks from the latest sleep to the wake.
+        Expect(Slept(min_slept: 1, min_woken: 1, min_gap: 1, max_gap: Some(1320), exact_gap: true)),
+        Expect(Finite),
+    ],
+)

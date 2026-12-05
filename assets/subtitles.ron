@@ -28,4 +28,6 @@
     (cue: "Mine", text: "Block Broken"),
     (cue: "Smelt", text: "Smelting"),
     (cue: "Bleat", text: "Animal Call"),
+    (cue: "Crackle", text: "Crystal Crackling"),
+    (cue: "Surge", text: "Crystal Surge"),
 ]

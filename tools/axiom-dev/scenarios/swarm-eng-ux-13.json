@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-ux-13",
+ "parity": [
+  "ENG-UX-13"
+ ],
+ "note": "pad_probe presses DPadDown+South and checks nav intents Down/Activate are produced from pad edges.",
+ "steps": [
+  {
+   "op": "pad_probe",
+   "press": [
+    "DPadDown",
+    "South"
+   ],
+   "expect": {
+    "nav": {
+     "has": "Down"
+    }
+   }
+  },
+  {
+   "op": "pad_probe",
+   "press": [
+    "DPadDown",
+    "South"
+   ],
+   "expect": {
+    "nav": {
+     "has": "Activate"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs6bd52240",
+ "parity": [
+  "ENG-ARCH-OBS6BD52240"
+ ],
+ "note": "New read-only op mixer_probe {} replies sink, mixer_level, master_volume, volume, underruns, status. Compiles; NOT measured. Owner: confirm sink is silent_paced on non-Windows.",
+ "steps": [
+  {
+   "op": "mixer_probe",
+   "expect": {
+    "mixer_level": 0.5
+   }
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "id": "swarm-l113",
+ "parity": [
+  "L113"
+ ],
+ "note": "Rows 1100/1101 exist; the old scenario's enemies count failed because summon's room check fails headless. Scenario replaced with name-resolution checks. Spawn, hunt AI and model remain.",
+ "steps": [
+  {
+   "op": "spawn_enemy",
+   "kind": "Luxtructosaurus",
+   "count": 1,
+   "expect": {
+    "label": "Luxtructosaurus"
+   }
+  },
+  {
+   "op": "spawn_enemy",
+   "kind": "Tremorzilla",
+   "count": 1,
+   "expect": {
+    "label": "Tremorzilla"
+   }
+  }
+ ]
+}

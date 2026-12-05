@@ -7,14 +7,44 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use engine_core::fast_hash::{FastBuild, FastMap};
 
+/// Two bounded generations keep recently reused columns alive during frontier
+/// traversal. Together they retain at most the former single-map limit.
+struct WorkingSet<T> {
+    recent: FastMap<(i32, i32), T>,
+    older: FastMap<(i32, i32), T>,
+}
+
+impl<T> Default for WorkingSet<T> {
+    fn default() -> Self {
+        Self { recent: FastMap::default(), older: FastMap::default() }
+    }
+}
+
+impl<T: Copy> WorkingSet<T> {
+    fn get(&mut self, key: (i32, i32), limit: usize) -> Option<T> {
+        if let Some(value) = self.recent.get(&key) { return Some(*value); }
+        let value = self.older.remove(&key)?;
+        self.insert(key, value, limit);
+        Some(value)
+    }
+
+    fn insert(&mut self, key: (i32, i32), value: T, limit: usize) {
+        if self.recent.len() >= limit / 2 {
+            self.older.clear();
+            std::mem::swap(&mut self.recent, &mut self.older);
+        }
+        self.recent.insert(key, value);
+    }
+}
+
 #[derive(Default)]
 struct Cache {
     cfg: Option<WorldSampleConfig>,
-    columns: FastMap<(i32, i32), ColumnSample>,
-    trees: FastMap<(i32, i32), Option<TreeProfile>>,
-    bushes: FastMap<(i32, i32), Option<BushProfile>>,
-    deadwood: FastMap<(i32, i32), Option<FallenTrunk>>,
-    flora_trees: FastMap<(i32, i32), Option<super::flora::TreeSite>>,
+    columns: WorkingSet<ColumnSample>,
+    trees: WorkingSet<Option<TreeProfile>>,
+    bushes: WorkingSet<Option<BushProfile>>,
+    deadwood: WorkingSet<Option<FallenTrunk>>,
+    flora_trees: WorkingSet<Option<super::flora::TreeSite>>,
 }
 thread_local! { static CACHE: RefCell<Cache> = RefCell::new(Cache::default()); }
 
@@ -29,7 +59,7 @@ macro_rules! cached {
                         ..Default::default()
                     };
                 }
-                c.$field.get(&(x, z)).copied()
+                c.$field.get((x, z), $limit)
             });
             if let Some(value) = found {
                 return value;
@@ -37,10 +67,12 @@ macro_rules! cached {
             let value = $calculate(cfg, x, z);
             CACHE.with(|cache| {
                 let mut c = cache.borrow_mut();
-                if c.$field.len() >= $limit {
-                    c.$field.clear();
+                // A nested sampler can temporarily use a canonical metre
+                // config. Never insert its caller's result under that key.
+                if c.cfg != Some(*cfg) {
+                    *c = Cache { cfg: Some(*cfg), ..Default::default() };
                 }
-                c.$field.insert((x, z), value);
+                c.$field.insert((x, z), value, $limit);
             });
             value
         }
@@ -125,6 +157,9 @@ pub(super) fn footprint(
                 return Some(Arc::clone(found));
             }
             if let Some(found) = cache.older.remove(&key) {
+                if cache.recent.len() >= FOOTPRINT_GENERATION {
+                    cache.older = std::mem::take(&mut cache.recent);
+                }
                 cache.recent.insert(key, Arc::clone(&found));
                 return Some(found);
             }

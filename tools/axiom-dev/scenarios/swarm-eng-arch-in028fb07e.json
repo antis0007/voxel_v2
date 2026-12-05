@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in028fb07e",
+ "parity": [
+  "ENG-ARCH-IN028FB07E"
+ ],
+ "note": "Opt-in ViewGovernor (auto_view_distance, off by default) sheds/restores 1 chunk on a 120-frame median >33.3ms / 600 frames <25ms, floor 64 m; perf gains view_gov=. p95 on vs off NOT measured.",
+ "steps": [
+  {
+   "op": "keyed_version",
+   "text": "version = 1\nauto_view_distance = true\n",
+   "expect": {
+    "newer": false
+   }
+  }
+ ]
+}

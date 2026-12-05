@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-cb07f67288c",
+ "parity": [
+  "ENG-ARCH-CB07F67288C"
+ ],
+ "note": "No observable effect (unwrap guards); replay determinism sanity check of factory stepping.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 200,
+   "sections": [
+    "factory"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

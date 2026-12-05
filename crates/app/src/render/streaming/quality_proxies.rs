@@ -149,7 +149,8 @@ impl ChunkCache {
         streamer.invalidate_changed_sources(snapshot,self);
         // The rebuild walks every visible chunk. Skip it while none of its
         // inputs moved; other changes to the visible sets rebuild or flag
-        // publication themselves.
+        // publication themselves. A far governor level change re-chooses LODs.
+        if super::visibility::take_far_governor_change() { self.publication_dirty = true; }
         if self.publication_dirty || self.quality_proxies.sync_key != Some(self.quality_sync_inputs()) {
             self.rebuild_visible_sets();
             self.quality_proxies.sync_key = Some(self.quality_sync_inputs());
@@ -318,7 +319,7 @@ mod writeback_tests {
         world.set(p, BlockId::Stone);
         assert!(!dependency.matches(&world.snapshot()));
         let mut evicted = snapshot.clone();
-        Arc::make_mut(&mut evicted.chunks).remove(&IVec3::ZERO);
+        evicted.chunks.remove(&IVec3::ZERO);
         assert!(!dependency.matches(&evicted));
         let mut cold = Dependency::capture(&evicted, IVec3::ZERO);
         cold.record = Some((123, 456, 789, 101, 112));

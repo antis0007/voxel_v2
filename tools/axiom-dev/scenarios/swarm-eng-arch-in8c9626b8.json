@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-in8c9626b8",
+ "parity": [
+  "ENG-ARCH-IN8C9626B8"
+ ],
+ "note": "Default-off orbital_megastructure_lod_enabled (bit 46): 3 tiers by distance (<120km full, medium hull+moving parts, >160km hull), per-tier counts in megastructure_probe.lod. Not measured",
+ "steps": [
+  {
+   "op": "megastructure_probe",
+   "slant_m": 100000,
+   "expect": {
+    "lod.switch": "orbital_megastructure_lod_enabled",
+    "lod.enabled": false,
+    "lod.tier_at_slant": "full",
+    "lod.medium_from_m": 120000,
+    "lod.coarse_from_m": 160000
+   }
+  },
+  {
+   "op": "megastructure_probe",
+   "slant_m": 140000,
+   "expect": {
+    "lod.tier_at_slant": "medium"
+   }
+  },
+  {
+   "op": "megastructure_probe",
+   "slant_m": 200000,
+   "expect": {
+    "lod.tier_at_slant": "coarse",
+    "lod.total_full": {
+     "gt": 0
+    },
+    "lod.total_medium": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

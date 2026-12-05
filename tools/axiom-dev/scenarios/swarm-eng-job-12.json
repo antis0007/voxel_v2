@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-job-12",
+ "parity": [
+  "ENG-JOB-12"
+ ],
+ "note": "Insert 100 per-seed world contexts via world_context_probe; registry_len stays at cap 64 (oldest evicted), newest seed present.",
+ "steps": [
+  {
+   "op": "world_context_probe",
+   "seed": 900000,
+   "count": 100,
+   "expect": {
+    "registry_len": 64,
+    "cap": 64,
+    "seed_present": true,
+    "inserted": 100
+   }
+  },
+  {
+   "op": "world_context_probe",
+   "expect": {
+    "registry_len": {
+     "le": 64
+    },
+    "cap": 64,
+    "inserted": 0
+   }
+  }
+ ]
+}

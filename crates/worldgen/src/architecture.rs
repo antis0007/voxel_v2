@@ -914,6 +914,11 @@ pub struct Building {
 }
 
 impl Building {
+    /// Highest point of the blueprint in metres (read by the structure language audit).
+    pub fn top_m(&self) -> f32 {
+        self.top
+    }
+
     /// Turns on fine facade detail for every wing (generator 51+).
     pub fn refined(mut self) -> Self {
         for w in &mut self.wings {

@@ -88,5 +88,5 @@ pub(super) fn shade(world: &World, p: IVec3) -> u32 {
 fn covered(material: B) -> bool {
     // The implemented cohorts are terrestrial. Submerged ground cannot
     // establish them; aquatic plants need their own light/respiration laws.
-    material == B::Water || (material.is_solid() && !matches!(material, B::Leaves | B::PineLeaves | B::Bush))
+    material == B::Water || (material.is_solid() && !matches!(material, B::Leaves | B::PineLeaves | B::PalmLeaves | B::Bush))
 }

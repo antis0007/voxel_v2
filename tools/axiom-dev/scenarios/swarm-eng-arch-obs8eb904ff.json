@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs8eb904ff",
+ "parity": [
+  "ENG-ARCH-OBS8EB904FF"
+ ],
+ "note": "Added read-only op spell_def {id?} -> {id,found,name,cost,class,unlock,palette,rows,built_in}; listed spell_def and reload_table in describe. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "spell_def",
+   "id": 0,
+   "expect": {
+    "found": true,
+    "built_in": true
+   }
+  },
+  {
+   "op": "spell_def",
+   "id": 4000000000,
+   "expect": {
+    "found": false
+   }
+  }
+ ]
+}

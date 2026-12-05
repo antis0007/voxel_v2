@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-inb65351de",
+ "parity": [
+  "ENG-ARCH-INB65351DE"
+ ],
+ "note": "Perched-syncline A/B probe now reports peak_keel_lift_m, peak_crest_erosion_m, within_bound (36m). Gen unchanged. Owner must measure riser/bed variety+peaks; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 16,
+   "perched_synclines_ab": true,
+   "expect": {
+    "perched_synclines_ab.applies": true,
+    "perched_synclines_ab.switch_on": false,
+    "perched_synclines_ab.within_bound": true,
+    "perched_synclines_ab.peak_keel_lift_m": {
+     "ge": 0
+    },
+    "perched_synclines_ab.peak_crest_erosion_m": {
+     "le": 36
+    }
+   }
+  }
+ ]
+}

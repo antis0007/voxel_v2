@@ -780,9 +780,20 @@ pub(super) fn model(e: &Enemy, m: &mut Model, time: f32) {
 }
 
 const METAL: f32 = 59.0;
-const GLOW: f32 = 60.0;
 const STONE: f32 = 71.0;
 const PLANT: f32 = 70.0;
+
+/// Emissive part through the plasma glow material: `energy` is its glow
+/// intensity in the authored hue, and an unlit part reads as a dark lens.
+fn glow_box(m: &mut Model, c: Vec3, size: Vec3, rot: Quat, color: [f32; 3], energy: f32) {
+    // Authored energies sit near 0..1 (stunned ~0.05..0.2, awake ~0.6..0.9,
+    // charged up to ~3.8). Plasma emits albedo * glow, and below ~4 a small
+    // eye reads as a dull slot at night, so scale them up and cap the charge.
+    let energy = energy.max(0.0);
+    let glow = (energy * 7.0).min(12.0);
+    let dim = 0.35 + 0.65 * energy.min(1.0);
+    m.cuboid(c, size, rot, [color[0] * dim, color[1] * dim, color[2] * dim], glow);
+}
 
 /// Emissive bar from `a` to `b`.
 fn glow_beam(m: &mut Model, a: Vec3, b: Vec3, width: f32, color: [f32; 3], energy: f32) {
@@ -823,14 +834,14 @@ fn rotor_model(e: &Enemy, m: &mut Model, time: f32) {
         let tip = hub + q * Vec3::new(0.0, 0.0, -0.62);
         m.material_box(tip, Vec3::new(0.08, 0.04, 0.85), q, steel, METAL, 0.0);
         let charged = if e.attack == WINDUP || e.attack == STRIKE { 1.4 } else { 0.4 };
-        m.material_box(hub + q * Vec3::new(0.05, 0.0, -0.95), Vec3::new(0.03, 0.03, 0.22), q, edge, GLOW, charged);
+        glow_box(m, hub + q * Vec3::new(0.05, 0.0, -0.95), Vec3::new(0.03, 0.03, 0.22), q, edge, charged);
     }
     let eye_glow = match e.attack {
         WINDUP => 1.0 + (1.0 - e.tell / ROTOR_WINDUP_S) * 2.0,
         STUN => 0.1,
         _ => 0.7,
     };
-    m.material_box(hub + frame * Vec3::new(0.0, 0.0, -0.22), Vec3::new(0.12, 0.08, 0.04), frame, edge, GLOW, eye_glow);
+    glow_box(m, hub + frame * Vec3::new(0.0, 0.0, -0.22), Vec3::new(0.12, 0.08, 0.04), frame, edge, eye_glow);
 }
 
 fn bloom_model(e: &Enemy, m: &mut Model, time: f32) {
@@ -874,7 +885,7 @@ fn bloom_model(e: &Enemy, m: &mut Model, time: f32) {
         _ => 1.2,
     };
     if eye_glow > 0.0 {
-        m.material_box(bud + frame * Vec3::new(0.0, 0.0, -0.14), Vec3::new(0.12, 0.05, 0.03), frame, edge, GLOW, eye_glow * ease);
+        glow_box(m, bud + frame * Vec3::new(0.0, 0.0, -0.14), Vec3::new(0.12, 0.05, 0.03), frame, edge, eye_glow * ease);
     }
     // Five drooping fronds swing level, steel edges slide out, and the crown
     // spins as a rotor.
@@ -890,7 +901,7 @@ fn bloom_model(e: &Enemy, m: &mut Model, time: f32) {
             let blade = hub + q * Vec3::new(0.09, 0.0, -length * 0.55);
             m.material_box(blade, Vec3::new(0.05, 0.03, length * ease), q, steel, METAL, 0.0);
             let hot = if e.attack == WALK { 1.2 } else { 0.3 };
-            m.material_box(hub + q * Vec3::new(0.11, 0.0, -length * 0.95), Vec3::new(0.03, 0.03, 0.2), q, edge, GLOW, hot * ease);
+            glow_box(m, hub + q * Vec3::new(0.11, 0.0, -length * 0.95), Vec3::new(0.03, 0.03, 0.2), q, edge, hot * ease);
         }
     }
 }
@@ -901,7 +912,20 @@ fn tree_attached(e: &Enemy) -> bool {
 }
 
 pub(super) fn tree_dormant(e: &Enemy) -> bool {
-    matches!(e.kind, PINE_ROTOR | PALM_ROTOR) && e.attack == IDLE
+    is_tree_rotor(e.kind) && e.attack == IDLE
+}
+
+pub(super) fn is_tree_rotor(kind: u32) -> bool {
+    matches!(kind, PINE_ROTOR | PALM_ROTOR)
+}
+
+pub(super) fn tree_melee_point(e: &Enemy, eye: Vec3, ray: Vec3) -> Vec3 {
+    if !tree_attached(e) {
+        return e.center();
+    }
+    let flat = Vec3::new(ray.x, 0.0, ray.z);
+    let along = (e.home - eye).dot(flat) / flat.length_squared().max(1e-6);
+    Vec3::new(e.home.x, (eye.y + ray.y * along).clamp(e.home.y, e.pos.y.max(e.home.y)), e.home.z)
 }
 
 /// Rooted trunk at `home`: world-anchored, never posed with the flying crown.
@@ -958,7 +982,9 @@ fn tree_rotor_model(e: &Enemy, m: &mut Model, time: f32) {
     let ease = tree_open(e);
     let sway = (1.0 - ease) * (time * 0.9 + e.slot as f32).sin() * 0.05;
     let hub = e.pos;
-    let angle = e.phase;
+    // Blended like the hub, so blades turn smoothly between steps; a wrap
+    // past TAU falls back to the newest step inside drawn_phase.
+    let angle = super::enemy_presentation::gait_phase(e);
     let hot = if e.attack == WALK { 1.2 } else { 0.3 };
     if palm {
         // Coconuts, then seven arching fronds that swing level into blades.
@@ -987,7 +1013,7 @@ fn tree_rotor_model(e: &Enemy, m: &mut Model, time: f32) {
                 m.material_box(elbow + q * Vec3::new(inner_edge, -0.01, strip * 0.5), Vec3::new(0.05, 0.03, strip), q, steel, METAL, 0.0);
                 m.material_box(elbow + q2 * Vec3::new(outer_edge, -0.01, -strip * 0.5), Vec3::new(0.05, 0.03, strip), q2, steel, METAL, 0.0);
                 let marker = strip.min(0.22);
-                m.material_box(elbow + q2 * Vec3::new(outer_edge, -0.025, -strip + marker * 0.5), Vec3::new(0.03, 0.03, marker), q2, edge, GLOW, hot * ease);
+                glow_box(m, elbow + q2 * Vec3::new(outer_edge, -0.025, -strip + marker * 0.5), Vec3::new(0.03, 0.03, marker), q2, edge, hot * ease);
             }
         }
     } else {
@@ -1010,7 +1036,7 @@ fn tree_rotor_model(e: &Enemy, m: &mut Model, time: f32) {
                 m.material_box(centre + q * Vec3::new(0.0, 0.0, -length * 0.5), Vec3::new(0.42 - ease * 0.18, 0.14 - ease * 0.06, length), q, leaf, PLANT, 0.0);
                 if ease > 0.05 && i < 4 {
                     m.material_box(centre + q * Vec3::new(0.12, -0.04, -length * 0.55), Vec3::new(0.05, 0.03, length * ease), q, steel, METAL, 0.0);
-                    m.material_box(centre + q * Vec3::new(0.14, -0.04, -length * 0.95), Vec3::new(0.03, 0.03, 0.2), q, edge, GLOW, hot * ease);
+                    glow_box(m, centre + q * Vec3::new(0.14, -0.04, -length * 0.95), Vec3::new(0.03, 0.03, 0.2), q, edge, hot * ease);
                 }
             }
         }
@@ -1030,7 +1056,7 @@ fn tree_rotor_model(e: &Enemy, m: &mut Model, time: f32) {
     if eye_glow > 0.0 {
         let facing = Quat::from_rotation_y(e.yaw);
         let head = hub - Vec3::Y * (0.12 + 0.12 * ease);
-        m.material_box(head + facing * Vec3::new(0.0, -0.04, -0.18), Vec3::new(0.14, 0.06, 0.04), facing, edge, GLOW, eye_glow * ease);
+        glow_box(m, head + facing * Vec3::new(0.0, -0.04, -0.18), Vec3::new(0.14, 0.06, 0.04), facing, edge, eye_glow * ease);
         m.material_box(head, Vec3::new(0.34, 0.24, 0.34), facing, steel, METAL, 0.0);
     }
 }
@@ -1052,15 +1078,17 @@ fn colossus_model(e: &Enemy, m: &mut Model, time: f32) {
     // Fists rise during the windup and fall on the slam.
     let lift = if e.attack == WINDUP { 1.0 - e.tell / COLOSSUS_WINDUP_S } else { 0.0 };
     let grip = heave_hold(e);
-    let (stride_l, stride_r) = ((e.phase * 1.6).sin() * 0.25, -(e.phase * 1.6).sin() * 0.25);
+    // Planted stance, shared with every walking rig; feet settle when it stops.
+    let (stride_l, lift_l) = super::enemy_presentation::walk(e, 0.25, 0.18, 0.0, 1.0);
+    let (stride_r, lift_r) = super::enemy_presentation::walk(e, 0.25, 0.18, std::f32::consts::PI, 1.0);
     let pile = [(0.0, 0.5, 0.0), (0.8, 0.35, 0.3), (-0.7, 0.4, -0.2), (0.3, 0.3, -0.8), (-0.4, 0.95, 0.4), (0.6, 0.85, -0.3)];
     let stand = [
         (0.0, 1.9, 0.0),                         // torso
         (0.0, 3.0, -0.15),                       // head
         (1.25, 2.1 + lift * 1.4, -0.3 - lift * 0.3), // right fist
         (-1.25, 2.1 + lift * 1.4, -0.3 - lift * 0.3), // left fist
-        (0.55, 0.55, stride_l),                  // right leg
-        (-0.55, 0.55, stride_r),                 // left leg
+        (0.55, 0.55 + lift_l, stride_l),         // right leg
+        (-0.55, 0.55 + lift_r, stride_r),        // left leg
     ];
     let sizes = [Vec3::new(1.9, 1.5, 1.3), Vec3::new(0.9, 0.75, 0.85), Vec3::splat(0.85), Vec3::splat(0.85), Vec3::new(0.7, 1.1, 0.75), Vec3::new(0.7, 1.1, 0.75)];
     for i in 0..6 {
@@ -1088,7 +1116,7 @@ fn colossus_model(e: &Enemy, m: &mut Model, time: f32) {
             m.material_beam(shoulder, lerp(shoulder, fist), 0.3 * ease, rock, STONE);
         }
         let eyes = if e.attack == STUN { 0.2 } else { 0.9 };
-        m.material_box(at(0.0, 3.05, -0.6), Vec3::new(0.5, 0.1, 0.05), frame, core, GLOW, eyes * ease);
+        glow_box(m, at(0.0, 3.05, -0.6), Vec3::new(0.5, 0.1, 0.05), frame, core, eyes * ease);
     }
     // The core on its back; hidden in the pile, bright and pulsing only while exposed.
     if ease <= 0.0 {
@@ -1097,33 +1125,53 @@ fn colossus_model(e: &Enemy, m: &mut Model, time: f32) {
     let open = e.attack == STUN;
     let pulse = if open { 2.4 + (time * 10.0).sin() * 0.6 } else { 0.25 };
     let core_at = lerp(at(0.0, 1.0, 0.5), at(0.0, 2.1, 0.68));
-    m.material_box(core_at, Vec3::new(0.5, 0.55, 0.12), frame, core, GLOW, pulse);
+    glow_box(m, core_at, Vec3::new(0.5, 0.55, 0.12), frame, core, pulse);
 }
 
+/// Ruin sentry: a weathered stone plinth carrying a brass-banded head, a
+/// chipped crown with moss, and one slit lens on the front. Six jointed legs
+/// hang from the plinth rim: a stone thigh, a dark shin, a brass knee and foot.
 fn walker_model(e: &Enemy, m: &mut Model, time: f32) {
-    let shell = lit([0.46, 0.43, 0.38], e.flash);
-    let trim = [0.62, 0.48, 0.24];
-    let dark = [0.12, 0.12, 0.13];
+    let stone = lit([0.52, 0.48, 0.42], e.flash);
+    let stone_dark = lit([0.36, 0.33, 0.30], e.flash);
+    let brass = [0.66, 0.50, 0.26];
+    let iron = [0.17, 0.17, 0.19];
+    let moss = [0.30, 0.44, 0.22];
     let beam = element(e);
     let frame = Quat::from_rotation_y(e.yaw);
     let at = |x: f32, y: f32, z: f32| e.pos + frame * Vec3::new(x, y, z);
     let sway = (time * 1.3 + e.slot as f32).sin() * 0.04;
-    let body = at(0.0, 2.2 + sway, 0.0);
-    m.material_box(body, Vec3::new(1.5, 0.7, 1.5), frame, shell, METAL, 0.0);
-    m.material_box(body + Vec3::Y * 0.5, Vec3::new(1.05, 0.4, 1.05), frame, shell, METAL, 0.0);
-    m.material_box(body + Vec3::Y * 0.78, Vec3::new(0.6, 0.18, 0.6), frame, trim, METAL, 0.0);
-    m.material_box(body - Vec3::Y * 0.42, Vec3::new(1.2, 0.16, 1.2), frame, dark, METAL, 0.0);
-    // Six legs, alternating tripods.
+    let body_y = 2.2 + sway;
+    // Plinth: the load-bearing stone block the legs grow out of.
+    m.material_box(at(0.0, body_y - 0.1, 0.0), Vec3::new(1.4, 0.6, 1.1), frame, stone, STONE, 0.0);
+    // Iron skirt tucked under the plinth, so the legs read as attached.
+    m.material_box(at(0.0, body_y - 0.46, 0.0), Vec3::new(1.1, 0.12, 0.85), frame, iron, METAL, 0.0);
+    // Brass band between plinth and head.
+    m.material_box(at(0.0, body_y + 0.24, 0.0), Vec3::new(1.0, 0.1, 0.8), frame, brass, METAL, 0.0);
+    // Head: a narrower, darker block stepping in from the band.
+    m.material_box(at(0.0, body_y + 0.5, 0.0), Vec3::new(0.9, 0.5, 0.7), frame, stone_dark, STONE, 0.0);
+    // Chipped crown: two broken shards tilted off the head, one with moss.
+    m.material_box(at(0.26, body_y + 0.91, 0.08), Vec3::new(0.34, 0.3, 0.3), Quat::from_rotation_z(0.25) * frame, stone, STONE, 0.0);
+    m.material_box(at(-0.3, body_y + 0.8, -0.05), Vec3::new(0.26, 0.2, 0.24), Quat::from_rotation_x(-0.3) * frame, stone_dark, STONE, 0.0);
+    m.material_box(at(-0.02, body_y + 1.07, 0.0), Vec3::new(0.3, 0.1, 0.24), frame, moss, PLANT, 0.0);
+    // Brass bezel around the lens on the plinth face; lens sits at muzzle.
+    m.material_box(at(0.0, 2.3, -0.68), Vec3::new(0.5, 0.26, 0.14), frame, brass, METAL, 0.0);
+    // Six legs, alternating tripods; the phase is blended like the body so
+    // planted feet hold between simulation steps.
+    let drawn = super::enemy_presentation::gait_phase(e);
     for i in 0..6 {
         let a = i as f32 * TAU / 6.0 + TAU / 12.0;
         let dir = Vec3::new(a.sin(), 0.0, a.cos());
-        let phase = e.phase * 2.4 + if i % 2 == 0 { 0.0 } else { std::f32::consts::PI };
+        let phase = drawn * 2.4 + if i % 2 == 0 { 0.0 } else { std::f32::consts::PI };
         let lift = phase.sin().max(0.0) * 0.35;
-        let hip = body + frame * (dir * 0.7);
+        let hip = e.pos + frame * (dir * 0.6) + Vec3::Y * (body_y - 0.2);
         let foot = e.pos + frame * (dir * 1.8 + Vec3::new(0.0, lift, phase.cos() * 0.25));
-        let knee = (hip + foot) * 0.5 + Vec3::Y * 0.9;
-        m.material_beam(hip, knee, 0.1, shell, METAL);
-        m.material_beam(knee, foot, 0.08, dark, METAL);
+        // Knee bows outward and up, so each leg reads as a joint, not a pillar.
+        let knee = (hip + foot) * 0.5 + Vec3::Y * 1.0 + frame * (dir * 0.35);
+        m.material_beam(hip, knee, 0.075, stone, STONE);
+        m.material_beam(knee, foot, 0.05, iron, METAL);
+        m.material_box(knee, Vec3::splat(0.16), frame, brass, METAL, 0.0);
+        m.material_box(foot, Vec3::new(0.16, 0.05, 0.16), frame, brass, METAL, 0.0);
     }
     let charging = e.attack == WINDUP;
     let charge = if charging { 1.0 - e.tell / WALKER_CHARGE_S } else { 0.0 };
@@ -1132,7 +1180,7 @@ fn walker_model(e: &Enemy, m: &mut Model, time: f32) {
         WINDUP => 0.8 + charge * 3.0,
         _ => 0.6,
     };
-    m.material_box(muzzle(e), Vec3::new(0.3, 0.3, 0.1), frame, beam, GLOW, lens);
+    glow_box(m, muzzle(e), Vec3::new(0.34, 0.12, 0.1), frame, beam, lens);
 }
 
 /// Sight line and shot trail: start at the posed lens, end at fixed world points.

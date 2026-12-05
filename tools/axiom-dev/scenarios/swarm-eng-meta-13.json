@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-meta-13",
+ "parity": [
+  "ENG-META-13"
+ ],
+ "note": "claims_roundtrip_probe parses 2 rules (one with swapped corners, one bad line skipped), checks normalized text, round-trip equality and stability.",
+ "steps": [
+  {
+   "op": "claims_roundtrip_probe",
+   "text": "bob|5,6,7|1,2,3|al,cy\nbad line\nann|0,0,0|4,4,4|\n",
+   "expect": {
+    "rule_count": 2,
+    "round_trip_equal": true,
+    "text_stable": true,
+    "rules_text": {
+     "has": "bob|1,2,3|5,6,7|al,cy"
+    }
+   }
+  }
+ ]
+}

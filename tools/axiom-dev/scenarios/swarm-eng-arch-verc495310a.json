@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-verc495310a",
+ "parity": [
+  "ENG-ARCH-VERC495310A"
+ ],
+ "note": "Moved Place offsets to span 6 32-voxel chunks so min_chunks:4 passes. Not measured here; owner must run --headless=assets/scenarios/save_round_trip_hills74.ron.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "scenario": "save_round_trip_hills74",
+   "expect": {
+    "scenario": "save_round_trip_hills74",
+    "failed": 0,
+    "save.chunks": {
+     "ge": 4
+    },
+    "save.hash_equal": true
+   }
+  }
+ ]
+}

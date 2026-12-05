@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-fn allows(n: &Node) -> bool {
+fn allows(n: &Node, gates: bool) -> bool {
     if n.ruptured || n.gas_vent {
         return true;
     }
@@ -13,9 +13,26 @@ fn allows(n: &Node) -> bool {
         Kind::WetScrubber if !processor(n) => {
             n.water > 0 && n.energy > 0 && n.residue.iter().sum::<u32>() < WASTE_CAPACITY
         }
+        // Pressure gate: duct mode 1 passes gas only once it holds a minimum mass.
+        Kind::ExhaustDuct if n.mode == 1 && gates => {
+            n.exhaust.iter().sum::<u32>() >= PRESSURE_GATE_MIN
+        }
+        // Relief gate: duct mode 2 passes gas only while it holds under the ceiling.
+        Kind::ExhaustDuct if n.mode == 2 && gates => {
+            n.exhaust.iter().sum::<u32>() < PRESSURE_GATE_MAX
+        }
+        // Fuel-present gate: duct mode 9 passes gas only while it holds some fuel gas.
+        Kind::ExhaustDuct if n.mode == 9 && gates => n.exhaust[FUEL] > 0,
+        // Oxygen-present gate: duct mode 10 passes gas only while it holds some oxygen.
+        Kind::ExhaustDuct if n.mode == 10 && gates => n.exhaust[OXYGEN] > 0,
+        // Steam-present gate: duct mode 11 passes gas only while it holds some steam.
+        Kind::ExhaustDuct if n.mode == 11 && gates => n.exhaust[STEAM] > 0,
         _ => true,
     }
 }
+
+const PRESSURE_GATE_MIN: u32 = 8;
+const PRESSURE_GATE_MAX: u32 = 64;
 
 fn accepts(kind: Kind, mode: u32, species: usize) -> bool {
     match kind {
@@ -27,8 +44,28 @@ fn accepts(kind: Kind, mode: u32, species: usize) -> bool {
             _ => true,
         },
         Kind::GasGenerator => species == if mode == 1 { STEAM } else { FUEL },
+        // Species filter: duct modes 3..=5 pass only fuel, oxygen or steam.
+        Kind::ExhaustDuct => match mode {
+            3 => species == FUEL,
+            4 => species == OXYGEN,
+            5 => species == STEAM,
+            6 => species != FUEL,
+            7 => species != OXYGEN,
+            8 => species != STEAM,
+            _ => true,
+        },
         _ => true,
     }
+}
+
+/// Read-only: which gas species an exhaust duct of `mode` passes (species filter) and whether
+/// it passes with the given per-species mass (gate modes).
+pub(crate) fn duct_probe(mode: u32, exhaust: [u32; SPECIES]) -> (Vec<bool>, bool) {
+    let accepted = (0..SPECIES).map(|s| accepts(Kind::ExhaustDuct, mode, s)).collect();
+    let mut n = Node::new(Kind::ExhaustDuct);
+    n.mode = mode;
+    n.exhaust = exhaust;
+    (accepted, allows(&n, true))
 }
 
 fn selects(selection: u8, species: usize) -> bool {
@@ -48,11 +85,19 @@ struct Port {
 }
 
 pub fn route(world: &mut World, state: &mut State) {
+    let gates = world.rules.systems.enabled("automation");
     let size = super::super::step(world);
     let mut energy_used = 0;
-    for n in world.factory.nodes.values_mut()
-        .filter(|n| matches!(n.kind, Kind::DustFilter | Kind::WetScrubber))
-    {
+    let mut scrubbers: Vec<IVec3> = world
+        .factory
+        .nodes
+        .iter()
+        .filter(|(_, n)| matches!(n.kind, Kind::DustFilter | Kind::WetScrubber))
+        .map(|(&p, _)| p)
+        .collect();
+    scrubbers.sort_by_key(|p| (p.x, p.y, p.z));
+    for p in scrubbers {
+        let Some(n) = world.factory.nodes.get_mut(&p) else { continue };
         let before = n.energy;
         capture(n);
         energy_used += before.saturating_sub(n.energy);
@@ -65,7 +110,7 @@ pub fn route(world: &mut World, state: &mut State) {
         .filter(|(_, n)| super::super::ports::supports(n.kind, super::super::ports::Domain::Gas))
         .map(|(&p, n)| ((p.x, p.y, p.z), Port {
             mass: n.exhaust,
-            open: allows(n),
+            open: allows(n, gates),
             kind: n.kind,
             closed: n.target,
             mode: n.mode,
@@ -184,6 +229,23 @@ pub fn route(world: &mut World, state: &mut State) {
                 }
             }
         }
+        if kind == Kind::Chimney && vent_side == 0 && !n.ruptured && world.rules.systems.enabled("automation") {
+            // Draft grows with the flue stack height: each stacked chimney block below adds pull.
+            let mut height = 1u32;
+            while height < 16 && before.get(&(p.x, p.y - size * height as i32, p.z)).is_some_and(|port| port.kind == Kind::Chimney) {
+                height += 1;
+            }
+            // Flue heat: a working furnace directly under the stack doubles the pull.
+            let base = p.y - size * height as i32;
+            let heat = world.factory.nodes.get(&IVec3::new(p.x, base, p.z)).map_or(0.0, |f| if f.kind == Kind::Furnace { (f.activity as f32).clamp(0.0, 1.0) } else { 0.0 });
+            // Pull scales with flue heat up to double.
+            let draft = ((8 * height) as f32 * (1.0 + heat)).round() as u32;
+            let mut left = draft;
+            for amount in stock.iter_mut() {
+                *amount = (*amount).min(left);
+                left -= *amount;
+            }
+        }
         if stock.iter().all(|&mass| mass == 0) {
             continue;
         }
@@ -206,7 +268,7 @@ pub fn route(world: &mut World, state: &mut State) {
         let Some(n) = world.factory.nodes.get(&p) else {
             continue;
         };
-        if !matches!(n.kind, Kind::DustFilter | Kind::WetScrubber) || processor(n) || !allows(n) {
+        if !matches!(n.kind, Kind::DustFilter | Kind::WetScrubber) || processor(n) || !allows(n, gates) {
             continue;
         }
         let Some(q) = outlet(world, p) else {

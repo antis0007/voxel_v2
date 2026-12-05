@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs6aefe264",
+ "parity": [
+  "ENG-ARCH-OBS6AEFE264"
+ ],
+ "note": "Listed existing navigation_probe op in describe operations so scenarios validate. Op: ticks?; reply trace,ticks,hostile,passive,nav_gravity_ms,nav_wildlife_ms,per_tick_ms. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "navigation_probe",
+   "ticks": 10,
+   "expect": {
+    "ticks": 10
+   }
+  }
+ ]
+}

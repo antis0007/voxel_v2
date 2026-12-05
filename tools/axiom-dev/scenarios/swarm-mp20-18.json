@@ -1,0 +1,23 @@
+{
+ "id": "swarm-mp20-18",
+ "parity": [
+  "MP20-18"
+ ],
+ "note": "Observes entity_transport_state: table loaded with surface rows (Concrete -z row added makes count>=4) and filters present.",
+ "steps": [
+  {
+   "op": "entity_transport_state",
+   "expect": {
+    "surface_count": {
+     "ge": 4
+    },
+    "filter_count": {
+     "ge": 1
+    },
+    "scan_per_step": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

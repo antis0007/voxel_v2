@@ -1,0 +1,12 @@
+(
+    enabled: true,
+    jar_capacity: 1000,
+    relay_range_tiles: 8,
+    link_range_tiles: 16,
+    loss_permille_per_tile: 10,
+    packet: 100,
+    fuel: [
+        (kind: "Assembler", mana_per_cycle: 20),
+        (kind: "Crusher", mana_per_cycle: 10),
+    ],
+)

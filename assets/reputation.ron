@@ -1,0 +1,5 @@
+[
+    (faction: "theurgy", tier: "wary", min: 0, unlocks: []),
+    (faction: "theurgy", tier: "trusted", min: 25, unlocks: ["rituals_basic"]),
+    (faction: "theurgy", tier: "favoured", min: 75, unlocks: ["rituals_basic", "rituals_advanced"]),
+]

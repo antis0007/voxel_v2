@@ -25,9 +25,10 @@ pub(crate) fn run() -> Result<bool> {
     }
     ensure!(matches!(source.prepare(&mut w, p), Admission::Waiting), "full queue admitted a cold source");
     ensure!(!w.chunks.contains_key(&coord), "cold source installed under pressure");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut spins = 0u32;
     while w.regions.backlog_full() {
-        ensure!(std::time::Instant::now() < deadline, "fixture writeback timed out");
+        spins += 1;
+        ensure!(spins < 5000, "fixture writeback timed out");
         w.request_simulation_writeback();
         w.stream_regions(IVec3::new(0, 100, 0), 0);
         std::thread::sleep(std::time::Duration::from_millis(1));

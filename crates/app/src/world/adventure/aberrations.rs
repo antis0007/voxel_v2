@@ -256,7 +256,7 @@ pub(super) fn body(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
         block(m, c + Vec3::new(0.0, 0.43, -0.08), Vec3::new(0.37, 0.32, 0.29), skin);
         eye(m, c + Vec3::new(0.0, 0.45, -0.24), 0.09, [0.68, 0.51, 0.31], false, 0.45);
         for side in [-1.0, 1.0] {
-            let swing = (e.phase * 6.0 + side).sin() * 0.14 * e.gait;
+            let swing = (super::enemy_presentation::gait_phase(e) * 6.0 + side).sin() * 0.14 * e.gait;
             let hip = c + Vec3::new(side * 0.12, -0.30, 0.0);
             let knee = e.pos + Vec3::new(side * 0.23, 0.24, 0.15 + swing);
             let foot = e.pos + Vec3::new(side * 0.27, 0.06, -0.08 - swing);

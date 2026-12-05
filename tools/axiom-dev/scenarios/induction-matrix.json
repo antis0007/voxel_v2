@@ -1,0 +1,526 @@
+{
+ "id": "induction-matrix-3cube",
+ "parity": [
+  "A13-06"
+ ],
+ "note": "A 3x3x3 casing box with one wall port and one interior cell forms a matrix whose pool capacity is one cell (921600). The same box without a port does not form.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    41,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    41,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    41,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    42,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    42,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    42,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    40,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    40,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    41,
+    0
+   ],
+   "kind": "InductionPort"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    41,
+    1
+   ],
+   "kind": "InductionCell"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    41,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    42,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    42,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    42,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    40,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    40,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    40,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    41,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    41,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    41,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    42,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    42,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    42,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "step_factory",
+   "ticks": 60,
+   "probe": [
+    [
+     1,
+     41,
+     0
+    ]
+   ],
+   "expect": {
+    "end.formed": true,
+    "end.pool.1": 921600
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    40,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    40,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    40,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    41,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    41,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    41,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    42,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    42,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    42,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    40,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    40,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    40,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    41,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    41,
+    1
+   ],
+   "kind": "InductionCell"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    41,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    42,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    42,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    21,
+    42,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    40,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    40,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    40,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    41,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    41,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    41,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    42,
+    0
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    42,
+    1
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    22,
+    42,
+    2
+   ],
+   "kind": "InductionCasing"
+  },
+  {
+   "op": "step_factory",
+   "ticks": 60,
+   "probe": [
+    [
+     21,
+     41,
+     1
+    ]
+   ],
+   "expect": {
+    "end.formed": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

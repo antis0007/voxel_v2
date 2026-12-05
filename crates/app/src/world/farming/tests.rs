@@ -20,7 +20,7 @@ fn bed_world(scale: VoxelScalePreset) -> World {
         modified_bounds: None,
         structural_bounds: None,
         blocks,
-        light: Box::new([0; 32 * 32 * 32]),
+        light: Default::default(),
         torches: HashSet::new(),
     }));
     // Quarter-metre sky checks reach 32 cells up; an unloaded chunk there reads as solid.
@@ -28,7 +28,7 @@ fn bed_world(scale: VoxelScalePreset) -> World {
         modified_bounds: None,
         structural_bounds: None,
         blocks: Box::new([B::Air; 32 * 32 * 32]),
-        light: Box::new([0; 32 * 32 * 32]),
+        light: Default::default(),
         torches: HashSet::new(),
     }));
     w
@@ -38,7 +38,7 @@ fn put(w: &mut World, p: IVec3, b: B, light: u8) {
     let mut c = w.chunks.get_mut(&IVec3::ZERO).expect("resident chunk");
     let c = Arc::make_mut(&mut c);
     c.blocks[ChunkData::local_index(p.x, p.y, p.z)] = b;
-    c.light[ChunkData::local_index(p.x, p.y, p.z)] = light;
+    assert!(c.light.set(ChunkData::local_index(p.x, p.y, p.z), light));
 }
 
 fn eye(w: &World, p: IVec3) -> Vec3 {

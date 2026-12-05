@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-rpg-02",
+ "parity": [
+  "ENG-RPG-02"
+ ],
+ "note": "Bestiary op on kind 1: species row exists, pool_entries/drops fields readable, rolls empty slots list reply. Burrower loot pool itself has no rows, so only the pool read-path is checked.",
+ "steps": [
+  {
+   "op": "bestiary",
+   "kind": 1,
+   "slots": [
+    0,
+    1
+   ],
+   "expect": {
+    "pool_entries": {
+     "ge": 0
+    },
+    "drops": {
+     "ge": 0
+    },
+    "row": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

@@ -97,7 +97,7 @@ impl SurvivalInventory {
         use super::SlotAddr;
         match addr {
             SlotAddr::Hotbar(i) if i < super::HOTBAR_SLOTS => self.protected & (1 << i) != 0,
-            SlotAddr::Pack(i) if i < super::PACK_SLOTS => self.protected & (1 << (i + super::HOTBAR_SLOTS)) != 0,
+            SlotAddr::Pack(i) if i < self.pack.len() => self.protected & (1 << (i + super::HOTBAR_SLOTS)) != 0,
             _ => false,
         }
     }
@@ -107,7 +107,7 @@ impl SurvivalInventory {
         let _record = crate::multiplayer::inventory::record(crate::multiplayer::inventory::Command::Lock(addr));
         let bit = match addr {
             super::SlotAddr::Hotbar(i) if i < super::HOTBAR_SLOTS => i,
-            super::SlotAddr::Pack(i) if i < super::PACK_SLOTS => i + super::HOTBAR_SLOTS,
+            super::SlotAddr::Pack(i) if i < self.pack.len() => i + super::HOTBAR_SLOTS,
             _ => return,
         };
         self.protected ^= 1 << bit;
@@ -116,10 +116,10 @@ impl SurvivalInventory {
     /// Merge backwards into earlier pack slots without moving any other item.
     pub fn auto_stack_item(&mut self, item: Item) {
         let cap = self.stack_limit(item);
-        for a in 0..super::PACK_SLOTS {
+        for a in 0..self.pack.len() {
             if self.is_protected(super::SlotAddr::Pack(a)) { continue; }
             let Some(mut dst) = self.pack[a].filter(|s| s.item == item && s.count < cap) else { continue };
-            for b in (a + 1..super::PACK_SLOTS).rev() {
+            for b in (a + 1..self.pack.len()).rev() {
                 if self.is_protected(super::SlotAddr::Pack(b)) { continue; }
                 let Some(mut src) = self.pack[b].filter(|s| s.item == item) else { continue };
                 let n = src.count.min(cap - dst.count);
@@ -133,7 +133,7 @@ impl SurvivalInventory {
 
     pub fn auto_stack(&mut self) {
         let mut seen = Vec::new();
-        for i in 0..super::PACK_SLOTS {
+        for i in 0..self.pack.len() {
             if let Some(s) = self.pack[i] && !seen.contains(&s.item) {
                 seen.push(s.item);
                 self.auto_stack_item(s.item);

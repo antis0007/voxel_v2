@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in2300cdef",
+ "parity": [
+  "ENG-ARCH-IN2300CDEF"
+ ],
+ "note": "Scratch-planet (seed) terrain probe with triangle_zone_ab requested; checks probe runs and returns samples and the triangle_zone_ab block.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "x": 0,
+   "z": 0,
+   "radius_m": 64,
+   "step_m": 8,
+   "triangle_zone_ab": true,
+   "expect": {
+    "scratch": true,
+    "samples": {
+     "gt": 0
+    },
+    "triangle_zone_ab": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

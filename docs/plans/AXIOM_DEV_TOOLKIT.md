@@ -40,6 +40,15 @@ Once packet creation and isolated execution are reliable, let an explicitly star
 
 The long-term target is for the runner to work through the remaining game in successive bounded batches. Routine additions should produce a candidate quickly. Engine features inherit their actual implementation, build and verification costs. Safety comes from isolation, deterministic checks, evidence, rollback and limited permissions at each step.
 
+Give each mission one accountable owner. Start with one shared slot for heavy builds and GPU work. Allow parallel read-only investigation and edits with disjoint ownership. Show the current build, active player blockers, decision requests and the reason a job is queued. Check disk space and the build lock at admission. Persist attempt IDs and reconcile the existing process, patch or artifact before retrying an interrupted step. Qualify stale-worker recovery, conflicting changes, disk exhaustion and stale binaries before enabling unattended dispatch. Keep parity rows available for capability research and select missions against the player backlog.
+
+### First proving mission — Creative and Survival mining
+
+- Reproduce the reported left-click failure through the normal player controls in disposable local worlds. Record build identity, source snapshot, world settings, mode, equipped item, target material and input sequence. Keep a record of whether the failure occurs in each mode.
+- Trace input, target selection, mode/tool checks, world edit and mesh publication. The likely entry points are `crates/app/src/player.rs`, `crates/app/src/main.rs`, `crates/app/src/creative.rs` and `crates/app/src/world/mining.rs`. Inspect active edits and keep any patch scoped to the demonstrated failure.
+- Review the patch independently and build from a pinned snapshot. Record the source diff, build output and executable fingerprint. Confirm the launched executable matches the recorded fingerprint.
+- Using actual left-click input with the default bindings and ordinary gameplay UI, Creative should remove a valid block on press. Survival should show progress while held, cancel an incomplete dig on release, and remove the block with the expected harvest and tool wear for that material. Confirm the world edit and visible mesh agree. Capture the action and result in both modes using comparable conditions. Retain any failure or pending check beside the build record.
+
 ### Dot readiness
 
 The Minecraft intake can read declared compatibility from Legacy Forge, Forge-style, Fabric, Quilt, and NeoForge descriptors. It identifies dependency leads, nested archives, native libraries, and engine patches. These are intake findings. Behavioral parity requires running the source feature and the native Axiom result through the same player journey.

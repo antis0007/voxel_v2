@@ -22,13 +22,70 @@ pub fn records(id:u32)->&'static [Record] {
     voice(id).map_or(&[],|v|v.records.as_slice())
 }
 
+/// Read-only: whether the dialogue-graph debug switch is on.
+pub fn graph_enabled()->bool {*GRAPH_ON}
+/// Read-only: number of authored graph nodes loaded.
+pub fn graph_len()->usize {GRAPH.len()}
+/// Read-only: number of loaded resident voices.
+pub fn voice_count()->usize {VOICES.len()}
+
 pub fn name(id: u32) -> Option<&'static str> {
     voice(id).map(|v|v.name.as_str())
+}
+
+#[derive(serde::Deserialize)]
+enum Issue { Bench, Water }
+#[derive(serde::Deserialize)]
+enum Cond { Issue(Issue), NoIssue, Rested, Following, HasHome, WorksVersion, Resident(u32), Not(Box<Cond>), Any(Vec<Cond>), All(Vec<Cond>) }
+#[derive(serde::Deserialize)]
+struct Node { part:usize, when:Vec<Cond>, slot:String }
+static GRAPH:std::sync::LazyLock<Vec<Node>>=std::sync::LazyLock::new(|| {
+    ron::from_str(include_str!("../../../../../assets/fernwake_dialogue.ron"))
+        .unwrap_or_else(|error| {eprintln!("[residents] {error}");Vec::new()})
+});
+/// Debug switch: set AXIOM_DIALOGUE_GRAPH to walk the data graph instead of the fixed match.
+static GRAPH_ON:std::sync::LazyLock<bool>=std::sync::LazyLock::new(|| std::env::var_os("AXIOM_DIALOGUE_GRAPH").is_some());
+
+fn eval(c:&Cond,world:&World,id:u32,issue:Option<trades::WorkplaceIssue>)->bool {
+    match c {
+        Cond::Issue(Issue::Bench)=>issue==Some(trades::WorkplaceIssue::Bench),
+        Cond::Issue(Issue::Water)=>issue==Some(trades::WorkplaceIssue::Water),
+        Cond::NoIssue=>issue.is_none(),
+        Cond::Rested=>world.travel.day==super::day(world)
+            && world.travel.used.get(&(id,u16::MAX)).copied().unwrap_or(0)>0,
+        Cond::Following=>world.travel.following==Some(id),
+        Cond::HasHome=>world.travel.homes.contains_key(&id),
+        Cond::WorksVersion=>world.generator_version>=engine_worldgen::fernwake::waterworks::VERSION,
+        Cond::Resident(who)=>*who==id,
+        Cond::Not(inner)=>!eval(inner,world,id,issue),
+        Cond::Any(list)=>list.iter().any(|c|eval(c,world,id,issue)),
+        Cond::All(list)=>list.iter().all(|c|eval(c,world,id,issue)),
+    }
+}
+fn slot<'a>(v:&'a Voice,name:&str)->Option<&'a str> {
+    Some(match name {
+        "ready"=>&v.ready, "bench"=>&v.bench, "water"=>&v.water, "following"=>&v.following,
+        "home"=>&v.home, "route"=>&v.route, "works"=>&v.works, "rested"=>&v.rested,
+        _=>return None,
+    }.as_str())
+}
+fn walk(v:&'static Voice,world:&World,id:u32,issue:Option<trades::WorkplaceIssue>)->Option<[&'static str;2]> {
+    let mut out=[None;2];
+    for n in GRAPH.iter() {
+        if n.part<2 && out[n.part].is_none() && n.when.iter().all(|c|eval(c,world,id,issue)) {
+            out[n.part]=slot(v,&n.slot);
+        }
+    }
+    Some([out[0]?,out[1]?])
 }
 
 pub fn conversation(world: &World, id: u32, issue: Option<trades::WorkplaceIssue>) -> Option<[&'static str; 2]> {
     let v=voice(id)?;
     if !engine_worldgen::fernwake::active(&world.sample_config()) { return None; }
+    if *GRAPH_ON {
+        if issue==Some(trades::WorkplaceIssue::Stockpile) { return None; }
+        if let Some(lines)=walk(v,world,id,issue) { return Some(lines); }
+    }
     let work = match issue {
         Some(trades::WorkplaceIssue::Bench) => v.bench.as_str(),
         Some(trades::WorkplaceIssue::Water) => v.water.as_str(),

@@ -1,0 +1,31 @@
+{
+ "id": "swarm-a13-05",
+ "parity": [
+  "A13-05"
+ ],
+ "note": "No source edit. Crystallize code is fine. The washer stalls with 'Needs water' (factory.rs:2457 needs water>=128), so the scenario must set water. Not run in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "energy": 5000,
+    "mode": 2,
+    "water": 1000,
+    "input": {
+     "Wild essence": 128,
+     "Copper dust": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Resonant crystal": 64
+   }
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs3bac0a41",
+ "parity": [
+  "ENG-ARCH-OBS3BAC0A41"
+ ],
+ "note": "kernel_skip_probe {material?,steps?,seed?} adds steps_with_skip reply field. Compiles; NOT measured. Owner: skipped_blocks>0, repeat_equal true.",
+ "steps": [
+  {
+   "op": "kernel_skip_probe",
+   "steps": 8,
+   "expect": {
+    "repeat_equal": true,
+    "skipped_blocks": {
+     "gt": 0
+    },
+    "steps_with_skip": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

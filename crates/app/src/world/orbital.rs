@@ -12,6 +12,7 @@ pub mod passes;
 pub mod dynamics;
 pub mod express;
 pub mod habitat;
+pub mod modules;
 pub mod cargo;
 
 pub const CELL_M: f32 = 4096.0;
@@ -153,9 +154,9 @@ pub enum Channel {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Booking {
-    cell: IVec2,
-    day: u32,
-    time: f32,
+    pub(crate) cell: IVec2,
+    pub(crate) day: u32,
+    pub(crate) time: f32,
     channel: Channel,
 }
 
@@ -163,14 +164,21 @@ pub struct Booking {
 pub struct State {
     /// Planet-system tick of the day clock, set each fixed step; never saved.
     pub planet_tick: u64,
+    /// `planet_tick` as the last player step read it, before the step advanced the
+    /// clock: the tick the player's atlas pose was placed with (`planet::drawn_tick`).
+    pub placed_tick: u64,
     pass_cache: std::cell::RefCell<Option<passes::Cache>>,
-    booking: Option<Booking>,
+    pub(crate) booking: Option<Booking>,
     pub receiver: receiver::State,
     pub radio: radio::State,
     pub dynamics: dynamics::State,
     /// Transient express ride; never saved.
     pub express: express::State,
     pub habitats: habitat::State,
+    /// Modular station modules and docking joints; not saved yet.
+    pub station: modules::StationGraph,
+    /// Session step counter for `station` under `VOXEL_MODULAR_STATIONS`; never saved.
+    pub station_run: modules::Run,
     // Small presentation cache only. Traversing the world never accumulates
     // terrain probes, and no cached values enter the save format.
     heights: std::cell::RefCell<Vec<(IVec2, f32)>>,
@@ -196,6 +204,10 @@ pub struct View {
     pub skyhooks: Vec<skyhook::Contact>,
     pub receiver: receiver::View,
     pub radio: radio::View,
+    /// Booked corridor and its channel status line; only set under `booking_channels`.
+    pub booking_status: Option<(IVec2, &'static str)>,
+    /// "Station pressure: lowest N"; only set under `VOXEL_MODULAR_STATIONS`.
+    pub station_status: Option<String>,
 }
 
 pub fn view(world: &super::World, day: &DayNightCycle, player: &crate::player::Player) -> View {
@@ -203,20 +215,28 @@ pub fn view(world: &super::World, day: &DayNightCycle, player: &crate::player::P
         navigation: world.world_type == super::WorldType::Planet,
         cargo: cargo::view(world, player),
         calendar: calendar(day),
-        pass_forecasts: if world.orbital.radio.level>0 {passes::forecast(world,day,player.pos*world.voxel_scale.meters())} else {Vec::new()},
+        pass_forecasts: if world.orbital.radio.level==0 {Vec::new()}
+            else if passes::tick_driven(world) {passes::cached(world)}
+            else {passes::forecast(world,day,player.pos*world.voxel_scale.meters())},
         pass_forecasts_pending: world.orbital.radio.level>0 && passes::pending(world),
-        megastructures: megastructures::contacts(world.seed, day, player.pos * world.voxel_scale.meters()),
+        megastructures: megastructures::contacts(world.world_type==crate::world::WorldType::Planet, world.seed, day, player.pos * world.voxel_scale.meters()),
         skyhooks: if skyhook::supported(world.sample_config().world_type) {
             skyhook::physical_contacts(world.seed, day, player.pos * world.voxel_scale.meters(),&world.orbital.dynamics)
         } else {Vec::new()},
         contacts: contacts(
-            world.seed,
+            world.sample_config(),
             day,
             &world.orbital,
             player.pos * world.voxel_scale.meters(),
         ),
         receiver: receiver::view(world, day, player),
         radio: radio::view(world, day, player),
+        booking_status: world.orbital.booking_status(),
+        station_status: if modules::enabled() {
+            world.orbital.station.lowest_pressure().map(|p| format!("Station pressure: lowest {p}"))
+        } else {
+            None
+        },
     }
 }
 
@@ -231,25 +251,44 @@ fn calendar(day: &DayNightCycle) -> f64 {
 /// Corridors never stand closer than this. Cells are jittered inside 4 km, so
 /// neighbouring cells could otherwise land a kilometre and a half apart.
 pub const MIN_SPACING_M: f32 = 3200.0;
+const PLANET_MIN_SPACING_M: f32 = 8000.0;
 
 /// A corridor survives unless a higher-priority neighbour stands within
 /// `MIN_SPACING_M`. The starting corridor always wins; otherwise the larger key
 /// does, so every pair of survivors is at least that far apart and no survivor
 /// moves.
 pub fn site(seed: u32, cell: IVec2) -> Option<Site> {
+    spaced_site(seed, cell, MIN_SPACING_M, 1)
+}
+
+pub fn site_for(cfg: WorldSampleConfig, cell: IVec2) -> Option<Site> {
+    if cfg.world_type == super::WorldType::Planet
+        && cfg.generator_version >= engine_voxel::PLANET_CORRIDOR_SPACING_GENERATOR
+    {
+        // Jitter cannot close the distance from a third cell to 8 km, even
+        // beside the special starting corridor at (1100, -900).
+        spaced_site(cfg.seed, cell, PLANET_MIN_SPACING_M, 2)
+    } else {
+        site(cfg.seed, cell)
+    }
+}
+
+fn spaced_site(seed: u32, cell: IVec2, spacing: f32, radius: i32) -> Option<Site> {
     let me = raw_site(seed, cell)?;
     if cell == IVec2::ZERO {
         return Some(me);
     }
-    for dz in -1..=1 {
-        for dx in -1..=1 {
+    for dz in -radius..=radius {
+        for dx in -radius..=radius {
             let other_cell = cell + IVec2::new(dx, dz);
             if other_cell == cell {
                 continue;
             }
             let Some(other) = raw_site(seed, other_cell) else { continue };
-            let close = Vec3::new(other.x - me.x, 0.0, other.z - me.z).length() < MIN_SPACING_M;
-            if close && (other_cell == IVec2::ZERO || other.key > me.key) {
+            let delta = glam::Vec2::new(other.x - me.x, other.z - me.z);
+            let priority = other.key > me.key
+                || (radius > 1 && other.key == me.key && (other_cell.x, other_cell.y) > (cell.x, cell.y));
+            if delta.length_squared() < spacing * spacing && (other_cell == IVec2::ZERO || priority) {
                 return None;
             }
         }
@@ -346,7 +385,7 @@ fn service(site: Site, day: &DayNightCycle, state: &State) -> Service {
     }
 }
 
-pub fn contacts(seed: u32, day: &DayNightCycle, state: &State, viewer: Vec3) -> Vec<Contact> {
+pub fn contacts(cfg: WorldSampleConfig, day: &DayNightCycle, state: &State, viewer: Vec3) -> Vec<Contact> {
     let centre = IVec2::new(
         (viewer.x / CELL_M).floor() as i32,
         (viewer.z / CELL_M).floor() as i32,
@@ -358,7 +397,7 @@ pub fn contacts(seed: u32, day: &DayNightCycle, state: &State, viewer: Vec3) -> 
     let mut result = Vec::new();
     for z in -2..=2 {
         for x in -2..=2 {
-            let Some(site) = site(seed, centre + IVec2::new(x, z)) else {
+            let Some(site) = site_for(cfg, centre + IVec2::new(x, z)) else {
                 continue;
             };
             let delta = Vec3::new(site.x - viewer.x, 0.0, site.z - viewer.z);
@@ -394,12 +433,12 @@ pub fn contacts(seed: u32, day: &DayNightCycle, state: &State, viewer: Vec3) -> 
 /// Corridors remain visible beyond radio/service range: large crowns with their
 /// sealed upper structures, the rest as a braid and carriage. This does not
 /// extend request permissions.
-pub fn visual_contacts(seed: u32, day: &DayNightCycle, state: &State, viewer: Vec3) -> Vec<Contact> {
-    let mut result=contacts(seed,day,state,viewer);
+pub fn visual_contacts(cfg: WorldSampleConfig, day: &DayNightCycle, state: &State, viewer: Vec3) -> Vec<Contact> {
+    let mut result=contacts(cfg,day,state,viewer);
     let centre=IVec2::new((viewer.x/CELL_M).floor() as i32,(viewer.z/CELL_M).floor() as i32);
     let mut far=Vec::new();
     for z in -6..=6 {for x in -6..=6 {
-        let Some(site)=site(seed,centre+IVec2::new(x,z)) else {continue;};
+        let Some(site)=site_for(cfg,centre+IVec2::new(x,z)) else {continue;};
         let d=Vec3::new(site.x-viewer.x,0.0,site.z-viewer.z).length();
         if d>SIGHT_RANGE_M && d<=megastructures::RANGE_M+4000.0 {
             far.push(Contact {service:service(site,day,state),distance_m:d,bearing:0,can_request:false});
@@ -415,28 +454,72 @@ pub fn visual_contacts(seed: u32, day: &DayNightCycle, state: &State, viewer: Ve
 /// Corridors drawn beyond sight range.
 const MAX_FAR_CORRIDORS: usize = 3;
 
+/// Alignment wait for a radio booking under `booking_channels`: 2 in-game minutes.
+const RADIO_WAIT_DAYS: f64 = 2.0 / 1440.0;
+
+/// Startup switch `VOXEL_BOOKING_CHANNELS=1`: radio and resonance bookings get
+/// their own wait and reply line. Default off keeps the shared wait and text.
+fn booking_channels() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VOXEL_BOOKING_CHANNELS").as_deref() == Ok("1"))
+}
+
+/// Read-only view of the startup switch, for the dev engine.
+pub fn booking_channels_enabled() -> bool { booking_channels() }
+
 impl State {
+    /// Per-channel status line for the booked corridor. `None` when the
+    /// switch is off, so the panel keeps its shared "Requested" label.
+    pub fn booking_status(&self) -> Option<(IVec2, &'static str)> {
+        if !booking_channels() {
+            return None;
+        }
+        self.booking.map(|b| {
+            (
+                b.cell,
+                match b.channel {
+                    Channel::Radio => "Requested by radio",
+                    Channel::Resonance => "Requested by resonance",
+                },
+            )
+        })
+    }
+
     pub fn request(
         &mut self,
-        seed: u32,
+        cfg: WorldSampleConfig,
         day: &DayNightCycle,
         viewer: Vec3,
         cell: IVec2,
         channel: Channel,
     ) -> &'static str {
-        let eligible = contacts(seed, day, self, viewer)
+        let eligible = contacts(cfg, day, self, viewer)
             .iter()
             .any(|c| c.service.site.cell == cell && c.can_request);
         if !eligible {
             return "Meridian: alignment unavailable. Read the current service window.";
         }
-        let start = calendar(day) + NOTICE_DAYS;
+        let channels = booking_channels();
+        // Under the switch a radio booking waits two in-game minutes; resonance
+        // keeps the notice wait. The wait is derived from the stored start, so
+        // the save layout is unchanged.
+        let wait = match channel {
+            Channel::Radio if channels => RADIO_WAIT_DAYS,
+            _ => NOTICE_DAYS,
+        };
+        let start = calendar(day) + wait;
         self.booking = Some(Booking {
             cell,
             day: start.floor() as u32,
             time: start.fract() as f32,
             channel,
         });
+        if channels {
+            return match channel {
+                Channel::Radio => "Return requested by radio. Carriage descends in 2 minutes. Cargo locked.",
+                Channel::Resonance => "Resonant return requested. Carriage descends after alignment. Cargo locked.",
+            };
+        }
         match channel {
             Channel::Radio => {
                 "Return requested. Carriage descending after alignment. Cargo locked."
@@ -575,7 +658,11 @@ mod far_corridor_tests {
         let state = State::default();
         for seed in [1_u32, 74, 9001, 0xdead_beef] {
             for viewer in [Vec3::ZERO, Vec3::new(9000.0, 100.0, -4000.0), Vec3::new(-30000.0, 100.0, 22000.0)] {
-                let far = visual_contacts(seed, &day, &state, viewer)
+                let cfg = WorldSampleConfig {
+                    seed, planet: None, world_type: crate::world::WorldType::Hills,
+                    generator_version: 65, voxel_scale: engine_core::VoxelScalePreset::OneMeter,
+                };
+                let far = visual_contacts(cfg, &day, &state, viewer)
                     .iter()
                     .filter(|c| c.distance_m > SIGHT_RANGE_M)
                     .count();

@@ -1,0 +1,77 @@
+{
+ "id": "swarm-b-bm-03",
+ "parity": [
+  "B-BM-03"
+ ],
+ "note": "Magic on, essence tank (mode 8) emptied after soul deposit; after stepping, it refills from owner-0 SoulNetwork (tank chemical>0).",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "magic": true
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "mode": 8
+  },
+  {
+   "op": "step_factory",
+   "ticks": 240
+  },
+  {
+   "op": "industry_probe",
+   "seed": [
+    0,
+    40,
+    0,
+    1000
+   ]
+  },
+  {
+   "op": "industry_probe",
+   "deposit": [
+    0,
+    0,
+    40,
+    0,
+    300
+   ],
+   "expect": {
+    "deposited": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "industry_probe",
+   "seed": [
+    0,
+    40,
+    0,
+    0
+   ],
+   "expect": {
+    "tanks.0.chemical": 0
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 240
+  },
+  {
+   "op": "industry_probe",
+   "expect": {
+    "tanks.0.chemical": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

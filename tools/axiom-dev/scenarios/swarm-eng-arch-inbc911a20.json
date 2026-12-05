@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-inbc911a20",
+ "parity": [
+  "ENG-ARCH-INBC911A20"
+ ],
+ "note": "inspect jobs adds busy_fraction_recent+recent_s (busy since previous snapshot). Measurement only. Owner: compare VOXEL_JOB_POOL 4 vs 8 in 1 km flight; NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "jobs"
+   ],
+   "expect": {
+    "jobs.busy_fraction_recent": {
+     "ge": 0
+    },
+    "jobs.recent_s": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "jobs"
+   ],
+   "expect": {
+    "jobs.busy_fraction_recent": {
+     "le": 1
+    }
+   }
+  }
+ ]
+}

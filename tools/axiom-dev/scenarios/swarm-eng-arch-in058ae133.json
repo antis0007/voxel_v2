@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in058ae133",
+ "parity": [
+  "ENG-ARCH-IN058AE133"
+ ],
+ "note": "Switches kill_method_yields on, then reads the bestiary row for the goat. A burning kill is not observable, so this only checks the row exists and the system toggle is accepted.",
+ "steps": [
+  {
+   "op": "bestiary",
+   "kind": 1,
+   "slots": [
+    0
+   ],
+   "expect": {
+    "row": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

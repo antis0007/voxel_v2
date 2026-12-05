@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in489ea445",
+ "parity": [
+  "ENG-ARCH-IN489EA445"
+ ],
+ "note": "low_spec_probe now reports shadow_trace_layers/causes (last drawn shadow frame bits) via static; compiles; not measured. Per-frame series still absent.",
+ "steps": [
+  {
+   "op": "low_spec_probe",
+   "expect": {
+    "wind_shadow_interval": {
+     "ge": 1
+    },
+    "shadow_trace_layers": {
+     "ge": 0
+    },
+    "shadow_trace_causes": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

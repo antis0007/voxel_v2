@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in63895cb1",
+ "parity": [
+  "ENG-ARCH-IN63895CB1"
+ ],
+ "note": "storm_index_probe: indexed storm_share equals full-walk over 256 samples (mismatches 0), storms exist, index populated.",
+ "steps": [
+  {
+   "op": "storm_index_probe",
+   "seed": 1,
+   "days": 1,
+   "samples": 256,
+   "expect": {
+    "mismatches": 0,
+    "samples": 256,
+    "storm_count": {
+     "gt": 0
+    },
+    "entries": {
+     "gt": 0
+    },
+    "used_cells": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

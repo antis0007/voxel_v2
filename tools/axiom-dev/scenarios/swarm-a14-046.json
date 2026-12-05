@@ -1,0 +1,41 @@
+{
+ "id": "swarm-a14-046",
+ "parity": [
+  "A14-046"
+ ],
+ "note": "description_probe at roll 0.0 and 0.99 returns a landmark with name, history and function, and landmark_total is 5. Landmark_text is non-null.",
+ "steps": [
+  {
+   "op": "description_probe",
+   "roll": 0,
+   "expect": {
+    "landmark_total": 5,
+    "landmark.name": {
+     "ne": ""
+    },
+    "landmark.history": {
+     "ne": ""
+    },
+    "landmark.function": {
+     "ne": ""
+    },
+    "landmark_text": {
+     "ne": null
+    }
+   }
+  },
+  {
+   "op": "description_probe",
+   "roll": 0.99,
+   "expect": {
+    "landmark_total": 5,
+    "landmark.name": {
+     "ne": ""
+    },
+    "landmark_text": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

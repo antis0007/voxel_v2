@@ -1,0 +1,20 @@
+// Counted rigid-body work for one rigid core dropped above flat ground. The
+// cellular pass captures the core into a body, and every rigid substep feeds
+// `bodies_stepped`. Floors only; the owner pins measured totals after a run.
+Scenario(
+    name: "rigid_work_counters",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    // Pinned: the hash covers terrain, and each generator bump would move it.
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (2, 5, 0), block: "RigidCore"),
+        Advance(ticks: 600),
+        Expect(Work(max_cells_per_step: 8192, max_exhausted_steps: 0)),
+        // Floors: the placed core must reach the cell and body counters.
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 1, min_bodies_stepped: 1)),
+        Expect(Finite),
+    ],
+)

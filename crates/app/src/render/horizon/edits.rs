@@ -161,7 +161,13 @@ fn compact(mesh: &mut ChunkMesh) {
 // Clip fragments can duplicate complete vertices. Weld only bit-identical
 // attributes: normals, material IDs, water metadata and AO remain unchanged.
 pub(super) fn weld(mesh: &mut ChunkMesh) {
-    let mut order: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
+    // Camera-local tree replacements leave the old proxy vertices unreferenced.
+    // Compact them during this existing weld instead of making another full
+    // mesh copy (or keeping hidden proxy buffers in every publication).
+    let mut used = vec![false; mesh.vertices.len()];
+    for &index in &mesh.indices { used[index as usize] = true; }
+    let mut order: Vec<u32> = used.iter().enumerate()
+        .filter_map(|(i, &used)| used.then_some(i as u32)).collect();
     let key = |i:u32| bytemuck::cast::<Vertex3,[u32;14]>(mesh.vertices[i as usize]);
     order.sort_unstable_by_key(|&i| key(i));
     let mut remap=vec![0u32;mesh.vertices.len()];
@@ -495,10 +501,13 @@ pub(super) fn apply_with_budget(
             append(&mut clipped, &poly);
         }
         crate::mesh::encode_water(source, &mut clipped);
+        let canopy = crate::mesh::canopy::Canopy::new(source);
         for v in &mut clipped.vertices {
             if v.surface[2] % 64.0 != 8.0 && v.surface[2] % 64.0 != 40.0 && v.surface[3] >= 0.0 {
-                v.surface[3] = 4.0
-                    + source.sky_visibility(Vec3::from_array(v.pos), Vec3::from_array(v.normal));
+                let pos = Vec3::from_array(v.pos);
+                let normal = Vec3::from_array(v.normal);
+                v.surface[3] = crate::mesh::canopy::Canopy::pack_sky(
+                    source.sky_visibility(pos, normal), canopy.visibility(pos + normal * 0.3));
             }
             v.ao_strength = -2.0 - v.ao_strength;
         }
@@ -596,7 +605,7 @@ fn edited_source(
             }
         }
     }
-    let occludes = |b: B| b.is_opaque() && !matches!(b, B::Leaves | B::PineLeaves | B::Bush);
+    let occludes = |b: B| b.is_opaque() && !matches!(b, B::Leaves | B::PineLeaves | B::PalmLeaves | B::Bush);
     for z in 0..size {
         for x in 0..size {
             let wx = origin.x + x;
@@ -660,7 +669,8 @@ pub(super) fn scope_covers_resident(omitted: &Omitted, current: &WorldSnapshot, 
     omitted.iter().all(|&(lo, hi)| {
         let visible=bounds_visible(current,lo,hi,eye,hidden,coverage);
         static TRACES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-        if visible && std::env::var("VOXEL_HORIZON_TRACE").as_deref()==Ok("1")
+        static TRACE_ON:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        if visible && *TRACE_ON.get_or_init(||std::env::var("VOXEL_HORIZON_TRACE").as_deref()==Ok("1"))
             && TRACES.fetch_add(1,Ordering::Relaxed)<64 {
             eprintln!("[horizon-scope] exposed low={lo:?} high={hi:?} eye={eye:?} owned={} omitted={}",coverage.contains_bounds(lo*current.cfg.voxel_meters(),hi*current.cfg.voxel_meters(),current.cfg.voxel_meters()),omitted.len());
         }
@@ -1071,7 +1081,7 @@ fn occluded_bounds(snapshot: &WorldSnapshot, low: Vec3, high: Vec3, eye: Vec3) -
 }
 
 fn occludes(block: B, water_occludes: bool) -> bool {
-    (block == B::Water && water_occludes) || (block.is_opaque() && !block.is_model() && !matches!(block, B::Leaves | B::PineLeaves | B::Bush))
+    (block == B::Water && water_occludes) || (block.is_opaque() && !block.is_model() && !matches!(block, B::Leaves | B::PineLeaves | B::PalmLeaves | B::Bush))
 }
 
 #[cfg(test)]
@@ -1080,7 +1090,7 @@ mod water_occlusion_contract {
     #[test]
     fn only_verified_interior_submerged_volume_changes_are_equivalent() {
         let mut world=crate::world::World::with_seed(crate::world::WorldType::Superflat,crate::fluid::VoxelScalePreset::OneMeter,7);
-        let mut cells=ChunkData { blocks:Box::new([B::Air;32768]),light:Box::new([0;32768]),torches:Default::default(),modified_bounds:None,structural_bounds:None };
+        let mut cells=ChunkData { blocks:Box::new([B::Air;32768]),light: Default::default(),torches:Default::default(),modified_bounds:None,structural_bounds:None };
         for y in [0,1,20,21] { cells.blocks[ChunkData::local_index(16,y,16)]=B::Water; }
         world.chunks.insert(IVec3::ZERO,Arc::new(cells));
         let p=IVec3::new(16,20,16);
@@ -1100,7 +1110,7 @@ mod water_occlusion_contract {
         world.water_levels.insert(p+IVec3::Y,2);
         new.water_levels=Arc::new(world.water_levels.snapshot_all());
         assert!(changes_visible_resident(&old,&new,eye,0.0,&ResidentCoverage::default()),"a free surface is not equivalent");
-        let cells=Arc::make_mut(Arc::make_mut(&mut new.chunks).get_mut(&IVec3::ZERO).unwrap());
+        let cells=Arc::make_mut(new.chunks.get_mut(&IVec3::ZERO).unwrap());
         cells.blocks[ChunkData::local_index(16,21,16)]=B::Air;
         cells.modified_bounds=Some((IVec3::new(16,21,16),IVec3::new(17,22,17)));
         assert!(!submerged_water(&new,p),"drainage above the cell must remain visible topology");
@@ -1127,7 +1137,7 @@ mod water_occlusion_contract {
         let hot = world.snapshot();
         assert_eq!(edited_source(&hot, q, &cancel).unwrap().water_levels.get(&p), Some(&3));
         let mut cold = hot.clone();
-        cold.chunks = Arc::default();
+        cold.chunks = Default::default();
         cold.water_levels = Arc::default();
         let loaded = edited_source(&cold, q, &cancel).unwrap();
         assert_eq!(loaded.water_levels.get(&p), Some(&3), "cold region must retain its saved fractional level");
@@ -1141,7 +1151,7 @@ mod water_occlusion_contract {
         let mut world=crate::world::World::with_seed(crate::world::WorldType::Superflat,crate::fluid::VoxelScalePreset::OneMeter,7);
         let row=world.sample_config().water_level();
         assert!((2..30).contains(&row));
-        let mut cells=ChunkData { blocks:Box::new([B::Air;32768]),light:Box::new([0;32768]),torches:Default::default(),modified_bounds:None,structural_bounds:None };
+        let mut cells=ChunkData { blocks:Box::new([B::Air;32768]),light: Default::default(),torches:Default::default(),modified_bounds:None,structural_bounds:None };
         for z in 0..32 { for x in 0..32 { for y in [row-1,row] {
             cells.blocks[ChunkData::local_index(x,y,z)]=B::Water;
             world.water_levels.insert(IVec3::new(x,y,z),1);
@@ -1162,7 +1172,7 @@ mod water_occlusion_contract {
             assert_eq!(proof.signature,original,"submerged volume churn must reuse the same geometric proof");
             assert!(proof.free_water.is_empty());
         });
-        let map=Arc::make_mut(&mut snapshot.chunks);let cells=Arc::make_mut(map.get_mut(&IVec3::ZERO).unwrap());
+        let cells=Arc::make_mut(snapshot.chunks.get_mut(&IVec3::ZERO).unwrap());
         for z in 0..32 {for x in 0..32 {cells.blocks[ChunkData::local_index(x,row,z)]=B::Air;}}
         assert!(!occluded_bounds(&snapshot,low,high,eye),"a free fractional surface cannot stand in for a full opaque plane after drainage");
         snapshot.water_levels=Arc::default();
@@ -1204,46 +1214,6 @@ pub(super) fn trace_changes(old: &WorldSnapshot, new: &WorldSnapshot, eye: Vec3,
             break;
         }
     }
-}
-
-/// Order-independent identity of edited chunks whose bounds can be visible.
-pub(super) fn visible_fingerprint(snapshot: &WorldSnapshot, eye: Vec3, hidden: f32) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut result = 0u64;
-    let mut relevance = HashMap::new();
-    for q in snapshot.chunks.keys().chain(
-        snapshot
-            .regions
-            .records
-            .keys()
-            .filter(|q| !snapshot.chunks.contains_key(q)),
-    ) {
-        let relevant = *relevance
-            .entry(*q)
-            .or_insert_with(|| relevant(snapshot, *q, eye, hidden));
-        if !relevant {
-            continue;
-        }
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        q.hash(&mut h);
-        if let Some(data) = snapshot.chunks.get(q) {
-            (Arc::as_ptr(data) as usize).hash(&mut h);
-        } else if let Some(record) = snapshot.regions.records.get(q) {
-            record.version.hash(&mut h);
-            record.checksum.hash(&mut h);
-        }
-        result ^= h.finish();
-    }
-    // Water maps are immutable and chunk-partitioned. Hash retained identities,
-    // not every fluid cell on the render thread; include fractional-only edits.
-    for (q, identity, tag) in snapshot.water_levels.chunk_identities().map(|(q,id)|(q,id,0x7761746572u64))
-        .chain(snapshot.water_levels.precision.chunk_identities().map(|(q,id)|(q,id,0x6672616374u64))) {
-        if !*relevance.entry(q).or_insert_with(|| relevant(snapshot,q,eye,hidden)) {continue;}
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        q.hash(&mut h); identity.hash(&mut h); tag.hash(&mut h);
-        result ^= h.finish();
-    }
-    result
 }
 
 #[cfg(test)]

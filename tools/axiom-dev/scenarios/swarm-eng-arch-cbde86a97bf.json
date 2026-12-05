@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-cbde86a97bf",
+ "parity": [
+  "ENG-ARCH-CBDE86A97BF"
+ ],
+ "note": "Inspects world civilization section after reset; asserts reply ok true (journey loop no longer panics via unwrap). Weak: no specific field.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world",
+    "civilization"
+   ],
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "op": "perf",
+   "expect": {
+    "ok": true
+   }
+  }
+ ]
+}

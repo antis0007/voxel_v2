@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inca2865a9",
+ "parity": [
+  "ENG-ARCH-INCA2865A9"
+ ],
+ "note": "--pacer-far-voxel-clamp: clamp holds 30 drawn frames after backpressure clears (no on/off flicker); far_voxel_stats pacer_clamp adds release_hold_frames/hold_left/held_frames. Perf NOT measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "adaptive_budget.pacer_clamp.enabled": false,
+    "adaptive_budget.pacer_clamp.release_hold_frames": 30,
+    "adaptive_budget.pacer_clamp.hold_left": 0,
+    "adaptive_budget.pacer_clamp.held_frames": 0
+   }
+  }
+ ]
+}

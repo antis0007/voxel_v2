@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs95c3db07",
+ "parity": [
+  "ENG-ARCH-OBS95C3DB07"
+ ],
+ "note": "resident_records{id?} now also replies fernwake_active; scenario expects has_conversation false (fernwake inactive in default world). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "resident_records",
+   "expect": {
+    "fernwake_active": false,
+    "has_conversation": false,
+    "voices": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

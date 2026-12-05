@@ -1,0 +1,71 @@
+{
+ "id": "swarm-a04-06",
+ "parity": [
+  "A04-06"
+ ],
+ "note": "link_probe: apply_transfer debits src, credits dst, conserves energy (src_after+dst_after+lost=500); full destination moves nothing.",
+ "steps": [
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    40,
+    0
+   ],
+   "dst": [
+    0,
+    40,
+    0
+   ],
+   "owner": 1,
+   "colors": [
+    1,
+    2,
+    3
+   ],
+   "src_stored": 500,
+   "dst_stored": 0,
+   "dst_cap": 1000,
+   "expect": {
+    "transfer.sent": {
+     "gt": 0
+    },
+    "transfer.dst_after": {
+     "gt": 0
+    },
+    "transfer.src_after": {
+     "lt": 500
+    },
+    "sum:transfer.src_after+transfer.dst_after+transfer.lost": 500
+   }
+  },
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    40,
+    0
+   ],
+   "dst": [
+    0,
+    40,
+    0
+   ],
+   "owner": 1,
+   "colors": [
+    1,
+    2,
+    3
+   ],
+   "src_stored": 500,
+   "dst_stored": 1000,
+   "dst_cap": 1000,
+   "expect": {
+    "transfer.sent": 0,
+    "transfer.delivered": 0,
+    "transfer.src_after": 500,
+    "transfer.dst_after": 1000
+   }
+  }
+ ]
+}

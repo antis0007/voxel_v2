@@ -16,6 +16,29 @@ pub fn publish(ctx: &egui::Context, view: View) {
     ctx.data_mut(|d| d.insert_temp(key(), Arc::new(view)));
 }
 
+/// Waste dose at the player and the safe dose, from the last emission pass
+/// (system `radiation_decay`); the effect row shows a badge while dose > 0.
+/// `gear_cut` is the percent of dose harm the worn armour removes; the badge
+/// tooltip gains a line for it while it is above 0. `field` is the dose plane
+/// byte at the player's cell; the tooltip gains a line for it while above 0.
+pub fn publish_dose(ctx: &egui::Context, dose: u32, safe: u32, gear_cut: u32, field: u32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("radiation_dose"), (dose, safe, gear_cut, field)));
+}
+
+fn radiation_dose(ctx: &egui::Context) -> (u32, u32, u32, u32) {
+    ctx.data(|d| d.get_temp::<(u32, u32, u32, u32)>(egui::Id::new("radiation_dose"))).unwrap_or((0, 0, 0, 0))
+}
+
+/// Side on which the dose plane is stronger than at the player, with that
+/// cell's byte; None clears it. The dose badge tooltip gains a line for it.
+pub fn publish_dose_rise(ctx: &egui::Context, rise: Option<(&'static str, u32)>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("radiation_dose_rise"), rise));
+}
+
+fn radiation_dose_rise(ctx: &egui::Context) -> Option<(&'static str, u32)> {
+    ctx.data(|d| d.get_temp::<Option<(&'static str, u32)>>(egui::Id::new("radiation_dose_rise"))).flatten()
+}
+
 fn view(ctx: &egui::Context) -> Option<Arc<View>> {
     ctx.data(|d| d.get_temp::<Arc<View>>(key()))
 }
@@ -119,13 +142,20 @@ fn remaining(seconds: f32) -> String {
 }
 
 /// Effect badges in one row just above `vitals`: buffs first, then debuffs,
-/// each with a sweep for time spent. `mana_poison` is the zone multiplier
-/// while mana poisoning bites. Returns the row's rect when anything drew.
-pub(super) fn effect_bar(ctx: &egui::Context, vitals: Rect, mana_poison: Option<f32>, interactable: bool) -> Option<Rect> {
-    let view = view(ctx);
-    let mut list: Vec<_> = view.iter().flat_map(|v| v.effects.iter().copied()).collect();
+/// each with a sweep for time spent. Returns the row's rect when anything drew.
+pub(super) fn effect_bar(ctx: &egui::Context, vitals: Rect, adventure: &crate::world::adventure::View, interactable: bool) -> Option<Rect> {
+    use crate::world::adventure::affinity::{BLIGHT_BELOW, POISON_AT};
+    let progression = view(ctx);
+    let mut list: Vec<_> = progression.iter().flat_map(|v| v.effects.iter().copied()).collect();
     list.sort_by_key(|a| (a.kind.harmful(), a.kind as u8));
-    if list.is_empty() && mana_poison.is_none() {
+    let blight = adventure.affinity < BLIGHT_BELOW;
+    let ambient_poison = adventure.affinity >= POISON_AT;
+    let exposed = adventure.hedron_exposure >= crate::world::adventure::hedrons::POISONING_THRESHOLD;
+    let dose = adventure.hedron_poisoning;
+    let recovery = adventure.mana_recovery;
+    let recovery_changed = (recovery - 1.0).abs() >= 0.005;
+    let (rad, rad_safe, rad_gear, rad_field) = radiation_dose(ctx);
+    if list.is_empty() && !ambient_poison && !exposed && dose == 0.0 && !recovery_changed && rad == 0 {
         return None;
     }
     let time = ctx.input(|i| i.time as f32);
@@ -146,10 +176,40 @@ pub(super) fn effect_bar(ctx: &egui::Context, vitals: Rect, mana_poison: Option<
                     let response = badge(ui, id, rim, Some(1.0 - a.seconds / total), &remaining(a.seconds), a.level, blink);
                     response.on_hover_text(format!("{}{} · {}", a.kind.name(), roman(a.level), remaining(a.seconds)));
                 }
-                if let Some(m) = mana_poison {
+                if ambient_poison || exposed || dose > 0.0 || recovery_changed {
                     let id = super::icons::sprites16::MANA_POISONING;
-                    let response = badge(ui, id, style::DANGER, None, &format!("{m:.1}x"), 1, false);
-                    response.on_hover_text(format!("Mana poisoning · {m:.1}x"));
+                    let rim = if blight || ambient_poison || exposed || dose > 0.0 { style::DANGER } else { style::PAPER };
+                    let label = if recovery_changed { format!("{recovery:.2}×") }
+                        else if exposed { "↑".to_owned() } else { "↓".to_owned() };
+                    let mut details = vec![format!("Mana Recovery · {recovery:.2}×")];
+                    if blight { details.push("Mana Blight".to_owned()); }
+                    if ambient_poison { details.push("Ambient Mana Poisoning".to_owned()); }
+                    if adventure.hedron_exposure > 0.0 {
+                        details.push(format!("Hedron Exposure · {:.2}", adventure.hedron_exposure));
+                    }
+                    if dose > 0.0 {
+                        let state = if exposed { "" } else { " · Recovering" };
+                        details.push(format!("Mana Poisoning · {:.0}%{state}", dose * 100.0));
+                    }
+                    badge(ui, id, rim, (dose > 0.0).then_some(1.0 - dose), &label, 1, false)
+                        .on_hover_text(details.join("\n"));
+                }
+                if rad > 0 {
+                    // No sprite for this badge yet: a plain plate with the dose below it.
+                    let over = rad > rad_safe;
+                    let rim = if over { style::DANGER } else { style::PAPER };
+                    let spent = (rad_safe > 0).then(|| 1.0 - rad as f32 / rad_safe as f32);
+                    let mut text = format!("Radiation Dose: {rad} / {rad_safe}");
+                    if rad_gear > 0 {
+                        text.push_str(&format!("\nDose Defence: +{rad_gear}%"));
+                    }
+                    if rad_field > 0 {
+                        text.push_str(&format!("\nField Dose: {rad_field} / 255"));
+                    }
+                    if let Some((side, value)) = radiation_dose_rise(ctx) {
+                        text.push_str(&format!("\nStronger {side}: {value} / 255"));
+                    }
+                    badge(ui, usize::MAX, rim, spent, &rad.to_string(), 1, false).on_hover_text(text);
                 }
             });
         });

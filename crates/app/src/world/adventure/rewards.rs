@@ -18,6 +18,46 @@ pub(super) fn hell_camp_drop(world: &mut World, enemy: &Enemy) {
     });
 }
 
+/// Hall wardens drop a Heart of the Deep (L114), the key item for the Otherside.
+pub(super) fn warden_heart_drop(world: &mut World, enemy: &Enemy) {
+    use super::super::inventory::{DroppedStack, Item, ItemStack};
+    if enemy.kind != hall_warden::FURNACE && enemy.kind != hall_warden::ASTRONOMER {
+        return;
+    }
+    world.inventory.dropped.push(DroppedStack {
+        pos: enemy.center(),
+        stack: ItemStack::new(Item::Block(super::super::BlockId::HeartOfTheDeep), 1),
+    });
+}
+
+/// Gate rows of `assets/dimensions.ron` in table order.
+pub(crate) fn dimension_gates() -> Vec<engine_sim::DimensionGate<'static>> {
+    engine_content::dimension_defs()
+        .iter()
+        .filter_map(|d| d.gate.as_ref().map(|g| engine_sim::DimensionGate { id: &d.id, boss: &g.boss, flag: &g.flag, requires: &g.requires }))
+        .collect()
+}
+
+/// Each dimension id with whether the player may enter it now.
+pub(crate) fn dimension_can_enter(world: &World) -> std::collections::BTreeMap<&'static str, bool> {
+    let gates = dimension_gates();
+    engine_content::dimension_defs()
+        .iter()
+        .map(|d| (d.id.as_str(), engine_sim::can_enter(&world.dimensions, &d.id, &gates)))
+        .collect()
+}
+
+/// A slain hall warden steps the dimension gates (W08); nothing happens while system `dimensions` is off.
+pub(super) fn warden_opens_gate(world: &mut World, enemy: &Enemy) {
+    if enemy.kind != hall_warden::FURNACE && enemy.kind != hall_warden::ASTRONOMER {
+        return;
+    }
+    if !world.rules.systems.enabled("dimensions") {
+        return;
+    }
+    engine_sim::dimension_tick(&mut world.dimensions, &["warden".to_owned()], &dimension_gates());
+}
+
 // Quantities are fixed-point inventory units (64 per whole item), not voxels.
 pub(super) fn guardian(kind: u32) -> &'static [(usize, u32)] {
     match kind {

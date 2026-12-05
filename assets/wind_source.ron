@@ -1,0 +1,6 @@
+// Wind shaft source: one row. Power is in drive units per machine step.
+// base_power..=max_power is the sample range, loss_permille is lost before the
+// shaft, period_ticks is how many steps one sample holds. max_power is also the
+// most drive a wind-fed press stores.
+// Read by crates/app/src/world/factory/industry/wind.rs.
+(base_power: 16, max_power: 48, loss_permille: 100, period_ticks: 240)

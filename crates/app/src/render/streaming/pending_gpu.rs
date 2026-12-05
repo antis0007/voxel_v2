@@ -59,7 +59,7 @@ impl ChunkStreamer {
     pub(super) fn cancel_pending_sources(&mut self, changed:&HashSet<IVec3>) {
         let mut owned=Vec::new();
         self.pending_uploads.retain(|pending| {
-            let cpu=pending.cpu.as_ref().expect("pending CPU source");
+            let Some(cpu)=pending.cpu.as_ref() else {return false;};
             if changed.contains(&cpu.key.coord) {
                 owned.push((cpu.key.coord,pending.token,cpu.key));false
             } else {true}
@@ -120,6 +120,8 @@ impl ChunkStreamer {
                 pending.failure = Some(error.clone());
             }
         }
+        let pace = self.frame_pace.scale();
+        let upload_time = self.upload_time_budget();
         if lost.load(Ordering::Acquire) {
             for pending in &mut self.pending_uploads {
                 pending.check=None;pending.failure=Some("GPU device loss reported during pending publication".into());
@@ -154,21 +156,26 @@ impl ChunkStreamer {
             }
             // Completed futures are never polled twice. Ready successes may
             // remain queued when this frame's publication work is exhausted.
-            let shape=pending.cpu.as_ref().expect("pending CPU source");
+            let Some(shape)=pending.cpu.as_ref() else {
+                self.pending_uploads.remove(i);
+                continue;
+            };
             let has_geometry = !shape.mesh.vertices.is_empty() || !shape.mesh.indices.is_empty();
-            let exceeds_geometry=vertices+shape.mesh.vertices.len()>CHUNK_UPLOAD_VERTEX_BUDGET
-                || indices+shape.mesh.indices.len()>CHUNK_UPLOAD_INDEX_BUDGET;
+            let exceeds_geometry=vertices+shape.mesh.vertices.len()>CHUNK_UPLOAD_VERTEX_BUDGET*pace
+                || indices+shape.mesh.indices.len()>CHUNK_UPLOAD_INDEX_BUDGET*pace;
             let grouped=release.contains(&shape.key.coord);
             let frame_full = (has_geometry && geometry_published >= max_publications)
-                || (published > 0 && (started.elapsed() >= UPLOAD_TIME_BUDGET || exceeds_geometry));
-            if pending.failure.is_none() && (held.contains(&shape.key.coord) || (!grouped && frame_full)) {
+                || (published > 0 && (started.elapsed() >= upload_time || exceeds_geometry));
+            if pending.failure.is_none() && (held.contains(&shape.key.coord) || (!grouped && (frame_full
+                || (cache.desired_lod(shape.key.coord) == shape.key.lod && cache.lod_change_waits(shape.key))))) {
                 i += 1;
                 continue;
             }
             // Keep the staging order among ready uploads. A swap would move
             // the lowest-priority tail ahead of nearby terrain still waiting.
             let mut pending=self.pending_uploads.remove(i);
-            let mut cpu=pending.cpu.take().expect("pending CPU source");let key=cpu.key;
+            let Some(mut cpu)=pending.cpu.take() else {continue;};
+            let key=cpu.key;
             let owns_request=self.pending_gpu_coords.get(&key.coord)==Some(&pending.token);
             if !owns_request {continue;} // Never erase a newer request's markers.
             let same_world=pending.streamer_epoch==self.upload_epoch
@@ -177,7 +184,8 @@ impl ChunkStreamer {
             let interested=cache.source_interested(&key.coord);
             let edit_stale =
                 edited_mesh_is_stale(self.dirty_revisions.get(&key.coord).copied(), cpu.revision);
-            let stale = edit_stale || self.source_refresh.contains(&key.coord);
+            let stale = edited_mesh_is_stale(self.latest_mesh_edit(key.coord), cpu.revision)
+                || self.source_refresh.contains(&key.coord);
             let outdated=older_than_display(cache,key.coord,cpu.revision);
             let superseded=superseded.contains(&key.coord);
             if !same_world || !interested || outdated || superseded || edit_stale {
@@ -222,11 +230,21 @@ impl ChunkStreamer {
                 continue;
             }
             let desired_lod=cache.desired_lod(key.coord);
-            if desired_lod!=key.lod && cache.gpu_meshes.get(&key.coord)
-                .is_some_and(|m|m.lod==desired_lod&&!cache.dirty_meshes.contains(&key.coord)) {
-                self.release_pending_request(key.coord,pending.token,key);continue;
+            if desired_lod != key.lod && !cache.dirty_meshes.contains(&key.coord)
+                && let Some(displayed) = cache.gpu_meshes.get(&key.coord)
+            {
+                // A late upload may still fill a hole or publish an edit. Keep
+                // existing cover when the camera has asked for a different LOD.
+                self.release_pending_request(key.coord, pending.token, key);
+                if displayed.lod != desired_lod {
+                    self.push_pending_key(ChunkKey { coord: key.coord, lod: desired_lod });
+                }
+                continue;
             }
-            let bytes=pending.gpu.as_ref().expect("validated destination").bytes;
+            let Some(bytes)=pending.gpu.as_ref().map(|g|g.bytes) else {
+                self.release_pending_request(key.coord,pending.token,key);
+                continue;
+            };
             cache.trim_lod_budget();
             if !cache.pending_publication_fits(key,bytes) {
                 cache.budget_deferred.insert(key,bytes);
@@ -236,14 +254,17 @@ impl ChunkStreamer {
                 self.ready_meshes.push_back(cpu);
                 continue;
             }
-            let mut gpu=pending.gpu.take().expect("validated destination");
+            let Some(mut gpu)=pending.gpu.take() else {
+                self.release_pending_request(key.coord,pending.token,key);
+                continue;
+            };
             gpu.source_revision=cpu.revision;
             gpu.observation_source=cpu.observation_source.clone();
             gpu.boundary_profile = collar::Installed::new(collar::Scope {
                 coord:key.coord, lod:key.lod, world_epoch:cpu.world_epoch,
                 cache_epoch:cpu.cache_epoch, job_id:cpu.job_id, revision:cpu.revision,
             }, std::mem::take(&mut cpu.boundary_profile));
-            gpu.connectivity=cpu.connectivity;
+            gpu.connectivity=cpu.connectivity.take();
             // Main-thread atomic accounting transfer: no intervening GPU
             // allocation or publication occurs before installation below.
             drop(pending.reservation.take());
@@ -253,6 +274,7 @@ impl ChunkStreamer {
                     cache.edit_proxies.latest_mesh_revision=cache.edit_proxies.latest_mesh_revision.max(cpu.revision);
                 }
                 cache.install_mesh_unpublished(key.coord,gpu,std::mem::take(&mut cpu.shadow_casters));
+                inspect_stats::stamp_uploaded(&mut self.stage_stamps,key,started);
                 self.player_edit_published(key.coord,cpu.revision);
             } else {cache.lod_meshes.remember(key.coord,gpu,None);cache.trim_lod_budget();}
             if desired_lod!=key.lod && cache.gpu_meshes.get(&key.coord).is_none_or(|m|m.lod!=desired_lod) {
@@ -265,9 +287,11 @@ impl ChunkStreamer {
             if stale { cache.dirty_meshes.insert(key.coord); }
             // The stale check above and this commit are in the same main-thread
             // turn. A later/newer request must not be cleared by this completion.
-            if self.release_pending_request(key.coord,pending.token,key)
-                && !edited_mesh_is_stale(self.dirty_revisions.get(&key.coord).copied(),cpu.revision) {
+            if self.release_pending_request(key.coord,pending.token,key) {
                 self.dirty_revisions.remove(&key.coord);
+                if !edited_mesh_is_stale(self.water_revisions.get(&key.coord).copied(), cpu.revision) {
+                    self.water_revisions.remove(&key.coord);
+                }
             }
             if stale { self.requeue_player_edit(cache,key.coord); }
             self.upload_error=None;published+=1;geometry_published+=usize::from(has_geometry);

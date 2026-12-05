@@ -12,14 +12,16 @@ use super::geology::motion::{MAX_PLATES, Motion};
 use super::surface::Surface;
 
 /// Relief exaggeration: 500 m on a 20 km globe is invisible at true scale.
-// Keep regional relief legible without turning every slope into a dark scarp.
-const RELIEF: f32 = 2.25;
+// Ranges must read as ranges from orbit; the shader's terrain shadows and
+// hollow shading use the same factor.
+const RELIEF: f32 = 5.4;
 /// Uniform size: seven `vec4<f32>`.
 const UNIFORM_BYTES: u64 = 7 * 16;
 /// Backdrop uniform: three `vec4<f32>` (WGSL `Backdrop`, group 1).
 const BACKDROP_BYTES: u64 = 3 * 16;
-/// Plate rotation table: `MAX_PLATES` `vec4<f32>` (WGSL `plate_axes`).
-const AXES_BYTES: u64 = MAX_PLATES as u64 * 16;
+/// Plate rotation table (WGSL `plate_axes`): `MAX_PLATES` interval rotations
+/// (scaled axis in xyz), then `MAX_PLATES` origin quaternions.
+const AXES_BYTES: u64 = MAX_PLATES as u64 * 2 * 16;
 
 struct Layer {
     texture: wgpu::Texture,
@@ -40,8 +42,8 @@ struct Resources {
     key: Option<u64>,
     swapped_at: f32,
     bind: Option<wgpu::BindGroup>,
-    /// Newer history frame's plate per texel (R16Uint), seam tint (Rgba8)
-    /// and plate rotations.
+    /// Both history frames' plate per texel (Rg16Uint: newer, older), their
+    /// seam tints (Rgba8, newer faces 0-5, older 6-11) and plate rotations.
     plates: wgpu::Texture,
     plates_view: wgpu::TextureView,
     seam_tint: wgpu::Texture,
@@ -114,12 +116,13 @@ pub fn paint_backdrop(p: &Painter, screen: Rect, centre: Pos2, radius: f32, sun:
 impl CallbackTrait for BackdropCallback {
     fn prepare(
         &self,
-        _: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         screen: &ScreenDescriptor,
         _: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        ensure(resources, device);
         let Some(r) = resources.get_mut::<Resources>() else {
             return Vec::new();
         };
@@ -237,30 +240,35 @@ impl Resources {
         }));
     }
 
-    /// Plate ownership and rotations for the newer frame; once per interval.
+    /// Both frames' plate ownership and seam tints, and the rotations between
+    /// them; once per interval.
     fn upload_motion(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, m: &Motion) {
         let n = m.n as u32;
         if self.plates.width() != n {
-            (self.plates, self.plates_view) = plate_texture(device, n, wgpu::TextureFormat::R16Uint);
-            (self.seam_tint, self.seam_tint_view) = plate_texture(device, n, wgpu::TextureFormat::Rgba8Unorm);
+            (self.plates, self.plates_view) = plate_texture(device, n, 6, wgpu::TextureFormat::Rg16Uint);
+            (self.seam_tint, self.seam_tint_view) = plate_texture(device, n, 12, wgpu::TextureFormat::Rgba8Unorm);
         }
         queue.write_texture(
             self.plates.as_image_copy(),
             bytemuck::cast_slice(&m.plates),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 2), rows_per_image: Some(n) },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
             wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
         );
-        if m.tint.len() == m.plates.len() {
+        if m.tint.len() == 2 * m.plates.len() {
             queue.write_texture(
                 self.seam_tint.as_image_copy(),
                 bytemuck::cast_slice(&m.tint),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 4), rows_per_image: Some(n) },
-                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 12 },
             );
         }
-        let mut axes = [0.0f32; MAX_PLATES * 4];
+        let mut axes = [0.0f32; MAX_PLATES * 8];
         for (k, a) in m.axes.iter().take(MAX_PLATES).enumerate() {
             axes[k * 4..k * 4 + 3].copy_from_slice(a);
+        }
+        for k in 0..MAX_PLATES {
+            let q = m.origin.get(k).copied().unwrap_or([0.0, 0.0, 0.0, 1.0]);
+            axes[(MAX_PLATES + k) * 4..(MAX_PLATES + k) * 4 + 4].copy_from_slice(&q);
         }
         queue.write_buffer(&self.axes, 0, bytemuck::cast_slice(&axes));
         self.motion_key = Some(m.key);
@@ -269,10 +277,12 @@ impl Resources {
 }
 
 /// One per-interval history texture (plate ids or seam tint) and its array view.
-fn plate_texture(device: &wgpu::Device, n: u32, format: wgpu::TextureFormat) -> (wgpu::Texture, wgpu::TextureView) {
+fn plate_texture(device: &wgpu::Device, n: u32, layers: u32, format: wgpu::TextureFormat)
+    -> (wgpu::Texture, wgpu::TextureView)
+{
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Loading globe plates"),
-        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: 6 },
+        size: wgpu::Extent3d { width: n, height: n, depth_or_array_layers: layers },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -287,7 +297,28 @@ fn plate_texture(device: &wgpu::Device, n: u32, format: wgpu::TextureFormat) -> 
     (texture, view)
 }
 
+/// Marker left in place of `Resources` under `--lazy-menu-pipelines`.
+struct Deferred(wgpu::TextureFormat);
+
 pub(in crate::egui_ui) fn install(renderer: &mut egui_wgpu::Renderer, device: &wgpu::Device, format: wgpu::TextureFormat) {
+    if crate::egui_ui::menu_scene::lazy_menu_pipelines() {
+        renderer.callback_resources.insert(Deferred(format));
+        return;
+    }
+    renderer.callback_resources.insert(crate::egui_ui::menu_scene::timed_set(false, || build(device, format)));
+}
+
+/// Builds the deferred globe and backdrop pipelines on the first paint of either.
+fn ensure(resources: &mut CallbackResources, device: &wgpu::Device) {
+    if resources.get::<Resources>().is_none()
+        && let Some(Deferred(format)) = resources.remove::<Deferred>()
+    {
+        resources.insert(crate::egui_ui::menu_scene::timed_set(true, || build(device, format)));
+        crate::egui_ui::menu_scene::note_lazy_hit("loading globe");
+    }
+}
+
+fn build(device: &wgpu::Device, format: wgpu::TextureFormat) -> Resources {
     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Loading globe pose"),
         size: UNIFORM_BYTES,
@@ -365,7 +396,7 @@ pub(in crate::egui_ui) fn install(renderer: &mut egui_wgpu::Renderer, device: &w
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = crate::render::time_pipeline("Loading globe", || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Loading globe"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
@@ -383,8 +414,8 @@ pub(in crate::egui_ui) fn install(renderer: &mut egui_wgpu::Renderer, device: &w
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,
-        cache: None,
-    });
+        cache: crate::render::pipeline_cache::shared_cache(),
+    }));
     let backdrop_uniform = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Loading backdrop"),
         size: BACKDROP_BYTES,
@@ -415,7 +446,7 @@ pub(in crate::egui_ui) fn install(renderer: &mut egui_wgpu::Renderer, device: &w
         bind_group_layouts: &[None, Some(&backdrop_layout)],
         immediate_size: 0,
     });
-    let backdrop = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let backdrop = crate::render::time_pipeline("Loading backdrop", || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Loading backdrop"),
         layout: Some(&backdrop_pipeline_layout),
         vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
@@ -433,17 +464,17 @@ pub(in crate::egui_ui) fn install(renderer: &mut egui_wgpu::Renderer, device: &w
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,
-        cache: None,
-    });
-    let (plates, plates_view) = plate_texture(device, 1, wgpu::TextureFormat::R16Uint);
-    let (seam_tint, seam_tint_view) = plate_texture(device, 1, wgpu::TextureFormat::Rgba8Unorm);
+        cache: crate::render::pipeline_cache::shared_cache(),
+    }));
+    let (plates, plates_view) = plate_texture(device, 1, 6, wgpu::TextureFormat::Rg16Uint);
+    let (seam_tint, seam_tint_view) = plate_texture(device, 1, 12, wgpu::TextureFormat::Rgba8Unorm);
     let axes = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Loading globe plate rotations"),
         size: AXES_BYTES,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    renderer.callback_resources.insert(Resources {
+    Resources {
         pipeline,
         layout,
         sampler,
@@ -462,7 +493,7 @@ pub(in crate::egui_ui) fn install(renderer: &mut egui_wgpu::Renderer, device: &w
         backdrop,
         backdrop_uniform,
         backdrop_bind,
-    });
+    }
 }
 
 impl CallbackTrait for GlobeCallback {
@@ -474,6 +505,7 @@ impl CallbackTrait for GlobeCallback {
         _: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        ensure(resources, device);
         let Some(r) = resources.get_mut::<Resources>() else {
             return Vec::new();
         };

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-l081",
+ "parity": [
+  "L081"
+ ],
+ "note": "Replaced two duplicate tag rows with Diamond and Bread aspect tags; read by aspect_state op and item card. PlaneManager (C14) not built. Untested in game.",
+ "steps": [
+  {
+   "op": "aspect_state",
+   "name": "Diamond",
+   "expect": {
+    "primals.Earth": 2
+   }
+  }
+ ]
+}

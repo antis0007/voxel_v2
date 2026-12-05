@@ -228,7 +228,7 @@ impl State {
             ensure!(state.hydraulic_work.insert(p, work).is_none(), "Duplicate hydraulic work owner");
         }
         let count = read()? as usize;
-        ensure!(count <= MAX_FRACTIONS, "Too many fractional fluid cells");
+        ensure!(count <= MAX_SAVED_FRACTIONS, "Too many fractional fluid cells");
         for _ in 0..count {
             let p = get_key(read)?;
             let deficit = get64(read)?;

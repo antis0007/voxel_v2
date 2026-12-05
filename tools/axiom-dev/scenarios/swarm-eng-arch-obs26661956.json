@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs26661956",
+ "parity": [
+  "ENG-ARCH-OBS26661956"
+ ],
+ "note": "New read-only op keyed_version{text?} -> supported,found,newer,round_trip_found. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "keyed_version",
+   "text": "version = 999\n",
+   "expect": {
+    "newer": true
+   }
+  },
+  {
+   "op": "keyed_version",
+   "text": "version = 1\n",
+   "expect": {
+    "newer": false,
+    "found": 1
+   }
+  }
+ ]
+}

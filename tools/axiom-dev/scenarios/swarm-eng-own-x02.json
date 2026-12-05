@@ -1,0 +1,44 @@
+{
+ "id": "swarm-eng-own-x02",
+ "parity": [
+  "ENG-OWN-X02"
+ ],
+ "note": "X02: host hello check (admit_hello): signature + roster grant must cover claimed role; /access admit runs it. Compile only, NOT measured. Left: cipher (dep decision), Bridge hook, placed kinds.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/access admit 7",
+   "expect": {
+    "replies.0": "Access Admit: Refused · Claimed: Owner · Granted: Guest"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/access admit 7 as Guest",
+   "expect": {
+    "replies.0": "Access Admit: Guest"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/access admit 7 as Guest tamper",
+   "expect": {
+    "replies.0": "Access Admit: Refused · Signature"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/access admit 7 as Guest at 8",
+   "expect": {
+    "replies.0": "Access Admit: Refused · Signature"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/access admit 7 as Member",
+   "expect": {
+    "replies.0": "Access Admit: Refused · Claimed: Member · Granted: Guest"
+   }
+  }
+ ]
+}

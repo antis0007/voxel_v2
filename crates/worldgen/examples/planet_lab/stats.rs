@@ -11,6 +11,50 @@ fn percentile(sorted: &[f32], p: f64) -> f32 {
     sorted[((sorted.len() - 1) as f64 * p).round() as usize]
 }
 
+/// Temperature by 10-degree latitude band (nine bands over |lat|), land against
+/// sea, from a Fibonacci lattice of `samples` directions. Area shares sum to 1.
+pub fn climate_report(cfg: &WorldSampleConfig, samples: usize) -> String {
+    let axis = engine_core::planet_frame::PlanetAxis::EARTHLIKE;
+    let n = samples.max(100);
+    // [count, annual, cold, annual minus cold] for land then sea, per band. The last is half the
+    // seasonal range, so the report names it `half_range_c`.
+    let mut acc = [[[0.0_f64; 4]; 2]; 9];
+    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+    for i in 0..n {
+        let y = 1.0 - 2.0 * (i as f64 + 0.5) / n as f64;
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        let a = golden * i as f64;
+        let dir = glam::DVec3::new(r * a.cos(), y, r * a.sin());
+        let lat = axis.latitude(dir).to_degrees().abs();
+        let band = ((lat / 10.0) as usize).min(8);
+        let (x, z) = field::chart_of(dir);
+        // Solved-mesh ground at a coarse footprint: a full column sample per point would
+        // generate regional detail all over the planet (hours for 20,000 points).
+        let top = engine_worldgen::planetary::ground(cfg, x as f32, z as f32, 4000.0).top_m;
+        let wet = top < field::SEA;
+        let climate = engine_worldgen::planetary::climate_at(cfg, dir).lifted(f64::from((top - field::SEA).max(0.0)));
+        let slot = &mut acc[band][usize::from(wet)];
+        slot[0] += 1.0;
+        slot[1] += climate.annual_c;
+        slot[2] += climate.winter_c;
+        slot[3] += climate.annual_c - climate.winter_c;
+    }
+    let mean = |s: &[f64; 4]| {
+        let d = s[0].max(1.0);
+        format!("{{\"share\":{:.5},\"annual_c\":{:.2},\"coldest_c\":{:.2},\"half_range_c\":{:.2}}}", s[0] / n as f64, s[1] / d, s[2] / d, s[3] / d)
+    };
+    let mut out = String::new();
+    let mut total = 0.0;
+    for (b, pair) in acc.iter().enumerate() {
+        let share = (pair[0][0] + pair[1][0]) / n as f64;
+        total += share;
+        if b > 0 { out.push(','); }
+        let _ = write!(out, "{{\"lat\":\"{}-{}\",\"share\":{share:.5},\"land\":{},\"sea\":{}}}", b * 10, b * 10 + 10, mean(&pair[0]), mean(&pair[1]));
+    }
+    let land_share: f64 = acc.iter().map(|p| p[0][0]).sum::<f64>() / n as f64;
+    format!("{{\"command\":\"climate\",\"samples\":{n},\"share_sum\":{total:.5},\"land_share\":{land_share:.5},\"bands\":[{out}]}}")
+}
+
 pub fn window(cfg: &WorldSampleConfig, cx: f64, cz: f64, side_m: f64, spacing: f64) -> String {
     let n = ((side_m / spacing).round() as usize).clamp(16, 1536);
     let started = std::time::Instant::now();

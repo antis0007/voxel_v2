@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-k01",
+ "parity": [
+  "ENG-ARCH-K01"
+ ],
+ "note": "shader_sources_probe: all shader sources nonempty with entry points, including the new exposure meter shader source; render behaviour not measurable headless.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "all_nonempty": true,
+    "all_have_entry": true
+   }
+  }
+ ]
+}

@@ -147,6 +147,38 @@ pub(super) struct Relief {
     pub riser: f64,
 }
 
+/// Stencil spacing of the generator 739 crest test, metres.
+pub(super) const CREST_STENCIL_M: f64 = 4.0;
+/// Height above the stencil mean a crest needs before its cover is stripped.
+const CREST_CONVEXITY_M: f64 = 0.15;
+/// Cover thinner than this sheds from a convex crest.
+const CREST_COVER_M: f64 = 0.5;
+/// Tallest crest outcrop and the side of its hash cell, metres.
+const CREST_LIFT_M: f64 = 3.0;
+const CREST_CELL_M: f64 = 8.0;
+
+/// Generator 739: how far bed rock stands proud on a ridge crest, or `None`
+/// where the column keeps its cover. `convexity` is the height above the mean
+/// of the four 4 m stencil neighbours and `cover_m` the loose cover over the
+/// bed. The lift steps by the local bed thickness (clamped to 1-3 m), with the
+/// step count drawn from a hash of seed, bed index and the 8 m body cell.
+pub(super) fn crest_lift(seed: u32, body: DVec3, convexity: f64, cover_m: f64,
+    bed: (usize, f64)) -> Option<f64>
+{
+    if !(convexity > CREST_CONVEXITY_M) || !(cover_m < CREST_COVER_M) { return None; }
+    let step = bed.1.clamp(1.0, CREST_LIFT_M);
+    let steps = (CREST_LIFT_M / step).floor() as u64;
+    let cell = (body / CREST_CELL_M).floor();
+    let mut h = u64::from(seed) ^ (bed.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for c in [cell.x, cell.y, cell.z] {
+        h = (h ^ (c as i64 as u64)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 31;
+    }
+    h = (h ^ 739).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 29;
+    Some((h % (steps + 1)) as f64 * step)
+}
+
 /// Height offset of the bed frame: gentle folds that tighten with plate
 /// collision and a slow warp, so no contact stays level. The solved beds
 /// already follow the history surface; this only roughens them, and stays

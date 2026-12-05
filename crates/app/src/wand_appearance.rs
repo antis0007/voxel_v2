@@ -52,7 +52,6 @@ pub enum Segment { Fixed(Vec<String>), Fill(f32, Vec<String>) }
 pub struct Family {
     pub id: String,
     pub name: String,
-    #[allow(dead_code, reason = "design data for the family catalogue; no runtime rule reads it yet")]
     pub lineage: Lineage,
     pub status: Status,
     pub silhouette: String,
@@ -89,11 +88,63 @@ pub static TABLE: LazyLock<Table> = LazyLock::new(|| {
 });
 
 /// Review-only override of the texel size, in model millimetres.
+/// When on, new wand rolls pick the head family with `family_for_seed`.
+static FAMILY_FROM_TABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// World rule `wand_family_from_table` (default off).
+pub fn set_family_from_table(on: bool) {
+    FAMILY_FROM_TABLE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn family_from_table() -> bool {
+    static ENV: LazyLock<bool> = LazyLock::new(|| std::env::var("VOXEL_WAND_FAMILY_FROM_TABLE").is_ok_and(|v| v == "1"));
+    *ENV || FAMILY_FROM_TABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Seeded head index 0-5 over the six modeled families in table order.
+pub fn family_for_seed(seed: u32) -> usize {
+    let mut h = seed.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h % 6) as usize
+}
+
 pub fn pixel_m() -> f32 {
     static OVERRIDE: LazyLock<Option<f32>> = LazyLock::new(|| {
         std::env::var("VOXEL_REVIEW_WAND_PIXEL_MM").ok().and_then(|s| s.parse::<f32>().ok()).filter(|mm| (2.0..=10.0).contains(mm)).map(|mm| mm / 1000.0)
     });
     OVERRIDE.unwrap_or(TABLE.pixel_m)
+}
+
+impl Lineage {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Lineage::Vernacular => "Vernacular",
+            Lineage::Scholarly => "Scholarly",
+            Lineage::Industrial => "Industrial",
+            Lineage::Biological => "Biological",
+            Lineage::Anomalous => "Anomalous",
+        }
+    }
+}
+
+static LINEAGE_LINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// World rule `wand_lineage_line` (default off, session-only).
+pub fn set_lineage_line(on: bool) {
+    LINEAGE_LINE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn lineage_line() -> bool {
+    LINEAGE_LINE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn lineage_for_head(head: u8) -> Option<Lineage> {
+    let id = TABLE.styles.get(head as usize)?;
+    TABLE.families.iter().find(|f| &f.id == id).map(|f| f.lineage)
 }
 
 impl Table {

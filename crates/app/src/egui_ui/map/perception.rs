@@ -3,7 +3,6 @@
 //! they must not be supplied through this ordinary-terrain path.
 use super::knowledge::{Knowledge, Motion};
 use crate::{
-    mesh::GeneratedChunk,
     player::Player,
     render::{ChunkCache, TorchLight},
     world::{self, BlockId, World},
@@ -34,7 +33,7 @@ fn aperture(view: &View<'_>, point: Vec3, scale: f32) -> bool {
         && ((z - layout::TRAP_Z).abs() <= scale || (z - layout::GATE_Z).abs() <= scale)
 }
 
-fn chunk(cache: &ChunkCache, cell: IVec3) -> Option<&GeneratedChunk> {
+fn chunk(cache: &ChunkCache, cell: IVec3) -> Option<&crate::render::ResidentChunk> {
     let coord = world::chunk_coord_from_world_block(cell);
     cache.observation_source(coord)
 }
@@ -156,8 +155,8 @@ fn lit(work: &mut Work, view: &View<'_>, cell: IVec3, point: Vec3, scale: f32) -
     }
     if view.daylight
         && view.world.world_type != world::WorldType::Manyfold
-        && !source.sky_ceiling.is_empty()
-        && source.sky_visibility(point / scale, Vec3::Y) > 0.8
+        && !source.meta_without_blocks().sky_ceiling.is_empty()
+        && source.meta_without_blocks().sky_visibility(point / scale, Vec3::Y) > 0.8
     {
         return true;
     }

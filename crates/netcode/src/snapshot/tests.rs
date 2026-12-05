@@ -115,6 +115,35 @@ fn a_reused_id_ignores_acks_from_its_earlier_incarnation() {
 }
 
 #[test]
+fn snapshot_reader_survives_garbage_truncation_and_mutation() {
+    let mut writer = SnapshotWriter::default();
+    let a = BodyState::quantise(Vec3::ONE, Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, 0);
+    let mut good = Vec::new();
+    writer.write(&[(5, a, 1.0), (6, a, 1.0)], 1_000, &mut good);
+    let mut s = 0x5EED_u64;
+    let mut next = move || {
+        s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    for cut in 0..good.len() {
+        let _ = SnapshotReader::default().read(&good[..cut]);
+    }
+    for _ in 0..500 {
+        let mut bytes = good.clone();
+        for _ in 0..1 + next() % 4 {
+            let at = (next() % bytes.len() as u64) as usize;
+            bytes[at] = next() as u8;
+        }
+        let _ = SnapshotReader::default().read(&bytes);
+        let junk: Vec<u8> = (0..next() % 64).map(|_| next() as u8).collect();
+        let _ = SnapshotReader::default().read(&junk);
+    }
+}
+
+#[test]
 fn acks_cover_reordered_and_skipped_snapshots() {
     let mut reader = SnapshotReader::default();
     let empty = |seq: u32| {

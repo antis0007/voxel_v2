@@ -72,7 +72,7 @@ pub fn gear(world: &World, hand_slot: usize) -> Gear {
     for (slot, stack) in world.inventory.hotbar.iter().chain(&world.inventory.pack).enumerate() {
         let Some(item) = stack.map(|stack| stack.item) else { continue };
         let usable = match item {
-            Item::Weapon(1..=5) => true,
+            Item::Weapon(1..=super::inventory::LAST_WEAPON) => true,
             Item::Assembled { id, .. } => a.tool_bank.get(id as usize)
                 .is_some_and(|tool| super::tool_workshop::attack_damage(tool) > super::inventory::weapon_damage(0)),
             Item::Wand { id, .. } => {

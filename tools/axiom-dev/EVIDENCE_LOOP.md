@@ -13,7 +13,7 @@ The same authenticated local API is available to the panel and other tools. Use 
 | `GET /api/improvement/decisions` | Durable proposals, claims and outcomes in this checkout. |
 | `POST /api/improvement` | `{provider,model,tasks:[{decisionId}]}` runs the existing audit/repair path on a claimed investigation. |
 | `POST /api/improvement/loop` | Context request plus `{lane,provider,model,maxSteps:1..3}` runs finite planning, ownership, audit/repair and an allowlisted check when available. |
-| `POST /api/improvement/check` | `{id:runId,checkId:"context-relevance"}` runs the registered baseline/candidate regression for the supported owner. |
+| `POST /api/improvement/check` | `{id:runId,checkId:"context-relevance"}` or `{id:runId,checkId:"mesh-budget"}` runs the registered check for the candidate's edited owner. |
 | `POST /api/improvement/cancel` | `{id}` stops the controller before another investigation starts. |
 
 Provider requests retain the existing configured Codex, Ollama and LM Studio destinations. Context is sent only when a model run starts. Gathering context and proposing a move are local operations.
@@ -38,7 +38,9 @@ Automatic repair cannot edit tests, fixtures, benchmarks or the Forge verificati
 
 The registered `context-relevance` check currently supports only `tools/axiom-dev/agent-context.mjs`. It reconstructs anchored edits in separate baseline and candidate snapshots, keeps the harness frozen, runs the same fixed Node test command, requires a reproduced baseline failure and candidate pass with matching test names/counts and no skips, and records output hashes. The model cannot supply a shell command. Receipt reuse rejects changed source, proposal, harness, verifier or saved output. Temporary snapshots are retained for inspection; they are not an operating-system security sandbox.
 
-Other JavaScript candidates are only **Syntax checked**. Rust, WGSL and unregistered runtime changes remain **Checks pending**. A model's proposed check list is never an execution receipt. A regression receipt does not authorize merge or establish visual quality, whole-game correctness, native save compatibility or a performance gain. Human review and relevant native checks remain necessary before adoption. Existing version-checked candidate publication and rollback remain the save path.
+The registered `mesh-budget` check covers `crates/app/src/render/streaming/mesh_budget.rs`. It compiles separate baseline and candidate copies with local `rustc`, runs the owner's three existing tests and a frozen queue-stall regression, and records compiler and test output hashes. **Investigate & verify** runs it when the candidate edits this owner. **Regression checked** means it reproduced the named stall on the baseline and passed all four checks on the candidate. **Native checks passed** means both versions passed the four checks. A compiler failure cannot count as a reproduced stall.
+
+Other JavaScript candidates are only **Syntax checked**. Unregistered native and runtime changes remain **Checks pending**. A model's proposed check list is never an execution receipt. A regression receipt does not authorize merge or establish visual quality, whole-game correctness, native save compatibility or a performance gain. Human review and relevant native checks remain necessary before adoption. Existing version-checked candidate publication and rollback remain the save path.
 
 ## Local verification
 

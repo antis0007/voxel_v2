@@ -7,7 +7,7 @@ use glam::Vec3;
 
 pub fn generate(seed: u32, cx: f32, cz: f32, ground: f32, version: u32) -> Complex {
     let r = |k: u32| hash2(k as i32, 77, seed);
-    let job = Job::roll_versioned(r(1), r(8), version);
+    let job = Job::for_seed(seed, version);
     let top_floor = (ground - job.depth(r(2))).round();
     let (cells, entry) = if version >= 90 {
         super::footprint::districts(r(3), r(4), r(5), cx, cz)
@@ -43,13 +43,45 @@ pub fn generate(seed: u32, cx: f32, cz: f32, ground: f32, version: u32) -> Compl
         let (ra, rb) = (find(&mut parent, entry), find(&mut parent, reveal));
         parent[ra] = rb;
     }
-    for &(w, a, b) in &edges {
-        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
-        if ra != rb {
-            parent[ra] = rb;
-            tree.push((a, b));
-        } else if !tree.contains(&(a, b)) && w < 0.4 {
-            extra.push((a, b));
+    if engine_voxel::uses_dungeon_spine(version) && reveal != entry {
+        // Generator 735: a depth-first walk from the reveal hall, taking the
+        // lowest-weight unvisited neighbour and backing up only at a dead end.
+        // It lays a long spine with short side branches instead of the bushy
+        // tree a weighted spanning tree gives, so the Core lies deep and the
+        // critical path has room for locks.
+        let mut seen = vec![false; n];
+        seen[entry] = true;
+        seen[reveal] = true;
+        let mut stack = vec![entry, reveal];
+        let weight = |a: usize, b: usize| hash2(a.min(b) as i32, a.max(b) as i32, seed.wrapping_add(31));
+        // No walk runs deeper than two thirds of the rooms, so the rest
+        // branch off the spine as side wings that can hold keys.
+        let depth = (n * 2).div_ceil(3).max(4);
+        while let Some(&at) = stack.last() {
+            let next = (stack.len() < depth)
+                .then(|| (0..n).filter(|&b| !seen[b] && adjacent(at, b)).min_by(|&x, &y| weight(at, x).total_cmp(&weight(at, y))))
+                .flatten();
+            match next {
+                Some(b) => {
+                    seen[b] = true;
+                    tree.push((at.min(b), at.max(b)));
+                    stack.push(b);
+                }
+                None => {
+                    stack.pop();
+                }
+            }
+        }
+        extra.extend(edges.iter().filter(|&&(w, a, b)| w < 0.4 && !tree.contains(&(a, b))).map(|&(_, a, b)| (a, b)));
+    } else {
+        for &(w, a, b) in &edges {
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            if ra != rb {
+                parent[ra] = rb;
+                tree.push((a, b));
+            } else if !tree.contains(&(a, b)) && w < 0.4 {
+                extra.push((a, b));
+            }
         }
     }
     if extra.is_empty()
@@ -293,24 +325,109 @@ pub fn generate(seed: u32, cx: f32, cz: f32, ground: f32, version: u32) -> Compl
     }
 
     // Generator 294: locks on the critical path, keys in caches before them.
-    let quest = if crate::features::legacy_preview(version, super::quest::VERSION) {
-        let eligible: Vec<bool> = rooms.iter().enumerate().map(|(i, room)| {
+    // Generator 699: passages that can carry a bronze climb, as (room walked
+    // from, room walked to, leg). A passage walked up a whole level takes a
+    // step (no leg: `link` rebuilds it). A level passage takes a barrier on
+    // its longest flat leg that has clear rock overhead.
+    let gates: Vec<(usize, usize, Option<usize>)> = if super::climb::active(version) {
+        use super::climb::{MIN_FLAT_LEG, MIN_LEG, MIN_RISE, RISE, SHAFT, TOP};
+        let legs_of = |a: usize, b: usize, s: u32, climb: bool| {
+            let mut legs = Vec::new();
+            link(&rooms, a, b, s, None, climb, &mut legs);
+            legs
+        };
+        let planned: Vec<Vec<Corr>> = tree
+            .iter()
+            .map(|&(a, b)| legs_of(a, b, seed, false))
+            .chain(extra.iter().enumerate().map(|(k, &(a, b))| legs_of(a, b, seed.wrapping_add(k as u32 + 1), false)))
+            .collect();
+        // The space a barrier adds over its passage: shafts and headroom.
+        // Rooms and other passages keep a metre of rock from it; a room's
+        // shell may overlap, since passages already cut their doorways there.
+        let space = |k: &Corr| {
+            let mid = (k.a0 + k.a1) * 0.5;
+            let reach = SHAFT + TOP * 0.5;
+            let (lo, hi) = if k.along_x {
+                (Vec3::new(mid - reach, 0.0, k.z0), Vec3::new(mid + reach, 0.0, k.z1))
+            } else {
+                (Vec3::new(k.x0, 0.0, mid - reach), Vec3::new(k.x1, 0.0, mid + reach))
+            };
+            (lo.with_y(k.fa + k.h), hi.with_y(k.fa + RISE + k.h + 1.0))
+        };
+        let meets = |(lo, hi): (Vec3, Vec3), (o0, o1): (Vec3, Vec3)| lo.cmplt(o1).all() && hi.cmpgt(o0).all();
+        tree.iter()
+            .enumerate()
+            .filter_map(|(i, &(a, b))| {
+                let (from, to) = if hops[a] <= hops[b] { (a, b) } else { (b, a) };
+                let rise = port(&rooms[to], rooms[from].level) - port(&rooms[from], rooms[to].level);
+                if rise >= MIN_RISE {
+                    let legs = legs_of(a, b, seed, true);
+                    let last = legs.last()?;
+                    return ((last.a1 - last.a0).abs() >= MIN_LEG).then_some((from, to, None));
+                }
+                if rise.abs() > 0.01 {
+                    return None;
+                }
+                let clear = |k: &Corr| {
+                    let own = space(k);
+                    own.1.y < ground - 4.0
+                        && !rooms.iter().any(|r| {
+                            meets(own, (
+                                Vec3::new(r.x0 - 1.0, r.floor - r.sub() - 2.0, r.z0 - 1.0),
+                                Vec3::new(r.x1 + 1.0, r.floor + r.top() + 1.0, r.z1 + 1.0),
+                            ))
+                        })
+                        && !planned.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, legs)| legs).any(|o| {
+                            meets(own, (
+                                Vec3::new(o.x0 - 1.0, o.fa.min(o.fb) - 2.0, o.z0 - 1.0),
+                                Vec3::new(o.x1 + 1.0, o.fa.max(o.fb) + o.h + 2.0, o.z1 + 1.0),
+                            ))
+                        })
+                };
+                planned[i]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| (k.fa - k.fb).abs() < 0.01 && (k.a1 - k.a0).abs() >= MIN_FLAT_LEG && clear(k))
+                    .max_by(|x, y| (x.1.a1 - x.1.a0).abs().total_cmp(&(y.1.a1 - y.1.a0).abs()))
+                    .map(|(leg, _)| (from, to, Some(leg)))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let climbs: Vec<(usize, usize)> = gates.iter().map(|g| (g.0, g.1)).collect();
+    let mut quest = if crate::features::legacy_preview(version, super::quest::VERSION) || super::climb::active(version) {
+        // The boots' cache may also stand in a flooded or breached room; only
+        // a collapsed one could bury it. From generator 735 so may a key's,
+        // and the cell block and the scriptorium, whose floors are solid, may
+        // hold a cache too; cistern and sluice pools would float it.
+        let spine = engine_voxel::uses_dungeon_spine(version);
+        let dry: Vec<bool> = rooms.iter().enumerate().map(|(i, room)| {
             let special = matches!(room.kind, Kind::Entry | Kind::Reveal | Kind::Core | Kind::Chasm | Kind::Orrery
-                | Kind::Cells | Kind::Cistern | Kind::Sluice | Kind::Scriptorium) || room.kind.is_puzzle();
-            !special && Some(i) != ante && matches!(room.damage, Damage::Intact | Damage::Overgrown)
+                | Kind::Cistern | Kind::Sluice) || room.kind.is_puzzle()
+                || (!spine && matches!(room.kind, Kind::Cells | Kind::Scriptorium));
+            !special && Some(i) != ante && room.damage != Damage::Collapsed
         }).collect();
-        super::quest::assign(&tree, &hops, entry, objective, &eligible, hash2(n as i32, 41, seed))
+        let eligible: Vec<bool> = if engine_voxel::uses_dungeon_spine(version) {
+            dry.clone()
+        } else {
+            rooms.iter().zip(&dry).map(|(room, &d)| d && matches!(room.damage, Damage::Intact | Damage::Overgrown)).collect()
+        };
+        super::quest::assign(&tree, &hops, entry, objective, &eligible, &dry, &climbs, hash2(n as i32, 41, seed), engine_voxel::uses_dungeon_spine(version))
     } else {
         super::quest::Quest::default()
     };
     // A loop between two lock regions would walk around a door: seal it.
-    let lock_region = (!quest.doors.is_empty()).then(|| {
-        let cut: Vec<(usize, usize)> = quest.doors.iter().map(|(e, _)| *e).collect();
-        super::quest::regions(n, &tree, &cut, entry)
-    });
+    let cut: Vec<(usize, usize)> = quest.doors.iter().map(|(e, _)| *e).chain(quest.climb).collect();
+    let lock_region = (!cut.is_empty()).then(|| super::quest::regions(n, &tree, &cut, entry));
     let mut corrs = Vec::new();
     for &(a, b) in &tree {
-        link(&rooms, a, b, seed, quest.door_on(a, b), &mut corrs);
+        let gate = gates.iter().find(|g| quest.climb_on(a, b) && (g.0.min(g.1), g.0.max(g.1)) == (a.min(b), a.max(b)));
+        let base = corrs.len();
+        link(&rooms, a, b, seed, quest.door_on(a, b), gate.is_some_and(|g| g.2.is_none()), &mut corrs);
+        if let Some(&(_, _, Some(leg))) = gate {
+            corrs[base + leg].climb = true;
+        }
     }
     for (k, &(a, b)) in extra.iter().enumerate() {
         let x = hash2(a as i32, b as i32, seed.wrapping_add(61));
@@ -319,8 +436,51 @@ pub fn generate(seed: u32, cx: f32, cz: f32, ground: f32, version: u32) -> Compl
             _ if x < 0.3 => Some(B::Gravel),
             _ => None,
         } };
-        let plug = if lock_region.as_ref().is_some_and(|l| l[a] != l[b]) { Some(B::TombStone) } else { plug };
-        link(&rooms, a, b, seed.wrapping_add(k as u32 + 1), plug, &mut corrs);
+        let crosses = lock_region.as_ref().is_some_and(|l| l[a] != l[b]);
+        // Generator 733: such a loop is a one-way shortcut where one side lies
+        // behind the other's gates; sibling wings stay sealed.
+        let from = (crosses && engine_voxel::uses_dungeon_shortcuts(version))
+            .then(|| super::quest::opens_from(&tree, &cut, entry, a, b))
+            .flatten()
+            // The door needs a leg long enough to have two distinct sides.
+            .filter(|_| {
+                let mut legs = Vec::new();
+                link(&rooms, a, b, seed.wrapping_add(k as u32 + 1), Some(B::LockedDoor), false, &mut legs);
+                legs.iter().any(|l| l.plug.is_some() && (l.a1 - l.a0).abs() >= 4.0)
+            });
+        let plug = if from.is_some() { Some(B::LockedDoor) } else if crosses { Some(B::TombStone) } else { plug };
+        let base = corrs.len();
+        link(&rooms, a, b, seed.wrapping_add(k as u32 + 1), plug, false, &mut corrs);
+        if let Some(from) = from
+            && let Some(leg) = (base..corrs.len()).find(|&i| corrs[i].plug.is_some())
+        {
+            // `link` lays its legs from the room nearer the origin to the
+            // farther one, so the door's opening side is the leg (or room)
+            // next to it in that order.
+            let (ra, rb) = (&rooms[a], &rooms[b]);
+            let horizontal = (ra.x0.max(rb.x0) - ra.x1.min(rb.x1)) > (ra.z0.max(rb.z0) - ra.z1.min(rb.z1));
+            let first = if if horizontal { ra.x0 < rb.x0 } else { ra.z0 < rb.z0 } { a } else { b };
+            let k = &corrs[leg];
+            let axis = if k.along_x { Vec3::X } else { Vec3::Z };
+            let mid = (k.a0 + k.a1) * 0.5;
+            let at = if k.along_x {
+                Vec3::new(mid, k.floor_at(mid, k.z0) + k.h * 0.5, (k.z0 + k.z1) * 0.5)
+            } else {
+                Vec3::new((k.x0 + k.x1) * 0.5, k.floor_at(k.x0, mid) + k.h * 0.5, mid)
+            };
+            let beside = if from == first { leg.checked_sub(1).filter(|&i| i >= base) } else { Some(leg + 1).filter(|&i| i < corrs.len()) };
+            let target = match beside {
+                Some(i) => Vec3::new((corrs[i].x0 + corrs[i].x1) * 0.5, at.y, (corrs[i].z0 + corrs[i].z1) * 0.5),
+                None => Vec3::new(rooms[from].centre().0, at.y, rooms[from].centre().1),
+            };
+            let side = (target - at).dot(axis);
+            quest.shortcuts.push(super::quest::Shortcut {
+                edge: (a.min(b), a.max(b)),
+                from,
+                at,
+                toward: if side >= 0.0 { axis } else { -axis },
+            });
+        }
     }
     // Dead ends hold a cache. Some intact side rooms off loop routes also
     // reward taking the long way around in newer worlds.
@@ -369,7 +529,8 @@ pub fn generate(seed: u32, cx: f32, cz: f32, ground: f32, version: u32) -> Compl
     }
     for c in &corrs {
         min = min.min(Vec3::new(c.x0 - 2.0, c.fa.min(c.fb) - 3.0, c.z0 - 2.0));
-        max = max.max(Vec3::new(c.x1 + 2.0, c.fa.max(c.fb) + c.h + 3.0, c.z1 + 2.0));
+        let headroom = if c.climb { super::climb::RISE } else { 0.0 };
+        max = max.max(Vec3::new(c.x1 + 2.0, c.fa.max(c.fb) + c.h + 3.0 + headroom, c.z1 + 2.0));
     }
     let index = Index::build(min, max, &rooms, &corrs);
     Complex {
@@ -390,6 +551,7 @@ pub fn generate(seed: u32, cx: f32, cz: f32, ground: f32, version: u32) -> Compl
         min,
         max,
         index,
+        astral_link: std::cell::OnceCell::new(),
     }
 }
 
@@ -450,7 +612,7 @@ fn gap(a: &Room, b: &Room) -> f32 {
 /// Corridor between neighbouring rooms. Doors sit at hashed points along each
 /// wall, never only at the midpoint; straight when the walls overlap enough,
 /// a dog-leg otherwise. Floors ramp along the path.
-fn link(rooms: &[Room], a: usize, b: usize, seed: u32, plug: Option<B>, out: &mut Vec<Corr>) {
+fn link(rooms: &[Room], a: usize, b: usize, seed: u32, plug: Option<B>, climb: bool, out: &mut Vec<Corr>) {
     let h = |k: u32| hash2(a as i32 * 31 + b as i32, k as i32, seed.wrapping_add(71));
     let half = [1.0, 1.5, 1.5, 2.0][(h(1) * 4.0) as usize % 4];
     let height = 3.2 + (h(2) * 1.2).round();
@@ -481,11 +643,12 @@ fn link(rooms: &[Room], a: usize, b: usize, seed: u32, plug: Option<B>, out: &mu
     // Ramps run between flat landings at each bend, so overlapping legs agree.
     let (l1, l2, l3) = ((mid - s - half).max(0.0), ((tb - ta).abs() - 2.0 * half).max(0.0), (e - mid - half).max(0.0));
     let tot = (l1 + l2 + l3).max(1e-3);
-    let (j1, j2) = (flo + (fhi - flo) * l1 / tot, flo + (fhi - flo) * (l1 + l2) / tot);
+    // A climb keeps every leg level; its last leg takes the whole rise at a face.
+    let (j1, j2) = if climb { (flo, flo) } else { (flo + (fhi - flo) * l1 / tot, flo + (fhi - flo) * (l1 + l2) / tot) };
     let mut push = |c0: f32, c1: f32, across: f32, a0: f32, a1: f32, f0: f32, f1: f32, run_along: bool| {
         let along_x = run_along == horizontal;
         let (x0, x1, z0, z1) = if along_x { (c0, c1, across - half, across + half) } else { (across - half, across + half, c0, c1) };
-        out.push(Corr { x0, x1, z0, z1, along_x, a0, a1, fa: f0, fb: f1, h: height, pointed, plug: None });
+        out.push(Corr { x0, x1, z0, z1, along_x, a0, a1, fa: f0, fb: f1, h: height, pointed, plug: None, climb: false });
     };
     push(s - 0.6, mid + half, ta, s, mid - half, flo, j1, true);
     let bent = (tb - ta).abs() > 0.01;
@@ -499,5 +662,8 @@ fn link(rooms: &[Room], a: usize, b: usize, seed: u32, plug: Option<B>, out: &mu
     if let Some(p) = plug {
         let k = out.len() - 1 - usize::from(bent);
         out[k].plug = Some(p);
+    }
+    if climb && let Some(last) = out.last_mut() {
+        last.climb = true;
     }
 }

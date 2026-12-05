@@ -1,6 +1,6 @@
 use super::ops::{self, Slots, SLOTS};
 use super::*;
-use crate::world::inventory::{HOTBAR_SLOTS, PACK_SLOTS};
+use crate::world::inventory::HOTBAR_SLOTS;
 use crate::world::{ChunkData, WorldType};
 use engine_core::VoxelScalePreset;
 use std::collections::HashSet;
@@ -139,11 +139,11 @@ fn world() -> World {
         modified_bounds: None,
         structural_bounds: None,
         blocks,
-        light: Box::new([0; 32 * 32 * 32]),
+        light: Default::default(),
         torches: HashSet::new(),
     }));
     w.inventory.hotbar = [None; HOTBAR_SLOTS];
-    w.inventory.pack = [None; PACK_SLOTS];
+    w.inventory.pack.fill(None);
     for p in [A, B, FAR] {
         w.set(p, BlockId::Chest);
     }

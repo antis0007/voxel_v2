@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obsd8ffb99a",
+ "parity": [
+  "ENG-ARCH-OBSD8FFB99A"
+ ],
+ "note": "interest_probe{} adds forced_cap_held/sent/total (MAX_DEFERRED overflow sent losslessly). Not run or measured. Peer error: DetmathProbe non-exhaustive in engine.rs:1367.",
+ "steps": [
+  {
+   "op": "interest_probe",
+   "expect": {
+    "forced_cap_held": 65536,
+    "forced_cap_sent": 10,
+    "forced_cap_total": 65546,
+    "forced_band_held": 1,
+    "forced_far_released": true
+   }
+  }
+ ]
+}

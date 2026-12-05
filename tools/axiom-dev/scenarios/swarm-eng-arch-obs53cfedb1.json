@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs53cfedb1",
+ "parity": [
+  "ENG-ARCH-OBS53CFEDB1"
+ ],
+ "note": "describe lists production_probe in engine.operations",
+ "steps": [
+  {
+   "op": "describe",
+   "expect": {
+    "engine.operations": {
+     "has": "production_probe"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-inf72f04e9",
+ "parity": [
+  "ENG-ARCH-INF72F04E9"
+ ],
+ "note": "terrain_cost_split adds cutout_ab: previous run's cutout range plus full/fill ms vs this run, with drop values, for a same-session cap A/B. Default off. Owner: view-64 ms drop at 0 vs 96, NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "cutout_range_m": 96,
+   "frames": 4,
+   "expect": {
+    "started": true,
+    "cutout_ab.range_m": 96,
+    "cutout.range_m": 96,
+    "cutout.applies": true
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "cutout_range_m": 0,
+   "expect": {
+    "cutout.range_m": 0,
+    "cutout.applies": false
+   }
+  }
+ ]
+}

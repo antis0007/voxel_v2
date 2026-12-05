@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in82caa0cb",
+ "parity": [
+  "ENG-ARCH-IN82CAA0CB"
+ ],
+ "note": "No code change: longwave sky gain already landed. Proof read null because water_probe needs probe_ice_melt:true; scenario fixed. Owner must measure on<=off melt tick, cube melted, indoor 0",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_longwave_sky.cube_cells": 8,
+    "ice_longwave_sky.cube_on_not_fewer": true,
+    "ice_longwave_sky.on_not_slower": true,
+    "ice_longwave_sky.deterministic": true
+   }
+  }
+ ]
+}

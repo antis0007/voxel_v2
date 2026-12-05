@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in0ef2d5ba",
+ "parity": [
+  "ENG-ARCH-IN0EF2D5BA"
+ ],
+ "note": "water_probe with thermal_cell_quota=4 and probe_ice_melt runs the ambient ice sweep A/B. Checks that the quota is active and that on_sweep_enrolled is above 0 and above the off run.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "thermal_cell_quota": 4,
+   "probe_ice_melt": true,
+   "expect": {
+    "thermal_quota_active": true,
+    "ice_ambient_sweep.on_sweep_enrolled": {
+     "gt": 0
+    },
+    "ice_ambient_sweep.off_sweep_enrolled": {
+     "eq": 0
+    },
+    "ice_ambient_sweep.deterministic": true
+   }
+  }
+ ]
+}

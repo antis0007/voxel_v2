@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-grd5fac2b6e",
+ "parity": [
+  "ENG-ARCH-GRD5FAC2B6E"
+ ],
+ "note": "shader_check op runs dev_check_modules with dir from dev_switches and returns a reply with a modules count (no env read panic/err path).",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "modules": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

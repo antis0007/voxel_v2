@@ -1,0 +1,153 @@
+// Programmable-block bytecode table. Read by crates/app/src/world/factory/vm.rs.
+//
+// abi:             programs with another abi are refused.
+// max_code:        longest program a block may run.
+// max_steps:       instructions one run may spend (engine cap 256); a program
+//                  that spends them all faults and stays halted.
+// max_requests:    action requests applied per factory tick (engine cap 4).
+// checked_math:    true makes Add, Sub and Mul fault on overflow and halt the
+//                  block; false wraps, as before.
+// max_stack:       values one run may hold on its stack (engine cap 32).
+// max_locals:      local slots a program may write (engine cap 8); a write past
+//                  it faults and halts the block.
+// strict_requests: true faults a block that asks for more than max_requests in
+//                  one run; false drops the extra requests, as before.
+// tick_budget:     instructions all blocks together may spend in one factory
+//                  tick; 0 means no shared budget, as before. Above 0, blocks
+//                  run in ascending position order (x, then y, then z) while a
+//                  full max_steps is still left; the rest wait for a later tick.
+// budget_fair:     only matters with tick_budget above 0. true runs the blocks
+//                  with the fewest runs so far first (position breaks ties),
+//                  so every block gets a turn; false keeps position order, in
+//                  which blocks past the budget never run.
+// strict_load:     true refuses a program before its first run when any Load
+//                  names a slot outside the snapshot or any Req names an
+//                  action not listed below, even in code it never reaches;
+//                  false faults only when such an instruction runs, as before.
+// fault_restart:   0 keeps a block halted after a fault while it runs, as
+//                  before. Above 0, a halted block keeps counting ticks and
+//                  starts its program again, with cleared locals and its cells
+//                  kept, when its tick count reaches a multiple of this number.
+//                  A program refused at load is never restarted.
+// budget_yield:    false halts a block whose run spends all of max_steps, as
+//                  before. true pauses it instead when it is between
+//                  statements (nothing left on its stack): locals and the
+//                  requests made so far are kept and the next tick carries on
+//                  from the same instruction. Mid-expression it still halts.
+// fault_rollback:  false keeps the locals a run wrote before it faulted, as
+//                  before. true puts the locals back as they were when that
+//                  run began, so a faulted run changes nothing: no locals, no
+//                  cells, no output level.
+// display_source:  program text in the script form (set x = expr, if expr then
+//                  ... else ... end, act name(a, b, c), yield). "" keeps
+//                  display_program, as before; any text is compiled at load
+//                  and run instead. Variables are the block's locals (first
+//                  named is local 0, at most 8); a read gives the value the
+//                  local had when the tick began. Action names come from
+//                  assets/script_limits.ron and their ids must match the
+//                  actions listed here. Text that starts with "nodes " is
+//                  read as a node list instead (numbered from 0, an input
+//                  names an earlier value node): int(n), var(name), not(a),
+//                  add|sub|mul|lt|eq|and|or(a, b), set(name, a),
+//                  act(name, a, b, c), yield(), if(a), else(), end(); it
+//                  compiles to the same ops. A query is refused unless
+//                  queries lists it; text that does not parse or compile
+//                  leaves the block refused.
+// queries:         only matters with display_source. Each row lets one query
+//                  from assets/script_limits.ron (by id) be used: it reads the
+//                  snapshot slot given (0-15, see display_program), as it was
+//                  when the tick began. The query's arguments are not
+//                  evaluated. [] refuses every query, as before. Example:
+//                  (id: 0, slot: 13) makes query 0 read the sensor slot.
+//                  Optional span (default 1): above 1, the query's first
+//                  argument picks the slot, slot + argument, 0 to span - 1.
+//                  A whole number written in the program text is checked
+//                  at load (out of range leaves the block refused). A
+//                  variable or a sum is worked out each tick (LoadAt op);
+//                  a result outside the span faults and halts the block.
+//                  Example: (id: 0, slot: 11, span: 3) reads mode, items
+//                  held or the sensor for arguments 0, 1, 2.
+//                  Optional clamp (default false): true pulls an argument
+//                  outside the span to its nearest end (below 0 reads the
+//                  first slot, too large reads the last) instead of
+//                  refusing the program or halting the block (LoadClamp op).
+// actions:         id, name, argument count and the largest x / y accepted.
+//                  Action 0 writes one display cell: args are x, y, value 0-255.
+//                  Optional clamp (default false): true pulls an argument
+//                  outside its range to the nearest end (x and y to 0 or
+//                  the largest accepted, value to 0 or 255) instead of
+//                  halting the block. Example:
+//                  (id: 0, name: "set cell", args: 3, max_x: 15, max_y: 15, clamp: true)
+// display_program: what a display block runs while the world rule vm_blocks
+//                  is on. Snapshot slots: 0 tick count, 1 signal level,
+//                  2 stored power, 3-10 the block's locals from the last tick.
+//                  This one lights one cell of the top row per tick, 16 in all,
+//                  and while the signal level is above 0 it lights the cell of
+//                  the second row at x = signal level. Slot 1 is the signal
+//                  network's "machines switched on" level (0-15), 0 while that
+//                  system is off. Slots 11 and 12 come from the block itself:
+//                  11 its mode setting, 12 the items it holds, each 0-15.
+//                  A mode above 0 lights the third-row cell at x = mode, and
+//                  held items light the fourth-row cell at x = items held.
+//                  Slot 13 is a sensor: machines touching the block's six
+//                  faces, 0-6; above 0 it lights the fifth-row cell at that x.
+//                  Slot 14 is an inventory sensor: items held by those
+//                  touching machines, 0-15; above 0 it lights the sixth-row
+//                  cell at that x.
+//                  Slot 15 is a power sensor: touching machines that hold
+//                  stored power, 0-6; above 0 it lights the seventh-row
+//                  cell at that x.
+//                  Action 1 sets the block's output level: its first argument,
+//                  0 to max_x (at most 15); the other two are ignored. The
+//                  level is kept until set again and is not saved. This
+//                  program sets it to the mode setting while that is above 0.
+//                  Slot 16 is a link: the highest output level among display
+//                  blocks touching the block's six faces, 0-15, as those
+//                  levels stood when the tick began (so run order does not
+//                  matter; a level set this tick is read next tick). Above 0
+//                  it lights the eighth-row cell at that x.
+//                  With max_requests 4, a fifth request in one tick is dropped
+//                  (or faults the block when strict_requests is true).
+(
+    abi: 1,
+    max_code: 128,
+    max_steps: 256,
+    max_requests: 4,
+    checked_math: false,
+    max_stack: 32,
+    max_locals: 8,
+    strict_requests: false,
+    tick_budget: 0,
+    budget_fair: false,
+    strict_load: false,
+    fault_restart: 0,
+    budget_yield: false,
+    fault_rollback: false,
+    display_source: "",
+    queries: [],
+    actions: [
+        (id: 0, name: "set cell", args: 3, max_x: 15, max_y: 15),
+        (id: 1, name: "set level", args: 1, max_x: 15),
+    ],
+    display_program: [
+        Load(0), Push(16), Lt, Jz(8),
+        Load(0), Push(0), Push(255), Req(0),
+        Load(1), Jz(14),
+        Load(1), Push(1), Push(255), Req(0),
+        Load(11), Jz(20),
+        Load(11), Push(2), Push(255), Req(0),
+        Load(12), Jz(26),
+        Load(12), Push(3), Push(255), Req(0),
+        Load(13), Jz(32),
+        Load(13), Push(4), Push(255), Req(0),
+        Load(14), Jz(38),
+        Load(14), Push(5), Push(255), Req(0),
+        Load(15), Jz(44),
+        Load(15), Push(6), Push(255), Req(0),
+        Load(11), Jz(50),
+        Load(11), Push(0), Push(0), Req(1),
+        Load(16), Jz(56),
+        Load(16), Push(7), Push(255), Req(0),
+        Halt,
+    ],
+)

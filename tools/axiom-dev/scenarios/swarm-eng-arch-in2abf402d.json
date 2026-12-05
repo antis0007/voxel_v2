@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in2abf402d",
+ "parity": [
+  "ENG-ARCH-IN2ABF402D"
+ ],
+ "note": "water_probe probe_ice_melt: under a 4-cell thermal quota, front-enrolled 4x4x4 ice still all melts, cap held, and front_enrolled is above 0.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_front_quota.all_melted": true,
+    "ice_melt_front_quota.cap_held": true,
+    "ice_melt_front_quota.front_enrolled": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

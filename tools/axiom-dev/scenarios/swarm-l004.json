@@ -1,0 +1,37 @@
+{
+ "id": "swarm-l004",
+ "parity": [
+  "L004"
+ ],
+ "note": "Enchant probe: lapis/crystal cost scales with min_level (mode4 -> 3, mode5 -> 5) and max_level 30 table cap.",
+ "steps": [
+  {
+   "op": "enchant",
+   "station": [
+    0,
+    40,
+    0
+   ],
+   "mode": 4,
+   "expect": {
+    "min_level": 15,
+    "crystal_cost": 3,
+    "table_level": 0
+   }
+  },
+  {
+   "op": "enchant",
+   "station": [
+    0,
+    40,
+    0
+   ],
+   "mode": 5,
+   "expect": {
+    "min_level": 30,
+    "crystal_cost": 5,
+    "table_level": 0
+   }
+  }
+ ]
+}

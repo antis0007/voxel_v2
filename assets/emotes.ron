@@ -1,0 +1,10 @@
+// Emote wheel slots. `/emote` lists them; `/emote <id>` posts the line as a /me action.
+// Slot order is the wheel order. Text follows crates/app/src/egui_ui/UI_RULES.md (no proper nouns).
+[
+    (id: "wave", label: "Wave", text: "waves.", clip: Some("wave")),
+    (id: "cheer", label: "Cheer", text: "cheers."),
+    (id: "bow", label: "Bow", text: "bows."),
+    (id: "point", label: "Point", text: "points ahead."),
+    (id: "sit", label: "Sit", text: "sits down to rest."),
+    (id: "shrug", label: "Shrug", text: "shrugs."),
+]

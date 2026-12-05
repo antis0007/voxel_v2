@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs47edc00f",
+ "parity": [
+  "ENG-ARCH-OBS47EDC00F"
+ ],
+ "note": "quarter_probe{} reply adds vacant_lots (lots not occupied). Compiles; NOT measured in engine.",
+ "steps": [
+  {
+   "op": "quarter_probe",
+   "expect": {
+    "found": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-inb1be3214",
+ "parity": [
+  "ENG-ARCH-INB1BE3214"
+ ],
+ "note": "terrain_cost_split prepass_range adds multidraw_forfeited (cap forces direct path); cap is never ignored, comments fixed. Default unchanged. view-64 frames.csv A/B NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "prepass_range.multidraw_forfeited": false,
+    "prepass_range.last_path": "none",
+    "prepass_range.near_only_chunks": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+// Transfer-quota counterpart of frame_steps_four_diverge.ron: the same water pour at four
+// steps per frame with the per-tick water transfer quota (--cellular-water-quota) set to
+// 64 for this run, tick-seeded round-robin admission. TraceDiverge reruns this script on
+// the inline driver with every FrameSteps forced to 1 and prints first_diverging_tick /
+// water_first_diverging_tick on a [sim-thread] line. Report only, never a failure.
+// The [water-quota] line shows the deferred total; the override clears at run end.
+Scenario(
+    name: "frame_steps_four_water_transfer_quota_diverge",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TraceDiverge,
+        WaterTransferQuota(cells: 64),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        WaterTransferQuota(cells: 64),
+        Expect(Finite),
+    ],
+)

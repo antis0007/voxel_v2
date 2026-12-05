@@ -1,0 +1,28 @@
+{
+ "id": "swarm-a15-10",
+ "parity": [
+  "A15-10"
+ ],
+ "note": "Runs a Crusher with no input and asserts it stays idle (end.out.Tin dust absent), showing the Needs input state.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {}
+   },
+   "ticks": 60,
+   "expect": {
+    "end.out.Tin dust": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in7eafccb4",
+ "parity": [
+  "ENG-ARCH-IN7EAFCCB4"
+ ],
+ "note": "planet_terrain_probe fault_bench_ab:true: same-grid fault-aligned bench off/on A/B (thread-local, uncached) with riser/variety/face-band deltas. Off=identical. Alignment/riser/variety NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 740,
+   "x": 0,
+   "z": 0,
+   "radius_m": 64,
+   "step_m": 8,
+   "fault_bench_ab": true,
+   "expect": {
+    "fault_bench_ab.applies": true,
+    "fault_bench_ab.off.riser_fraction": {
+     "ge": 0
+    },
+    "fault_bench_ab.on.riser_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

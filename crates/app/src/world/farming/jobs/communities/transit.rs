@@ -205,15 +205,17 @@ fn launch(w: &mut World, source: u32, target: u32, goal: Vec3, purpose: Purpose,
         }
     });
     let Some(id) = candidate else { return false; };
-    let pile = IVec3::from(c.jobs.stockpile.unwrap());
+    let Some(pile_cell) = c.jobs.stockpile else { return false; };
+    let pile = IVec3::from(pile_cell);
     let origin = super::super::Task::Store(pile).point(w.voxel_scale.meters());
-    let feet = Vec3::from(crew::view(&c.jobs,id).unwrap().pos.unwrap());
+    let Some(feet_pos) = crew::view(&c.jobs,id).and_then(|v| v.pos) else { return false; };
+    let feet = Vec3::from(feet_pos);
     let mut mission = Mission { source, target, purpose, cargo, origin: origin.to_array(), goal: goal.to_array(),
         waypoint: [0;3], returning: false, arrived: false, next_meal: w.farming.clock.saturating_add(24_000),
         rest_until: 0, blocked: 0, next_action: 0, incident_reported: false, route_height: 0 };
     mission.next_waypoint(feet, w.voxel_scale.meters());
     if !mission.valid() || !custody::exchange(w, pile, &mission.cargo, &[]) { return false; }
-    let c = w.farming.communities.sites.get_mut(&source).unwrap();
+    let Some(c) = w.farming.communities.sites.get_mut(&source) else { return false; };
     if matches!(mission.purpose,Purpose::Survey) {
         c.development.scout_routes = c.development.scout_routes.wrapping_add(1);
     }
@@ -276,12 +278,14 @@ pub(super) fn policy(w: &mut World, source: u32) {
     if bread >= 2 {
         // Trade intermediate goods as well as meals. Each town offers only stock
         // above its own published target, and the destination rechecks on arrival.
+        let unmet: Vec<_> = needs.iter().filter(|s| production::count(&stock,s.item) < s.count).take(8).cloned().collect();
         for target in &neighbors {
             if regional::politics::at_war(w,source,target.id) { continue; }
             let Some(other) = stockpile(w,target.id).filter(|&p| custody::ready(w,p)) else { continue; };
             let other_stock = w.block_data.chest(other);
-            let other_needs = w.farming.communities.sites[&target.id].development.needs.clone();
-            for wanted in needs.iter().filter(|s| production::count(&stock,s.item) < s.count).take(8) {
+            let Some(other_site) = w.farming.communities.sites.get(&target.id) else { continue; };
+            let other_needs = other_site.development.needs.clone();
+            for wanted in &unmet {
                 let reserve = other_needs.iter().find(|s|s.item==wanted.item).map_or(8,|s|s.count.div_ceil(2))
                     .max(if wanted.item == MEAL { population(w,target.id).unwrap_or(0) as u32 * 4 } else { 0 });
                 let amount = production::count(&other_stock,wanted.item).saturating_sub(reserve)
@@ -323,7 +327,7 @@ pub(super) fn policy(w: &mut World, source: u32) {
       }
     }
     if bread >= alive as u32 * 2 + 2 {
-        let n = w.farming.communities.sites[&source].development.scout_routes;
+        let Some(n) = w.farming.communities.sites.get(&source).map(|s| s.development.scout_routes) else { return; };
         let angle = (n % 12) as f32 * std::f32::consts::TAU / 12.0;
         let radius = 28.0 + (n / 12 % 3) as f32 * 6.0;
         let goal = from.center + Vec3::new(angle.cos() * radius,0.0,angle.sin() * radius);
@@ -360,7 +364,7 @@ pub(crate) fn muster(w: &mut World, source: u32, target: u32, id: u32, supply: u
         rest_until:0,blocked:0,next_action:0,incident_reported:false,route_height:0};
     mission.next_waypoint(feet,w.voxel_scale.meters());
     if !mission.valid() || (inherited.is_none() && !custody::exchange(w,pile,&mission.cargo,&[])) {return false;}
-    let c=w.farming.communities.sites.get_mut(&source).unwrap();
+    let Some(c)=w.farming.communities.sites.get_mut(&source) else {return false;};
     if inherited.is_some() {crew::set_position(&mut c.jobs,id,feet,w.farming.clock);}
     crew::set_mission(&mut c.jobs,id,mission);
     w.farming.communities.schedule(source,id,w.farming.clock.saturating_add(1));
@@ -478,12 +482,13 @@ fn settle(w: &mut World, source: u32, id: u32, mission: Mission, feet: Vec3) {
         return_pack(w,source,id,mission,feet); return;
     }
     let mut target = founding::plan(w,site);
-    let origin = w.farming.communities.sites.get_mut(&source).unwrap();
+    let Some(origin) = w.farming.communities.sites.get_mut(&source) else { return; };
     let Some(mut person) = origin.people.remove(&id) else { return; };
     let Some(mut worker) = crew::take_worker(&mut origin.jobs,id) else {
         origin.people.insert(id,person); return;
     };
     origin.jobs.homes.remove(&id);
+    super::release_site(&mut person,id,&mut origin.claims);
     if person.home.entry != person.home.destination && origin.development.vacancies.len() < 4 {
         origin.development.vacancies.push(person.home.clone());
     }
@@ -512,7 +517,9 @@ fn migrate(w: &mut World, source: u32, id: u32, mission: Mission, feet: Vec3) {
         || regional::politics::at_war(w,source,mission.target) {
         return_pack(w,source,id,mission,feet); return;
     }
-    let home = vacancy.unwrap();
+    let Some(home) = vacancy else {
+        return_pack(w,source,id,mission,feet); return;
+    };
     let Some(pile) = stockpile(w,mission.target) else { return; };
     let mut cells = vec![pile];
     let head = (1.8 / w.voxel_scale.meters()).ceil() as i32;
@@ -528,11 +535,15 @@ fn migrate(w: &mut World, source: u32, id: u32, mission: Mission, feet: Vec3) {
     // Preflight the only fallible stock mutation before transferring either owner.
     let transferable = w.farming.communities.sites.get(&source).is_some_and(|c|
         c.people.contains_key(&id) && crew::view(&c.jobs,id).is_some());
-    if !transferable || !custody::exchange(w,pile,&[],&mission.cargo) { return; }
-    let origin = w.farming.communities.sites.get_mut(&source).unwrap();
-    let mut person = origin.people.remove(&id).expect("preflighted migrant");
-    let mut worker = crew::take_worker(&mut origin.jobs,id).expect("preflighted worker");
+    if !transferable || !w.farming.communities.sites.contains_key(&mission.target)
+        || !custody::exchange(w,pile,&[],&mission.cargo) { return; }
+    let Some(origin) = w.farming.communities.sites.get_mut(&source) else { return; };
+    let Some(mut person) = origin.people.remove(&id) else { return; };
+    let Some(mut worker) = crew::take_worker(&mut origin.jobs,id) else {
+        origin.people.insert(id,person); return;
+    };
     origin.jobs.homes.remove(&id);
+    super::release_site(&mut person,id,&mut origin.claims);
     if person.home.entry != person.home.destination && origin.development.vacancies.len() < 4 {
         origin.development.vacancies.push(person.home.clone());
     }
@@ -541,7 +552,7 @@ fn migrate(w: &mut World, source: u32, id: u32, mission: Mission, feet: Vec3) {
     worker.reset();
     person.home = home.clone();
     person.grievance /= 2;
-    let target = w.farming.communities.sites.get_mut(&mission.target).unwrap();
+    let Some(target) = w.farming.communities.sites.get_mut(&mission.target) else { return; };
     target.development.vacancies.pop();
     target.people.insert(id,person);
     target.jobs.homes.insert(id,home);

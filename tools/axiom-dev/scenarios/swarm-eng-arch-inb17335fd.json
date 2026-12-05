@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-inb17335fd",
+ "parity": [
+  "ENG-ARCH-INB17335FD"
+ ],
+ "note": "planet_terrain_probe bed_resistance_ab: same-grid off/on per-bed riser resistance (riser_fraction, bed variety, digest, delta). Default terrain unchanged. Owner must measure riser gain; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "bed_resistance_ab": true,
+   "expect": {
+    "bed_resistance_ab.applies": true,
+    "samples": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

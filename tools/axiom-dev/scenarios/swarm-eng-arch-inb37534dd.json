@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-inb37534dd",
+ "parity": [
+  "ENG-ARCH-INB37534DD"
+ ],
+ "note": "Opt-in band_breach_cost (default off): daily raid breaches cost the band's standing_cost instead of flat -6; politics_state reports the flag. Compiles; 3-day standing change NOT measured.",
+ "steps": [
+  {
+   "op": "politics_state",
+   "expect": {
+    "raid_band_breach_cost": false
+   }
+  }
+ ]
+}

@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::Mutex;
+use std::sync::{Mutex, atomic::AtomicBool};
 
 type Probe = [u32; 7];
 type Mesh = (Vec<Vertex3>, Vec<f32>, Vec<[u32; 3]>);
@@ -45,7 +45,7 @@ fn run(side: usize, scale: f32, face: usize, ordered: bool, wet: bool, workers: 
     let no_scarps = |_: Vec3| false;
     refine(&mut vertices, &mut beds, &mut triangles, 0, side, scale, 0.0, true,
         |_| false, |_| false,
-        if ordered { Some(&no_scarps) } else { None }, None, false, workers,
+        if ordered { Some(&no_scarps) } else { None }, None, false, workers, &AtomicBool::new(false),
         |p, normal, footprint, dry| {
             assert!(!dry);
             log.lock().unwrap().push([p.x.to_bits(), p.y.to_bits(), p.z.to_bits(),
@@ -105,7 +105,7 @@ fn shoreline_batch_preserves_nonzero_base_and_detail() {
         let no_scarps = |_: Vec3| false;
         refine(&mut vertices, &mut beds, &mut triangles, 7, 16, 2.0, 0.0, false,
             |p| p.z < 0.0, |p| p.z >= 0.0,
-            if ordered { Some(&no_scarps) } else { None }, None, false, 1,
+            if ordered { Some(&no_scarps) } else { None }, None, false, 1, &AtomicBool::new(false),
             |p, n, f, dry| { assert!(!dry); terrain(p, n, f, 2.0, true) });
         assert_eq!(bytemuck::cast_slice::<Vertex3, u8>(&vertices[..7]), bytemuck::cast_slice::<Vertex3, u8>(&[prefix; 7]));
         (vertices, beds, triangles)
@@ -121,7 +121,7 @@ fn shoreline_batch_does_not_exceed_unsplit_probe_budget() {
     let before = (vertices.clone(), beds.clone(), triangles.clone());
     let calls = Mutex::new(Vec::new());
     refine(&mut vertices, &mut beds, &mut triangles, 0, 64, 1.0, 0.0, true,
-        |_| false, |_| false, None, None, false, 1, |p, n, f, dry| {
+        |_| false, |_| false, None, None, false, 1, &AtomicBool::new(false), |p, n, f, dry| {
             assert!(!dry);
             calls.lock().unwrap().push([p.x.to_bits(),p.z.to_bits()]);
             let (mut vertex, _) = terrain(p, n, f, 1.0, false);

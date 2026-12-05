@@ -1,0 +1,45 @@
+{
+ "id": "swarm-eng-arch-in3150de72",
+ "parity": [
+  "ENG-ARCH-IN3150DE72"
+ ],
+ "note": "/gamerule residencyClock sets step_counted_residency and reports the tick-clock state, startup flag, rule and tick. Default off. Frame_steps_one vs four TraceMatches with the flag NOT measured.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule residencyClock true",
+   "expect": {
+    "replies.0": {
+     "has": "residencyClock: true"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule residencyClock",
+   "expect": {
+    "replies.0": {
+     "has": "Rule: true"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule residencyClock false",
+   "expect": {
+    "replies.0": {
+     "has": "residencyClock: false"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule residencyClock",
+   "expect": {
+    "replies.0": {
+     "has": "Startup flag: false"
+    }
+   }
+  }
+ ]
+}

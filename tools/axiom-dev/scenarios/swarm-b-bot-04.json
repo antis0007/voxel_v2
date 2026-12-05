@@ -1,0 +1,26 @@
+{
+ "id": "swarm-b-bot-04",
+ "parity": [
+  "B-BOT-04"
+ ],
+ "note": "Mana-font Battery (mode 3) status shows pool quarter and 20 mana/s drain. Code unchanged; scenario now sets mode 3 and ticks first. Not run in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Battery",
+   "set": {
+    "mode": 3,
+    "energy": 20
+   },
+   "ticks": 20,
+   "expect": {
+    "end.status": "Mana pool under 25%, drains up to 20 mana/s"
+   }
+  }
+ ]
+}

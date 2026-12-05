@@ -5,20 +5,30 @@
 (
     // XP and items every binding costs.
     xp: 24,
+    // Stored-mana fluid: points per level, and percent lost on stripping.
+    mana_per_xp: 10,
+    unbind_loss_pct: 20,
     crystals: 2,
     // Resource id of the crystal item.
     crystal_resource: 5,
+    // Bookcases in the ring two blocks out (up to one high) give levels;
+    // the table reaches max_level at shelves_for_max bookcases.
+    max_level: 30,
+    shelves_for_max: 15,
     bindings: [
         (
             mode: 4,
+            min_level: 15,
             name: "Reservoir Binding",
             grimoire: "Reservoir Grimoire",
             effect: "+25% mana capacity",
             mana_capacity: 1.25,
             upkeep: 1.0,
+            mana: 300,
         ),
         (
             mode: 5,
+            min_level: 30,
             name: "Focus Binding",
             grimoire: "Focus Grimoire",
             effect: "−25% concentration upkeep",

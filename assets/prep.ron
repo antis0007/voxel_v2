@@ -1,0 +1,29 @@
+// Prep station rows: cutting board (tool) and pot (heat). Edit here, not in Rust.
+// The first row whose input, tool and heat all match wins, so list specific rows first.
+// `tools` empty means the row needs no tool; `heat` true needs the pot over a heat source.
+(
+    rows: [
+        (input: Food(RawMutton), tools: [Tool(14)], heat: true, output: Food(CookedMutton), count: 3),
+        (input: Food(RawMutton), tools: [Tool(12), Tool(13), Tool(11)], heat: true, output: Food(CookedMutton), count: 2),
+        (input: Food(RawMutton), tools: [], heat: true, output: Food(CookedMutton), count: 1),
+        (input: Food(RawFish), tools: [Tool(14)], heat: true, output: Food(CookedFish), count: 3),
+        (input: Food(RawFish), tools: [Tool(12), Tool(13), Tool(11)], heat: true, output: Food(CookedFish), count: 2),
+        (input: Food(RawFish), tools: [], heat: true, output: Food(CookedFish), count: 1),
+        // Multi-step chain: fry an egg over heat, then chop and cook the result into an omelet.
+        (input: Food(Egg), tools: [Tool(14)], heat: true, output: Food(FriedEgg), count: 2),
+        (input: Food(Egg), tools: [], heat: true, output: Food(FriedEgg), count: 1),
+        (input: Food(FriedEgg), tools: [Tool(14), Tool(12), Tool(13), Tool(11)], heat: true, output: Food(Omelet), count: 1),
+        // Chop a baked potato and simmer it into soup.
+        (input: Food(BakedPotato), tools: [Tool(14)], heat: true, output: Food(PotatoSoup), count: 2),
+        (input: Food(BakedPotato), tools: [Tool(14), Tool(12), Tool(13), Tool(11)], heat: true, output: Food(PotatoSoup), count: 1),
+        // Chop root stew and simmer it again into vegetable stew.
+        (input: Food(RootStew), tools: [Tool(14), Tool(12), Tool(13), Tool(11)], heat: true, output: Food(VegetableStew), count: 1),
+        // Roast a fungal ration over heat into a roasted cap.
+        (input: Food(FungalRation), tools: [], heat: true, output: Food(RoastedCap), count: 1),
+        (input: Food(Bread), tools: [Tool(14)], heat: true, output: Food(Trailcake), count: 2),
+        // Slice bread and toast it over heat into trailcake.
+        (input: Food(Bread), tools: [Tool(14), Tool(12), Tool(13), Tool(11)], heat: true, output: Food(Trailcake), count: 1),
+        // Chop a roasted cap and simmer it into root stew.
+        (input: Food(RoastedCap), tools: [Tool(14), Tool(12), Tool(13), Tool(11)], heat: true, output: Food(RootStew), count: 1),
+    ],
+)

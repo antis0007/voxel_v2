@@ -19,12 +19,16 @@ pub(super) fn rock(b: B) -> bool {
 fn eligible(world: &World, p: IVec3, tool: Tool) -> Option<B> {
     effects::admit(world, p).ok()?;
     let b = world.get(p);
+    compatible(b, tool).then_some(b)
+}
+
+fn compatible(b: B, tool: Tool) -> bool {
     let matches_tool = match tool.class {
         Some(ToolClass::Dig) => rock(b),
-        Some(ToolClass::Scoop) => matches!(b, B::Grass | B::Dirt | B::Sand | B::Gravel | B::Clay | B::Mud | B::SnowGrass),
+        Some(ToolClass::Scoop) => matches!(b.soil_equivalent(), B::Grass | B::Dirt | B::Sand | B::Gravel | B::Clay | B::Mud | B::SnowGrass),
         _ => false,
     };
-    (matches_tool && survival_break(b, tool).drops).then_some(b)
+    matches_tool && survival_break(b, tool).drops
 }
 
 fn opening(world: &World, p: IVec3) -> Option<IVec3> {
@@ -82,8 +86,51 @@ pub(super) fn chip(world: &mut World, at: IVec3, material: B, tool: Tool,
     }
 }
 
+/// Energy one powered crater cell draws from carried charged batteries.
+pub const POWER_PER_CELL: u32 = 2_000;
+/// Extra crater radius while a carried battery can pay for the swing.
+pub const POWERED_BONUS_M: f32 = 1.0;
+
+/// Most cells a crater of this radius can mine; the drain is bounded by it.
+pub fn cell_budget(radius_m: f32) -> usize {
+    (radius_m * 8.0).ceil().clamp(4.0, 22.0) as usize
+}
+
+/// Energy in carried charged portable batteries, when Machines & Power is on.
+pub fn carried_energy(world: &World) -> u32 {
+    if !world.rules.systems.enabled("automation") || world.adventure.creative { return 0; }
+    let inv = &world.inventory;
+    inv.pack.iter().chain(inv.hotbar.iter()).chain(std::iter::once(&inv.offhand)).flatten()
+        .filter_map(|s| match s.item {
+            crate::world::inventory::Item::PowerKit(k) if k.kind == crate::world::factory::Kind::Battery => Some(k.energy),
+            _ => None,
+        })
+        .fold(0u32, u32::saturating_add)
+}
+
+/// Drains up to `amount` from carried charged batteries in pack order.
+pub fn drain_carried(world: &mut World, mut amount: u32) {
+    let inv = &mut world.inventory;
+    let mut changed = false;
+    for stack in inv.pack.iter_mut().chain(inv.hotbar.iter_mut()).chain(std::iter::once(&mut inv.offhand)).flatten() {
+        if amount == 0 { break; }
+        if let crate::world::inventory::Item::PowerKit(mut kit) = stack.item
+            && kit.kind == crate::world::factory::Kind::Battery && kit.energy > 0
+        {
+            let take = kit.energy.min(amount);
+            kit.energy -= take;
+            amount -= take;
+            stack.item = crate::world::inventory::Item::PowerKit(kit);
+            changed = true;
+        }
+    }
+    if changed { world.sync_from_inventory(); }
+}
+
 pub fn can_crack(world: &World, at: IVec3, tool: Tool) -> bool {
-    eligible(world, at, tool).is_some()
+    // Suitability must not toggle while source residency or edit capacity waits.
+    // The actual crater still admits every cell before changing terrain.
+    compatible(world.get(at), tool)
 }
 
 /// A charged hit cuts into the face, with material hardness and an irregular
@@ -93,7 +140,7 @@ pub fn crack(world: &mut World, at: IVec3, radius_m: f32, tool: Tool,
     let Some(material) = eligible(world, at, tool) else { return Cracked::default() };
     if !radius_m.is_finite() || radius_m <= 0.0 { return Cracked::default(); }
     let radius = (radius_m / world.voxel_scale.meters()).clamp(1.0, 6.0);
-    let budget = (radius_m * 8.0).ceil().clamp(4.0, 22.0) as usize;
+    let budget = cell_budget(radius_m);
     let mut queue = VecDeque::from([at]);
     let mut seen = HashSet::from([at]);
     let mut core = Vec::new();

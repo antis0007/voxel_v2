@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-s01",
+ "parity": [
+  "ENG-ARCH-S01"
+ ],
+ "note": "Weak proof: split_wake_last_tick isn't exposed by any op, so this only checks cellular_debt replies with a loaded world and non-negative work counters.",
+ "steps": [
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "loaded": true,
+    "work.peak_cells_in_step": {
+     "ge": 0
+    },
+    "work.budget_exhausted_steps": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

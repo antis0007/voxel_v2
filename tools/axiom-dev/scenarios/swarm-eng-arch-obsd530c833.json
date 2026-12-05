@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsd530c833",
+ "parity": [
+  "ENG-ARCH-OBSD530C833"
+ ],
+ "note": "rapid_fire_clip_probe {t?} now also returns keys_within_duration. Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "rapid_fire_clip_probe",
+   "expect": {
+    "keys_within_duration": true
+   }
+  }
+ ]
+}

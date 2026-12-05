@@ -164,6 +164,13 @@ pub(super) fn column(cfg: &WorldSampleConfig, wx: f32, wz: f32, ground: (B, B), 
     Some((surface, B::Dirt, 0.0))
 }
 
+/// Whether `block` can return anything in voxel column (x, z). This is
+/// `block`'s own first test, which reads no height, at the same voxel centre.
+pub(super) fn column_gate(cfg: &WorldSampleConfig, x: i32, z: i32) -> bool {
+    let vm = cfg.voxel_meters();
+    near(cfg, (x as f32 + 0.5) * vm, (z as f32 + 0.5) * vm, STRUCTURE_R)
+}
+
 /// Grove voxels: structures above ground, the stair and chamber below it.
 pub(super) fn block(cfg: &WorldSampleConfig, p: glam::IVec3, height: i32) -> Option<B> {
     let vm = cfg.voxel_meters();

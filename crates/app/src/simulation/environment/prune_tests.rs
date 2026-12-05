@@ -11,7 +11,7 @@ fn add_chunk(world: &mut World, coord: IVec3, material: B) {
             modified_bounds: None,
             structural_bounds: None,
             blocks: Box::new([material; 32 * 32 * 32]),
-            light: Box::new([0; 32 * 32 * 32]),
+            light: Default::default(),
             torches: HashSet::new(),
         }),
     );

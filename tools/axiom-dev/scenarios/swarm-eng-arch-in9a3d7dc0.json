@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in9a3d7dc0",
+ "parity": [
+  "ENG-ARCH-IN9A3D7DC0"
+ ],
+ "note": "--pacer-far-cutout-cull: view-64 A/B of raw terrain GPU ms, cull active vs inactive, in far_voxel_stats far_cutout_cull.ab; owner must measure GPU drop, NOT measured here",
+ "steps": [
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "adaptive_budget.far_cutout_cull.enabled": false,
+    "adaptive_budget.far_cutout_cull.active": false,
+    "adaptive_budget.far_cutout_cull.range_check": true,
+    "adaptive_budget.far_cutout_cull.ab.mean_check": [
+     true,
+     true
+    ],
+    "adaptive_budget.far_cutout_cull.ab.active_frames": 0,
+    "adaptive_budget.far_cutout_cull.ab.inactive_frames": 0
+   }
+  }
+ ]
+}

@@ -11,15 +11,16 @@ pub const ARM_REACH: f32 = 3.0;
 pub const BURN_SECONDS: f32 = 12.0;
 pub const CHARGE_CAPACITY: f32 = 120_000.0;
 pub const POWER_PER_SECOND: f32 = 4_000.0;
-pub const SLING_SECONDS: f32 = 0.8;
-pub const SLING_SPEED: f32 = 22.0;
-/// Below this stretch a release is a fumble, not a launch.
-const SLING_MIN_CHARGE: f32 = 0.15;
-/// One airborne release per flight, at this share of the ground launch.
-const SLING_AIR_POWER: f32 = 0.6;
-/// Releasing within this many seconds of full stretch snaps harder.
-pub const SLING_SNAP_WINDOW: f32 = 0.25;
-const SLING_SNAP_BONUS: f32 = 1.15;
+/// Tinkers' Construct 1.12 peaks at six blocks/tick, at 20 ticks/s.
+const SLING_TICKS_PER_SECOND: f32 = 20.0;
+const SLING_MAX_FORCE: f32 = 6.0;
+pub const SLING_SPEED: f32 = SLING_MAX_FORCE * SLING_TICKS_PER_SECOND;
+// Solve 4 * (t² + 2t) / 3 = 6 for full stretch (sqrt(5.5) - 1).
+pub const SLING_SECONDS: f32 = 1.345_208;
+const SLING_MIN_DRAW: f32 = 1.0 / SLING_TICKS_PER_SECOND;
+const SLING_COOLDOWN: f32 = 0.15;
+/// Headroom for carried speed on top of a full-strength release.
+pub(super) const SLING_CARRY_CAP: f32 = SLING_SPEED + movement::MOMENTUM_SPEED_CAP;
 /// Landing rebound share, and the cap for an untimed bounce (m/s).
 const BOUNCE_KEEP: f32 = 0.82;
 pub const BOUNCE_CAP: f32 = 20.0;
@@ -60,20 +61,30 @@ pub struct Traversal {
     #[serde(skip)]
     hover_was_down: bool,
     #[serde(skip)]
-    pub sling_charge: f32,
+    sling_draw: f32,
     #[serde(skip)]
     sling_was_down: bool,
     #[serde(skip)]
     sling_cooldown: f32,
-    /// Seconds held at full stretch; inside the snap window a release hits harder.
-    #[serde(skip)]
-    pub sling_full: f32,
     /// The single airborne release has been spent; landing restores it.
     #[serde(skip)]
     pub sling_air_used: bool,
+    /// The launch raised the speed budget until it runs out or the player settles.
+    #[serde(skip)]
+    pub(super) sling_carry: bool,
 }
 
 impl Traversal {
+    pub fn sling_charge(&self) -> f32 {
+        let t = self.sling_draw;
+        ((t * t + 2.0 * t) * (4.0 / 3.0) / SLING_MAX_FORCE).min(1.0)
+    }
+
+    pub(super) fn keep_sling_carry(&mut self, speed_mps: f32) -> bool {
+        self.sling_carry &= speed_mps >= movement::SLIDE_MIN_SPEED;
+        self.sling_carry
+    }
+
     pub(crate) fn checkpoint_valid(&self) -> bool {
         (0.0..=BURN_SECONDS).contains(&self.fuel_seconds)
             && (0.0..=CHARGE_CAPACITY).contains(&self.charge_fe)
@@ -109,10 +120,14 @@ pub fn prepare(world: &mut World, player: &mut Player, input: &Input, dt: f32) {
         t.attached = false;
         t.contacts = [None; 8];
     }
-    if !t.sling || player.flying || player.swimming {
-        t.sling_charge = 0.0;
-        t.sling_full = 0.0;
+    let can_sling = !player.flying && !player.swimming && !world.adventure.is_dead();
+    if !t.sling || !can_sling {
+        t.sling_draw = 0.0;
         t.sling_was_down = false;
+    }
+    if !can_sling {
+        t.sling_carry = false;
+        t.sling_air_used = false;
     }
     let hover_down = input.alt_down && input.sneak;
     if t.jet != 0 && hover_down && !t.hover_was_down {
@@ -268,74 +283,104 @@ pub(super) fn octo_velocity(
     player.movement.settle(false, dt);
     player.movement.fall_speed = 0.0;
     player.glide.deployed = false;
-    player.traversal.sling_charge = 0.0;
-    player.traversal.sling_full = 0.0;
+    player.traversal.sling_draw = 0.0;
+    player.traversal.sling_carry = false;
     player.traversal.sling_was_down = input.place_block;
     true
 }
 
-/// Applied after walking gravity, before the shared collision sweep.
-pub fn propel(player: &mut Player, input: &Input, world: &World, dt: f32) {
-    let direction = player.forward_dir();
-    let up = player.up_dir();
-    let grounded = player.on_ground || player.coyote_time > 0.0;
+/// Steer the launch without braking toward walk speed. Air drag tapers the burst.
+pub(super) fn sling_air_velocity(tangent: Vec3, wish: Vec3, cruise_speed: f32, dt: f32) -> Vec3 {
+    let speed = tangent.length();
+    let direction = tangent / speed;
+    let steer = wish - direction * wish.dot(direction);
+    let direction = (direction + steer * (1.5 * dt)).normalize_or_zero();
+    let speed = if speed > cruise_speed {
+        (speed * 0.91_f32.powf(dt * SLING_TICKS_PER_SECOND)).max(cruise_speed)
+    } else {
+        speed * (-0.15 * dt).exp()
+    };
+    direction * speed
+}
+
+/// Charge and release before collision. `grounded` comes from the movement controller.
+pub(super) fn step_sling(
+    player: &mut Player,
+    input: &Input,
+    world: &World,
+    grounded: bool,
+    dt: f32,
+) -> bool {
     let t = &mut player.traversal;
     t.sling_cooldown = (t.sling_cooldown - dt).max(0.0);
     if grounded {
         t.sling_air_used = false;
     }
-    if t.sling {
-        let held = input.place_block;
-        // Stretch wherever a release could still fire: on the ground, or once per flight.
-        let can_fire = grounded || !t.sling_air_used;
-        if held && can_fire && t.sling_cooldown <= 0.0 {
-            if t.sling_charge >= 1.0 {
-                t.sling_full += dt;
-            }
-            t.sling_charge = (t.sling_charge + dt / SLING_SECONDS).min(1.0);
-        }
-        if !held && t.sling_was_down {
-            if can_fire && t.sling_charge >= SLING_MIN_CHARGE {
-                let snap = t.sling_charge >= 1.0 && t.sling_full <= SLING_SNAP_WINDOW;
-                let (aim, power) = if grounded {
-                    // A ground launch always leaves the ground, however low the aim.
-                    ((direction + up * (0.3 - direction.dot(up)).max(0.0)).normalize_or_zero(), 1.0)
-                } else {
-                    // An airborne fling goes exactly where aimed: up to recover, down to slam.
-                    // Aiming upward out of a fall arrests the fall first, so the fling is a real save.
-                    let along = player.vel.dot(up);
-                    if direction.dot(up) > 0.0 && along < 0.0 {
-                        player.vel -= up * along;
-                    }
-                    t.sling_air_used = true;
-                    (direction, SLING_AIR_POWER)
-                };
-                let bonus = if snap { SLING_SNAP_BONUS } else { 1.0 };
-                let speed = SLING_SPEED * t.sling_charge * bonus * power;
-                player.vel += aim * speed_blocks(world.voxel_scale, speed);
-                player.on_ground = false;
-                player.jump_buffer = 0.0;
-                player.coyote_time = 0.0;
-                player.movement.raise(if snap { movement::EVENT_SLING_SNAP } else { movement::EVENT_SLING });
-                if direction.dot(up) > 0.0 {
-                    // Rising out of a fall: the next landing measures only the new descent.
-                    player.movement.fall_speed = 0.0;
-                }
-                t.sling_cooldown = 0.35;
-            }
-            t.sling_charge = 0.0;
-            t.sling_full = 0.0;
-        }
-        if !can_fire {
-            t.sling_charge = 0.0;
-            t.sling_full = 0.0;
-        }
-        t.sling_was_down = held;
+    if !t.sling || player.flying || player.swimming || world.adventure.is_dead() {
+        return false;
     }
+    let held = input.place_block;
+    let released = t.sling_was_down && !held;
+    t.sling_was_down = held;
+    if held {
+        t.sling_draw = (t.sling_draw + dt).min(SLING_SECONDS);
+        return false;
+    }
+    let charge = t.sling_charge();
+    let draw = std::mem::take(&mut t.sling_draw);
+    if !released || t.sling_air_used || t.sling_cooldown > 0.0 || draw < SLING_MIN_DRAW {
+        return false;
+    }
+    t.sling_air_used = !grounded;
+    t.sling_cooldown = SLING_COOLDOWN;
+    t.sling_carry = true;
+
+    // Recoil follows the inverted look vector, with one-third strength along local up.
+    let up = player.up_dir();
+    let aim = -player.forward_dir();
+    let lift = aim.dot(up);
+    let impulse = (aim - up * (lift * (2.0 / 3.0)))
+        * speed_blocks(world.voxel_scale, SLING_SPEED * charge);
+    let velocity = player.vel + impulse;
+    let vertical = up * velocity.dot(up);
+    let cap = speed_blocks(world.voxel_scale, SLING_CARRY_CAP);
+    player.vel = vertical + (velocity - vertical).clamp_length_max(cap);
+    player.glide.deployed = false;
+    player.on_ground = false;
+    player.jump_buffer = 0.0;
+    player.coyote_time = 0.0;
+    player.movement.end_slide();
+    player.movement.end_wallrun();
+    player.movement.raise(if draw >= SLING_SECONDS {
+        movement::EVENT_SLING_SNAP
+    } else {
+        movement::EVENT_SLING
+    });
+    let descent = (-player.vel.dot(up) * world.voxel_scale.meters()).max(0.0);
+    player.movement.fall_speed = if grounded {
+        0.0
+    } else if lift > 0.0 {
+        descent
+    } else {
+        player.movement.fall_speed.max(descent)
+    };
+    true
+}
+
+/// Applied after walking gravity, before the shared collision sweep.
+pub(super) fn propel(
+    player: &mut Player,
+    input: &Input,
+    world: &World,
+    grounded: bool,
+    dt: f32,
+) -> bool {
+    let launched = step_sling(player, input, world, grounded, dt);
     let paid = burn_jet(player, input, world, dt);
     if paid <= 0.0 {
-        return;
+        return launched;
     }
+    let up = player.up_dir();
     let m = world.voxel_scale.meters();
     let target = if input.sneak {
         -2.5
@@ -348,6 +393,7 @@ pub fn propel(player: &mut Player, input: &Input, world: &World, dt: f32) {
     player.vel += up * ((target - vy).clamp(-50.0 * paid, 50.0 * paid) / m);
     // Damage tracks the speed actually arrested, not the pre-ignition peak.
     player.movement.fall_speed = (-player.vel.dot(up) * m).max(0.0);
+    launched
 }
 
 /// Also runs on the host for client-owned bodies: prediction cannot refill fuel.
@@ -373,6 +419,7 @@ pub fn burn_jet(player: &mut Player, input: &Input, world: &World, dt: f32) -> f
 /// Slime soles return a landing as a bounce. Sneak settles it; jump pressed
 /// just before touchdown pumps it higher, so timed hops climb.
 pub fn bounce(player: &mut Player, input: &Input, world: &World) {
+    player.traversal.sling_air_used = false;
     if !player.traversal.slime_boots || input.sneak || player.swimming {
         return;
     }

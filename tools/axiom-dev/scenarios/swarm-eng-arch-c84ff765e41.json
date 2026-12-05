@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-c84ff765e41",
+ "parity": [
+  "ENG-ARCH-C84FF765E41"
+ ],
+ "note": "Inspects location after reset; expects the player section present, so worldgen with the evolution fallback did not panic.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "player",
+    "location"
+   ],
+   "expect": {
+    "player": {
+     "has": "position"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in87dff537",
+ "parity": [
+  "ENG-ARCH-IN87DFF537"
+ ],
+ "note": "Orbital chart budget op: default off with 8 samples; setting on reads back deterministic true.",
+ "steps": [
+  {
+   "op": "orbital_chart_budget",
+   "expect": {
+    "deterministic": false,
+    "samples_per_step": 8
+   }
+  },
+  {
+   "op": "orbital_chart_budget",
+   "on": true,
+   "expect": {
+    "deterministic": true,
+    "samples_per_step": 8
+   }
+  }
+ ]
+}

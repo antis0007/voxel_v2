@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-obs62906693",
+ "parity": [
+  "ENG-ARCH-OBS62906693"
+ ],
+ "note": "gate_probe{generator?} also replies road_web, vine_curtains, short_history, player_scale_forms, seated_rivers, soil_profiles, slender_conifers. Compiles; not run.",
+ "steps": [
+  {
+   "op": "gate_probe",
+   "generator": 716,
+   "expect": {
+    "soil_profiles": true,
+    "slender_conifers": true
+   }
+  },
+  {
+   "op": "gate_probe",
+   "generator": 650,
+   "expect": {
+    "short_history": false,
+    "weighted_deposits": true
+   }
+  }
+ ]
+}

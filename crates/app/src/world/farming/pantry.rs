@@ -166,26 +166,29 @@ pub(crate) fn uses(world: &World, stock: Stock, trade: &Trade) -> u16 {
 
 pub(crate) fn settle(world: &mut World, stock: Stock, trade: &Trade) {
     // travel::trade has already checked capacity, price and inputs.
-    let pantry = world
-        .farming
-        .pantry
-        .as_mut()
-        .expect("admitted pantry trade");
-    let input = trade.give[0].count;
+    let Some(pantry) = world.farming.pantry.as_mut() else {
+        eprintln!("[Fernwake pantry] settle without pantry state");
+        return;
+    };
+    let Some(give) = trade.give.first() else {
+        eprintln!("[Fernwake pantry] settle on trade without input");
+        return;
+    };
+    let input = give.count;
     match stock {
         Stock::PantrySale => {
-            pantry.meals -= trade.get.count;
+            pantry.meals = pantry.meals.saturating_sub(trade.get.count);
             pantry.purse += input;
         }
         Stock::PantryBiomass => {
             pantry.biomass += input;
-            pantry.purse -= trade.get.count;
+            pantry.purse = pantry.purse.saturating_sub(trade.get.count);
         }
         Stock::PantryMeals => {
             pantry.meals += input;
-            pantry.purse -= trade.get.count;
+            pantry.purse = pantry.purse.saturating_sub(trade.get.count);
         }
-        _ => unreachable!("admitted pantry row"),
+        _ => eprintln!("[Fernwake pantry] settle on non-pantry stock"),
     }
 }
 
@@ -203,12 +206,13 @@ pub(crate) fn donate(world: &mut World, item: Item) -> Result<(), &'static str> 
     if !can_donate(world, item) {
         return Err("Bring supplies to a pantry with room");
     }
+    if world.farming.pantry.is_none() {
+        return Err("Bring supplies to a pantry with room");
+    }
     world.inventory.remove_item(item, 1);
-    let p = world
-        .farming
-        .pantry
-        .as_mut()
-        .expect("admitted pantry donation");
+    let Some(p) = world.farming.pantry.as_mut() else {
+        return Err("Bring supplies to a pantry with room");
+    };
     if item == FOOD {
         p.meals += 1;
     } else {

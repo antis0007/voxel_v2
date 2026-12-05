@@ -13,7 +13,7 @@ pub(super) fn uniform(scale: VoxelScalePreset, material: B) -> World {
             modified_bounds: None,
             structural_bounds: None,
             blocks: Box::new([material; 32 * 32 * 32]),
-            light: Box::new([0; 32 * 32 * 32]),
+            light: Default::default(),
             torches: HashSet::new(),
         }),
     );
@@ -70,6 +70,7 @@ fn environment_infiltration_and_excavation_conserve_actual_world_water() {
     world.set(p, B::Dirt);
     world.set(above, B::Water);
     let initial = world.environment.patches[&env::key(p)].soil.water + world.water_microlitres(above);
+    let evaporated_before = world.environment.ledger.evaporated_water;
     let mut blocks = HashSet::new();
     let mut chunks = HashSet::new();
     for tick in 1..=1_000 {
@@ -81,10 +82,18 @@ fn environment_infiltration_and_excavation_conserve_actual_world_water() {
     let soil_water = world.environment.patches[&env::key(p)].soil.water;
     assert!(soil_water > 0);
     assert_eq!(soil_water + world.water_microlitres(above), initial);
+    assert_eq!(world.environment.ledger.evaporated_water, evaporated_before);
     world.set(p, B::Air);
     soil::process(&mut world, p, 1_001, &mut blocks, &mut chunks);
     let remaining = world.environment.patches.get(&env::key(p)).map_or(0, |patch| patch.soil.water);
-    assert_eq!(remaining + world.water_microlitres(p) + world.water_microlitres(above), initial);
+    let evaporated = world.environment.ledger.evaporated_water - evaporated_before;
+    // One second over one square metre: each micrometre of evaporation is 1,000 uL.
+    assert_eq!(evaporated, u64::from(world.environment.evaporation_um_s) * 1_000);
+    assert!(evaporated > 0, "excavated residue must exercise evaporation accounting");
+    assert_eq!(
+        remaining + world.water_microlitres(p) + world.water_microlitres(above) + evaporated,
+        initial
+    );
 }
 
 #[test]
@@ -112,6 +121,7 @@ fn environment_sleeping_world_has_no_soil_rule_work() {
             &mut world,
             &mut sources,
             IVec3::splat(16),
+            None,
             &mut blocks,
             &mut chunks,
             super::super::Budget::UNBOUNDED,
@@ -141,7 +151,7 @@ fn environment_clock_advances_while_a_sky_ray_is_blocked() {
     let mut blocks = HashSet::new();
     let mut chunks = HashSet::new();
     for _ in 0..12_000 {
-        update(&mut world, &mut sources, p, &mut blocks, &mut chunks, super::super::Budget::UNBOUNDED);
+        update(&mut world, &mut sources, p, None, &mut blocks, &mut chunks, super::super::Budget::UNBOUNDED);
     }
     assert!(
         world.environment.lag_seconds() <= 1,

@@ -1,0 +1,6 @@
+(
+    modem_range: 64,
+    queue_cap: 16,
+    sends_per_tick: 4,
+    max_len: 32,
+)

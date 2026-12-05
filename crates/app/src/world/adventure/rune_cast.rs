@@ -160,6 +160,7 @@ impl Adventure {
         if self.mana < cost {
             self.cast_cd = 0.12;
             self.mana_flash = 0.45;
+            self.failed_cast_tick = Some(self.step_tick);
             return true;
         }
         if self.projectiles.len() >= 96 {
@@ -188,25 +189,28 @@ impl Adventure {
         let Some(spell) = form.card else { return };
         let salt = self.time.to_bits();
         let mut mods = wands::ShotMods::default();
-        for &id in &phrase.qualifiers {
-            if let Some(card) = table.rune(id).card {
+        // A card paints the shot. The final output launches it.
+        let cards = phrase.qualifiers.iter().copied().chain(
+            phrase.effect.iter().flat_map(|effect| {
+                effect.qualifiers.iter().copied().chain(std::iter::once(effect.rune))
+            }),
+        );
+        let program: Vec<_> = cards
+            .filter_map(|id| table.rune(id).card)
+            .map(Some)
+            .chain(std::iter::once(None))
+            .map(engine_chip::firmware::Instruction::Emit)
+            .collect();
+        engine_chip::firmware::run(&program, &[], |output| {
+            if let Some(card) = output {
                 wands::paint_shot(card, &mut mods, salt);
-            }
-        }
-        if let Some(effect) = &phrase.effect {
-            for &id in &effect.qualifiers {
-                if let Some(card) = table.rune(id).card {
-                    wands::paint_shot(card, &mut mods, salt);
+            } else {
+                if let Some((_, child)) = phrase.events.first() {
+                    mods.rune = self.rune_cast.hold(child.clone());
                 }
+                self.emit_spell_spread(spell, pos, dir, None, mods, arcana::SCATTER_BASE_SPREAD, None);
             }
-            if let Some(card) = table.rune(effect.rune).card {
-                wands::paint_shot(card, &mut mods, salt);
-            }
-        }
-        if let Some((_, child)) = phrase.events.first() {
-            mods.rune = self.rune_cast.hold(child.clone());
-        }
-        self.emit_spell_spread(spell, pos, dir, None, mods, arcana::SCATTER_BASE_SPREAD, None);
+        });
     }
 
     /// A bolt carrying `handle` made its first accepted hit at `at`; run its child once.

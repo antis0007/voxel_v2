@@ -1,0 +1,7 @@
+// Size-banded marine swarm rows: depth below sea level (m), group size range, weight.
+// size: Krill (dense cheap cloud, eaten by larger fauna), Baitfish (school), Solitary (single large fish).
+[
+    (size: Krill, min_depth: 2.0, max_depth: 60.0, min_count: 24, max_count: 48, weight: 5),
+    (size: Baitfish, min_depth: 5.0, max_depth: 80.0, min_count: 6, max_count: 14, weight: 4),
+    (size: Solitary, min_depth: 20.0, max_depth: 300.0, min_count: 1, max_count: 1, weight: 2),
+]

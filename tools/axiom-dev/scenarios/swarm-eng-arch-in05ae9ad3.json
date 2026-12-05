@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-in05ae9ad3",
+ "parity": [
+  "ENG-ARCH-IN05AE9AD3"
+ ],
+ "note": "terrain_cost_split op: N full then N 1x1-scissor terrain frames; reports full/vertex-only avg+p95, fill_ms, tris, draws. Idle by default. Owner must measure at view 64; not measured here",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 60,
+   "expect": {
+    "started": true,
+    "frames": 60,
+    "done": false,
+    "full_samples": 0,
+    "vertex_only_samples": 0
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "started": false,
+    "frames": 60,
+    "done": false
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "frames": 5000,
+   "expect": {
+    "frames": 600,
+    "started": true
+   }
+  }
+ ]
+}

@@ -135,7 +135,9 @@ pub fn step(world: &World, state: &mut State, day: &DayNightCycle, dt: f32) {
         // Apply one debit per source. Incoming transfers already in `next`
         // remain available for the following tick, as with the old per-face debits.
         if remaining != *mass {
-            let source = next.get_mut(&k).expect("air snapshot source exists in next map");
+            let Some(source) = next.get_mut(&k) else {
+                continue;
+            };
             for i in 0..SPECIES {
                 source[i] -= mass[i] - remaining[i];
             }

@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in3032585f",
+ "parity": [
+  "ENG-ARCH-IN3032585F"
+ ],
+ "note": "terrain_cost_split takes far_shadow_cadence N (1..=8, live, unsaved) to A/B far shadow cadence in one session. Owner A/Bs 1 vs 4 at view 64 shadow_ms_avg; NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "far_shadow_cadence": 4,
+   "expect": {
+    "far_shadow_cadence.cadence": 4
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "far_shadow_cadence": 20,
+   "expect": {
+    "far_shadow_cadence.cadence": 8
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "far_shadow_cadence": 1,
+   "expect": {
+    "far_shadow_cadence.cadence": 1
+   }
+  }
+ ]
+}

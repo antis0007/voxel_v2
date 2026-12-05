@@ -1,0 +1,6 @@
+// Drive upgrade tier -> byproduct, speed and power scale in percent. Tier 0 is unchanged.
+[
+    (tier: 0, byproduct_pct: 100),
+    (tier: 1, byproduct_pct: 125, speed_pct: 115, power_pct: 130),
+    (tier: 2, byproduct_pct: 150, speed_pct: 130, power_pct: 170),
+]

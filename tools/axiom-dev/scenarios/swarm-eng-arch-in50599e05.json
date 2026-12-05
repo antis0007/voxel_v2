@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in50599e05",
+ "parity": [
+  "ENG-ARCH-IN50599E05"
+ ],
+ "note": "tune streaming_reset_backlog_peak=true replies live/session, backlog_peak_reset true, peak_backlog 0 (headless), lane_full_since_reset present. The inspect streaming section is not allowlisted (engine",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "streaming_reset_backlog_peak": true
+   },
+   "expect": {
+    "applied": "live",
+    "scope": "session",
+    "backlog_peak_reset": true,
+    "peak_backlog": {
+     "eq": 0
+    },
+    "lane_full_since_reset": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

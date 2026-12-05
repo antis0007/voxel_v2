@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in27ab6cc0",
+ "parity": [
+  "ENG-ARCH-IN27AB6CC0"
+ ],
+ "note": "axial_cleavage_ab probe re-centres on a hinge-band column that changes (512 m then 4096 m rings, ~197 km); reply adds centre, search. Default unchanged; riser/bed deltas unmeasured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "generator": 736,
+   "axial_cleavage_ab": true,
+   "expect": {
+    "axial_cleavage_ab.applies": true,
+    "axial_cleavage_ab.switch_on": false,
+    "axial_cleavage_ab.off_band_evaluations": 0,
+    "axial_cleavage_ab.search": {
+     "lt": 3
+    },
+    "axial_cleavage_ab.on_band_evaluations": {
+     "gt": 0
+    },
+    "axial_cleavage_ab.delta.identical": false
+   }
+  }
+ ]
+}

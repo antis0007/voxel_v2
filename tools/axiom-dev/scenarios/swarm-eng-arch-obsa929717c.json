@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsa929717c",
+ "parity": [
+  "ENG-ARCH-OBSA929717C"
+ ],
+ "note": "blueprint_library reply gains zero_byte_count (rows with bytes==0). Compiles; not run or measured here. Owner: empty library gives count 0, empty true, zero_byte_count 0.",
+ "steps": [
+  {
+   "op": "blueprint_library",
+   "expect": {
+    "zero_byte_count": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsdfd61f09",
+ "parity": [
+  "ENG-ARCH-OBSDFD61F09"
+ ],
+ "note": "wand_draw op already existed; documented its reply fields (cut_short, message, budget, draws...) on the request variant. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "wand_draw",
+   "budget": 5,
+   "expect": {
+    "budget": 5,
+    "unlimited": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in4127d8db",
+ "parity": [
+  "ENG-ARCH-IN4127D8DB"
+ ],
+ "note": "planet_terrain_probe boudinage_ledges_ab: same-grid off/on riser, bed variety, scarp and slope stats via with_boudinage_ledges. Terrain unchanged. A/B stats NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "boudinage_ledges_ab": true,
+   "expect": {
+    "boudinage_ledges_ab.applies": true,
+    "boudinage_ledges_ab.off.riser_fraction": {
+     "ge": 0
+    },
+    "boudinage_ledges_ab.on.riser_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

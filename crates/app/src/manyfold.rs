@@ -64,9 +64,9 @@ pub fn use_weight(world: &mut World, p: &Player, pressed: bool) -> bool {
         && hint(world, p) == Some("Passage open")
     {
         if !world::adventure::chronicle::grant(world, 14) {
-            world
-                .expedition
-                .say(world::adventure::chronicle::history(14).unwrap());
+            if let Some(text) = world::adventure::chronicle::history(14) {
+                world.expedition.say(text);
+            }
         }
         return true;
     }
@@ -222,6 +222,15 @@ pub fn tick(
         .clamp(1.0, 64.0) as u32;
     let h = dt / steps as f32;
     for _ in 0..steps {
+        match maze_portal::weight_transit(world, weight.position, weight.position + weight.velocity * h, weight.velocity) {
+            weave::WeightTransit::Crossed(position, velocity) => {
+                weight.position = position;
+                weight.velocity = velocity;
+                continue;
+            }
+            weave::WeightTransit::Blocked => { weight.velocity = Vec3::ZERO; break; }
+            weave::WeightTransit::None => {}
+        }
         match weave::weight_transit(
             world,
             weight.position,

@@ -1,0 +1,33 @@
+{
+ "id": "swarm-l047",
+ "parity": [
+  "L047"
+ ],
+ "note": "Recipe data fine; scenario failed likely because recipe 9 needs an XP level (levels:1) with no player headless. Scenario should use recipe 13 (no XP, 2 output). Could not write tools/.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Fabricator",
+   "set": {
+    "recipe": 13,
+    "energy": 5000,
+    "input": {
+     "Resonant crystal": 4,
+     "Fungal biomass": 8,
+     "Wild essence": 4
+    }
+   },
+   "ticks": 400,
+   "expect": {
+    "end.out.Wild essence": {
+     "ge": 2
+    }
+   }
+  }
+ ]
+}

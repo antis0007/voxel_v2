@@ -1,0 +1,17 @@
+{
+ "id": "swarm-a12-01",
+ "parity": [
+  "A12-01"
+ ],
+ "note": "Replays 60 factory-state ticks and checks the stepping is deterministic and restores. It does not observe the cable-loss rounding directly, because no op reaches it.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 60,
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

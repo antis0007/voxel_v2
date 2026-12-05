@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l101",
+ "parity": [
+  "L101"
+ ],
+ "note": "Added min_for_unlock reputation helper, reported as theurgy_advanced_min (expect 75) in inspect civilization. No saved reputation or recipe/spell gating yet; untested in engine.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.theurgy_advanced_min": 75
+   }
+  }
+ ]
+}

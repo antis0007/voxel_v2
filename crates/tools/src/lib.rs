@@ -62,6 +62,21 @@ pub fn material(id: &str) -> Option<&'static ToolMaterial> {
     MATERIALS.iter().find(|m| m.id.0 == id)
 }
 
+/// Tool material whose stats a factory resource (ore, ingots, dust) derives from.
+/// Declared material forms win; legacy rows fall back to the key prefix, so
+/// `tin_ingots` and `iron_dust` share the `tin` and `iron` rows.
+pub fn material_for_resource(id: usize) -> Option<&'static ToolMaterial> {
+    let table = engine_content::factory_resources::resource_table();
+    if let Some(key) = table.material_for_resource(id) {
+        return material(key);
+    }
+    let key = &table.resources.get(id)?.key;
+    ["_ingots", "_ingot", "_ore", "_dust", "_concentrate"]
+        .iter()
+        .find_map(|suffix| key.strip_suffix(suffix))
+        .and_then(material)
+}
+
 /// Rules a material satisfies, in rule order.
 pub fn material_traits(props: &MaterialProps) -> Vec<&'static TraitRule> {
     traits::material_traits(&TRAITS, props)

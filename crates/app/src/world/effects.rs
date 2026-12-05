@@ -68,6 +68,7 @@ fn admit_cells(world: &World, cells: &[IVec3]) -> Result<(), Failure> {
     let mut count = 0;
     for &p in cells {
         if world.ca_view.is_some()
+            || !world.claims.allows(p)
             || super::mill::owns_water(world, p)
             || super::orbital::cargo::security::protected(world, p)
             || ((p.y < cfg.min_world_y() || p.y >= cfg.max_world_y())
@@ -123,6 +124,18 @@ pub fn replace(
     world.set(p, replacement);
     if world.get(p) != replacement {
         return Err(Failure::Deferred);
+    }
+    // Rule loose_blocks_fall: the rigid step checks this cell's neighbours for support.
+    if world.rules.loose_blocks_fall && replacement == BlockId::Air {
+        if world.loose_checks.len() < 64 {
+            world.loose_checks.push(p);
+        } else {
+            crate::simulation::rigid::note_loose_dropped(1);
+        }
+    }
+    if world.claims.actor.is_some() {
+        let step = factory::step(world) as u64;
+        world.claims.record(step, p, old as u16, replacement as u16);
     }
     Ok(Commit {
         position: p,

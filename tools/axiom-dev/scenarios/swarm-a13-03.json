@@ -1,0 +1,28 @@
+{
+ "id": "swarm-a13-03",
+ "parity": [
+  "A13-03"
+ ],
+ "note": "Washer mode 6 with 0 energy, 600 ticks, should yield Brine (solar, no power) if daylight/open sky at test cell.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "energy": 0,
+    "mode": 6
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Brine": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

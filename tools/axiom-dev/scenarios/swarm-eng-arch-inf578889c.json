@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-inf578889c",
+ "parity": [
+  "ENG-ARCH-INF578889C"
+ ],
+ "note": "terrain_max_dist report adds chunks_kept + skip_fraction (share of tested shadow chunks cut by radius). Default off/unchanged. Owner must measure view-64 off vs on; NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "terrain_max_dist_m": 256,
+   "expect": {
+    "terrain_max_dist.on": true,
+    "terrain_max_dist.max_dist_m": 256,
+    "terrain_max_dist.chunks_kept": 0
+   }
+  },
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "terrain_max_dist_m": 0,
+   "expect": {
+    "terrain_max_dist.on": false,
+    "terrain_max_dist.max_dist_m": 0
+   }
+  }
+ ]
+}

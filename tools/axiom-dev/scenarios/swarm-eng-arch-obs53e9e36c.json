@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs53e9e36c",
+ "parity": [
+  "ENG-ARCH-OBS53E9E36C"
+ ],
+ "note": "New read-only op goal_giver {id?,row?} replies found,rows_loaded,row,id,title,giver,has_giver,done,givers from GOALS. Compiles; NOT measured in engine.",
+ "steps": [
+  {
+   "op": "goal_giver",
+   "row": 0,
+   "expect": {
+    "found": true,
+    "has_giver": false,
+    "givers": 0
+   }
+  }
+ ]
+}

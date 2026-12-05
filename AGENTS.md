@@ -4,6 +4,7 @@
 - Keep answers concise. Inspect narrowly with rg; bound output and batch independent reads. Reuse findings.
 - Do not add or run tests or hosted CI unless requested.
 - Finish requested implementation and directly related simplifications. Preserve concurrent edits and staging.
+- Reconcile affected AXIOM Dev parity rows with current evidence before reporting feature work complete.
 - Keep this file short; put detailed guidance next to the relevant code.
 - For current library/framework/SDK/API/CLI/cloud usage, resolve and query Context7 first. Skip it for refactoring, new scripts, business-logic debugging, reviews and general concepts.
 

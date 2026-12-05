@@ -1,0 +1,25 @@
+// Steps-per-frame replay check for the per-tick water transfer quota: the same water pour
+// as frame_steps_one_water_transfer_quota.ron, but four steps per frame share one live
+// budget. Admission depends only on the tick and per-tick counts, never wall time, so
+// TraceMatches should report no diverging tick. Diagnose a mismatch with
+// frame_steps_four_water_transfer_quota_diverge.ron.
+Scenario(
+    name: "frame_steps_four_water_transfer_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        WaterTransferQuota(cells: 64),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_water_transfer_quota.ron")),
+    ],
+)

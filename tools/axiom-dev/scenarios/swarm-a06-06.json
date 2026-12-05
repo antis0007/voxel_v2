@@ -1,0 +1,42 @@
+{
+ "id": "swarm-a06-06",
+ "parity": [
+  "A06-06"
+ ],
+ "note": "EMP-mode tower (mode 7) next to a charged Crusher: after stepping, the Crusher status is 'Disrupted by a pulse' and its energy has dropped below 5000.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "TransmissionTower",
+   "mode": 7,
+   "enabled": true
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    3,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 120,
+   "expect": {
+    "end.status": "Disrupted by a pulse",
+    "end.energy": {
+     "lt": 5000
+    }
+   }
+  }
+ ]
+}

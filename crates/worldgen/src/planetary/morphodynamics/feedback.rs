@@ -6,13 +6,12 @@ use std::{cmp::Reverse, collections::{BinaryHeap, VecDeque}};
 
 pub(super) fn handoff(grid: Grid, bed: &mut [Bed], water: &mut [Water], crest: &[f32],
     inundation: (&[u16], usize), inlets: &mut [(usize, f64)]) {
-    let started = std::time::Instant::now();
     let outlets = sea_edges(grid, bed);
     let resistance = escape_resistance(grid, bed, crest, inundation, &outlets);
     let best = inlets.iter().map(|&(i, _)| resistance[i]).min().unwrap_or(u32::MAX);
     if best == u32::MAX {
-        eprintln!("[worldgen] delta_feedback connected_inlets=0/{} pass_ms={:.3}",
-            inlets.len(), started.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("[worldgen] delta_feedback connected_inlets=0/{}",
+            inlets.len());
         return;
     }
     let mut connected = 0;
@@ -28,8 +27,8 @@ pub(super) fn handoff(grid: Grid, bed: &mut [Bed], water: &mut [Water], crest: &
     }
     let draining = ebb_connections(grid, bed, water, &outlets);
     let retained = settle_disconnected(&draining, bed, water) * grid.dx * grid.dx;
-    eprintln!("[worldgen] delta_feedback connected_inlets={connected}/{} minimum_inlet_factor={smallest:.3} retained_fines_m3={retained:.3} pass_ms={:.3}",
-        inlets.len(), started.elapsed().as_secs_f64() * 1000.0);
+    eprintln!("[worldgen] delta_feedback connected_inlets={connected}/{} minimum_inlet_factor={smallest:.3} retained_fines_m3={retained:.3}",
+        inlets.len());
 }
 
 fn sea_edges(grid: Grid, bed: &[Bed]) -> Vec<usize> {

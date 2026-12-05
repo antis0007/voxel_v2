@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in8091611a",
+ "parity": [
+  "ENG-ARCH-IN8091611A"
+ ],
+ "note": "wand_draw sets draw budget to 7 and checks budget readout, budget_set and not unlimited.",
+ "steps": [
+  {
+   "op": "wand_draw",
+   "budget": 7,
+   "expect": {
+    "budget": 7,
+    "budget_set": true,
+    "unlimited": false
+   }
+  },
+  {
+   "op": "wand_draw",
+   "budget": 0,
+   "expect": {
+    "budget": 0,
+    "unlimited": true,
+    "within_budget": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+// Boss phase transitions read arena state. First matching row wins.
+// need_*: Some(true/false) requires that arena flag; None ignores it.
+// actions: action names available in that phase.
+[
+    (phase: "Dormant", need_engaged: Some(false), need_lit: None, need_sealed: None, actions: []),
+    (phase: "Exposed", need_engaged: Some(true), need_lit: None, need_sealed: Some(false), actions: ["flee", "summon"]),
+    (phase: "Enraged", need_engaged: Some(true), need_lit: Some(false), need_sealed: Some(true), actions: ["slam", "shoot"]),
+    (phase: "Contained", need_engaged: Some(true), need_lit: Some(true), need_sealed: Some(true), actions: ["shoot"]),
+]

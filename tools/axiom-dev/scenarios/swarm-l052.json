@@ -1,0 +1,27 @@
+{
+ "id": "swarm-l052",
+ "parity": [
+  "L052"
+ ],
+ "note": "machine_test places an Assembler with set.pattern Chest and checks the assembler target is set to the recipe's index (end.target > 0).",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Assembler",
+   "set": {
+    "pattern": "Chest"
+   },
+   "ticks": 1,
+   "expect": {
+    "end.target": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

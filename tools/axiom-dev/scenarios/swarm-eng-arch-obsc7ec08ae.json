@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-obsc7ec08ae",
+ "parity": [
+  "ENG-ARCH-OBSC7EC08AE"
+ ],
+ "note": "turbine_probe{pos?} reply gains max_upgrade (kind's max_upgrade(), 3 for GasGenerator). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasGenerator"
+  },
+  {
+   "op": "turbine_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": true,
+    "max_upgrade": 3
+   }
+  }
+ ]
+}

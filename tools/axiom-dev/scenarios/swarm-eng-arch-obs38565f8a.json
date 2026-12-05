@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-obs38565f8a",
+ "parity": [
+  "ENG-ARCH-OBS38565F8A"
+ ],
+ "note": "New op perks{xp,buy} -> {xp,mask,valid_mask,bought,total_drain_pct,total_xp_pct,rows[index,name,cost_xp,requires,exclusive_group,drain_pct,xp_pct,unlocked]}. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "perks",
+   "xp": 100000,
+   "buy": 0,
+   "expect": {
+    "bought": true,
+    "mask": {
+     "ge": 1
+    }
+   }
+  },
+  {
+   "op": "perks",
+   "buy": 0,
+   "expect": {
+    "bought": false
+   }
+  }
+ ]
+}

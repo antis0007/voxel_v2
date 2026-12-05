@@ -222,6 +222,36 @@ impl Program {
     pub fn sustained(&self) -> bool {
         self.upkeep > 0.0
     }
+
+    /// Per-caster cost and power: `efficiency` divides mana and upkeep, `power` scales
+    /// effect strength. Non-finite or non-positive inputs fall back to 1.0.
+    /// Returns (mana, upkeep, power_scale).
+    pub fn for_caster(&self, efficiency: f32, power: f32) -> (f32, f32, f32) {
+        let ok = |v: f32| if v.is_finite() && v > 0.0 { v } else { 1.0 };
+        let (e, p) = (ok(efficiency), ok(power));
+        (self.mana / e, self.upkeep / e, p)
+    }
+
+    /// Ritual circle recognition: lists every missing component, in order.
+    pub fn circle_missing(&self, table: &Table) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if !self.circle {
+            missing.push("a circle form");
+        }
+        match &self.root.effect {
+            None => missing.push("an effect"),
+            Some(effect) => {
+                if table.rune(effect.rune).field.is_none() {
+                    missing.push("a field effect");
+                } else if table.rune(effect.rune).field == Some(Field::Place)
+                    && effect.material.and_then(|id| table.rune(id).block).is_none()
+                {
+                    missing.push("a material");
+                }
+            }
+        }
+        missing
+    }
 }
 
 impl Table {

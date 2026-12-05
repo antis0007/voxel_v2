@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-inda86f0fa",
+ "parity": [
+  "ENG-ARCH-INDA86F0FA"
+ ],
+ "note": "MeasureGenerate: optional expect_digest pin + digest=<hex> log; generate_digest.ron (r2, 2 passes). Digest not yet recorded/pinned; owner runs once and sets it. Not measured.",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "radius_chunks": 1,
+   "passes": 2,
+   "edits": 0,
+   "edit_radius": 0,
+   "frame_steps": 1,
+   "ticks": 0,
+   "expect": {
+    "generate.chunks": 27,
+    "generate.skipped": 0,
+    "generate.content_hash": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

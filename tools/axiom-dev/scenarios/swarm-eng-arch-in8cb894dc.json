@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in8cb894dc",
+ "parity": [
+  "ENG-ARCH-IN8CB894DC"
+ ],
+ "note": "loose_blocks_fall: counts checks dropped by the 64-cell queue cap; rigid_probe counters show loose_dropped/pending/rule. Only cargo check run; fall/rest not measured.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "counters.loose_dropped": 0,
+    "counters.loose_pending": 0,
+    "counters.loose_rule": false
+   }
+  }
+ ]
+}

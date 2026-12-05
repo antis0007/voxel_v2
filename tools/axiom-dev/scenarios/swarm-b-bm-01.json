@@ -1,0 +1,100 @@
+{
+ "id": "swarm-b-bm-01",
+ "parity": [
+  "B-BM-01"
+ ],
+ "note": "altar_check: tier1 with both rune pieces is complete; with one missing it reports the first missing cell; tier2 rune_cost 2 and incomplete.",
+ "steps": [
+  {
+   "op": "altar_check",
+   "tier": 1,
+   "origin": [
+    0,
+    0,
+    0
+   ],
+   "size": 1,
+   "pieces": [
+    [
+     -1,
+     -1,
+     0,
+     "rune"
+    ],
+    [
+     1,
+     -1,
+     0,
+     "rune"
+    ]
+   ],
+   "expect": {
+    "complete": true,
+    "rune_cost": 1,
+    "missing_piece": {
+     "absent": true
+    }
+   }
+  },
+  {
+   "op": "altar_check",
+   "tier": 1,
+   "origin": [
+    0,
+    0,
+    0
+   ],
+   "size": 1,
+   "pieces": [
+    [
+     -1,
+     -1,
+     0,
+     "rune"
+    ]
+   ],
+   "expect": {
+    "complete": false,
+    "missing_cell": [
+     1,
+     -1,
+     0
+    ],
+    "missing_piece": "rune"
+   }
+  },
+  {
+   "op": "altar_check",
+   "tier": 2,
+   "origin": [
+    0,
+    0,
+    0
+   ],
+   "size": 1,
+   "pieces": [
+    [
+     -1,
+     -1,
+     0,
+     "rune"
+    ],
+    [
+     1,
+     -1,
+     0,
+     "rune"
+    ]
+   ],
+   "expect": {
+    "complete": false,
+    "rune_cost": 2,
+    "missing_cell": [
+     0,
+     -1,
+     -1
+    ]
+   }
+  }
+ ]
+}

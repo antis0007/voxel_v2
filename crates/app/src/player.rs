@@ -1,6 +1,7 @@
 use glam::{DVec3, IVec3, Vec2, Vec3};
 use winit::keyboard::KeyCode;
 
+pub mod magwalk;
 pub mod movement;
 pub(crate) mod radial;
 pub mod viewmodel;
@@ -153,12 +154,27 @@ impl Input {
         }
         let on = self.action_held(action);
         match action {
-            Action::Forward => self.forward = on,
+            Action::Forward => {
+                self.forward = on;
+                if !on && crate::comfort::sprint_toggle() {
+                    self.sprint = false;
+                }
+            }
             Action::Back => self.back = on,
             Action::Left => self.left = on,
             Action::Right => self.right = on,
             Action::Jump => self.jump = on,
+            Action::Sneak if crate::comfort::sneak_toggle() => {
+                if on && !was {
+                    self.sneak = !self.sneak;
+                }
+            }
             Action::Sneak => self.sneak = on,
+            Action::Sprint if crate::comfort::sprint_toggle() => {
+                if on && !was {
+                    self.sprint = !self.sprint;
+                }
+            }
             Action::Sprint => self.sprint = on,
             Action::Dash => self.press_dash(on),
             Action::Break => {
@@ -238,6 +254,12 @@ pub struct Player {
     pub jump_was_down: bool,
     pub jump_tap_timer: f32,
     pub crouch_t: f32,
+    /// Seated on a stair or block; movement input, jump or leaving the ground stands up.
+    #[serde(skip)]
+    pub seated: bool,
+    /// Seat anchor in precise world voxels; kept while the stand-up posture eases out.
+    #[serde(skip)]
+    pub seat: Option<DVec3>,
     /// Camera-only vertical settling after the body steps onto a voxel ledge, in meters.
     pub step_camera_offset: f32,
     /// Velocity of the critically damped ledge camera spring, in meters/second.
@@ -257,6 +279,9 @@ pub struct Player {
     /// Seconds the head has spent unlit in the Lightless; the Hush closes in.
     #[serde(skip)]
     pub dark_seconds: f32,
+    /// Pressure, cold and light of the water above the head; recomputed each step.
+    #[serde(skip)]
+    pub deep_water: hazards::DeepWater,
     /// What earned `pending_damage`; transient, so checkpoints skip it.
     #[serde(skip)]
     pub pending_cause: Option<crate::world::adventure::death::Cause>,
@@ -269,6 +294,8 @@ pub struct Player {
     coyote_time: f32,
     /// Slide, dash, air jumps and the view kick they drive.
     pub movement: movement::Movement,
+    /// Set when an ungeared ground roll started; the fixed step charges hunger and clears it.
+    pub roll_spent: bool,
     pub viewmodel: viewmodel::State,
     /// Traversal unlocked by worn gear. Set from the inventory each fixed step
     /// (`simulation::fixed`); creative grants everything.
@@ -280,6 +307,9 @@ pub struct Player {
     pub glide: glide::Glide,
     #[serde(default)]
     pub traversal: traversal::Traversal,
+    /// Magnetic boot grip; rebuilt from the world each step, never saved.
+    #[serde(skip)]
+    pub mag: magwalk::MagWalk,
 }
 
 /// Breath and drowning, in seconds and health per second.
@@ -342,8 +372,11 @@ impl Player {
             pending_damage: 0.0,
             fall_ward_seconds: 0.0,
             dark_seconds: 0.0,
+            deep_water: hazards::DeepWater::default(),
             pending_cause: None,
             crouch_t: 0.0,
+            seated: false,
+            seat: None,
             step_camera_offset: 0.0,
             step_camera_velocity_meters: 0.0,
             walk_phase: 0.0,
@@ -355,11 +388,13 @@ impl Player {
             jump_buffer: 0.0,
             coyote_time: 0.0,
             movement: movement::Movement::new(),
+            roll_spent: false,
             viewmodel: viewmodel::State::default(),
             gear: crate::world::inventory::Mobility::default(),
             gear_override: crate::world::inventory::Mobility::default(),
             glide: glide::Glide::default(),
             traversal: traversal::Traversal::default(),
+            mag: magwalk::MagWalk::default(),
         }
     }
 
@@ -419,16 +454,82 @@ impl Player {
         };
         let meters_per_voxel = voxel_scale.meters().max(1e-6);
         let height = player_eye_height_blocks(voxel_scale, self.scale)
-            - 0.25 * self.scale * self.crouch_t / voxel_scale.meters().max(1e-6)
+            - 0.25 * self.scale * self.eye_crouch() / voxel_scale.meters().max(1e-6)
+            - self.seat_drop_blocks(voxel_scale)
+            - self.slide_drop_blocks(voxel_scale)
             + (self.step_camera_offset + self.walk_bob_meters) / meters_per_voxel;
         position + self.up_dir().as_dvec3() * height as f64
+    }
+
+    /// Extra eye drop below the crouch while sliding, in voxels; eases with the slide pose.
+    fn slide_drop_blocks(&self, voxel_scale: crate::fluid::VoxelScalePreset) -> f32 {
+        movement::SLIDE_EYE_DROP_M * self.scale * self.slide_pose_eased() / voxel_scale.meters().max(1e-6)
+    }
+
+    /// Smoothstep of the slide pose, so the drop and the rise start and settle gently.
+    fn slide_pose_eased(&self) -> f32 {
+        let pose = self.movement.slide_pose.clamp(0.0, 1.0);
+        pose * pose * (3.0 - 2.0 * pose)
+    }
+
+    /// Crouch share of the eye drop. Standing up out of a slide, the crouch
+    /// rides the same eased curve as the slide drop, so the camera rises in one
+    /// motion instead of a second pop when the held crouch is released.
+    fn eye_crouch(&self) -> f32 {
+        if self.movement.slide_rise {
+            self.crouch_t.min(self.slide_pose_eased())
+        } else {
+            self.crouch_t
+        }
+    }
+
+    /// Extra eye drop below the crouch for the current seat, in voxels. The
+    /// seated eye sits a fixed torso height above the seat top, so a stair
+    /// step seats lower than a full block. Eases with the crouch posture.
+    fn seat_drop_blocks(&self, voxel_scale: crate::fluid::VoxelScalePreset) -> f32 {
+        let Some(seat) = self.seat else { return 0.0 };
+        let meters = voxel_scale.meters().max(1e-6);
+        let feet = if self.precise_pos.as_vec3() == self.pos { self.precise_pos } else { self.pos.as_dvec3() };
+        let seat_m = ((seat - feet).dot(self.up_dir().as_dvec3()) as f32 * meters).max(0.0);
+        let crouched_m = player_eye_height_blocks(voxel_scale, self.scale) * meters - 0.25 * self.scale;
+        let seated_m = seat_m + 0.8 * self.scale.max(0.1);
+        (crouched_m - seated_m).max(0.0) * self.crouch_t.clamp(0.0, 1.0) / meters
+    }
+
+    /// Seats a grounded player on a seat anchor from `seat_surface` when the
+    /// seat block is still solid and the cell above it is free.
+    pub fn sit(&mut self, world: &World, seat: DVec3) -> bool {
+        let cell = (seat - DVec3::Y * 1e-3).floor().as_ivec3();
+        if !self.on_ground || self.flying || self.swimming || self.seated
+            || !world.get(cell).is_solid() || world.get(cell + IVec3::Y).is_solid()
+        {
+            return false;
+        }
+        // Snap to the seat cell centre (horizontal only) when the spot is clear.
+        let centre = DVec3::new(cell.x as f64 + 0.5, 0.0, cell.z as f64 + 0.5);
+        let feet = if self.precise_pos.as_vec3() == self.pos { self.precise_pos } else { self.pos.as_dvec3() };
+        let target = DVec3::new(centre.x, feet.y, centre.z);
+        let feet_cell = target.floor().as_ivec3();
+        if self.up_dir().abs_diff_eq(Vec3::Y, 1e-3)
+            && (target - feet).length() < 1.5
+            && !world.get(feet_cell).is_solid()
+            && !world.get(feet_cell + IVec3::Y).is_solid()
+        {
+            self.pos = target.as_vec3();
+            self.precise_pos = target;
+        }
+        self.seated = true;
+        self.seat = Some(seat);
+        self.vel.x = 0.0;
+        self.vel.z = 0.0;
+        true
     }
 
     pub fn eye(&self, voxel_scale: crate::fluid::VoxelScalePreset) -> Vec3 {
         let base_eye = player_eye_height_blocks(voxel_scale, self.scale);
         let meters_per_voxel = voxel_scale.meters().max(1e-6);
         let crouch_drop = 0.25 * self.scale / voxel_scale.meters().max(1e-6);
-        let current_eye = base_eye - crouch_drop * self.crouch_t;
+        let current_eye = base_eye - crouch_drop * self.eye_crouch() - self.slide_drop_blocks(voxel_scale);
         self.pos
             + self.up_dir()
                 * (current_eye
@@ -466,6 +567,13 @@ impl FpsCounter {
     }
 }
 
+/// planets.ron home gravity over 9.81 (1.0 by default).
+fn home_gravity_ratio() -> f32 {
+    engine_content::climate::planet("home")
+        .map_or(1.0, |c| (c.gravity_ms2 / 9.81) as f32)
+        .clamp(0.05, 20.0)
+}
+
 fn update_flight_toggle(player: &mut Player, input: &Input, dt: f32) {
     if player.jump_tap_timer > 0.0 {
         player.jump_tap_timer = (player.jump_tap_timer - dt).max(0.0);
@@ -487,13 +595,50 @@ fn update_flight_toggle(player: &mut Player, input: &Input, dt: f32) {
     player.jump_was_down = input.jump;
 }
 
+/// Hunger spent by one ungeared roll.
+pub const ROLL_HUNGER_COST: f32 = 4.0;
+
+/// Roll cost scales with how full the backpack is: empty = base, full = 2x base.
+pub fn roll_hunger_cost(inv: &crate::world::inventory::SurvivalInventory) -> f32 {
+    let total = inv.pack.len().max(1) as f32;
+    let used = inv.pack.iter().filter(|s| s.is_some()).count() as f32;
+    roll_base_cost() * (1.0 + used / total)
+}
+
+/// Base roll hunger cost from assets/roll.ron, falling back to the constant.
+fn roll_base_cost() -> f32 {
+    roll_value("hunger_cost", ROLL_HUNGER_COST, 0.0)
+}
+
+/// Hunger that must remain after a roll (assets/roll.ron "reserve").
+fn roll_reserve() -> f32 {
+    roll_value("reserve", 10.0, -1.0)
+}
+
+/// Roll speed lost at a full pack (assets/roll.ron "load_penalty").
+fn roll_load_penalty() -> f32 {
+    roll_value("load_penalty", 0.3, -1.0).min(0.9)
+}
+
+fn roll_value(key: &str, default: f32, min_exclusive: f32) -> f32 {
+    static MAP: std::sync::OnceLock<std::collections::BTreeMap<String, f32>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        ron::from_str(include_str!("../../../assets/roll.ron")).unwrap_or_default()
+    })
+    .get(key)
+    .copied()
+    .filter(|c| c.is_finite() && *c > min_exclusive)
+    .unwrap_or(default)
+}
+
 pub fn update_player(player: &mut Player, input: &mut Input, world: &World, dt: f32) {
     if !player.pos.is_finite() || !dt.is_finite() || dt <= 0.0 {
         return;
     }
     player.fall_ward_seconds = (player.fall_ward_seconds - dt).max(0.0);
     player.glide.drift_m += glam::DVec2::new(f64::from(player.glide.wind.x), f64::from(player.glide.wind.z)) * f64::from(dt);
-    player.sprinting = input.sprint && input.forward && !input.sneak && !player.flying;
+    player.sprinting = (player.movement.sprint_latched || input.sprint && input.forward)
+        && input.forward && !input.sneak && !player.flying;
     // Existing teleports write pos. Reconcile once, then integrate only locally.
     if player.precise_pos.as_vec3() != player.pos {
         player.precise_pos = player.pos.as_dvec3();
@@ -513,18 +658,35 @@ pub fn update_player(player: &mut Player, input: &mut Input, world: &World, dt: 
         radial::update(player, input, world, dt);
         return;
     }
+    // Magnetic soles on a metal face own the step and its upright frame.
+    if magwalk::step(player, input, world, dt) {
+        return;
+    }
     player.gravity_frame = glam::Quat::IDENTITY;
     if cfg.is_planet()
         && (crate::planet::void::step(player, input, world, dt)
             || crate::planet::orbit::step(player, input, world, dt)
             || crate::planet::influence::step(player, input, world, dt))
     {
+        // These steps skip the ledge spring of the atlas step. Left alone it
+        // held its last offset for the whole stay, metres above or below the
+        // eye, so the view could sit under a moon's ground.
+        settle_step_camera(player, dt);
         return;
     }
     let origin = (player.precise_pos / 32.0).floor().as_ivec3() * 32;
     player.pos = (player.precise_pos - origin.as_dvec3()).as_vec3();
+    let before = player.precise_pos;
     update_player_local(player, input, world, dt, origin);
     player.precise_pos = origin.as_dvec3() + player.pos.as_dvec3();
+    // An up force field that holds the player is a wall at its edge: the step is
+    // undone. Free flight through blocks ignores it. No fields: nothing changes.
+    if !(player.flying && matches!(player.fly_mode, FlyMode::Noclip))
+        && crate::world::factory::forcefield::stops_player(world, before, player.precise_pos)
+    {
+        player.precise_pos = before;
+        player.vel = Vec3::ZERO;
+    }
     if cfg.is_planet() {
         crate::planet::cross_face(player, world.voxel_scale.meters() as f64);
         if !player.flying && !player.on_ground && !player.swimming {
@@ -557,6 +719,15 @@ fn limit_hell_ascent(player: &mut Player, cfg: engine_voxel::WorldSampleConfig) 
         player.vel.y = player.vel.y.min(0.0);
     }
 }
+/// Relaxes the ledge camera spring with no new displacement.
+fn settle_step_camera(player: &mut Player, dt: f32) {
+    let spring_omega = 20.0;
+    let c = player.step_camera_velocity_meters + spring_omega * player.step_camera_offset;
+    let decay = (-spring_omega * dt).exp();
+    player.step_camera_offset = (player.step_camera_offset + c * dt) * decay;
+    player.step_camera_velocity_meters = (player.step_camera_velocity_meters - spring_omega * c * dt) * decay;
+}
+
 fn update_player_local(
     player: &mut Player,
     input: &mut Input,
@@ -566,6 +737,10 @@ fn update_player_local(
 ) {
     if dt <= 0.0 {
         return;
+    }
+    // A world without kinetic rigs plays the walk controller alone.
+    if !world.rules.systems.enabled("kinetic_rigs") {
+        player.gear = crate::world::inventory::Mobility::default();
     }
     // Recover safely from a body that is already inside geometry (newly solid
     // foliage, a save from an older tree, or a streaming edit). This is a
@@ -612,6 +787,7 @@ fn update_player_local(
     }
     hazards::contact(player, world, origin, dt);
     hazards::darkness(player, world, origin, dt);
+    hazards::deep_water(player, world, origin, dt);
     player.swimming = !player.flying && immersed(player.pos + Vec3::Y * (0.65 * body_scale));
     let horizontal_speed_m =
         Vec2::new(player.vel.x, player.vel.z).length() * world.voxel_scale.meters();
@@ -691,7 +867,25 @@ fn update_player_local(
     } else {
         (player.coyote_time - dt).max(0.0)
     };
-    let target_crouch = if input.sneak && !player.flying && !player.swimming {
+    if player.seated
+        && (input.forward || input.back || input.left || input.right || input.jump
+            || !player.on_ground || player.flying || player.swimming
+            || player.pending_damage > 0.0
+            || player.vel.x.hypot(player.vel.z) > speed_blocks(world.voxel_scale, 0.5)
+            || !player.seat.is_some_and(|seat| world.get((seat - DVec3::Y * 1e-3).floor().as_ivec3()).is_solid()))
+    {
+        player.seated = false;
+    }
+    if !player.seated && (input.sneak || player.crouch_t < 0.02) {
+        player.seat = None;
+    }
+    // Only ride the eased rise when standing fits; under a low ceiling the
+    // crouch stays held and the eye must stay with it.
+    player.movement.slide_rise = !player.movement.sliding && !input.sneak && player.movement.slide_pose > 0.0 && {
+        let (min, max) = crate::world::player_aabb(player.pos, world.voxel_scale, player.scale, 0.0);
+        !crate::world::collides_world_local(world, min, max, origin)
+    };
+    let target_crouch = if (input.sneak || player.seated || player.movement.holds_crouch()) && !player.flying && !player.swimming {
         1.0
     } else {
         0.0
@@ -876,11 +1070,12 @@ fn update_player_local(
     }
     if player.glide.deployed {
         let m = world.voxel_scale.meters();
-        let vel = glide::step(player.vel * m, glide::glide_air(player.glide.wind), player.yaw, player.pitch, GRAVITY, dt);
+        let vel = glide::step(player.vel * m, glide::glide_air(player.glide.wind), player.yaw, player.pitch, GRAVITY * home_gravity_ratio(), dt);
         player.vel = vel / m;
         // Landing damage follows the sink rate, not the fall that preceded opening.
         player.movement.fall_speed = (-vel.y).max(0.0);
         player.on_ground = false;
+        traversal::step_sling(player, input, world, false, dt);
         for delta in [Vec3::new(player.vel.x, 0.0, player.vel.z) * dt, Vec3::Y * (player.vel.y * dt)] {
             let before = player.pos;
             try_move_local(origin, world, player.scale, player.crouch_t, &mut player.pos, delta, &mut player.on_ground, false);
@@ -910,7 +1105,18 @@ fn update_player_local(
     let sneak_speed = speed_blocks(world.voxel_scale, SNEAK_SPEED);
     let ground_accel = GROUND_ACCEL;
     let air_accel = AIR_ACCEL;
-    let gravity = acceleration_blocks(world.voxel_scale, GRAVITY);
+    // planets.ron home gravity ratio (1.0 at 9.81, so unchanged by default).
+    // The moon realm takes the moon's own pull from the star system.
+    let planet_ratio = if world.world_type.realm() == Some(engine_voxel::RealmKind::Moon) {
+        crate::planet::influence::system()
+            .and_then(|s| Some(s.surface_gravity(s.id("moon")?)))
+            .map_or(0.2, |g| (g / 9.81) as f32)
+            .clamp(0.05, 20.0)
+    } else {
+        // dimensions.ron overworld gravity (W08); 1 unless system `dimensions` is on.
+        home_gravity_ratio() * crate::world::ambience::dimension_gravity_factor(world)
+    };
+    let gravity = acceleration_blocks(world.voxel_scale, GRAVITY * planet_ratio);
     let jump_velocity =
         speed_blocks(world.voxel_scale, JUMP_VELOCITY) * world.progression.effects.jump_factor();
     let underfoot = world.get(
@@ -921,9 +1127,17 @@ fn update_player_local(
     );
     let grip = if underfoot == BlockId::Ice { 0.08 } else { 1.0 };
     let terrain_speed = if underfoot == BlockId::Mud { 0.62 } else { 1.0 };
+    // Latched sprint: the key (or a forward double-tap) starts it; it then
+    // holds until forward is released, back/sneak is pressed or a wall stops us.
+    let sprint_slow = player.on_ground
+        && Vec2::new(player.vel.x, player.vel.z).length()
+            < walk_speed * movement::SPRINT_STALL_FRACTION;
+    let sprinting = player.movement.update_sprint(
+        input.sprint, input.forward, input.back, input.sneak && !player.movement.sliding, sprint_slow, dt,
+    );
     let move_speed = (if input.sneak {
         sneak_speed
-    } else if input.sprint && input.forward {
+    } else if sprinting {
         sprint_speed
     } else {
         walk_speed
@@ -961,6 +1175,7 @@ fn update_player_local(
     // Bunny hop (Quake): a jump queued for the landing frame skips that
     // frame's ground friction, so timed hops keep their speed. Boots only.
     let hop = gear.wallrun && player.jump_buffer > 0.0;
+    let sling_carry = player.traversal.keep_sling_carry(horiz.length() * world.voxel_scale.meters());
     let mv = &mut player.movement;
     mv.tick(player.on_ground, dt);
 
@@ -968,14 +1183,20 @@ fn update_player_local(
     // low-friction glide that turns slowly toward the held direction.
     let speed_now = horiz.length();
     if !mv.sliding
-        && fresh_sneak
+        && (fresh_sneak || (sling_carry || mv.just_landed) && input.sneak)
         && player.on_ground
         && mv.slide_cooldown <= 0.0
         && !mv.dashing()
         && speed_now >= speed_of(movement::SLIDE_MIN_SPEED)
     {
         mv.start_slide();
-        let boosted = (speed_now + speed_of(movement::SLIDE_BOOST))
+        let boost = if mv.slide_boost_cooldown <= 0.0 {
+            mv.slide_boost_cooldown = movement::SLIDE_BOOST_COOLDOWN;
+            speed_of(movement::SLIDE_BOOST)
+        } else {
+            0.0
+        };
+        let boosted = (speed_now + boost).max(speed_of(movement::SLIDE_FLOOR_SPEED))
             .min(speed_of(movement::SLIDE_MAX_SPEED).max(speed_now));
         player.vel.x = horiz.x / speed_now * boosted;
         player.vel.z = horiz.y / speed_now * boosted;
@@ -989,13 +1210,35 @@ fn update_player_local(
 
     // Dash: a short burst along the held direction (look direction when none),
     // on the ground or once in the air. An air dash holds height while it runs.
-    if input.dash_pressed && gear.thrusters && mv.can_dash() {
+    // Without thrusters the dash is a ground roll: needs footing and costs hunger.
+    let roll = !gear.thrusters
+        && world.rules.systems.enabled("needs")
+        && player.on_ground
+        && !player.swimming
+        && !player.flying
+        && world.adventure.hunger >= roll_hunger_cost(&world.inventory) + roll_reserve();
+    if input.dash_pressed && (gear.thrusters || roll) && mv.can_dash() {
+        if !gear.thrusters {
+            player.roll_spent = true;
+        }
         mv.end_wallrun();
         let dir = if wish.length_squared() > 1e-6 { wish } else { look_flat };
         let dir = Vec2::new(dir.x, dir.z).normalize_or_zero();
         let along = horiz.dot(dir).max(0.0);
-        let speed = speed_of(movement::DASH_SPEED).max(along);
+        let load = if gear.thrusters { 1.0 } else {
+            // Heavier packs shorten the roll: 1x empty down to 0.7x full.
+            let c = roll_hunger_cost(&world.inventory) / roll_base_cost() - 1.0;
+            // Slippery footing (ice) shortens the roll; "slick_scale" in roll.ron.
+            let foot = if grip < 1.0 { roll_value("slick_scale", 0.6, 0.0).min(1.0) } else { 1.0 };
+            (1.0 - roll_load_penalty() * c) * foot
+        };
+        let speed = (speed_of(movement::DASH_SPEED) * load).max(along);
         mv.start_dash(!player.on_ground);
+        if !gear.thrusters {
+            // Ground roll cooldown from assets/roll.ron; negative/absent keeps the default.
+            let cd = roll_value("cooldown", movement::DASH_COOLDOWN, 0.0).min(10.0);
+            mv.dash_cooldown = cd;
+        }
         player.vel.x = dir.x * speed;
         player.vel.z = dir.y * speed;
         if mv.air_dash {
@@ -1021,7 +1264,10 @@ fn update_player_local(
     let speed_now = Vec2::new(player.vel.x, player.vel.z).length();
     if mv.wallrunning {
         let n = mv.wall_normal;
-        let still_wall = wall_at(player.pos, Vec3::new(-n.x, 0.0, -n.y));
+        // The stored normal is kept across a seam: camera turns and brief gaps
+        // leave the run alone until the grace runs out.
+        let touching = wall_at(player.pos, Vec3::new(-n.x, 0.0, -n.y));
+        let still_wall = movement::keep_wall_contact(&mut mv.wall_grace, touching, dt);
         if !still_wall
             || !input.forward
             || mv.wallrun_time >= movement::WALLRUN_MAX_TIME
@@ -1049,7 +1295,14 @@ fn update_player_local(
     // Lean away from the wall; ease back upright otherwise.
     let roll_target = if mv.wallrunning {
         let n = Vec3::new(mv.wall_normal.x, 0.0, mv.wall_normal.y);
-        -n.dot(side) * movement::WALLRUN_ROLL
+        // Positive roll tips the head right (the view's up turns about forward
+        // toward `side`), so a wall on the right (n = -side) needs a negative roll.
+        n.dot(side) * movement::WALLRUN_ROLL
+    } else if player.on_ground || mv.sliding {
+        // Lean into a strafe, a touch more while sliding (Titanfall).
+        let lateral = Vec2::new(player.vel.x, player.vel.z).dot(Vec2::new(side.x, side.z));
+        let t = (lateral / speed_of(SPRINT_SPEED)).clamp(-1.0, 1.0);
+        t * if mv.sliding { movement::SLIDE_STRAFE_ROLL } else { movement::STRAFE_ROLL }
     } else {
         0.0
     };
@@ -1073,9 +1326,15 @@ fn update_player_local(
         player.vel.x = h.x;
         player.vel.z = h.y;
     } else if mv.sliding {
-        let friction = movement::SLIDE_FRICTION / grip.max(0.08).sqrt();
+        let friction = movement::slide_friction(mv.slide_time) / grip.max(0.08).sqrt();
         let damp = (-friction * dt).exp();
         let mut h = Vec2::new(player.vel.x, player.vel.z) * damp;
+        // Dropping down voxel steps mid-slide feeds speed, so a downhill slide builds momentum.
+        if player.vel.y < -speed_of(1.0) {
+            let cap = speed_of(movement::SLIDE_SLOPE_MAX_SPEED);
+            let gained = h.length() + speed_of(movement::SLIDE_SLOPE_ACCEL) * dt;
+            h = h.normalize_or_zero() * gained.min(cap.max(h.length()));
+        }
         let speed = h.length();
         if desired.length_squared() > 1e-6 && speed > 1e-6 {
             let turned = h.lerp(desired.normalize() * speed, (movement::SLIDE_STEER * dt).min(1.0));
@@ -1083,6 +1342,15 @@ fn update_player_local(
         }
         player.vel.x = h.x;
         player.vel.z = h.y;
+    } else if sling_carry && !player.on_ground {
+        let h = traversal::sling_air_velocity(
+            Vec3::new(horiz.x, 0.0, horiz.y),
+            wish,
+            speed_of(movement::MOMENTUM_SPEED_CAP),
+            dt,
+        );
+        player.vel.x = h.x;
+        player.vel.z = h.z;
     } else if hop && player.on_ground {
         // Landing frame of a queued hop: no friction, no decay this step.
     } else if player.on_ground && wish.length_squared() < 1e-6 {
@@ -1092,10 +1360,11 @@ fn update_player_local(
     } else {
         // Above the current move speed (after a dash or slide-jump) speed is
         // carried and bleeds off; at or below it this is the old steering lerp.
+        let land_carry_now = mv.land_carry;
         let decay = acceleration_blocks(
             world.voxel_scale,
             if player.on_ground {
-                movement::GROUND_MOMENTUM_DECAY * grip
+                movement::landing_decay(movement::GROUND_MOMENTUM_DECAY * grip, movement::AIR_MOMENTUM_DECAY, land_carry_now)
             } else {
                 movement::AIR_MOMENTUM_DECAY
             },
@@ -1121,7 +1390,9 @@ fn update_player_local(
         player.vel.x = new_horiz.x;
         player.vel.z = new_horiz.y;
     }
-    let cap = speed_of(if player.traversal.sling || player.traversal.slime_boots {
+    let cap = speed_of(if sling_carry {
+        traversal::SLING_CARRY_CAP
+    } else if player.traversal.sling || player.traversal.slime_boots {
         movement::MOMENTUM_SPEED_CAP
     } else { movement::speed_cap(gear) });
     let h = Vec2::new(player.vel.x, player.vel.z);
@@ -1130,6 +1401,8 @@ fn update_player_local(
         player.vel.x = h.x;
         player.vel.z = h.y;
     }
+    let unit = speed_of(1.0).max(1e-6);
+    mv.note_speed(Vec2::new(player.vel.x, player.vel.z).length() / unit, SPRINT_SPEED, cap / unit, dt);
 
     let was_on_ground = player.on_ground;
     player.on_ground = false;
@@ -1150,6 +1423,8 @@ fn update_player_local(
         mv.end_wallrun();
         mv.air_jumps_used = 0;
         mv.raise(movement::EVENT_WALLJUMP);
+        // Push-off: the eye dips a few centimetres and springs back.
+        player.step_camera_offset -= movement::WALLJUMP_DIP;
     } else if (input.jump && was_on_ground) || (player.jump_buffer > 0.0 && player.coyote_time > 0.0) {
         player.vel.y = jump_velocity;
         player.jump_buffer = 0.0;
@@ -1161,6 +1436,12 @@ fn update_player_local(
             player.vel.x = h.x;
             player.vel.z = h.y;
             mv.end_slide();
+        } else if sprinting && desired.length_squared() > 1e-6 {
+            // Sprint-jump: a small forward shove along the run (Minecraft).
+            let h = Vec2::new(player.vel.x, player.vel.z)
+                + desired.normalize() * speed_of(movement::SPRINT_JUMP_FORWARD);
+            player.vel.x = h.x;
+            player.vel.z = h.y;
         }
     } else if air_jump && mv.take_air_jump() {
         player.vel.y = jump_velocity * movement::AIR_JUMP_FACTOR;
@@ -1190,7 +1471,7 @@ fn update_player_local(
         let ceiling = speed_blocks(world.voxel_scale, 4.5);
         // Taper thrust near cruise speed; never snap a faster jump down to it.
         let lift = (ceiling - player.vel.y).max(0.0)
-            .min(acceleration_blocks(world.voxel_scale, GRAVITY + 18.0) * burn);
+            .min(acceleration_blocks(world.voxel_scale, GRAVITY * home_gravity_ratio() + 18.0) * burn);
         player.vel.y += lift;
         // Braking a fall counts; a token burst at impact is not immunity.
         mv.fall_speed = (-player.vel.y * world.voxel_scale.meters()).max(0.0);
@@ -1210,7 +1491,7 @@ fn update_player_local(
             player.on_ground = false;
         }
     }
-    traversal::propel(player, input, world, dt);
+    let launched = traversal::propel(player, input, world, was_on_ground, dt);
 
     let horiz_delta = Vec3::new(player.vel.x * dt, 0.0, player.vel.z * dt);
     let old_pos = player.pos;
@@ -1222,7 +1503,7 @@ fn update_player_local(
         &mut player.pos,
         horiz_delta,
         &mut player.on_ground,
-        sneak_edge_check,
+        sneak_edge_check && !launched,
     );
 
     let actual = player.pos - old_pos;
@@ -1246,6 +1527,16 @@ fn update_player_local(
             player.step_camera_offset += (old_pos.y - stepped.y) * world.voxel_scale.meters();
             player.pos = stepped;
             stepped_up_this_frame = true;
+        }
+    }
+    if blocked && player.traversal.sling_carry {
+        // Keep any boot rebound, but drop velocity still pressing into a blocked axis.
+        let moved = player.pos - old_pos;
+        for axis in [0, 2] {
+            let asked = horiz_delta[axis];
+            if (moved[axis] - asked).abs() > 0.0001 && player.vel[axis] * asked > 0.0 {
+                player.vel[axis] = 0.0;
+            }
         }
     }
 
@@ -1276,13 +1567,22 @@ fn update_player_local(
     // Landing cue after a long fall (metres per second, any voxel scale).
     let falling_m = (-player.vel.y * world.voxel_scale.meters()).max(0.0);
     if player.on_ground && !was_on_ground {
+        // Landing dip: the camera sinks with the impact and springs back.
+        player.step_camera_offset -= movement::landing_dip(player.movement.fall_speed);
         if player.movement.fall_speed >= movement::HARD_LANDING_SPEED {
             player.movement.raise(movement::EVENT_LAND);
+        } else if player.gear.wallrun {
+            // A clean landing keeps tangent speed and regains grip over time.
+            player.movement.land_carry = movement::LAND_CARRY_TIME;
         }
         // Shallow water that does not float the body still breaks the fall.
         if !world.adventure.creative && !player.flying && !player.traversal.slime_boots && !immersed(player.pos + Vec3::Y * 0.01) {
             player.harm(
-                hazards::fall_damage(player.movement.fall_speed),
+                // Same factor the fall used (W08); 1 unless system `dimensions` is on. Moon realm keeps the old rule.
+                hazards::fall_damage_in(
+                    player.movement.fall_speed,
+                    if world.world_type.realm() == Some(engine_voxel::RealmKind::Moon) { 1.0 } else { crate::world::ambience::dimension_gravity_factor(world) },
+                ),
                 crate::world::adventure::death::Cause::Fall,
             );
         }
@@ -1304,5 +1604,7 @@ fn update_player_local(
             traversal::bounce(player, input, world);
         }
         player.movement.fall_speed = 0.0;
+    } else if player.on_ground && !player.movement.sliding && !launched {
+        player.traversal.sling_carry = false;
     }
 }

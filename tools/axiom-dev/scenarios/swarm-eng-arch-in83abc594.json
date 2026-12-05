@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-in83abc594",
+ "parity": [
+  "ENG-ARCH-IN83ABC594"
+ ],
+ "note": "Headless MeasureRigid collapse now prints [rigid-fracture-quota] peaks/deferred/drained/step us and fails if checks exceed the quota. Default off. Owner: peak<=16, drained, step us. Not measured",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "rigid_quota": [
+    0,
+    16
+   ],
+   "reset_counters": true,
+   "expect": {
+    "fracture_quota.quota": 16,
+    "fracture_quota.max_per_tick": 16,
+    "fracture_quota.fracture_checks_peak": {
+     "le": 16
+    }
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "rigid_quota": [
+    0,
+    0
+   ],
+   "expect": {
+    "fracture_quota.quota": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in60d7b631",
+ "parity": [
+  "ENG-ARCH-IN60D7B631"
+ ],
+ "note": "chunk_memory reports thin_far_crown_surface false by default (CLI flag off), zero thinned chunks, and far_crown_tiers present with zero meshes headless",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "thin_far_crown_surface": false,
+    "far_crown_thinned_chunks": 0,
+    "far_crown_tiers.sculpted_meshes": 0,
+    "far_crown_tiers.flat_meshes": 0,
+    "far_crown_tiers.flat_us_per_chunk": 0
+   }
+  }
+ ]
+}

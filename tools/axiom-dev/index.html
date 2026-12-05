@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/catalog-style.css">
   <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/swarm-frame.css">
+  <link rel="stylesheet" href="/swarm-panel.css">
+  <link rel="stylesheet" href="/edit-view.css">
   <link rel="stylesheet" href="/recipe-wiring.css">
   <link rel="stylesheet" href="/portal-style.css">
   <link rel="stylesheet" href="/devtools-qol.css">
@@ -22,12 +24,13 @@
   <header class="top">
     <div class="brand"><span class="mark" aria-hidden="true">A</span><strong>Axiom</strong></div>
     <nav class="tabs" aria-label="Tools">
+      <button id="edit-tab" title="Live view of the running game with play controls">Edit</button>
       <button id="catalog-tab" class="active">Catalog</button>
-      <button id="graph-tab">Graph</button>
       <button id="workspace-tab">Workspace</button>
       <button id="agent-tab">AI</button>
       <button id="playtest-tab">Playtest</button>
       <button id="backlog-tab">Backlog</button>
+      <button id="graph-tab">Reference map</button>
       <button id="swarm-tab" title="Parity and engine swarm supervisor">Swarm</button>
     </nav>
     <span id="connection" class="badge" hidden></span>
@@ -86,6 +89,7 @@
   <main id="agent" class="agent-workbench" aria-label="AI workbench" hidden></main>
   <main id="backlog" class="backlog-workbench" aria-label="Development backlog" hidden></main>
   <main id="swarm" class="swarm-frame" aria-label="Swarm supervisor" hidden></main>
+  <main id="edit" class="edit-view" aria-label="Live game view" hidden></main>
   <footer><span id="notice" role="status"></span></footer>
   <dialog id="file-info-dialog" aria-labelledby="file-info-title">
     <header class="section-title"><h2 id="file-info-title">File info</h2><button id="close-file-info">Close</button></header>

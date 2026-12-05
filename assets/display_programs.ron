@@ -1,0 +1,197 @@
+// Display programs for the signal network (owner system M09). Read by
+// crates/content/src/lib.rs and run by crates/app/src/world/factory/signal.rs.
+//
+// id:    stable key.
+// nodes: optional logic graph, one row per node: (gate: id in signal_gates.ron,
+//        ins: up to two node indices, arg: constant / period / delay length).
+// steps: at most 32 per program, run in order every signal step.
+//        Clear, FillRow(selector, level), FillCol(selector, level).
+//        Selectors: TickModH, TickModW, Fixed(n), Node(index).
+// The first row is the program a display runs until an editor picks another.
+[
+    (id: "scan_row", steps: [Clear, FillRow(TickModH, 15)]),
+    (id: "scan_col", steps: [Clear, FillCol(TickModW, 15)]),
+    (
+        id: "blink_row",
+        nodes: [(gate: "clock", arg: 2), (gate: "not", ins: [0])],
+        steps: [Clear, FillRow(Node(0), 15), FillCol(Node(1), 8)],
+    ),
+    // Input channels (gate "input", arg = channel): 0 machines placed,
+    // 1 machines switched on. Lights the row numbered by the machine count.
+    (
+        id: "machine_gauge",
+        nodes: [(gate: "input", arg: 0)],
+        steps: [Clear, FillRow(Node(0), 15)],
+    ),
+    // A program's last node is its output level (lamp and gauge scale 0..=15).
+    // High while at least one machine is placed; lights row 15, else row 0.
+    (
+        id: "machine_lamp",
+        nodes: [(gate: "input", arg: 0), (gate: "const", arg: 0), (gate: "gt", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Input channel 2: machines holding stored energy. High while any machine
+    // holds energy; lights row 15, else row 0.
+    (
+        id: "power_lamp",
+        nodes: [(gate: "input", arg: 2), (gate: "const", arg: 0), (gate: "gt", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Register row: the latch sets once a machine is placed and stays set
+    // after the machines are gone (its reset input is unconnected). The latch
+    // shows one step after it is set; lights row 15 while set, else row 0.
+    (
+        id: "machine_seen",
+        nodes: [
+            (gate: "input", arg: 0),
+            (gate: "const", arg: 0),
+            (gate: "gt", ins: [0, 1]),
+            (gate: "latch", ins: [2]),
+        ],
+        steps: [Clear, FillRow(Node(3), 15)],
+    ),
+    // Delay row: follows the machine lamp four signal steps late, both when
+    // machines appear and when they go (arg = steps held, at most 15). Lights
+    // row 15 while high, else row 0.
+    (
+        id: "machine_delayed",
+        nodes: [
+            (gate: "input", arg: 0),
+            (gate: "const", arg: 0),
+            (gate: "gt", ins: [0, 1]),
+            (gate: "delay", ins: [2], arg: 4),
+        ],
+        steps: [Clear, FillRow(Node(3), 15)],
+    ),
+    // Link row: input channels 3.. carry the output each program row had on
+    // the previous step (channel 3 + row index, rows counted from 0 in this
+    // table; channel 4 + row index from row 19 on). Reads machine_lamp (row 4) and power_lamp (row 5); high one step
+    // after both are high. Lights row 15 while high, else row 0.
+    (
+        id: "machine_powered",
+        nodes: [(gate: "input", arg: 7), (gate: "input", arg: 8), (gate: "and", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Exclusive-or row: high while machines are placed but none is switched
+    // on (or the reverse, which cannot happen). Reads world channels 0 and 1
+    // on the same step. Lights row 15 while high, else row 0.
+    (
+        id: "machine_idle",
+        nodes: [(gate: "input", arg: 0), (gate: "input", arg: 1), (gate: "xor", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Add row: machines placed plus machines switched on, held at 15. Lights
+    // the row numbered by the sum.
+    (
+        id: "machine_sum",
+        nodes: [(gate: "input", arg: 0), (gate: "input", arg: 1), (gate: "add", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Or row: high while any machine is placed or any machine holds energy.
+    // Reads world channels 0 and 2 on the same step. Lights row 15 while
+    // high, else row 0.
+    (
+        id: "machine_any",
+        nodes: [(gate: "input", arg: 0), (gate: "input", arg: 2), (gate: "or", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Feedback row: a loop that a register cuts. The delay reads the inverter
+    // one step late and the inverter reads the delay on the same step, so the
+    // output flips every signal step (high on the first). Reads no channel.
+    // Lights row 15 while high, else row 0.
+    (
+        id: "loop_toggle",
+        nodes: [(gate: "delay", ins: [1], arg: 1), (gate: "not", ins: [0])],
+        steps: [Clear, FillRow(Node(1), 15)],
+    ),
+    // Set and reset row: the latch sets while any machine holds energy and
+    // clears while no machine is placed (reset wins; second latch input).
+    // So it stays high after the energy runs out, until the machines are
+    // gone. Shows one step late. Lights row 15 while set, else row 0.
+    (
+        id: "power_held",
+        nodes: [
+            (gate: "input", arg: 0),
+            (gate: "const", arg: 1),
+            (gate: "gt", ins: [1, 0]),
+            (gate: "input", arg: 2),
+            (gate: "latch", ins: [3, 2]),
+        ],
+        steps: [Clear, FillRow(Node(4), 15)],
+    ),
+    // Alarm row: the first link to a register row. Reads power_held (row 13,
+    // channel 16) and power_lamp (row 5, channel 8) from the previous step;
+    // high while energy was stored earlier but no machine holds any now and
+    // machines are still placed. Lights row 15 while high, else row 0.
+    (
+        id: "power_lost",
+        nodes: [
+            (gate: "input", arg: 16),
+            (gate: "input", arg: 8),
+            (gate: "not", ins: [1]),
+            (gate: "and", ins: [0, 2]),
+        ],
+        steps: [Clear, FillRow(Node(3), 15)],
+    ),
+    // Alarm memory row: the first register fed by a link. The latch sets when
+    // power_lost (row 14, channel 17) was high on the previous step and clears
+    // while no machine is placed (reset wins). So it stays high after energy
+    // returns, until the machines are gone. Shows two steps after the alarm.
+    // Lights row 15 while set, else row 0.
+    (
+        id: "power_lost_seen",
+        nodes: [
+            (gate: "input", arg: 17),
+            (gate: "input", arg: 0),
+            (gate: "const", arg: 1),
+            (gate: "gt", ins: [2, 1]),
+            (gate: "latch", ins: [0, 3]),
+        ],
+        steps: [Clear, FillRow(Node(4), 15)],
+    ),
+    // Counter row: the first loop that carries a number, not just high or
+    // low. The delay holds the sum one step and the add puts 1 on top, so the
+    // output is 1 on the first signal step, climbs by 1 each step and holds
+    // at 15. Reads no channel. Lights the row numbered by the count.
+    (
+        id: "step_count",
+        nodes: [(gate: "delay", ins: [2], arg: 1), (gate: "const", arg: 1), (gate: "add", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Timer row: the first compare on a linked number. Reads step_count
+    // (row 16, channel 19) from the previous step and goes high once that
+    // count is above 8, so it is low for the first nine signal steps and
+    // high from the tenth on. Lights row 15 while high, else row 0.
+    (
+        id: "count_reached",
+        nodes: [(gate: "input", arg: 19), (gate: "const", arg: 8), (gate: "gt", ins: [0, 1])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+    // Edge row: the first rising-edge detector. Reads count_reached (row 17,
+    // channel 20) from the previous step; the delay holds that level one more
+    // step, so "high now and low a step ago" is true for exactly one signal
+    // step. The latch keeps that single pulse (its reset is unconnected), so
+    // the row goes high one step after the pulse and stays high. Lights row
+    // 15 once the edge has been seen, else row 0.
+    (
+        id: "count_edge_seen",
+        nodes: [
+            (gate: "input", arg: 20),
+            (gate: "delay", ins: [0], arg: 1),
+            (gate: "not", ins: [1]),
+            (gate: "and", ins: [0, 2]),
+            (gate: "latch", ins: [3]),
+        ],
+        steps: [Clear, FillRow(Node(4), 15)],
+    ),
+    // Access row: the first row to read channel 22, the highest access-reader
+    // level in the world (0 ready, 1 locked, 2 alarm). High while that level
+    // is 0, so it drops on the same step any reader locks or alarms. Channel
+    // 22 is fixed, so link channels step over it: this row (row 19) and later
+    // rows link on channel 4 + row index. Lights row 15 while high, else row 0.
+    (
+        id: "access_ready",
+        nodes: [(gate: "input", arg: 22), (gate: "const", arg: 1), (gate: "gt", ins: [1, 0])],
+        steps: [Clear, FillRow(Node(2), 15)],
+    ),
+]

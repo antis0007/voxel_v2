@@ -1,0 +1,31 @@
+{
+ "id": "swarm-a14-030",
+ "parity": [
+  "A14-030"
+ ],
+ "note": "Render mode gate inverted (creature_rendering_off, default false) so machine_test runs it; still off when automation is disabled. Check OK, untested in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Cultivator",
+   "set": {
+    "mode": 9,
+    "energy": 5000,
+    "input": {
+     "Feathers": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Lumen fibre": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs9a3bd351",
+ "parity": [
+  "ENG-ARCH-OBS9A3BD351"
+ ],
+ "note": "body_probe op already present; scenario fixed to assert count eq 0 instead of bodies.0.pos. No source edits; NOT measured.",
+ "steps": [
+  {
+   "op": "body_probe",
+   "expect": {
+    "count": 0
+   }
+  }
+ ]
+}

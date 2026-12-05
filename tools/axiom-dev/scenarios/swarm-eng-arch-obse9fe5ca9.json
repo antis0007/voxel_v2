@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obse9fe5ca9",
+ "parity": [
+  "ENG-ARCH-OBSE9FE5CA9"
+ ],
+ "note": "boss_state op now also returns live bosses (kind, health, max_health, phase) and live_bosses count from the World. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "boss_state",
+   "lit": false,
+   "sealed": false,
+   "engaged": false,
+   "expect": {
+    "live_bosses": 0
+   }
+  }
+ ]
+}

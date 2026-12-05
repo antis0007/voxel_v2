@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inb88f00a3",
+ "parity": [
+  "ENG-ARCH-INB88F00A3"
+ ],
+ "note": "Drainage quota: 120-tick window max cells stepped/backlog per tick via drainage_window_work, in granular_quota. Report only. Tick p95 & max<=512 NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "expect": {
+    "drainage_quota_system.window_ticks": 120,
+    "drainage_quota_system.window_max_stepped": {
+     "ge": 0
+    },
+    "drainage_quota_system.window_max_backlog": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

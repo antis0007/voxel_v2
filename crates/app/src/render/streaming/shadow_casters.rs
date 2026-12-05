@@ -283,13 +283,15 @@ impl Cache {
             self.lookup_lease = Some(lease);
         }
         if self.entries.len() == CACHE_ENTRIES {
-            let oldest = self
+            let Some(oldest) = self
                 .entries
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, e)| e.used)
                 .map(|(i, _)| i)
-                .unwrap();
+            else {
+                return;
+            };
             self.entries.swap_remove(oldest);
         }
         let Some(lease) = Lease::reserve(size_of::<Installed>() + 2 * size_of::<usize>()) else {

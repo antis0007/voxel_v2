@@ -1,0 +1,168 @@
+{
+ "action": "create",
+ "objective": "Make cloud colour and brightness at sunset and dusk come from the light that reaches each cloud: sunlight attenuated by the atmosphere at the cloud's own altitude (so high cloud glows after low cloud has gone dark), long grazing light paths, a droplet phase function, and directional sky ambient. Remove the authored colour mixes that currently stand in for these. Run after mission 01-sky-transport. Rules for every step: colour must come out of transport (transmittance LUT, phase function, optical depth, irradiance). Do not add or keep a tint, palette, hue mix, saturation or grade to reach a reference colour. Extend the named function; do not add a second atmosphere, cloud or sun model. A WGSL struct is declared once. Tunables go in the named RON table, not in Rust. Reference photographs and measured targets: docs/art/SKY_REFERENCE_20261126.md.",
+ "paths": [
+  "crates/app/src/shaders/cloud_shader.wgsl",
+  "crates/app/src/shaders/atmosphere_shared.wgsl",
+  "crates/app/src/shaders/cloud_composite.wgsl",
+  "crates/app/src/render.rs",
+  "assets/atmosphere.ron"
+ ],
+ "steps": [
+  {
+   "title": "Cloud sunlight is transmittance at the sample's altitude",
+   "task": "march_layer_core reads sun colour at the layer base and top (`sun_trans_base`, `sun_trans_top` from cloud_twilight_sun) and interpolates. cloud_twilight_sun then lifts luminance to 0.30, and photographic_cloud_sun mixes 40% authored amber and red (`hue = mix(vec3(1, 0.97, 0.92), vec3(1, 0.62, 0.28), amber * 0.80)`). So cloud colour at sunset is mostly painted. Make photographic_cloud_sun return only the transmittance LUT value for (altitude, sun height), including the planet-shadow visibility the LUT already holds, and remove the luminance lift from cloud_twilight_sun. Keep the base/top interpolation (two LUT reads per layer) but compute it from the LUT alone. Replace the literal 6360000.0 with the atmosphere uniform's planet radius. Clouds will get darker at dusk; that is correct and later steps add the real light (sky ambient, long light paths).",
+   "acceptance": "photographic_cloud_sun and cloud_twilight_sun contain no colour literal and no luminance floor. `rg -n \"6360000\" crates/app/src/shaders/` returns nothing. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S1 -Label cloud-sun, before and after, same executable settings. Target from photo 20261123_175615: low and mid bands are darker than the sky behind them and slate grey, not brown; S8: cloud at 7 km is still lit when cloud at 1 km is dark.",
+   "paths": [
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/shaders/cloud_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/atmosphere_shared.wgsl",
+     "line": 400
+    },
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 1225
+    }
+   ]
+  },
+  {
+   "title": "Remove authored cloud colour mixes",
+   "task": "Inside march_layer_core the lit colour passes through rim/warm/core/deep mixes between white and sun colour (the block from `let rim = mix(sun_rgb, sun_rgb * vec3(0.70, 0.80, 0.92), ..)` to `let deep = mix(white, sun_rgb, ..)`), cloud_shadow_chroma (authored shadow hue), `palette_shade` from light.cloud_palette, and ground-bounce tints (`ground_tint = mix(vec3(0.30, 0.33, 0.25), vec3(0.46, 0.34, 0.24), ..)`). Cloud droplets have single-scattering albedo of about 1 and scatter spectrally flat, so a cloud's colour is exactly the colour of the light reaching it. Replace the lit colour with sun_spectral_trans * (sum of scattering orders) and the shadowed colour with the ambient term only. Replace ground_tint with the LUT ground term already used by the sky (albedo vec3(0.16, 0.19, 0.12) times downwelling irradiance); move that albedo to one shared constant. Stop reading cloud_palette here and delete cloud_shadow_chroma.",
+   "acceptance": "No vec3 colour literal other than black, white and the shared ground albedo remains between the start of the lighting block and the end of march_layer_core. cloud_shadow_chroma has no definition. The Lighting struct is unchanged in this step. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S4 -Label cloud-neutral, before and after, same executable settings. Shadowed cloud sides must take the blue-grey of the sky opposite the sun, lit sides the sun's colour.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/shaders/atmosphere_lut_generation.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 1635
+    },
+    {
+     "path": "crates/app/src/shaders/atmosphere_shared.wgsl",
+     "line": 419
+    }
+   ]
+  },
+  {
+   "title": "Directional sky ambient for clouds",
+   "task": "cloud_frame_hemisphere takes 4 atmosphere_color samples per frame as one ambient colour. At dusk the sky is strongly directional: a bright orange band at the sun's azimuth, navy overhead, grey-blue opposite. Extend the existing struct to five irradiance lobes computed once per frame from atmosphere_color: zenith, horizon toward the sun, horizon away from the sun, the two side horizons averaged, and the ground term. In the march, weight them per sample by height fraction in the layer (bases see ground and horizons, tops see zenith) and by the sample's exposure toward the sun azimuth using the density difference the light march already computes (no new density taps). This ambient is the only light for cloud in planet shadow, so it decides the silhouette colour at dusk.",
+   "acceptance": "cloud_frame_hemisphere has one definition and returns the five lobes; no extra density samples per step (count texture fetches in the loop before and after). Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S1 -Label cloud-ambient, before and after, same executable settings. Target from photos 20261123_175615/175654: bands are dark slate with a faint warm underside on the side facing the glow, and thin edges let the orange sky show through.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 44
+    }
+   ]
+  },
+  {
+   "title": "Long light paths at low sun",
+   "task": "The light march toward the sun uses 4 taps (2 for cirrus) with cubic spacing and reaches 450 m in the low layer and 900 m elsewhere, then blends to the coarse cloud-shadow clipmap. At a sun elevation of 3 degrees a ray climbing out of a 1 km thick deck travels about 19 km, so self-shadowing and the lit undersides of sunset cloud are wrong. Make the reach min(layer_thickness / max(sin(sun_elevation), 0.02), 24 km) and keep the tap count: place the taps with the same cubic spacing, take the first two from the density field and the remaining optical depth from the shadow clipmap sampled along the ray at its far taps. For a sample below a cloud base with the sun under 8 degrees, the path to the sun runs under the deck: verify the clipmap lookup does not report the deck above as an occluder.",
+   "acceptance": "Reach is a function of sun elevation and layer thickness, not a literal 450/900. Tap count unchanged (state fetches per step before and after). Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S5 -Label low-sun-paths, before and after, same executable settings. Target from photo 20261124_163612: the high sheet is lit orange from below across the whole sky, brightest under the sun, and the thick bar just above the sun is red at its lower edge and dark in its core.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 1138
+    }
+   ]
+  },
+  {
+   "title": "Water-droplet phase function",
+   "task": "cloud_phase mixes Cornette-Shanks forward, Henyey-Greenstein back, a broad lobe and an authored `silver` HG 0.90 lobe. Replace it with the Jendersie and d'Eon 2023 approximate Mie phase for water droplets (SIGGRAPH Talks 2023, 'An Approximate Mie Scattering Function for Fog and Cloud Rendering'): a blend of Henyey-Greenstein and Draine lobes whose four parameters (g_HG, g_D, alpha, w_D) are closed-form fits in droplet diameter d for 5 to 50 micrometres. Take the fit coefficients from the paper itself, not from memory, and cite the equation numbers in a comment. Droplet diameter is one value per layer (low 20, mid 14 micrometres) read from the atmosphere preset in assets/atmosphere.ron through the existing params path. Remove the `silver` argument and every caller's value for it: the silver lining must come from the forward peak. cirrus_phase stays separate (ice).",
+   "acceptance": "cloud_phase(cos_theta, d) integrates to 1 over the sphere within 2% (add the check as a comment with the numeric result from a quick numeric sum, or a unit test only if the owner asks). No `silver` parameter remains. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S4 -Label mie-phase, before and after, same executable settings. Cloud edges within 10 degrees of the sun are several times brighter than the cloud body.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "assets/atmosphere.ron",
+    "crates/app/src/render/atmosphere.rs"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 674
+    }
+   ]
+  },
+  {
+   "title": "Cloud regrades must not change chromaticity",
+   "task": "Two functions repaint finished cloud radiance: martin_cloud in cloud_shader.wgsl (authored hues against the sky, fringe gain, storm repaint) and stylise_cloud in cloud_composite.wgsl (recolours up to 30% by day). Make both chromaticity-preserving: they may scale luminance (contrast, fringe gain) but output.rgb must equal input.rgb times a scalar. Remove the hue terms. If a term only exists to recolour, delete it and its uniform input when nothing else reads it.",
+   "acceptance": "For both functions, the returned rgb is `input.rgb * s` for a scalar s on every path (verify by reading). No vec3 colour literal remains in either. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S1 -Label cloud-regrade, before and after, same executable settings. and S6.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/cloud_composite.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 1760
+    },
+    {
+     "path": "crates/app/src/shaders/cloud_composite.wgsl",
+     "line": 474
+    }
+   ]
+  },
+  {
+   "title": "Audit: clouds beyond 16 km",
+   "task": "CLOUD_MAX_DISTANCE_M is 16000. A cirrus sheet at 7.5 km altitude 16 km away sits 25 degrees above the horizon, so the march cannot draw any high cloud in the lowest 25 degrees of sky, which is where every reference sunset has its cloud bands (a 7.5 km sheet is visible to about 310 km). Report what, if anything, draws cloud past the march range today: check cloud_shader.wgsl for a far or horizon term, the globe cloud shell (render/globe/shell*.rs, globe_shell.wgsl) and whether it is drawn from the ground, and the extent in metres of the three weather clipmap levels. Then propose one far-field design that reuses the weather clipmap as the only coverage source and the existing per-layer lighting function: an analytic slab intersection per layer beyond the march range, optical depth = coverage * density_scale * thickness / sin(elevation), lit by the same sun transmittance, phase and aerial perspective. Do not edit code.",
+   "acceptance": "Report states, with file and line, whether any cloud is drawn beyond 16 km from a ground camera, the clipmap extents, and a design that adds no second coverage source and no second lighting function, with its per-pixel cost.",
+   "paths": [
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/cloud_shared.wgsl",
+    "crates/app/src/shaders/weather_clip_shared.wgsl",
+    "crates/app/src/shaders/globe_shell.wgsl"
+   ],
+   "mode": "audit",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/cloud_shared.wgsl",
+     "line": 22
+    }
+   ]
+  },
+  {
+   "title": "Audit: why cloud temporal accumulation is off",
+   "task": "CLOUD_TEMPORAL_ENABLED is false in render.rs and the cloud pass runs at a divisor of 4 (clamped 2 to 4) with a heavy spatial filter (bilateral, Catmull-Rom, unsharp, alpha S-curve in reconstruct_cloud). The reference cirrus fibres are about 0.1 degree wide; at divisor 4 on a 2560 px wide, 100 degree view one cloud texel is 0.16 degree. Read the four gated sites in render.rs, cloud_temporal.wgsl and reconstruct_cloud. Report: what the temporal path does (reprojection source, history rejection, jitter), the defect that led to it being disabled if the code or comments say, and the smallest set of changes to ship a 4-frame jittered accumulation that reconstructs full-resolution cloud from quarter-resolution marches, with disocclusion handling at terrain edges. Do not edit code.",
+   "acceptance": "Report lists each gated site with line, the reprojection and rejection method, the reason it is off or 'not stated', and an ordered change list with the files each change touches.",
+   "paths": [
+    "crates/app/src/render.rs",
+    "crates/app/src/shaders/cloud_temporal.wgsl",
+    "crates/app/src/shaders/cloud_composite.wgsl"
+   ],
+   "mode": "audit",
+   "targets": [
+    {
+     "path": "crates/app/src/render.rs",
+     "line": 1029
+    },
+    {
+     "path": "crates/app/src/shaders/cloud_composite.wgsl",
+     "line": 144
+    }
+   ]
+  }
+ ],
+ "sourceContextVersion": 1,
+ "settings": {
+  "provider": "claude",
+  "publication": "review",
+  "checks": "compile",
+  "maxAttempts": 12,
+  "maxMinutes": 60
+ }
+}

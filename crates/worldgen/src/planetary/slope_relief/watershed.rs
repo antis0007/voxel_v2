@@ -103,6 +103,7 @@ fn weight(index: i32, metres: f64) -> f64 {
 /// A flat closed patch still needs one spillway for priority-flood routing.
 pub(super) fn open_perimeter(grid: Grid, bed: &[f64], soil: &[f64], outlets: &mut [bool]) {
     let n = grid.n;
+    if n < 2 || bed.len() < n * n || soil.len() < n * n || outlets.len() < n * n { return; }
     let surface = |i: usize| bed[i] + soil[i];
     let mut spillway = 0;
     for (i, outlet) in outlets.iter_mut().enumerate() {
@@ -125,7 +126,7 @@ impl Window {
         for &((_, x, z), ref slot) in &self.0 {
             let share = weight(x, p.x) * weight(z, p.y);
             if share == 0.0 { continue; }
-            let region = slot.get().expect("solved regional terrain");
+            let Some(region) = slot.get() else { continue };
             bed += share * region.grid.bilinear(&region.bed, p.x, p.y);
             soil += share * region.grid.bilinear(&region.soil, p.x, p.y);
         }
@@ -135,7 +136,7 @@ impl Window {
     pub(super) fn supply(&self, mesh: &Mesh, fixed: &[bool], rain: &mut [f64], momentum: Option<&mut [DVec2]>) {
         let mut inlets = inflow::Inlets::new(mesh, fixed, rain, momentum);
         for &((_, x, z), ref slot) in &self.0 {
-            let region = slot.get().expect("solved regional drainage");
+            let Some(region) = slot.get() else { continue };
             for stream in &region.streams {
                 let midpoint = (stream.source + stream.receiver) * 0.5;
                 let share = weight(x, midpoint.x) * weight(z, midpoint.y);
@@ -195,6 +196,9 @@ impl Inputs {
         let mut rain = Vec::with_capacity(len);
         let mut uplift = Vec::with_capacity(len);
         let mut erodibility = Vec::with_capacity(len);
+        // Generator 711: rivers narrower than a cell are still outlets.
+        let raster = engine_voxel::uses_seated_rivers(cfg.generator_version)
+            .then(|| super::super::alluvium::rasterise(0.75 * CELL_M));
         for (i, p) in mesh.points.iter().enumerate() {
             let dir = Projection::Tangent.to_sphere(face, p.x / atlas::HALF_M, p.y / atlas::HALF_M);
             let volcano = world.volcano_shape(dir);
@@ -223,6 +227,7 @@ impl Inputs {
             uplift.push(if anchored { 0.0 } else { rate });
             erodibility.push(0.65 + 0.52 * fracture + 0.58 * fault);
         }
+        drop(raster);
         open_perimeter(grid, &bed, &soil, &mut outlets);
         let local_runoff: Vec<_> = rain.iter().zip(&mesh.area).map(|(rain, area)| rain * area).collect();
         let moving = super::super::branching_watersheds(cfg.generator_version);

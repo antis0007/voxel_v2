@@ -70,13 +70,66 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// Content-addressed index row: FNV-1a-64 of the raw file bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub hash: u64,
+    pub name: String,
+    pub size: IVec3,
+    pub bytes: u32,
+}
+
+fn read_capped(p: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(p).and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes)).ok()?;
+    (bytes.len() <= MAX_FILE_BYTES).then_some(bytes)
+}
+
+/// Hashed index of readable blueprint files, at most `MAX_ENTRIES`.
+pub fn listing(dir: &Path) -> Result<Vec<Listing>> {
+    let mut out = Vec::new();
+    for e in list(dir)? {
+        let Some(size) = e.size else { continue };
+        let Some(bytes) = read_capped(&path(dir, &e.name)?) else { continue };
+        out.push(Listing { hash: format::fnv1a64(&bytes), name: e.name, size, bytes: bytes.len() as u32 });
+    }
+    Ok(out)
+}
+
+/// Whether received bytes match the listed hash and length.
+pub fn verify(row: &Listing, bytes: &[u8]) -> bool {
+    bytes.len() == row.bytes as usize && format::fnv1a64(bytes) == row.hash
+}
+
+/// Stores bytes received from a peer under the listed name, only when they
+/// match the listed hash and length and decode as a blueprint.
+pub fn import(dir: &Path, row: &Listing, bytes: &[u8]) -> Result<()> {
+    ensure!(verify(row, bytes), "Blueprint Hash Mismatch");
+    format::decode(bytes)?;
+    let target = path(dir, &row.name)?;
+    ensure!(!target.exists(), "Name Taken");
+    fs::create_dir_all(dir).context("Blueprint Folder Unwritable")?;
+    let temp = target.with_extension(format!("{EXTENSION}.{}.tmp", std::process::id()));
+    fs::write(&temp, bytes).context("Blueprint Not Saved")?;
+    fs::rename(&temp, &target).context("Blueprint Not Saved")?;
+    #[cfg(unix)]
+    fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .context("Blueprint Not Saved")?;
+    Ok(())
+}
+
 /// Writes through a temporary file so a failed save never leaves half a file.
 pub fn save(dir: &Path, name: &str, bp: &Blueprint) -> Result<()> {
     let target = path(dir, name)?;
     fs::create_dir_all(dir).context("Blueprint Folder Unwritable")?;
     let temp = target.with_extension(format!("{EXTENSION}.{}.tmp", std::process::id()));
-    fs::write(&temp, format::encode(bp)).context("Blueprint Not Saved")?;
+    fs::write(&temp, format::try_encode(bp)?).context("Blueprint Not Saved")?;
     fs::rename(&temp, &target).context("Blueprint Not Saved")?;
+    #[cfg(unix)]
+    fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .context("Blueprint Not Saved")?;
     Ok(())
 }
 

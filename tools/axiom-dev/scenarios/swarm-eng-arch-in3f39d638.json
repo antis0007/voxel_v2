@@ -1,0 +1,38 @@
+{
+ "id": "swarm-eng-arch-in3f39d638",
+ "parity": [
+  "ENG-ARCH-IN3F39D638"
+ ],
+ "note": "chunk_memory scratch_pool:true|false toggles mesh scratch pool at runtime for same-session view-64 A/B; default follows flag. Owner: held/peak, slack/chunk, p50/p95 on vs off; NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "scratch_pool": true,
+   "expect": {
+    "mesh_build_bytes.scratch_pool": true
+   }
+  },
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.scratch_pool": true
+   }
+  },
+  {
+   "op": "chunk_memory",
+   "scratch_pool": false,
+   "reset_build_counters": true,
+   "expect": {
+    "mesh_build_bytes.scratch_pool": false,
+    "mesh_build_bytes.counters_reset": true
+   }
+  },
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.scratch_pool": false,
+    "mesh_build_bytes.scratch_shrinks": 0
+   }
+  }
+ ]
+}

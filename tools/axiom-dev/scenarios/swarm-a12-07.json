@@ -1,0 +1,30 @@
+{
+ "id": "swarm-a12-07",
+ "parity": [
+  "A12-07"
+ ],
+ "note": "Dropped XP-level cost from fabrication row 27 so it can run without player XP; compiles, scenario untested.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Fabricator",
+   "set": {
+    "energy": 20000,
+    "input": {
+     "Wild essence": 1,
+     "Resonant crystal": 1,
+     "Fungal biomass": 1
+    }
+   },
+   "ticks": 2400,
+   "expect": {
+    "end.out.Wild essence": 2
+   }
+  }
+ ]
+}

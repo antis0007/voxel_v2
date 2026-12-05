@@ -7,6 +7,7 @@ mod capture;
 mod orient;
 pub mod format;
 pub mod library;
+pub mod plan;
 #[cfg(test)]
 mod tests;
 

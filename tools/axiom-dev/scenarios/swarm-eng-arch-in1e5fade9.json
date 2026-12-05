@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in1e5fade9",
+ "parity": [
+  "ENG-ARCH-IN1E5FADE9"
+ ],
+ "note": "inspect residency: bands record view_distance_chunks at serve + baseline_ready (fully expanded at current view distance); top-level view_distance_chunks. Owner: mean/p95 per band at 2 VDs; NOT measure",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "residency"
+   ],
+   "expect": {
+    "residency.view_distance_chunks": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

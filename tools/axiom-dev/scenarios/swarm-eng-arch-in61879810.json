@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in61879810",
+ "parity": [
+  "ENG-ARCH-IN61879810"
+ ],
+ "note": "Live draw filter now uses shared ring_keeps; new headless filter_check (view64 layer, caps 0/63/8) in ring_budget.filter_check. Default off. Owner: GPU A/B at view 64; NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "ring_budget.filter_check.pass": true,
+    "ring_budget.filter_check.uncapped_kept": 16641,
+    "ring_budget.filter_check.uncapped_skipped": 0,
+    "ring_budget.filter_check.cap_63_kept": 16129,
+    "ring_budget.filter_check.cap_63_skipped": 512,
+    "ring_budget.filter_check.floor_kept": 289,
+    "ring_budget.filter_check.floor_skipped": 16352,
+    "ring_budget.check.pass": true
+   }
+  }
+ ]
+}

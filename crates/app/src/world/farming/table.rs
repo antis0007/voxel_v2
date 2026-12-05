@@ -45,6 +45,51 @@ pub struct Crop {
     /// A mature working flower plants a copy on free soil beside it, this chance per 2 s beat.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub spread_per_mille: u32,
+    /// Day-mean °C band the crop grows in; absent rows use `GROW_C`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grow_c: Option<[i32; 2]>,
+    /// Fertile seasons in order Spring, Summer, Autumn, Winter; absent means every season.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seasons: Option<[bool; 4]>,
+}
+
+/// Day-mean °C band for rows without `grow_c`: frozen or scorched soil stalls.
+pub const GROW_C: [i32; 2] = [2, 40];
+
+impl Crop {
+    /// Whether `block` is one of this crop's soils; generated horizon blocks
+    /// (black loam, loess...) count as the base soil they weather from.
+    pub fn grows_in(&self, block: BlockId) -> bool {
+        self.soil.contains(&block) || self.soil.contains(&block.soil_equivalent())
+    }
+    /// True when the day-mean temperature `c` lets this crop grow.
+    pub fn warm_enough(&self, c: f32) -> bool {
+        let [lo, hi] = self.grow_c.unwrap_or(GROW_C);
+        c >= lo as f32 && c <= hi as f32
+    }
+
+    /// True when the season of `day_index` is fertile for this crop.
+    pub fn in_season(&self, day_index: u32) -> bool {
+        let len = crate::world::mood::SEASON_DAYS as u32;
+        self.seasons
+            .is_none_or(|s| s[(day_index / len % 4) as usize])
+    }
+}
+
+#[cfg(test)]
+mod season_tests {
+    use super::*;
+
+    #[test]
+    fn season_mask() {
+        let mut c: Crop = ron::from_str(
+            "(crop:0,sprout:0,soil:[],light_min:0,light_max:15,stages:1,roll_ticks:1,dry_per_mille:0,wet_per_mille:0,yield_min:1,yield_max:1,wild_seed_per_mille:0)",
+        )
+        .unwrap();
+        assert!(c.in_season(12));
+        c.seasons = Some([true, false, false, false]);
+        assert!(c.in_season(0) && !c.in_season(5));
+    }
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -122,6 +167,9 @@ pub enum Aura {
     Tend { radius_metres: f32, ticks: u32, mana: u32 },
     /// Growing plots within `radius_metres` count as watered.
     Mist { radius_metres: f32 },
+    /// Each second, calm creatures within `lure_metres` come to look and those
+    /// within `kill_metres` take `damage`; a Collect row gathers the drops.
+    Grind { lure_metres: f32, kill_metres: f32, damage: f32 },
 }
 
 /// Items a mana flower eats: one loose `item` within `reach_metres` per mana pulse,

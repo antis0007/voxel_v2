@@ -110,3 +110,40 @@ fn hostile_flushes_leave_the_board_unchanged() {
     assert!(apply_flush(&mut board, &trailing).is_err());
     assert!(apply_flush(&mut board, &[1, 9]).is_err());
 }
+
+#[test]
+fn seeded_mutation_never_panics_and_failures_keep_the_board() {
+    let valid = encode(&server().board().snapshot());
+    let mut seed = 0x5C0B_0A2Du64;
+    let mut next = move || {
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let mut base = Board::default();
+    apply_flush(&mut base, &valid).unwrap();
+    for cut in 0..valid.len() {
+        let mut board = base.clone();
+        assert!(apply_flush(&mut board, &valid[..cut]).is_err());
+        assert_eq!(board, base);
+    }
+    for _ in 0..2000 {
+        let mut bytes = valid.clone();
+        for _ in 0..1 + next() % 4 {
+            let at = (next() % bytes.len() as u64) as usize;
+            bytes[at] = next() as u8;
+        }
+        let mut board = base.clone();
+        if apply_flush(&mut board, &bytes).is_err() {
+            assert_eq!(board, base);
+        }
+        let len = (next() % 64) as usize;
+        let garbage: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        let mut board = base.clone();
+        if apply_flush(&mut board, &garbage).is_err() {
+            assert_eq!(board, base);
+        }
+    }
+}

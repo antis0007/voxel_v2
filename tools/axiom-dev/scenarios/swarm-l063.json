@@ -1,0 +1,67 @@
+{
+ "id": "swarm-l063",
+ "parity": [
+  "L063"
+ ],
+ "note": "modem_post refuses NoChannel with no nodes; after placing two machines it delivers msg to the scratch inbox (sent=1).",
+ "steps": [
+  {
+   "op": "transmission_state",
+   "owner": 1,
+   "frequency": 3,
+   "modem": [
+    0,
+    40,
+    0,
+    2,
+    40,
+    0
+   ],
+   "msg": "hi",
+   "expect": {
+    "modem.ok": false,
+    "modem.refusal": "NoChannel",
+    "modem.sent": 0
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    4,
+    40,
+    0
+   ],
+   "kind": "Crusher"
+  },
+  {
+   "op": "transmission_state",
+   "owner": 1,
+   "frequency": 3,
+   "modem": [
+    0,
+    40,
+    0,
+    4,
+    40,
+    0
+   ],
+   "msg": "hi",
+   "expect": {
+    "modem.ok": true,
+    "modem.sent": 1,
+    "modem.inbox": {
+     "has": "hi"
+    }
+   }
+  }
+ ]
+}

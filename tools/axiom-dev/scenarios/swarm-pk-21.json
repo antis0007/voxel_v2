@@ -1,0 +1,33 @@
+{
+ "id": "swarm-pk-21",
+ "parity": [
+  "PK-21"
+ ],
+ "note": "guidebook_probe: machine_no_recipe page locked initially; recording event machine_no_recipe unlocks it and page opens.",
+ "steps": [
+  {
+   "op": "guidebook_probe",
+   "expect": {
+    "locked": {
+     "has": "machine_no_recipe"
+    }
+   }
+  },
+  {
+   "op": "guidebook_probe",
+   "event": "machine_no_recipe",
+   "count": 1,
+   "page": "machine_no_recipe",
+   "expect": {
+    "unlocked": {
+     "has": "machine_no_recipe"
+    },
+    "page.unlocked": true,
+    "page.title": "No recipe",
+    "events.machine_no_recipe": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

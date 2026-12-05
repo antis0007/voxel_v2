@@ -1,0 +1,11 @@
+// Cannon coefficients. Integer fixed-point: range in voxels, recoil in milli-units.
+(
+    shot_mass: 4,
+    max_barrel_len: 16,
+    max_charge: 8,
+    // range_voxels = charge * range_per_charge + barrel_len * range_per_barrel
+    range_per_charge: 6,
+    range_per_barrel: 3,
+    // recoil_milli = charge * recoil_per_charge * 1000 / shot_mass
+    recoil_per_charge: 500,
+)

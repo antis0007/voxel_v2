@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in92d86538",
+ "parity": [
+  "ENG-ARCH-IN92D86538"
+ ],
+ "note": "Cadence self-check now compares plain integers instead of JSON values, so indirect_cadence.check.ok can't depend on JSON number comparison. Default off. View-64 iGPU A/B NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 8,
+   "indirect_cadence": true,
+   "expect": {
+    "indirect_cadence.check.ok": true,
+    "indirect_cadence.check.period_2.gathers": 6,
+    "indirect_cadence.check.period_3.max_stale": 2,
+    "indirect_cadence.check.period_3_cut_at_4.forced": 1,
+    "indirect_cadence.pressure_check.ok": true,
+    "indirect_cadence.enabled": true
+   }
+  }
+ ]
+}

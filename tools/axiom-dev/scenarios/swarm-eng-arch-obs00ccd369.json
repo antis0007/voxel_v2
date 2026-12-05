@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-obs00ccd369",
+ "parity": [
+  "ENG-ARCH-OBS00CCD369"
+ ],
+ "note": "New read-only op pad_probe{press[],left,right} replies {edges,nav,look} from PadState. Compiles; not run. Repeat and event cap are not observable.",
+ "steps": [
+  {
+   "op": "pad_probe",
+   "press": [
+    "DPadDown"
+   ],
+   "expect": {
+    "nav": {
+     "has": "Down"
+    }
+   }
+  },
+  {
+   "op": "pad_probe",
+   "right": [
+    1,
+    0
+   ],
+   "expect": {
+    "look.0": {
+     "gt": 0.9
+    }
+   }
+  }
+ ]
+}

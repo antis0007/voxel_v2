@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in10e61585",
+ "parity": [
+  "ENG-ARCH-IN10E61585"
+ ],
+ "note": "Toggles /gamerule wand_family_from_table on and off; checks the command reply echoes each state.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule wand_family_from_table true",
+   "expect": {
+    "replies.0": "wand_family_from_table: true"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule wand_family_from_table",
+   "expect": {
+    "replies.0": "wand_family_from_table: true"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule wand_family_from_table false",
+   "expect": {
+    "replies.0": "wand_family_from_table: false"
+   }
+  }
+ ]
+}

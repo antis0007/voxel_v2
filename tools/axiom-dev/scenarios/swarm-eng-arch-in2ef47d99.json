@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in2ef47d99",
+ "parity": [
+  "ENG-ARCH-IN2EF47D99"
+ ],
+ "note": "shadow_stats now reports mesh_patch {on, queued_layers, area_fallbacks} so the fallback rate of shadow_mesh_patch can be measured; render output unchanged. Timing NOT measured.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "shadow_stats",
+   "reset": true
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "mesh_patch.queued_layers": 0,
+    "mesh_patch.area_fallbacks": 0,
+    "mesh_patch.on": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs7a994fbf",
+ "parity": [
+  "ENG-ARCH-OBS7A994FBF"
+ ],
+ "note": "isotope_probe {pos?} not-found reply gains enabled_separators. Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "isotope_probe",
+   "expect": {
+    "found": false,
+    "separators": 0
+   }
+  }
+ ]
+}

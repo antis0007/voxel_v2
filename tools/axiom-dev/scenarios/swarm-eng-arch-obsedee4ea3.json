@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obsedee4ea3",
+ "parity": [
+  "ENG-ARCH-OBSEDEE4EA3"
+ ],
+ "note": "chisel_probe reply gains shapes_sorted_stable (shapes_for deterministic across calls). Compiles; not run or measured here. Owner: Oak planks -> true.",
+ "steps": [
+  {
+   "op": "chisel_probe",
+   "material": "Oak planks",
+   "index": 0,
+   "expect": {
+    "shapes_sorted_stable": true,
+    "index_in_range": true
+   }
+  }
+ ]
+}

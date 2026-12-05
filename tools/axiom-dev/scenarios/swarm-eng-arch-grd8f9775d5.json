@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-grd8f9775d5",
+ "parity": [
+  "ENG-ARCH-GRD8F9775D5"
+ ],
+ "note": "VOXEL_TERRAIN_MIN_PROJ_PX env read removed; threshold now set live via engine cull op min_proj_px (default 0=off, reset clears). Owner: measure screen cull counts; not measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "min_proj_px": 0
+   }
+  },
+  {
+   "op": "cull",
+   "min_proj_px": 8
+  },
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "min_proj_px": 8
+   }
+  },
+  {
+   "op": "reset"
+  },
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "min_proj_px": 0
+   }
+  }
+ ]
+}

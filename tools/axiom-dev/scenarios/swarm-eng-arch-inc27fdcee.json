@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-inc27fdcee",
+ "parity": [
+  "ENG-ARCH-INC27FDCEE"
+ ],
+ "note": "tune orbital_all_hook_cargo true then false; reply reports all_hook_cargo state",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "orbital_all_hook_cargo": true
+   },
+   "expect": {
+    "all_hook_cargo": true
+   }
+  },
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "orbital_all_hook_cargo": false
+   },
+   "expect": {
+    "all_hook_cargo": false
+   }
+  }
+ ]
+}

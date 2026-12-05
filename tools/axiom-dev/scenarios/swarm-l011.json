@@ -1,0 +1,22 @@
+{
+ "id": "swarm-l011",
+ "parity": [
+  "L011"
+ ],
+ "note": "advancement_probe on mine_1000: table loaded, found, reward_xp 20, fresh state has zero unlocked and not met.",
+ "steps": [
+  {
+   "op": "advancement_probe",
+   "id": "mine_1000",
+   "expect": {
+    "found": true,
+    "reward_xp": 20,
+    "unlocked_count": 0,
+    "met": false,
+    "total": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

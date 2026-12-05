@@ -1,0 +1,32 @@
+// Deep water: pressure, cold and darkness grow with the water column above
+// the head. Read by crates/app/src/player/hazards.rs under the `deep_water`
+// system. Depth is metres of water above the eye, so it is the same at every
+// voxel scale. The HUD row shows the readings before any harm begins.
+(
+    // Metres scanned upward for the water surface; deeper reads as this.
+    scan_m: 256.0,
+    // Metres of water before the readout appears.
+    show_m: 8.0,
+    // Surface air pressure and added pressure per metre of water, kPa.
+    surface_kpa: 101.0,
+    kpa_per_m: 9.8,
+    // Water temperature at the surface and at `cold_m` and below, °C.
+    surface_c: 14.0,
+    deep_c: 2.0,
+    cold_m: 60.0,
+    // Metres over which daylight falls to about 37 percent.
+    light_falloff_m: 24.0,
+    // Depth where pressure starts to harm, and health per second per metre past it.
+    crush_m: 48.0,
+    crush_per_m_s: 0.05,
+    // Flooded trench: past `trench_m` the column counts as trench water. It cools
+    // further toward `trench_c` over `trench_cold_m` more metres, and daylight
+    // falls off over `trench_light_falloff_m` instead. 0 for `trench_m` turns it off.
+    trench_m: 96.0,
+    trench_c: -1.0,
+    trench_cold_m: 64.0,
+    trench_light_falloff_m: 8.0,
+    // Water below `cold_harm_c` °C harms; health per second per degree under it.
+    cold_harm_c: 2.0,
+    cold_per_c_s: 0.1,
+)

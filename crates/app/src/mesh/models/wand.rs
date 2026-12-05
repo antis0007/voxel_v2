@@ -18,6 +18,15 @@ pub struct WandView {
     pub motion: crate::player::viewmodel::State,
 }
 
+thread_local! {
+    static DECK: std::cell::RefCell<Option<(Vec<[f32; 3]>, usize)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Spell colours of filled slots and the cursor for the next `draw`; None hides the marks.
+pub fn set_deck(deck: Option<(Vec<[f32; 3]>, usize)>) {
+    DECK.with(|d| *d.borrow_mut() = deck);
+}
+
 pub(crate) fn book(m: &mut Model, center: Vec3, rotation: Quat, color: [f32; 3], glow: f32) {
     let part = |m: &mut Model, offset: Vec3, size: Vec3, tint, emission| {
         m.cuboid(center + rotation * offset, size, rotation, tint, emission);
@@ -56,7 +65,23 @@ pub fn tip_light(style: WandStyle, v: &WandView) -> (Vec3, [f32; 3], f32) {
     let p = pose(v);
     let tip=if super::wand_sprite::enabled() {super::wand_sprite::muzzle(style)}
         else {Vec3::from_array(crate::viewmodel_review::current().muzzle)};
-    (super::wand_pose::present(v,super::wayfarer::attachment(v).transform_point3(tip)), style.clamped().glow_colour(v.spell), p.cast * 2.25)
+    (super::wand_pose::present(v,super::wayfarer::attachment(v).transform_point3(tip)), style.clamped().glow_colour(v.spell), p.cast * 2.25 + RIG.heat_push.light(v.motion.heat))
+}
+
+/// Downward dip (metres) and roll (radians) for a cast refused for lack of mana.
+/// Zero at t = 0, t >= 1, when `ticks == 0`, or when no failed cast is active.
+pub(super) fn failed_cast_response(
+    cfg: super::wand_pose::FailedCast,
+    elapsed_ticks: Option<u64>,
+) -> (f32, f32) {
+    let Some(elapsed) = elapsed_ticks else { return (0.0, 0.0); };
+    if cfg.ticks == 0 || elapsed >= u64::from(cfg.ticks) {
+        return (0.0, 0.0);
+    }
+    let t = elapsed as f32 / cfg.ticks as f32;
+    let dip = cfg.dip_m * (std::f32::consts::PI * t).sin();
+    let roll = cfg.roll_deg.to_radians() * (std::f32::consts::TAU * t).sin();
+    if dip.is_finite() && roll.is_finite() { (dip, roll) } else { (0.0, 0.0) }
 }
 
 pub fn draw(m: &mut Model, style: WandStyle, v: &WandView) {
@@ -64,7 +89,8 @@ pub fn draw(m: &mut Model, style: WandStyle, v: &WandView) {
     let p = pose(v);
     let glow = style.glow_colour(v.spell);
     let attachment=super::wayfarer::attachment(v);
-    let point=|local:Vec3| attachment.transform_point3(local);
+    let kick=Vec3::new(0.0,0.0,RIG.heat_push.kick(v.motion.heat));
+    let point=|local:Vec3| attachment.transform_point3(local+kick);
 
 
     static STUDIO: LazyLock<bool> = LazyLock::new(|| {
@@ -85,8 +111,34 @@ pub fn draw(m: &mut Model, style: WandStyle, v: &WandView) {
     // which have no emitter material, keep a compact release at the socket.
     if p.cast > 0.04 && !super::wand_sprite::enabled() {
         let tip=Vec3::from_array(crate::viewmodel_review::current().muzzle);
-        m.glow_voxel(point(tip), Vec3::splat(0.008*RIG.scale*(0.4+p.cast)),
-            p.rotation, glow, p.cast*1.6, 1.0);
+        let row = if RIG.head_glow && !RIG.head_glows.is_empty() {
+            Some(RIG.head_glows[style.clamped().head as usize % RIG.head_glows.len()])
+        } else { None };
+        if let Some(h) = row {
+            let pulse = 1.0 + 0.25*(std::f32::consts::TAU*h.pulse_hz*v.time).sin();
+            m.glow_voxel(point(tip), Vec3::splat(h.size_m*RIG.scale*(0.4+p.cast)),
+                p.rotation, glow, p.cast*h.emission*pulse, 1.0);
+        } else {
+            m.glow_voxel(point(tip), Vec3::splat(0.008*RIG.scale*(0.4+p.cast)),
+                p.rotation, glow, p.cast*1.6, 1.0);
+        }
+    }
+    if let Some((slots, cursor)) = DECK.with(|d| d.borrow().clone()) {
+        // Texels along the grip, from the hand towards the muzzle.
+        let family=(RIG.deck_on_family_muzzle||crate::dev_switches::is("VOXEL_WAND_DECK_ON_FAMILY","1"))
+            &&super::wand_sprite::enabled();
+        let tip=if family {super::wand_sprite::muzzle(style)}
+            else {Vec3::from_array(crate::viewmodel_review::current().muzzle)};
+        let n=slots.len().min(8);
+        for (i, colour) in slots.iter().take(n).enumerate() {
+            let on = i == cursor;
+            let t = 0.15 + 0.4 * (i as f32 / 8.0);
+            let proud = if on { 0.005 } else { 0.0 };
+            let at = tip * t + p.rotation * Vec3::new(0.0, proud, 0.0);
+            let k = if on { 1.0 } else { 0.4 };
+            m.glow_voxel(point(at), Vec3::splat(0.005*RIG.scale), p.rotation,
+                [colour[0]*k, colour[1]*k, colour[2]*k], 1.0*k, 1.0);
+        }
     }
     if RIG.left_handed || (RIG.fov_degrees-72.0).abs()>0.001 {
         let focal=36.0f32.to_radians().tan()/(RIG.fov_degrees.clamp(40.0,110.0)*0.5).to_radians().tan();
@@ -143,5 +195,18 @@ mod tests {
             farthest < 1.35,
             "first-person wand reached {farthest:.2} m from the eye"
         );
+    }
+
+    #[test]
+    fn failed_cast_response_is_zero_at_endpoints_and_zero_ticks() {
+        let cfg = super::super::wand_pose::FailedCast { ticks: 22, dip_m: 0.012, roll_deg: 4.0 };
+        assert_eq!(failed_cast_response(cfg, Some(0)), (0.0, 0.0));
+        assert_eq!(failed_cast_response(cfg, Some(22)), (0.0, 0.0));
+        assert_eq!(failed_cast_response(cfg, None), (0.0, 0.0));
+        let (mid_dip, _) = failed_cast_response(cfg, Some(11));
+        assert!((mid_dip - 0.012).abs() < 1e-6);
+        let zero = super::super::wand_pose::FailedCast { ticks: 0, dip_m: 0.012, roll_deg: 4.0 };
+        assert_eq!(failed_cast_response(zero, Some(0)), (0.0, 0.0));
+        assert_eq!(failed_cast_response(zero, Some(5)), (0.0, 0.0));
     }
 }

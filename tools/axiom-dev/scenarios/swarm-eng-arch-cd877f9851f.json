@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-cd877f9851f",
+ "parity": [
+  "ENG-ARCH-CD877F9851F"
+ ],
+ "note": "Inspect player and location after reset to check world loads with the undercrown plan (skip-on-None path) without panic; asserts player section present.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "player",
+    "location"
+   ],
+   "expect": {
+    "player": {
+     "has": "position_m"
+    }
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "player"
+   ],
+   "expect": {
+    "player": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

@@ -112,6 +112,8 @@ pub struct State {
     /// Advancement indices waiting for a toast, oldest first.
     toasts: Vec<usize>,
     toast_left: f32,
+    /// A host copy has arrived; see `adopt`.
+    adopted: bool,
 }
 
 /// UI snapshot published each frame.
@@ -176,7 +178,23 @@ impl State {
         new
     }
 
-    fn tick_toast(&mut self, dt: f32) {
+    /// A co-op guest's records as its host counted them. Unlocks new since the
+    /// last copy queue their toast here; the first copy is the baseline.
+    pub fn adopt(&mut self, host: State) {
+        let fresh = if self.adopted { host.unlocked & !self.unlocked } else { 0 };
+        self.adopted = true;
+        self.stats = host.stats;
+        self.unlocked = host.unlocked;
+        for i in (0..64).filter(|i| fresh & (1u64 << i) != 0) {
+            if self.toasts.is_empty() {
+                self.toast_left = TOAST_SECONDS;
+            }
+            self.toasts.push(i);
+        }
+    }
+
+    /// Ages the toast queue. `step` calls it; a co-op guest, which never steps, calls it per frame.
+    pub fn tick_toast(&mut self, dt: f32) {
         if self.toasts.is_empty() {
             return;
         }
@@ -231,7 +249,17 @@ pub fn step(world: &mut World, player: &Player, dt: f32) {
         s.stats[Stat::Places as usize] |= 1u64 << bit;
     }
     s.tick_toast(dt);
-    if s.check(level) > 0 && world.adventure.sounds.len() < 32 {
+    let before = s.unlocked;
+    let found = s.check(level);
+    // Each advancement pays its experience once, when its bit first sets.
+    let fresh = s.unlocked & !before;
+    let reward: u32 = advancements::table().iter().enumerate().take(64)
+        .filter(|&(i, _)| fresh & (1u64 << i) != 0)
+        .fold(0u32, |sum, (_, a)| sum.saturating_add(a.reward_xp));
+    if world.rules.systems.enabled("advancement_rewards") && reward > 0 {
+        super::progression::grant_xp(world, reward);
+    }
+    if found > 0 && world.adventure.sounds.len() < 32 {
         world.adventure.sounds.push(Event { cue: Cue::Treasure, pos: None, gain: 0.4, pitch: 1.5 });
     }
 }
@@ -249,4 +277,25 @@ static DISCOVERIES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(
 
 pub fn discoveries() -> &'static [String] {
     &DISCOVERIES
+}
+
+const ORE_DISTRIBUTION_RON: &str = include_str!("../../../../assets/ore_distribution.ron");
+
+/// One codex row: where an ore or drop occurs.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct OreRow {
+    pub item: String,
+    pub where_found: String,
+}
+
+static ORE_ROWS: std::sync::LazyLock<Vec<OreRow>> = std::sync::LazyLock::new(|| {
+    ron::from_str(ORE_DISTRIBUTION_RON).unwrap_or_else(|error| {
+        eprintln!("[stats] assets/ore_distribution.ron: {error}");
+        Vec::new()
+    })
+});
+
+/// Rows the player may see: items in `found`, or all when `show_all` (dev builds).
+pub fn ore_browser<'a>(found: &'a [String], show_all: bool) -> impl Iterator<Item = &'static OreRow> + 'a {
+    ORE_ROWS.iter().filter(move |r| show_all || found.iter().any(|f| f == &r.item))
 }

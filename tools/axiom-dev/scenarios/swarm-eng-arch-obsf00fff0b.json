@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obsf00fff0b",
+ "parity": [
+  "ENG-ARCH-OBSF00FFF0B"
+ ],
+ "note": "rad_world_probe already landed (engine.rs RadWorldProbe arm, in describe list); no edit; scenario asserts decay table rows>0 and fresh sources==0. NOT measured.",
+ "steps": [
+  {
+   "op": "rad_world_probe",
+   "expect": {
+    "found": true,
+    "rows": {
+     "gt": 0
+    },
+    "sources": 0,
+    "atoms": 0
+   }
+  }
+ ]
+}

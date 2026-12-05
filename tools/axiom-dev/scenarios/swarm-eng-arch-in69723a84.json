@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in69723a84",
+ "parity": [
+  "ENG-ARCH-IN69723A84"
+ ],
+ "note": "wildlife_probe reports regrowing=0 and regrowth_enabled field after reset (no kills yet).",
+ "steps": [
+  {
+   "op": "wildlife_probe",
+   "expect": {
+    "regrowing": 0,
+    "regrowth_enabled": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

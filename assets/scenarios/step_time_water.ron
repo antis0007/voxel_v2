@@ -1,0 +1,35 @@
+// Fixed-step wall time under a small known cellular load: a 4x4 block of placed
+// water runs 600 timed steps. `step_time` in the summary reports p50/p95/max ms,
+// steps over 8.33 ms and cells stepped per ms (report-only, never hashed). The
+// limits are loose on purpose; tighten them from a measured baseline and add a
+// `Hash` pin from the same run to prove timing leaves state unchanged.
+Scenario(
+    name: "step_time_water",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (2, 4, 0), block: "Water"),
+        Place(offset: (3, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Place(offset: (2, 4, 1), block: "Water"),
+        Place(offset: (3, 4, 1), block: "Water"),
+        Place(offset: (0, 4, 2), block: "Water"),
+        Place(offset: (1, 4, 2), block: "Water"),
+        Place(offset: (2, 4, 2), block: "Water"),
+        Place(offset: (3, 4, 2), block: "Water"),
+        Place(offset: (0, 4, 3), block: "Water"),
+        Place(offset: (1, 4, 3), block: "Water"),
+        Place(offset: (2, 4, 3), block: "Water"),
+        Place(offset: (3, 4, 3), block: "Water"),
+        MeasureStep(ticks: 600),
+        Expect(StepTime(max_over_budget: 600)),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 16)),
+        Expect(Finite),
+    ],
+)

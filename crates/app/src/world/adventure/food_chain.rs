@@ -32,6 +32,18 @@ fn diet(kind: u32) -> Option<&'static Diet> {
 /// One hunting step for every idle predator. Runs after the per-kind ticks
 /// so a predator that noticed the player this frame keeps that focus.
 pub(super) fn hunt(enemies: &mut [Enemy], world: &World, feet: Vec3, dt: f32, fx: &mut Vec<Fx>) {
+    // Large crowds: bucket prey by ground cell so each hunter checks 9 cells,
+    // not every actor. Cell exceeds the longest sense range plus one tick of travel.
+    let cell = TABLE.iter().map(|(_, d)| d.sense_m).fold(1.0_f32, f32::max) + 2.0;
+    let grid = (enemies.len() >= 64).then(|| {
+        let mut g: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
+        for (i, e) in enemies.iter().enumerate() {
+            if e.health > 0.0 {
+                g.entry(((e.pos.x / cell).floor() as i32, (e.pos.z / cell).floor() as i32)).or_default().push(i);
+            }
+        }
+        g
+    });
     for p in 0..enemies.len() {
         let Some(diet) = diet(enemies[p].kind) else { continue };
         let hunter = &enemies[p];
@@ -44,9 +56,21 @@ pub(super) fn hunt(enemies: &mut [Enemy], world: &World, feet: Vec3, dt: f32, fx
         }
         let from = hunter.pos;
         let reach_sq = diet.sense_m * diet.sense_m;
-        let Some(q) = enemies
+        let near: Vec<usize> = match &grid {
+            Some(g) => {
+                let (cx, cz) = ((from.x / cell).floor() as i32, (from.z / cell).floor() as i32);
+                let mut v = Vec::new();
+                for dx in -1..=1 { for dz in -1..=1 {
+                    if let Some(c) = g.get(&(cx + dx, cz + dz)) { v.extend_from_slice(c); }
+                } }
+                v.sort_unstable();
+                v
+            }
+            None => (0..enemies.len()).collect(),
+        };
+        let Some(q) = near
             .iter()
-            .enumerate()
+            .map(|&i| (i, &enemies[i]))
             .filter(|(i, e)| *i != p && e.health > 0.0 && diet.prey.contains(&e.kind))
             .map(|(i, e)| (i, e.pos.distance_squared(from)))
             .filter(|&(_, d)| d < reach_sq)

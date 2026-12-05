@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a02-07",
+ "parity": [
+  "A02-07"
+ ],
+ "note": "Inspects world headless and asserts resident_chunks is 0. This is a weak check: the alloy reaction is gated on forging and has no documented op to observe it.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.resident_chunks": 0
+   }
+  }
+ ]
+}

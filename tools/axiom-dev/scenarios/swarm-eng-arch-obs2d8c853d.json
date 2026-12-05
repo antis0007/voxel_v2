@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs2d8c853d",
+ "parity": [
+  "ENG-ARCH-OBS2D8C853D"
+ ],
+ "note": "observe op gains benchmark_profile (integrated|default) read from a static set by --benchmark-profile=integrated. Compiles; NOT run or measured.",
+ "steps": [
+  {
+   "op": "observe",
+   "expect": {
+    "benchmark_profile": "default"
+   }
+  }
+ ]
+}

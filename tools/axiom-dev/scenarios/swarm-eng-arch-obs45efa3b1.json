@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-obs45efa3b1",
+ "parity": [
+  "ENG-ARCH-OBS45EFA3B1"
+ ],
+ "note": "New read-only op radiation_probe{isotopes,rtg,lots,seed,tick,steps} -> moved,lots,rtg_mw_before,rtg_mw_after,steps. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "radiation_probe",
+   "rtg": [
+    [
+     "U",
+     5
+    ]
+   ],
+   "lots": [
+    [
+     "U",
+     3
+    ]
+   ],
+   "steps": 0,
+   "expect": {
+    "rtg_mw_before": 15,
+    "rtg_mw_after": 15,
+    "moved": 0
+   }
+  }
+ ]
+}

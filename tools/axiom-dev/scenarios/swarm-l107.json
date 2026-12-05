@@ -1,0 +1,20 @@
+{
+ "id": "swarm-l107",
+ "parity": [
+  "L107"
+ ],
+ "note": "Inspects world section and checks the generator field is present. The variants gate (647) is dormant, so this proves no variant behaviour.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.generator": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

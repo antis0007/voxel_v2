@@ -1,0 +1,47 @@
+{
+ "id": "swarm-a03-06",
+ "parity": [
+  "A03-06"
+ ],
+ "note": "link_probe: price_travel gives positive cost for a near anchor pair and OutOfRange refusal for a 1,000,000-block pair.",
+ "steps": [
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    0,
+    0
+   ],
+   "dst": [
+    2,
+    0,
+    0
+   ],
+   "owner": 1,
+   "frequency": 5,
+   "expect": {
+    "travel.cost": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    0,
+    0
+   ],
+   "dst": [
+    1000000,
+    0,
+    0
+   ],
+   "owner": 1,
+   "frequency": 5,
+   "expect": {
+    "travel.refusal": "OutOfRange"
+   }
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "id": "swarm-eng-arch-infcf64e55",
+ "parity": [
+  "ENG-ARCH-INFCF64E55"
+ ],
+ "note": "tune mesh_near_guard true/false/null toggles the near guard for the session (default follows the switch) for orbit A/B runs. Unmeasured: near_evicted 0 with guard on, near_spared>0, mesh pctl flat",
+ "steps": [
+  {
+   "op": "tune",
+   "values": {
+    "mesh_near_guard": true
+   },
+   "expect": {
+    "near_guard": true
+   }
+  },
+  {
+   "op": "tune",
+   "values": {
+    "mesh_evict_reset_counters": true
+   },
+   "expect": {
+    "near_guard": true,
+    "near_evicted": 0,
+    "near_spared": 0,
+    "near_guard_check.far_first_after": true
+   }
+  },
+  {
+   "op": "tune",
+   "values": {
+    "mesh_near_guard": false
+   },
+   "expect": {
+    "near_guard": false
+   }
+  },
+  {
+   "op": "tune",
+   "values": {
+    "mesh_near_guard": null
+   },
+   "expect": {
+    "applied": "live"
+   }
+  }
+ ]
+}

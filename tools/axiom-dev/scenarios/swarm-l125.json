@@ -1,0 +1,16 @@
+{
+ "id": "swarm-l125",
+ "parity": [
+  "L125"
+ ],
+ "note": "Sets time of day to 0.25 and expects time_of_day 0.25. This checks the clock only, not season length, because no op exposes the season.",
+ "steps": [
+  {
+   "op": "time",
+   "fraction": 0.25,
+   "expect": {
+    "time_of_day": 0.25
+   }
+  }
+ ]
+}

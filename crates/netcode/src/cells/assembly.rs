@@ -80,3 +80,47 @@ impl AssemblyBaseline {
         Ok(Self { id, revision, bounds: [min, max], bricks })
     }
 }
+
+#[cfg(test)]
+mod mutation_tests {
+    use super::*;
+
+    fn next(s: &mut u64) -> u64 {
+        *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    #[test]
+    fn decode_survives_seeded_mutations_truncations_and_garbage() {
+        let mut cells = Box::new([0u32; BRICK_CELLS]);
+        cells[3] = 7;
+        let base = AssemblyBaseline {
+            id: 5,
+            revision: 2,
+            bounds: [IVec3::ZERO, IVec3::new(1, 0, 0)],
+            bricks: vec![(IVec3::new(1, 0, 0), cells)],
+        };
+        let mut bytes = Vec::new();
+        base.encode(&mut bytes);
+        let mut s = 0xA55E_u64;
+        for cut in 0..bytes.len() {
+            let _ = AssemblyBaseline::decode(&bytes[..cut]);
+        }
+        for _ in 0..2000 {
+            let mut m = bytes.clone();
+            for _ in 0..=(next(&mut s) % 4) {
+                let i = next(&mut s) as usize % m.len();
+                m[i] = next(&mut s) as u8;
+            }
+            let _ = AssemblyBaseline::decode(&m);
+        }
+        for _ in 0..500 {
+            let n = next(&mut s) as usize % 96;
+            let g: Vec<u8> = (0..n).map(|_| next(&mut s) as u8).collect();
+            let _ = AssemblyBaseline::decode(&g);
+        }
+    }
+}

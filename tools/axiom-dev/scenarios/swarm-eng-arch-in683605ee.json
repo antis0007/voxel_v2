@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in683605ee",
+ "parity": [
+  "ENG-ARCH-IN683605EE"
+ ],
+ "note": "planet_terrain_probe flatiron_fold_facets_ab: same-grid fold-facet off/on A/B (riser, face_bands, median_slope, bed variety deltas). Terrain unchanged. Deltas NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "generator": 736,
+   "seed": 1,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "flatiron_fold_facets_ab": true,
+   "expect": {
+    "flatiron_fold_facets_ab.applies": true,
+    "flatiron_fold_facets_ab.switch_on": false
+   }
+  }
+ ]
+}

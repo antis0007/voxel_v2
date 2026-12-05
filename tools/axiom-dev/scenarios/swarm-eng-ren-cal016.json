@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-ren-cal016",
+ "parity": [
+  "ENG-REN-CAL016"
+ ],
+ "note": "Removed always-true prepass guards: terrain_prepass_available deleted, prepass pipelines always built, frame filter is !paused. Output unchanged; hills-orbit p95 NOT measured.",
+ "steps": [
+  {
+   "op": "observe",
+   "expect": {
+    "render.terrain_prepass": 1
+   }
+  }
+ ]
+}

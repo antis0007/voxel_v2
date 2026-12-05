@@ -6,7 +6,7 @@ use glam::IVec3;
 use std::collections::{HashMap, VecDeque};
 
 /// Message tag for packed cell deltas.
-pub const TAG: u8 = 28;
+pub const TAG: u8 = super::AppTag::Deltas.byte();
 /// Whole message budget, matching the RON replication messages.
 const PACKET: usize = 900;
 /// Chunk coordinate (3 x i32) and cell count (u16).

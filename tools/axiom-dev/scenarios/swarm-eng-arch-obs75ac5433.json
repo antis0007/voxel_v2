@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-obs75ac5433",
+ "parity": [
+  "ENG-ARCH-OBS75AC5433"
+ ],
+ "note": "New read-only op moderator_probe {waters:[u32]} -> {weights,sum} via factory::moderator_weight (64+ gives 2, 8+ gives 1). Compiles; NOT run or measured.",
+ "steps": [
+  {
+   "op": "moderator_probe",
+   "waters": [
+    7,
+    8,
+    63,
+    64,
+    100
+   ],
+   "expect": {
+    "weights.0": 0,
+    "weights.1": 1,
+    "weights.2": 1,
+    "weights.3": 2,
+    "weights.4": 2,
+    "sum": 6
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+// Energy failure ledger: limit in fixed units, loss share in permille.
+// residue_mass / residue_species (optional, default none): waste a failure
+// leaves in the machine while the failure_cooldown system is on. 1000 mass
+// packs into one waste item; species 1 is soot.
+[
+    (form: "kinetic", limit: 4000, loss_permille: 50, failure: "shear", residue: "scrap", cooldown_ticks: 40, residue_mass: 1000, residue_species: 1),
+    (form: "electric", limit: 8000, loss_permille: 20, failure: "burnout", residue: "scrap", cooldown_ticks: 60, residue_mass: 1000, residue_species: 1),
+    (form: "heat", limit: 6000, loss_permille: 40, failure: "meltdown", residue: "scrap", cooldown_ticks: 70, residue_mass: 1000, residue_species: 1),
+    (form: "mana", limit: 5000, loss_permille: 60, failure: "backlash", residue: "scrap", cooldown_ticks: 50),
+    (form: "neutron", limit: 3000, loss_permille: 80, failure: "containment breach", residue: "scrap", cooldown_ticks: 90),
+    (form: "radiation", limit: 2000, loss_permille: 70, failure: "contamination", residue: "scrap", cooldown_ticks: 90),
+    (form: "exotic", limit: 1000, loss_permille: 100, failure: "collapse", residue: "scrap", cooldown_ticks: 100),
+    (form: "fortron", limit: 12000, loss_permille: 150, failure: "field collapse", residue: "scrap", cooldown_ticks: 80),
+    (form: "pressure", limit: 60000, loss_permille: 30, failure: "rupture", residue: "scrap", cooldown_ticks: 80),
+]

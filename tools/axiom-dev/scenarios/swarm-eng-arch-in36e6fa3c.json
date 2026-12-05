@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in36e6fa3c",
+ "parity": [
+  "ENG-ARCH-IN36E6FA3C"
+ ],
+ "note": "120-frame shadow ring (per-cascade whole/staged/patched + CAUSE_* frame counts) recorded in apply_update_if_needed; read-only shadow_stats op. Compiles only; owner measures whole_draws.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "expect": {
+    "capacity": 120,
+    "reset": true
+   }
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "capacity": 120,
+    "frames": 0,
+    "whole_draws": 0,
+    "causes.force": 0,
+    "reset": false
+   }
+  }
+ ]
+}

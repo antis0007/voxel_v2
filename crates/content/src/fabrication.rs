@@ -18,6 +18,9 @@ pub struct Fabrication {
     pub output: (usize, u32),
     pub ticks: u32,
     pub power: u32,
+    /// Experience levels the player pays when a batch completes; 0 for none.
+    #[serde(default)]
+    pub levels: u32,
 }
 
 pub fn parse(text: &str) -> Result<Vec<Fabrication>, Vec<String>> {
@@ -42,6 +45,7 @@ pub fn validate(rows: &[Fabrication]) -> Vec<String> {
         if !(1..=MAX_TICKS).contains(&row.ticks) || !(1..=CONSUMER_BUFFER).contains(&row.power) {
             errors.push(format!("Recipe {index}: invalid duration or power"));
         }
+        if row.levels > 30 { errors.push(format!("Recipe {index}: invalid experience cost")); }
     }
     errors
 }

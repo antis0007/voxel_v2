@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in6297d11d",
+ "parity": [
+  "ENG-ARCH-IN6297D11D"
+ ],
+ "note": "flower_structures_ab adds sweep: same A/B over 8 fixed sites, mean riser/bed deltas on hit sites. Gen unchanged. Owner: check sites_hit>=1, both means >0 on 736/737 (not measured)",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "flower_structures_ab": true,
+   "expect": {
+    "flower_structures_ab.applies": true,
+    "flower_structures_ab.switch_on": false,
+    "flower_structures_ab.sweep.sites": 8,
+    "flower_structures_ab.sweep.within_bound": true,
+    "flower_structures_ab.sweep.peak_lift_m": {
+     "le": 65
+    }
+   }
+  }
+ ]
+}

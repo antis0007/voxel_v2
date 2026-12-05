@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs9988b43a",
+ "parity": [
+  "ENG-ARCH-OBS9988B43A"
+ ],
+ "note": "blade_probe gains optional conductive override on hypothetical blade; reply unchanged. Compiles; not run or measured. Weather strike forcing still missing.",
+ "steps": [
+  {
+   "op": "blade_probe",
+   "conductive": true,
+   "expect": {
+    "conductive": true,
+    "hypothetical": true
+   }
+  },
+  {
+   "op": "blade_probe",
+   "expect": {
+    "conductive": false,
+    "hypothetical": false
+   }
+  }
+ ]
+}

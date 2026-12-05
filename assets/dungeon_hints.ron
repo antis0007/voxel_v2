@@ -10,6 +10,7 @@
         (when: SmallLocks, text: "Small Keys: side caches"),
         (when: GreatLock, text: "Great Key: deep cache"),
         (when: Always, text: "Keys Held: {held}"),
+        (when: Shortcuts, text: "Barred Doors: far side"),
         (when: Mechanisms, text: "Bronze plates: hatches"),
         (when: Mechanisms, text: "Buttons: nearby doors"),
         (when: Mechanisms, text: "Odd masonry: annexes"),

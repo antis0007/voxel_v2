@@ -1,0 +1,10 @@
+// Perk tree spent from experience points. Bit index = row index (saved; never reorder, append only).
+// requires: row index that must be unlocked first. Percent fields stack additively.
+(
+    perks: [
+        (name: "Lean Stomach", cost_xp: 30, requires: None, drain_pct: 10, xp_pct: 0),
+        (name: "Quick Learner", cost_xp: 40, requires: None, drain_pct: 0, xp_pct: 10),
+        (name: "Frugal Body", cost_xp: 80, requires: Some(0), drain_pct: 15, xp_pct: 0),
+        (name: "Deep Learner", cost_xp: 100, requires: Some(1), drain_pct: 0, xp_pct: 15),
+    ],
+)

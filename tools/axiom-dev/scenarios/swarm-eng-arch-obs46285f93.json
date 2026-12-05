@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs46285f93",
+ "parity": [
+  "ENG-ARCH-OBS46285F93"
+ ],
+ "note": "sim_thread_probe {} reply gains grouped_xor_unbounded (grouped_budget xor per_step_unbounded). Compiles; not run or measured. Owner: fresh group_size==1, per_step_unbounded true.",
+ "steps": [
+  {
+   "op": "sim_thread_probe",
+   "expect": {
+    "group_size": 1,
+    "per_step_unbounded": true,
+    "grouped_xor_unbounded": true
+   }
+  }
+ ]
+}

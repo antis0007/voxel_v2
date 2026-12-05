@@ -1,0 +1,24 @@
+// Steps-per-frame replay check with the drainage step quota on: the same pour as
+// frame_steps_one_drainage_quota.ron at four steps per frame. With the quota on, drainage is
+// capped per 120 Hz tick and the shared frame budget has no wall deadline, so TraceMatches
+// should report no diverging tick. The quota switch is put back when the run ends.
+Scenario(
+    name: "frame_steps_four_drainage_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        DrainageStepQuota(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_drainage_quota.ron")),
+    ],
+)

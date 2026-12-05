@@ -1,0 +1,21 @@
+{
+ "id": "swarm-qol-05",
+ "parity": [
+  "QOL-05"
+ ],
+ "note": "Switch death_grave on via systems op; reply lists sources and sidecar fields confirming the system exists and the switch is accepted.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "death_grave": true
+   },
+   "expect": {
+    "source": "assets/systems.ron",
+    "sidecar": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

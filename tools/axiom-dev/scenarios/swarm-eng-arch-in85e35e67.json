@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in85e35e67",
+ "parity": [
+  "ENG-ARCH-IN85E35E67"
+ ],
+ "note": "ripple_probe after reset: cpu cuts default off, column limit uncut, ripple field empty (cells 0).",
+ "steps": [
+  {
+   "op": "ripple_probe",
+   "expect": {
+    "cpu_cuts": false,
+    "cut": false,
+    "empty": true,
+    "cells": 0
+   }
+  }
+ ]
+}

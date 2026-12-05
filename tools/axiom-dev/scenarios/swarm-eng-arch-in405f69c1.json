@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in405f69c1",
+ "parity": [
+  "ENG-ARCH-IN405F69C1"
+ ],
+ "note": "Preset already turns on sleep stamps (sync_low_power, step, probe, scenarios); this adds hover text. Compile only; owner must measure TraceMatches, cells_stepped, MeasureStep p95",
+ "steps": [
+  {
+   "op": "water_probe",
+   "low_power": true,
+   "expect": {
+    "low_power": true,
+    "sleep_stamps": true,
+    "stamp_cap": 65536
+   }
+  },
+  {
+   "op": "water_probe",
+   "low_power": false,
+   "expect": {
+    "low_power": false,
+    "sleep_stamps": false
+   }
+  }
+ ]
+}

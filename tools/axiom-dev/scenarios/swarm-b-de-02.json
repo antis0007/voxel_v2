@@ -1,0 +1,49 @@
+{
+ "id": "swarm-b-de-02",
+ "parity": [
+  "B-DE-02"
+ ],
+ "note": "Places two InductionCells, binds pylon_to on one via machine_test, steps 600 ticks, asserts end.status is present/ne sentinel (weak smoke check; link not directly observable).",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "InductionCell"
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    4,
+    40,
+    0
+   ],
+   "kind": "InductionCell"
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "InductionCell",
+   "set": {
+    "pylon_to": [
+     4,
+     40,
+     0
+    ]
+   },
+   "ticks": 600,
+   "expect": {
+    "end.status": {
+     "ne": "__none__"
+    }
+   }
+  }
+ ]
+}

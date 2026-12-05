@@ -654,7 +654,7 @@ fn vault_heap(seed: u32, inner: f32, sx: f32, dz: f32) -> f32 {
     2.6 * back * (1.0 - (dz / 4.0).powi(2)) + 0.6 * value_noise2(sx / 2.0, dz / 2.0, seed ^ DUNE)
 }
 
-fn gallery_inside(pl: &Plan, p: IVec3, m: Vec3, vm: f32) -> Option<BlockId> {
+fn gallery_inside(pl: &Plan, p: IVec3, m: Vec3, vm: f32, ornate: bool) -> Option<BlockId> {
     let seed = pl.seed;
     let (half, bay_len) = (pl.l.gallery_half, pl.l.gallery_bay);
     let inner = half + 1.0;
@@ -664,6 +664,21 @@ fn gallery_inside(pl: &Plan, p: IVec3, m: Vec3, vm: f32) -> Option<BlockId> {
         // Columns at each bay line, a step in from the walls.
         let bay = ((m.z - GALLERY_Z0) / bay_len).floor();
         let zb = GALLERY_Z0 + bay * bay_len;
+        if ornate && bay > 0.0 {
+            let palette = crate::romantic::Palette {
+                stone: BlockId::LapisBrick, shaft: BlockId::CarvedSandstone,
+                trim: BlockId::GildedRelief, floor: BlockId::InlaidMarble,
+            };
+            let dz = m.z - (zb + 0.5);
+            if let Some(b) = crate::romantic::column(Vec3::new(ax-(half-1.3),hf,dz), pl.l.gallery_wall, 0.65, palette) { return Some(b); }
+            // Vault ribs span above the aisle; gold is concentrated at the
+            // spring and keystones instead of covering every wall equally.
+            if dz.abs() < 0.6 && hf > pl.l.gallery_wall * 0.55 {
+                let rise = ((hf-pl.l.gallery_wall*0.55)/(pl.l.gallery_dome+1.6)).max(0.0);
+                let arch = (m.x/(half-1.0)).powi(2)+rise.powi(2);
+                if (0.83..1.18).contains(&arch) { return Some(if ax < 0.8 { BlockId::GildedRelief } else { BlockId::CarvedSandstone }); }
+            }
+        }
         if bay > 0.0 && (ax - (half - 1.5)).abs() < 0.5 && (m.z - (zb + 0.5)).abs() < 0.5 {
             return Some(if (3.5..4.5).contains(&hf) { BlockId::GildedRelief } else { BlockId::CarvedSandstone });
         }
@@ -1464,7 +1479,7 @@ pub fn block(cfg: &WorldSampleConfig, p: IVec3) -> BlockId {
     let hoard_reach = pl.hoard_z + pl.l.hoard_rz * 1.2;
     let grotto_near = m.z > pl.grotto_z - pl.l.grotto_r * 1.35;
     let inside = if m.z < STAIR_Z.1 + 1.0 { arrival_inside(p, m, vm, s) } else { None }
-        .or_else(|| if m.z < pl.gallery_end + 1.0 { gallery_inside(pl, p, m, vm) } else { None })
+        .or_else(|| if m.z < pl.gallery_end + 1.0 { gallery_inside(pl, p, m, vm, cfg.generator_version == engine_voxel::ROMANTIC_REALMS_GENERATOR) } else { None })
         .or_else(|| if m.z > pl.gallery_end - 1.0 && m.z < hoard_reach { hoard_inside(pl, p, m, vm) } else { None })
         .or_else(|| passage_inside(pl, p, m, vm, s))
         .or_else(|| if grotto_near { grotto_inside(pl, p, m, vm, s) } else { None });

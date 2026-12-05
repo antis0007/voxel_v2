@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-mag-10",
+ "parity": [
+  "ENG-MAG-10"
+ ],
+ "note": "Spell table lists Seeking shot (105) and a wand build with Spark plus 105 evaluates headlessly; the reply carries homing in mods_summary.",
+ "steps": [
+  {
+   "op": "spells",
+   "expect": {
+    "data.empty": 8
+   }
+  },
+  {
+   "op": "wand",
+   "build": {
+    "tier": 2,
+    "mode": 0,
+    "rank": 0,
+    "seed": 0,
+    "slots": [
+     105,
+     0
+    ]
+   }
+  }
+ ]
+}

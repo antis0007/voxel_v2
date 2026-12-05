@@ -1,0 +1,38 @@
+{
+ "id": "swarm-b-ae2-06",
+ "parity": [
+  "B-AE2-06"
+ ],
+ "note": "Crusher with huge input and no output clear runs until output is full; recipe_probe at the crusher expects missing 'Blocked: output full'.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 100000,
+    "input": {
+     "Tin ingots": 3000
+    }
+   },
+   "ticks": 20000
+  },
+  {
+   "op": "recipe_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": true,
+    "has_process": true,
+    "missing": "Blocked: output full"
+   }
+  }
+ ]
+}

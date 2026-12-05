@@ -31,7 +31,7 @@ pub fn drag_input(ctx: &egui::Context, input: &mut egui::RawInput) {
         return;
     };
     input.focused = true;
-    let mut review = DRAG.lock().unwrap();
+    let mut review = DRAG.lock().unwrap_or_else(|e| e.into_inner());
     let elapsed = review
         .started
         .get_or_insert_with(std::time::Instant::now)
@@ -78,7 +78,7 @@ pub fn drag_input(ctx: &egui::Context, input: &mut egui::RawInput) {
 }
 
 pub fn check_drag(creative: &crate::creative::CreativeState, dragging: bool) {
-    let mut review = DRAG.lock().unwrap();
+    let mut review = DRAG.lock().unwrap_or_else(|e| e.into_inner());
     let step = review.last_step.unwrap_or(0);
     let checkpoint = if step >= 28 {
         4
@@ -131,7 +131,7 @@ pub fn mode() -> &'static str {
 pub fn motion_camera(player: &mut Player, scale: f32, elapsed: f32) {
     camera(player, scale);
     if mode() == "station" {
-        station_camera(player, scale, ((elapsed / 3.0) as usize).min(3));
+        station_camera(player, scale, ((elapsed / 3.0) as usize).min(4));
         return;
     }
     if mode() == "motion" {
@@ -145,15 +145,33 @@ pub fn motion_camera(player: &mut Player, scale: f32, elapsed: f32) {
 /// Generated-wing poses in metres: spine, airlock, hull from outside, trade room.
 /// The habitat sits at (0, 100, 0); the wing starts 29 m along +x.
 fn station_camera(player: &mut Player, scale: f32, phase: usize) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    // `VOXEL_REVIEW_FLAT_WING=1` builds the drum and flat wing the poses below were set for.
+    let deck = std::env::var_os("VOXEL_REVIEW_FLAT_WING").is_none();
     let (pos, yaw, pitch) = match phase {
+        // Ring deck, bore axis along +x at y = 116: down the bore from the lift end.
+        0 if deck => (Vec3::new(12.0, 101.5, 0.0), FRAC_PI_2, 0.10),
+        // From the arrival strip, past the cargo booth, at the airlock hatch six metres up the floor.
+        1 if deck => (Vec3::new(31.0, 100.1, -1.0), 3.97, 0.10),
+        // Feet on the spine corridor floor, 18 m of arc up the wall, looking on round the ring.
+        2 if deck => (Vec3::new(24.5, 109.1, 14.43), PI, 0.0),
+        // Back down the bore from the far endcap.
+        3 if deck => (Vec3::new(36.0, 104.0, 0.0), -FRAC_PI_2, 0.30),
+        // From the weightless axis straight at the rooms on the side wall.
+        _ if deck => (Vec3::new(24.0, 114.0, 0.0), PI, 0.0),
         0 => (Vec3::new(38.0, 100.05, 0.5), -std::f32::consts::FRAC_PI_2, -0.05),
         1 => (Vec3::new(35.5, 100.05, -0.5), std::f32::consts::FRAC_PI_2, -0.05),
         2 => (Vec3::new(52.0, 102.4, -34.0), 0.0 + std::f32::consts::PI, -0.12),
-        _ => (Vec3::new(44.0, 100.05, 0.5), -std::f32::consts::FRAC_PI_2, -0.05),
+        3 => (Vec3::new(44.0, 100.05, 0.5), -std::f32::consts::FRAC_PI_2, -0.05),
+        // Down the length of the spun drum, from just inside the cabin-side endcap.
+        _ => (Vec3::new(12.0, 101.5, 0.0), std::f32::consts::FRAC_PI_2, -0.05),
     };
-    player.pos = pos / scale; // feet; the eye sits above
-    player.yaw = yaw;
-    player.pitch = pitch;
+    // `VOXEL_REVIEW_CAMERA` (applied by `camera`) replaces the phase pose.
+    if std::env::var_os("VOXEL_REVIEW_CAMERA").is_none() {
+        player.pos = pos / scale; // feet; the eye sits above
+        player.yaw = yaw;
+        player.pitch = pitch;
+    }
     player.vel = Vec3::ZERO;
     player.flying = true;
     player.fly_mode = FlyMode::Noclip;
@@ -179,7 +197,9 @@ pub fn camera(player: &mut Player, scale: f32) {
     };
     // VOXEL_REVIEW_DIST=<m> overrides the stand-off, for close torch-on-wall reads.
     let z_dist = std::env::var("VOXEL_REVIEW_DIST").ok().and_then(|v| v.parse().ok()).unwrap_or(z_dist);
-    player.pos = if mode() == "factory" {
+    player.pos = if crate::bin_review::enabled() {
+        Vec3::new(0.5, 100.10, 2.65) / scale
+    } else if mode() == "factory" {
         Vec3::new(-0.5, 101.0, 3.6) / scale
     } else {
         Vec3::new(0.5 * scale, 100.0, z_dist + 0.5 * scale) / scale
@@ -286,8 +306,10 @@ fn install_factory(world: &mut World) {
     use crate::world::factory::multiblock;
     for (kind, x, fuel) in [(Kind::CokeOven, -3, 3usize), (Kind::BlastFurnace, 1, factory::COKE)] {
         let p = at(x, 1, -5);
-        for c in multiblock::shell(kind, p, IVec3::NEG_Z, n) {
-            factory::fixture_place(world, c, multiblock::brick_kind(kind).unwrap());
+        if let Some(brick) = multiblock::brick_kind(kind) {
+            for c in multiblock::shell(kind, p, IVec3::NEG_Z, n) {
+                factory::fixture_place(world, c, brick);
+            }
         }
         if let Some(c) = factory::fixture_place(world, p, kind) {
             c.input[fuel] = 8 * 64;
@@ -327,11 +349,14 @@ fn install_factory(world: &mut World) {
         }
     }
     if let Some(a) = factory::fixture_place(world, at(-5, 0, -1), Kind::Assembler) {
-        let generator = crate::world::inventory::all_recipes()
+        if let Some(generator) = crate::world::inventory::all_recipes()
             .iter()
             .position(|r| r.output.item == crate::world::inventory::Item::Block(Kind::Generator.block()))
-            .unwrap();
-        a.target = generator as u32 + 1;
+        {
+            a.target = generator as u32 + 1;
+        } else {
+            eprintln!("[torch-review] generator recipe missing; assembler target not set");
+        }
         a.input[6] = 8 * 128;
         a.input[8] = 8 * 128;
         a.energy = 40;
@@ -346,6 +371,10 @@ fn install_factory(world: &mut World) {
 }
 
 pub fn install(world: &mut World) {
+    if crate::bin_review::enabled() {
+        crate::bin_review::install(world);
+        return;
+    }
     if matches!(mode(), "combustion" | "station") {
         use crate::world::orbital::habitat;
         assert_eq!(world.voxel_scale.meters(), 1.0, "combustion review uses metre voxels");
@@ -403,6 +432,24 @@ pub fn install(world: &mut World) {
         install_factory(world);
         return;
     }
+    if mode() == "room" {
+        // Closed plank room (floor, walls, roof) with one small window in the
+        // -z wall and a door in the +x wall: interiors should need lamps.
+        let mut edits = Vec::new();
+        for x in -4..=4 {
+            for z in -5..=4 {
+                for y in 99..=104 {
+                    let shell = x == -4 || x == 4 || z == -5 || z == 4 || y == 99 || y == 104;
+                    let window = z == -5 && (0..=1).contains(&x) && y == 101;
+                    let door = x == 4 && z == 0 && (100..=101).contains(&y);
+                    let block = if shell && !window && !door { BlockId::Planks } else { BlockId::Air };
+                    edits.push((IVec3::new(x, y, z), block));
+                }
+            }
+        }
+        world.set_many(&edits);
+        return;
+    }
     let scale = world.voxel_scale.meters();
     let n = (1.0 / scale) as i32;
     let mut edits = Vec::new();
@@ -419,9 +466,11 @@ pub fn install(world: &mut World) {
             }
         }
     }
-    edits.push((IVec3::new(-n, 100 * n, 0), BlockId::Torch));
-    edits.push((IVec3::new(n, 101 * n, 0), BlockId::TorchWallSouth));
+    let torch_tier=std::env::var("VOXEL_REVIEW_TORCH_TIER").ok().and_then(|v|v.parse::<u8>().ok()).unwrap_or(0).min(2);
+    edits.push((IVec3::new(-n, 100 * n, 0), BlockId::Torch.with_torch_tier(torch_tier)));
+    edits.push((IVec3::new(n, 101 * n, 0), BlockId::TorchWallSouth.with_torch_tier(torch_tier)));
     world.set_many(&edits);
+    if let Ok(c) = std::env::var("VOXEL_REVIEW_FIRE_C").unwrap_or_default().parse::<f32>() { crate::fire_style::review_temperature(world, c); }
     // Representative collected/refined stacks for the inventory capture.
     for (i, count) in [(0, 1536), (3, 320), (4, 160), (6, 640), (12, 64), (18, 96)] {
         world.expedition.resources[i] = count;
@@ -440,7 +489,7 @@ pub fn install(world: &mut World) {
     let fresh = std::env::var_os("VOXEL_REVIEW_FRESH").is_some();
     world.inventory.hotbar[0] = if fresh { None } else { Some(ItemStack::new(Item::Weapon(2), 1)) };
     world.inventory.hotbar[1] = Some(ItemStack::new(Item::Food(FoodKind::RoastedCap), 6));
-    world.inventory.hotbar[2] = Some(ItemStack::new(Item::Block(BlockId::Torch), 24));
+    world.inventory.hotbar[2] = Some(ItemStack::new(Item::Block(BlockId::Torch.with_torch_tier(torch_tier)), 24));
     world.inventory.hotbar[3] = Some(ItemStack::new(Item::Block(BlockId::StoneBricks), 48));
     // A held wand puts the spell deck and mana instrument on screen in phase 2.
     if !fresh {
@@ -476,7 +525,10 @@ pub fn install(world: &mut World) {
 pub fn combustion_phase(world: &mut World, phase: usize) {
     let torch = IVec3::new(15, 102, 0);
     let habitat = &mut world.orbital.habitats.habitats[0];
-    let index = habitat.index(torch - habitat.origin).expect("review torch inside habitat");
+    let Some(index) = habitat.index(torch - habitat.origin) else {
+        eprintln!("[torch-review] torch outside habitat");
+        return;
+    };
     habitat.gas[index] = if phase == 1 { [0.0; 2] } else { [21_278.25, 80_046.75] };
     let side = torch + IVec3::X;
     let block = if phase == 0 { BlockId::Water } else { BlockId::Air };
@@ -492,6 +544,8 @@ pub fn apply_survival_phase(
     egui_ctx: &egui::Context,
     phase: usize,
 ) {
+    let craft_review = std::env::var("VOXEL_REVIEW_COPPER_HELM").as_deref() == Ok("1");
+    let phase = if craft_review { 7 } else { phase };
     player.flying = false;
     creative.show_panel = false;
     creative.tool = crate::creative::ToolKind::Hand;
@@ -597,7 +651,19 @@ pub fn apply_survival_phase(
                 world.factory.bench = Some(bench);
                 let _ = world.inventory.try_insert(ItemStack::new(Item::Block(BlockId::Planks), 8));
                 let _ = world.inventory.try_insert(ItemStack::new(Item::Resource(4), 8));
-                if let Some(bed) = all_recipes().iter().find(|r| r.name == "Bed") {
+                if craft_review {
+                    world.inventory = crate::world::inventory::SurvivalInventory::empty();
+                    let _ = world.inventory.try_insert(ItemStack::new(Item::Resource(6), 4));
+                    let _ = world.inventory.try_insert(ItemStack::new(Item::Resource(4), 2));
+                    if let Some(helm) = all_recipes().iter().find(|r| r.name == "Copper helm") {
+                        let staged = world.inventory.stage_recipe_into_grid(helm, true);
+                        let matched = world.inventory.matching_grid_recipe(true).map(|(r, _)| r.name);
+                        let produced = world.inventory.craft_from_grid(true, true);
+                        let displayed = world.inventory.stage_recipe_into_grid(helm, true);
+                        eprintln!("[crafting-review] requested=Copper helm staged={staged} matched={matched:?} produced={produced:?} displayed={displayed} copper={} fibre={}",
+                            world.inventory.count_item(Item::Resource(6)), world.inventory.count_item(Item::Resource(4)));
+                    }
+                } else if let Some(bed) = all_recipes().iter().find(|r| r.name == "Bed") {
                     world.inventory.stage_recipe_into_grid(bed, true);
                     world.inventory.stage_recipe_into_grid(bed, true);
                 }

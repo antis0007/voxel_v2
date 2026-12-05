@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in54d75700",
+ "parity": [
+  "ENG-ARCH-IN54D75700"
+ ],
+ "note": "Planet terrain probe with seed 74 and generator 737 plus crestal_grabens_ab; checks the reply has the new switch_on field (a bool, so ne 2 holds) and that the A/B ran.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 737,
+   "radius_m": 512,
+   "step_m": 32,
+   "x": 0,
+   "z": 0,
+   "crestal_grabens_ab": true,
+   "expect": {
+    "crestal_grabens_ab.switch_on": {
+     "ne": 2
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+// Enemy kinds that predate bestiary.ron: (kind, stats). Edit here, not in Rust.
+// `health` is left out for bosses; their health comes from the boss module.
+[
+    (2, (name: Some("Arcane Wisp"), health: Some(35.0), tall: false, flying: true, brawler: false, body_height: 0.85, body_half_width: 0.28)),
+    (3, (name: Some("Burrow Beetle"), health: Some(54.0), tall: false, flying: false, brawler: true, body_height: 0.85, body_half_width: 0.28)),
+    (6, (health: None, tall: true, flying: false, brawler: false, body_height: 2.6, body_half_width: 0.52)),
+    (7, (health: None, tall: true, flying: false, brawler: false, body_height: 2.6, body_half_width: 0.52)),
+    (8, (health: None, tall: true, flying: false, brawler: false, body_height: 2.9, body_half_width: 1.0)),
+    (9, (name: Some("Gravelback Colossus"), health: Some(210.0), tall: true, flying: false, brawler: true, body_height: 2.1, body_half_width: 0.64)),
+]

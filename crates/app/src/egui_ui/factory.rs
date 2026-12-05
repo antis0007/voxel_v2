@@ -62,18 +62,59 @@ fn block_slot(ui: &mut egui::Ui, material: Material, count: u32) {
 }
 
 fn quarry_settings(ui: &mut egui::Ui, pos: IVec3, node: &Node, size: i32, action: &mut UiAction) {
+    let size = size.max(1);
+    let path = quarry::Path::new(pos, node, size);
     if node.kind == Kind::Quarry {
-        ui.small("Width");
-    }
-    mode_picker(ui, pos, node, action);
-    if node.kind == Kind::Quarry {
-        ui.horizontal(|ui| {
-            for (label, enabled) in [("Blocks", false), ("Placer", true)] {
-                if ui.selectable_label(node.placer.enabled == enabled, label).clicked() {
-                    *action = UiAction::Factory(Action::SetPlacer(pos, enabled));
+        let mut settings = node.quarry;
+        let (mut width, mut length) = ((path.width / size) as u8, (path.length / size) as u8);
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Footprint");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Rectangle, "Rectangle");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Ellipse, "Ellipse");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Bowl, "Bowl");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Sphere, "Sphere");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Dome, "Dome");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Tunnel, "Tunnel");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Fortress, "Moat ring");
+            ui.selectable_value(&mut settings.shape, quarry::Shape::Face, "Face cut")
+                .on_hover_text("Removes terrain from this floor upward, moving forward");
+            for side in quarry::WIDTHS.map(|value| value as u8) {
+                if ui.small_button(format!("{side} × {side} m")).clicked() {
+                    (width, length) = (side, side);
                 }
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            let widths = quarry::MIN_WIDTH_M..=quarry::MAX_WIDTH_M;
+            ui.small("Width");
+            ui.add(egui::DragValue::new(&mut width).range(widths.clone()).suffix(" m"));
+            ui.small("Length");
+            ui.add(egui::DragValue::new(&mut length).range(widths).suffix(" m"));
+        });
+        if (i32::from(width), i32::from(length)) != (path.width / size, path.length / size) {
+            (settings.width, settings.length) = (width, length);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.small("Speed");
+            for rate in quarry::THROTTLES {
+                ui.selectable_value(&mut settings.throttle, rate, format!("{rate}%"));
+            }
+            ui.small(format!(
+                "{:.1} m³/s · {}", quarry::speed(node), power::fmt_power(quarry::demand(node) as f64)
+            ));
+        });
+        if settings != node.quarry {
+            *action = UiAction::factory(Action::ConfigureQuarry(pos, settings));
+        }
+        ui.horizontal(|ui| {
+            for (label, enabled) in [("Blocks", false), ("Placer", true)] {
+                if ui.selectable_label(node.placer.enabled == enabled, label).clicked() {
+                    *action = UiAction::factory(Action::SetPlacer(pos, enabled));
+                }
+            }
+        });
+    } else {
+        mode_picker(ui, pos, node, action);
         if node.placer.enabled || node.placer.has_feed() {
             sediment_buffer(ui, node.placer.feed);
         }
@@ -82,7 +123,7 @@ fn quarry_settings(ui: &mut egui::Ui, pos: IVec3, node: &Node, size: i32, action
             let selected = quarry::direction(node);
             for (index, &(label, _)) in quarry::DIRECTIONS.iter().enumerate() {
                 if ui.selectable_label(selected == index, label).clicked() {
-                    *action = UiAction::Factory(Action::SetQuarryDirection(pos, index as u8));
+                    *action = UiAction::factory(Action::SetQuarryDirection(pos, index as u8));
                 }
             }
         });
@@ -91,13 +132,12 @@ fn quarry_settings(ui: &mut egui::Ui, pos: IVec3, node: &Node, size: i32, action
     ui.horizontal(|ui| {
         ui.small("Depth");
         if ui.add(egui::DragValue::new(&mut depth).range(1..=quarry::MAX_DEPTH_M).suffix(" m")).changed() {
-            *action = UiAction::Factory(Action::SetTarget(pos, depth as u32));
+            *action = UiAction::factory(Action::SetTarget(pos, depth as u32));
         }
     });
-    let size = size.max(1);
-    let limit = quarry::limit(size, node.mode, node.target) as u32;
+    let limit = path.limit();
     let done = node.excavation.min(limit);
-    let metres = done as f32 / (quarry::layer(size, node.mode) * size) as f32;
+    let metres = done as f32 / (path.layer() * size as u32) as f32;
     let label = format!("{metres:.1} / {depth} m");
     ui.small(&label);
     icons::gauge(ui, done as f32 / limit as f32, icons::TEAL, &label);
@@ -137,9 +177,9 @@ impl InputTransfer<'_> {
     fn slot(&mut self, response: egui::Response, item: usize, count: u32) {
         let accepts = self.node.accepts(item);
         if response.clicked() && count > 0 {
-            *self.action = UiAction::Factory(Action::BufferMove(self.pos, item, 64, false));
+            *self.action = UiAction::factory(Action::BufferMove(self.pos, item, 64, false));
         } else if response.secondary_clicked() && accepts && self.inventory.resources[item] > 0 {
-            *self.action = UiAction::Factory(Action::BufferMove(self.pos, item, 64, true));
+            *self.action = UiAction::factory(Action::BufferMove(self.pos, item, 64, true));
         }
         let controls = if accepts {
             "[LMB] Take 1 · [RMB] Load 1"
@@ -233,7 +273,7 @@ fn resource_grid(
         let response = container_cell(ui, rect, response, item, count);
         if let Some(item) = item
             && (response.clicked() || response.secondary_clicked()) {
-            *action = UiAction::Factory(Action::ContainerClick(pos, item, response.secondary_clicked(), ui.input(|i| i.modifiers.shift)));
+            *action = UiAction::factory(Action::ContainerClick(pos, item, response.secondary_clicked(), ui.input(|i| i.modifiers.shift)));
         }
     });
 }
@@ -242,20 +282,26 @@ pub(super) fn container_panel(
     ui: &mut egui::Ui,
     pos: IVec3,
     node: &crate::world::factory::Node,
+    inventory: Option<&Expedition>,
+    network: &[crate::world::inventory::ItemStack],
     action: &mut UiAction,
 ) {
+    use crate::world::factory::{bin, bin_network};
     ui.set_width(360.0);
     ui.set_max_width(360.0);
     let title = match node.mode {
         1 => "Chest",
         2 => "Barrel",
+        bin::MODE => bin::name(node.upgrade),
+        crate::world::factory::deployer::MODE => "Deployer",
+        bin_network::MODE => "Bin Controller",
         _ => "Crate",
     };
     ui.label(RichText::new(title).size(20.0).color(icons::PAPER));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
-        for (mode, label) in ["Crate", "Chest", "Barrel"].into_iter().enumerate() {
-            let (rect, response) = ui.allocate_exact_size(vec2(88.0, 24.0), Sense::click());
+        for (mode, label) in ["Crate", "Chest", "Barrel", "Bin", "Deployer", "Controller"].into_iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(84.0, 24.0), Sense::click());
             let on = node.mode == mode as u32;
             ui.painter().rect_filled(
                 rect,
@@ -282,10 +328,91 @@ pub(super) fn container_panel(
                 icons::PAPER,
             );
             if response.clicked() {
-                *action = UiAction::Factory(Action::SetRecipe(pos, mode as u32));
+                *action = UiAction::factory(Action::SetRecipe(pos, mode as u32));
             }
         }
     });
+    if crate::world::factory::deployer::is(node) {
+        use crate::world::factory::deployer;
+        ui.label(node.bin_stock.map_or("No Tool", |s| s.item.name()));
+        if let Some((left, max)) = deployer::durability(node) {
+            icons::gauge(ui, left as f32 / max.max(1) as f32, icons::TEAL, &format!("Durability: {left} / {max}"));
+        }
+        ui.label(format!("Status: {}", node.status));
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(node.bin_stock.is_none(), egui::Button::new("Insert Tool")).clicked() {
+                *action = UiAction::factory(Action::Load(pos));
+            }
+            if ui.add_enabled(node.bin_stock.is_some(), egui::Button::new("Take Tool")).clicked() {
+                *action = UiAction::factory(Action::Collect(pos));
+            }
+        });
+        return;
+    }
+    if bin_network::is(node) {
+        ui.label(format!("Bins within {} metres of this or a linked controller", bin_network::RANGE_M));
+        if network.is_empty() {
+            ui.label("Empty");
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (index, stack) in network.iter().enumerate().take(u16::MAX as usize) {
+                let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+                icons::frame(ui.painter(), rect, response.hovered());
+                super::inventory::draw_item_icon(ui.painter(), rect.shrink(6.0), stack.item);
+                ui.painter().text(rect.right_bottom() - vec2(3.0, 2.0), Align2::RIGHT_BOTTOM,
+                    stack.count.to_string(), FontId::proportional(11.0), icons::PAPER);
+                if response.clicked() || response.secondary_clicked() {
+                    *action = UiAction::factory(Action::NetworkSlot(pos, index as u16, response.secondary_clicked()));
+                }
+                response.on_hover_text(format!("{} · {}\n[LMB] Stack · [RMB] 1", stack.item.name(), stack.count));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Deposit Stack").on_hover_text("Hotbar → Bins").clicked() {
+                *action = UiAction::factory(Action::Load(pos));
+            }
+            if ui.button("Stack").on_hover_text("Pack → Bins holding the same item").clicked() {
+                *action = UiAction::factory(Action::QuickStack(pos));
+            }
+        });
+        return;
+    }
+    if bin::is_bin(node) {
+        ui.horizontal(|ui| {
+            let (rect, response) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::click());
+            icons::frame(ui.painter(), rect, response.hovered());
+            if let Some(stack) = node.bin_stock {
+                super::inventory::draw_item_icon(ui.painter(), rect.shrink(8.0), stack.item);
+            }
+            if response.clicked() || response.secondary_clicked() {
+                *action = UiAction::factory(Action::BinSlot(pos, response.secondary_clicked()));
+            }
+            response.on_hover_text("[LMB] Stack · [RMB] 1");
+            ui.vertical(|ui| {
+                let [r, g, b] = bin::color(node.upgrade).map(|c| (c * 255.0) as u8);
+                let amount = node.bin_stock.map_or(0, |s| s.count);
+                let capacity = bin::capacity(node.upgrade);
+                ui.label(node.bin_stock.map_or("Empty", |s| s.item.name()));
+                icons::gauge(ui, amount as f32 / capacity as f32, Color32::from_rgb(r, g, b), &format!("{amount} / {capacity}"));
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Deposit Stack").on_hover_text("Hotbar → Bin").clicked() {
+                *action = UiAction::factory(Action::Load(pos));
+            }
+            if ui.add_enabled(node.bin_stock.is_some(), egui::Button::new("Take Stack")).clicked() {
+                *action = UiAction::factory(Action::Collect(pos));
+            }
+        });
+        let mut eject = bin::ejecting(node);
+        if ui.checkbox(&mut eject, "Auto-Eject").on_hover_text("Bottom Output · Chest or Bin").changed() {
+            *action = UiAction::factory(Action::SetTarget(pos, u32::from(eject)));
+        }
+        if let Some(inventory) = inventory {
+            upgrade_button(ui, pos, node, inventory, action);
+        }
+        return;
+    }
     if node.mode == 2 {
         let locked = node
             .filter
@@ -309,9 +436,9 @@ pub(super) fn container_panel(
             };
             if let Some(item) = locked {
                 if response.clicked() && count > 0 {
-                    *action = UiAction::Factory(Action::BufferMove(pos, item, 64, false));
+                    *action = UiAction::factory(Action::BufferMove(pos, item, 64, false));
                 } else if response.secondary_clicked() {
-                    *action = UiAction::Factory(Action::BufferMove(pos, item, 64, true));
+                    *action = UiAction::factory(Action::BufferMove(pos, item, 64, true));
                 }
             }
             ui.vertical(|ui| {
@@ -354,7 +481,7 @@ fn face_row(ui: &mut egui::Ui, pos: IVec3, node: &Node, action: &mut UiAction) {
     if node.kind.conduit() || node.kind.structural() {
         return;
     }
-    ui.small(format!("Connections: {}", crate::world::factory::ports::names(node.kind)));
+    ui.small(format!("Connections: {}", crate::world::factory::ports::node_names(node)));
     if node.kind.processor() || node.kind == Kind::Assembler {
         ui.small("Touching chests use these faces")
             .on_hover_text("In draws the current recipe's ingredients. Out deposits finished items. Chest filters, reserved stock and capacity still apply.");
@@ -378,7 +505,7 @@ fn face_row(ui: &mut egui::Ui, pos: IVec3, node: &Node, action: &mut UiAction) {
             if ui.button(RichText::new(label).color(tint))
                 .on_hover_text("Cycle: Both → In → Out → Off")
                 .clicked() {
-                *action = UiAction::Factory(Action::SetFace(pos, face as u8, (role + 1) % 4));
+                *action = UiAction::factory(Action::SetFace(pos, face as u8, (role + 1) % 4));
             }
         }
     });
@@ -400,7 +527,7 @@ fn conduit_faces(ui: &mut egui::Ui, pos: IVec3, node: &Node, links: u8, action: 
                 .on_hover_text(if closed { "Open face" } else { "Close face" })
                 .clicked()
             {
-                *action = UiAction::Factory(Action::ToggleSide(pos, side as u8));
+                *action = UiAction::factory(Action::ToggleSide(pos, side as u8));
             }
         }
     });
@@ -458,7 +585,7 @@ fn pipe_panel(
                 "Pull from adjacent buffers",
                 "Balance connected storage",
             ][mode]).clicked() && !on {
-                *action = UiAction::Factory(Action::SetRecipe(pos, mode as u32));
+                *action = UiAction::factory(Action::SetRecipe(pos, mode as u32));
             }
         }
     });
@@ -476,7 +603,7 @@ fn pipe_panel(
                     if let Some(item) = item {
                         icons::paint(ui.painter(), rect.shrink(4.0), Icon::Resource(item));
                         if response.clicked() {
-                            *action = UiAction::Factory(Action::SetFilter(pos, Some(item)));
+                            *action = UiAction::factory(Action::SetFilter(pos, Some(item)));
                         }
                     } else {
                         ui.painter().text(
@@ -487,7 +614,7 @@ fn pipe_panel(
                             icons::PAPER,
                         );
                         if response.clicked() {
-                            *action = UiAction::Factory(Action::SetFilter(pos, None));
+                            *action = UiAction::factory(Action::SetFilter(pos, None));
                         }
                     }
                     if (index + 1) % 12 == 0 {
@@ -505,7 +632,7 @@ fn detail(kind: Kind) -> &'static str {
 /// Shared presentation names; simulation status strings remain unchanged.
 pub(super) fn status_label(status: &str) -> &str {
     match status {
-        "Needs cable / power" => "No Power",
+        "Needs cable / power" | "No power" => "No Power",
         "Output blocked" => "Output Full",
         "Tank full" => "Tank Full",
         "Waiting for world data" | "Waiting for excavation" => "Waiting",
@@ -539,6 +666,10 @@ fn recovery_hint(ui: &mut egui::Ui, node: &Node) {
             "Add crushed ore, or switch to Ore mode.",
         "Needs input" if node.kind == Kind::Furnace && node.mode == 1 =>
             "Add a whole piece of copper, tin or iron ore.",
+        "Needs input" if node.kind == Kind::Assembler =>
+            "Load every listed ingredient through a chest or item pipe.",
+        "Needs drive upgrade 1" | "Needs drive upgrade 2" | "Needs drive upgrade 3" =>
+            "Upgrade the drive to run this recipe, or pick another.",
         "Shaft complete" if node.kind == Kind::MiningDrill =>
             "Move the drill over another vein or change its depth.",
         "Stand clear of shaft" => "Step away from the area below the drill.",
@@ -551,28 +682,61 @@ fn affordable(inventory: &Expedition, cost: &[(usize, u32)]) -> bool {
     cost.iter().all(|(i, n)| inventory.resources[*i] >= *n)
 }
 
+fn process_outputs(ui: &mut egui::Ui, recipe: recipes::Process) {
+    let (item, count) = recipe.output;
+    icons::slot(ui, Icon::Resource(item), Some(count), true, NAMES[item]);
+    if let Some((item, count)) = recipe.byproduct {
+        ui.label("+");
+        icons::slot(ui, Icon::Resource(item), Some(count), false, NAMES[item]);
+    }
+}
+
+// Recipe amounts and eligibility stay owned by the production process table.
+fn smelter_recipe(ui: &mut egui::Ui, node: &Node, recipe: recipes::Process, size: i32) {
+    ui.horizontal_wrapped(|ui| {
+        for &(i, count) in recipe.inputs.iter().filter(|&&(_, count)| count > 0) {
+            ui.vertical(|ui| {
+                icons::slot(ui, Icon::Resource(i), Some(count), false, NAMES[i]);
+                ui.label(RichText::new(format!("{} / {}",
+                    icons::amount_text(node.input[i] as f32 / 64.0),
+                    icons::amount_text(count as f32 / 64.0)))
+                    .small().color(if node.input[i] < count {
+                        Color32::from_rgb(197, 84, 67)
+                    } else { icons::TEAL }));
+            });
+        }
+        if let Some((material, count)) = recipe.block_cost(size) {
+            ui.vertical(|ui| {
+                block_slot(ui, material, count);
+                let loaded = node.blocks.input[material.index()];
+                ui.label(RichText::new(format!("{loaded} / {count}"))
+                    .small().color(if loaded < count {
+                        Color32::from_rgb(197, 84, 67)
+                    } else { icons::TEAL }));
+            });
+        }
+        ui.label(RichText::new("→").size(24.0).color(icons::GOLD));
+        process_outputs(ui, recipe);
+    });
+}
+
 fn smelter_panel(
     ui: &mut egui::Ui,
     pos: IVec3,
     node: &crate::world::factory::Node,
+    size: i32,
     inventory: &Expedition,
     action: &mut UiAction,
 ) {
     let alloy = node.kind == Kind::AlloyKiln;
     let gold = node.kind == Kind::Furnace && node.mode == recipes::GOLD_MODE;
-    let missing_input = if alloy { "Missing Ingredients" }
-        else if gold { "Missing Concentrate" }
-        else if node.mode == 1 { "Missing Ore" }
-        else { "Missing Dust" };
+    let missing_input = "Missing Input";
     let active = node.process();
-    let next = active.or_else(|| if gold {
-        recipes::process(node.kind, recipes::GOLD_RECIPE)
-    } else if alloy {
-        recipes::process(node.kind, node.mode as usize)
-    } else {
-        node.choose_recipe(1)
-            .and_then(|id| recipes::process(node.kind, id))
-    });
+    let next = active.or_else(|| node.choose_recipe(size)
+        .and_then(|id| recipes::process(node.kind, id)));
+    let previews: Vec<_> = if next.is_none() {
+        node.recipe_candidates().filter_map(|id| recipes::process(node.kind, id)).collect()
+    } else { Vec::new() };
     ui.horizontal(|ui| {
         icons::slot(ui, Icon::Machine(node.kind), None, true, node.kind.name());
         ui.vertical(|ui| {
@@ -604,27 +768,19 @@ fn smelter_panel(
 
     if let Some(recipe) = next {
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            for &(i, n) in recipe.inputs.iter().filter(|&&(_, n)| n > 0) {
-                icons::slot(ui, Icon::Resource(i), Some(n), false, NAMES[i]);
-            }
-            ui.label(RichText::new("→").size(24.0).color(icons::GOLD));
-            icons::slot(
-                ui,
-                Icon::Resource(recipe.output.0),
-                Some(recipe.output.1),
-                true,
-                NAMES[recipe.output.0],
-            );
-        });
-        let progress = if active.is_some() {
+        ui.small("Loaded / Required");
+        smelter_recipe(ui, node, recipe, size);
+        let inputs_ready = recipe.ready(node, size);
+        let progress = if active.is_some() && inputs_ready {
             node.progress as f32 / recipe.ticks.max(1) as f32
         } else {
             0.0
         };
         ui.add(
             egui::ProgressBar::new(progress)
-                .text(if active.is_some() {
+                .text(if !inputs_ready {
+                    missing_input.to_string()
+                } else if active.is_some() {
                     format!(
                         "{:.0}% · {:.1} s left",
                         progress * 100.0,
@@ -633,7 +789,7 @@ fn smelter_panel(
                     )
                 } else {
                     format!(
-                        "Ready · {:.1} s at {} · {} per batch",
+                        "Inputs Ready · {:.1} s at {} · {} per batch",
                         recipe.ticks as f32 * 0.25 / (1 + node.upgrade) as f32,
                         power::fmt_power((recipe.power * (1 + node.upgrade)) as f64),
                         power::fmt_joules((recipe.power * recipe.ticks) as f64)
@@ -643,10 +799,15 @@ fn smelter_panel(
         );
     } else {
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(missing_input)
-                .color(crate::egui_ui::presentation::MUTED),
-        );
+        ui.small("Recipes · Loaded / Required");
+        // Preview every admitted candidate, without selecting a batch or
+        // claiming that input, output space or power is available.
+        egui::ScrollArea::vertical().id_salt(("smelt-preview", pos)).max_height(220.0)
+            .show(ui, |ui| {
+                for &recipe in &previews {
+                    smelter_recipe(ui, node, recipe, size);
+                }
+            });
     }
 
     if node.kind == Kind::Furnace {
@@ -674,7 +835,7 @@ fn smelter_panel(
                 let selected = node.recipe == Some(id);
                 let label = format!("{} → {}", NAMES[recipe.inputs[0].0], NAMES[recipe.output.0]);
                 if ui.selectable_label(selected, label).clicked() {
-                    *action = UiAction::Factory(Action::SetRecipe(pos, id as u32));
+                    *action = UiAction::factory(Action::SetRecipe(pos, id as u32));
                 }
             }
         });
@@ -697,11 +858,8 @@ fn smelter_panel(
             let outputs: Vec<_> = (0..NAMES.len())
                 .filter(|&i| {
                     node.output[i] > 0
-                        || next.is_some_and(|r| r.output.0 == i
+                        || next.iter().chain(previews.iter()).any(|r| r.output.0 == i
                             || r.byproduct.is_some_and(|(side, _)| side == i))
-                        || (next.is_none()
-                            && ((gold && i == crate::world::factory::GOLD_INGOT)
-                                || (!gold && matches!(i, 6..=8))))
                 })
                 .map(|i| (i, node.output[i]))
                 .collect();
@@ -721,20 +879,20 @@ fn smelter_panel(
             .button("Load All")
             .clicked()
         {
-            *action = UiAction::Factory(Action::Load(pos));
+            *action = UiAction::factory(Action::Load(pos));
         }
         if ui
             .button("Unload All")
             .on_hover_text("Inputs and outputs · May reset batch progress")
             .clicked()
         {
-            *action = UiAction::Factory(Action::Collect(pos));
+            *action = UiAction::factory(Action::Collect(pos));
         }
         if ui
             .button(if node.enabled { "Pause" } else { "Start" })
             .clicked()
         {
-            *action = UiAction::Factory(Action::Toggle(pos));
+            *action = UiAction::factory(Action::Toggle(pos));
         }
         upgrade_button(ui, pos, node, inventory, action);
     });
@@ -828,7 +986,19 @@ fn power_section(ui: &mut egui::Ui, node: &Node, grid: Option<NetStats>) {
 }
 
 fn upgrade_button(ui: &mut egui::Ui, pos: IVec3, node: &Node, inventory: &Expedition, action: &mut UiAction) {
-    if !node.kind.upgradable() || node.upgrade >= 2 {
+    use crate::world::factory::bin;
+    if !node.kind.conduit() && node.kind.tower_tier().is_none() {
+        let mut hover = node.skin.map_or_else(|| "Sample: Offhand Block".to_string(), |b| format!("Facade: {}", b.display_name()));
+        if node.skin.is_some() {
+            hover = format!("{hover}\n{}", power::fmt_signal_gauge(if node.enabled { 15 } else { 0 }, 15));
+        }
+        if ui.button("Paint").on_hover_text(hover).clicked() {
+            *action = UiAction::factory(Action::Paint(pos));
+        }
+    }
+    let is_bin = bin::is_bin(node);
+    let max = if is_bin { bin::MAX_TIER } else { 2 };
+    if !node.kind.upgradable() || node.upgrade >= max || (node.kind == Kind::Storage && !is_bin) {
         return;
     }
     let cost = node.kind.upgrade_cost(node.upgrade);
@@ -836,6 +1006,8 @@ fn upgrade_button(ui: &mut egui::Ui, pos: IVec3, node: &Node, inventory: &Expedi
         format!("Cells → {}", power::battery_tier_name(node.upgrade + 1))
     } else if node.kind == Kind::GasTank {
         format!("Tank → {}", gas_tank::tank_tier_name(node.upgrade + 1))
+    } else if is_bin {
+        format!("→ {}", bin::name(node.upgrade + 1))
     } else {
         format!("Drive {} → {}", node.upgrade + 1, node.upgrade + 2)
     };
@@ -857,13 +1029,23 @@ fn upgrade_button(ui: &mut egui::Ui, pos: IVec3, node: &Node, inventory: &Expedi
                     gas_tank::gas_capacity(&next) as f32 / 1000.0,
                     gas_tank::port_flow(&next) as f32 / 1000.0
                 ));
+            } else if node.kind == Kind::Quarry {
+                let mut next = node.clone();
+                next.upgrade += 1;
+                ui.small(format!(
+                    "{:.1} → {:.1} m³/s · {}",
+                    quarry::speed(node), quarry::speed(&next),
+                    power::fmt_power(quarry::demand(&next) as f64)
+                ));
+            } else if is_bin {
+                ui.small(format!("Capacity  {}", bin::capacity(node.upgrade + 1)));
             } else {
                 ui.small("Faster batches; the same energy per batch at a higher draw.");
             }
         })
         .clicked()
     {
-        *action = UiAction::Factory(Action::UpgradeMachine(pos));
+        *action = UiAction::factory(Action::UpgradeMachine(pos));
     }
 }
 
@@ -876,7 +1058,7 @@ fn mode_picker(ui: &mut egui::Ui, pos: IVec3, node: &Node, action: &mut UiAction
                 .on_hover_text(*label)
                 .clicked()
             {
-                *action = UiAction::Factory(Action::SetRecipe(pos, i as u32));
+                *action = UiAction::factory(Action::SetRecipe(pos, i as u32));
             }
         }
     });
@@ -904,7 +1086,7 @@ pub(super) fn stock_reserve(ui: &mut egui::Ui, pos: IVec3, node: &Node, view: Op
             if ui.add_enabled(active.is_none_or(|order| order.target() != draft.target()) || !node.enabled,
                 egui::Button::new("Set Reserve")).clicked()
             {
-                *action = UiAction::Factory(Action::SetTarget(pos, draft.target()));
+                *action = UiAction::factory(Action::SetTarget(pos, draft.target()));
             }
         });
         ui.ctx().data_mut(|d| d.insert_temp(key, (node.target, draft)));
@@ -912,7 +1094,7 @@ pub(super) fn stock_reserve(ui: &mut egui::Ui, pos: IVec3, node: &Node, view: Op
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} × {} · {}", order.count, NAMES[order.item], node.status));
                 if ui.small_button("Clear & Pause").clicked() {
-                    *action = UiAction::Factory(Action::SetTarget(pos, 0));
+                    *action = UiAction::factory(Action::SetTarget(pos, 0));
                 }
             });
             if let Some(view) = view {
@@ -946,7 +1128,7 @@ fn battery_panel(
                 RichText::new(format!(
                     "{} · {} · up to {}",
                     power::battery_tier_name(node.upgrade),
-                    node.status,
+                    power::display_status(node),
                     power::fmt_power(power::battery_rate(node.upgrade) as f64)
                 ))
                 .color(icons::TEAL),
@@ -965,6 +1147,11 @@ fn battery_panel(
             node.energy as f32 * 100.0 / cap as f32
         ),
     );
+    ui.label(format!(
+        "{} / {} FE",
+        power::units_to_flux(node.energy),
+        power::units_to_flux(cap)
+    ));
     power_section(ui, node, grid);
     let max = power::battery_rate(node.upgrade);
     let mut limit = if node.target == 0 { max } else { node.target };
@@ -975,7 +1162,7 @@ fn battery_panel(
             .on_hover_text("Maximum charge and discharge rate")
             .changed()
         {
-            *action = UiAction::Factory(Action::SetTarget(pos, if limit >= max { 0 } else { limit }));
+            *action = UiAction::factory(Action::SetTarget(pos, if limit >= max { 0 } else { limit }));
         }
     });
     ui.add_space(4.0);
@@ -986,7 +1173,7 @@ fn battery_panel(
     }
     ui.horizontal_wrapped(|ui| {
         if ui.button(if node.enabled { "Isolate" } else { "Connect" }).on_hover_text("An isolated bank neither charges nor discharges").clicked() {
-            *action = UiAction::Factory(Action::Toggle(pos));
+            *action = UiAction::factory(Action::Toggle(pos));
         }
         upgrade_button(ui, pos, node, inventory, action);
         if node.upgrade < power::MITHRIL_TIER && (orbital_cell || power::accepts_mithril(node.upgrade))
@@ -995,7 +1182,7 @@ fn battery_panel(
                 .on_disabled_hover_text(if orbital_cell { "Upgrade to Bronze Cells" } else { "Orbital Mithril Required" })
                 .clicked()
         {
-            *action = UiAction::Factory(Action::InstallMithril(pos));
+            *action = UiAction::factory(Action::InstallMithril(pos));
         }
     });
 }
@@ -1009,6 +1196,7 @@ fn generator_panel(
     pos: IVec3,
     node: &Node,
     grid: Option<NetStats>,
+    thermal_pairs: Option<[power::ThermalPair; 2]>,
     inventory: &Expedition,
     action: &mut UiAction,
 ) {
@@ -1031,6 +1219,16 @@ fn generator_panel(
     let pile = pile::is_pile(node);
     let boiler = crate::world::factory::industry::boiler::active(node);
     let passive = (node.kind == Kind::Generator).then(|| power::passive_rating(node.mode)).flatten();
+    if node.kind == Kind::Generator && node.mode == crate::world::adventure::hedrons::TAP_MODE {
+        let max = crate::world::adventure::hedrons::TAP_RATING;
+        let mut limit = power::hedron_draw_limit(node.target);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("DRAW LIMIT").size(13.0).color(MUTED));
+            if ui.add(egui::Slider::new(&mut limit, 1..=max).suffix(" kW")).changed() {
+                *action = UiAction::factory(Action::SetTarget(pos, if limit == max { 0 } else { limit }));
+            }
+        });
+    }
     let rate = if boiler {
         crate::world::industry::config::CONFIG.fired_boiler.max_fuel_per_tick as f64
     } else if let Some(rate) = passive {
@@ -1049,6 +1247,24 @@ fn generator_panel(
             .small()
             .color(MUTED),
     );
+    if let Some(pairs) = thermal_pairs {
+        egui::Grid::new(("thermal_faces", pos)).show(ui, |ui| {
+            for (axis, pair) in ["West / East", "North / South"].into_iter().zip(pairs) {
+                ui.weak(axis);
+                for face in pair.faces {
+                    let name = face.map_or("Pending", |block| block.display_name());
+                    let colour = match face {
+                        Some(crate::world::BlockId::Lava) => icons::GOLD,
+                        Some(crate::world::BlockId::Water | crate::world::BlockId::Ice) => icons::TEAL,
+                        _ => MUTED,
+                    };
+                    ui.label(RichText::new(name).color(colour));
+                }
+                ui.monospace(power::fmt_power(pair.rate as f64));
+                ui.end_row();
+            }
+        });
+    }
     if boiler {
         let b = &crate::world::industry::config::CONFIG.fired_boiler;
         ui.small(format!("Steam Limit {:.3} g/s", b.steam_mg_per_energy as f64 * rate / power::TICK_SECONDS / 1000.0));
@@ -1068,6 +1284,21 @@ fn generator_panel(
             icons::TEAL,
             &format!("Coolant {:.0} / 16000 L", node.water as f32 * 1000.0 / 512.0),
         );
+        let port = pile::readout(node);
+        ui.small(format!(
+            "Status port: temp {} fuel {} coolant {}{}",
+            port.temperature,
+            port.fuel,
+            port.coolant,
+            if port.coolant_lost { " (coolant lost)" } else { "" }
+        ));
+        ui.small(format!(
+            "Power port {} / 15, steam port {} / 15, temperature port {} / 15: {}",
+            pile::power_port(node),
+            pile::steam_port(node),
+            pile::temperature_port(node),
+            pile::cooling_mode(node)
+        ));
     }
     if passive.is_none() {
         meter(
@@ -1101,11 +1332,11 @@ fn generator_panel(
         if mass > 0 {
             let label = if node.water == 0 { "Bottle Remaining Water" }
                 else if node.draining { "Close Drain" } else { "Drain Water" };
-            if ui.button(label).clicked() { *action = UiAction::Factory(Action::Drain(pos)); }
+            if ui.button(label).clicked() { *action = UiAction::factory(Action::Drain(pos)); }
         }
     }
     if ui.button(if node.enabled { "Pause" } else { "Start" }).clicked() {
-        *action = UiAction::Factory(Action::Toggle(pos));
+        *action = UiAction::factory(Action::Toggle(pos));
     }
     if passive.is_some() {
         return;
@@ -1144,10 +1375,10 @@ fn generator_panel(
     });
     ui.horizontal_wrapped(|ui| {
         if ui.button("Load All Fuel").on_hover_text("Vent combustion exhaust outdoors").clicked() {
-            *action = UiAction::Factory(Action::Load(pos));
+            *action = UiAction::factory(Action::Load(pos));
         }
         if ui.button("Unload").clicked() {
-            *action = UiAction::Factory(Action::Collect(pos));
+            *action = UiAction::factory(Action::Collect(pos));
         }
     });
 }
@@ -1232,9 +1463,7 @@ fn multiblock_panel(
         if t >= target { Color32::from_rgb(240, 120, 50) } else { icons::GOLD },
         &format!("Hearth {t} °C · needs {target} °C"),
     );
-    if node.kind == Kind::BlastFurnace {
-        mode_picker(ui, pos, node, action);
-    }
+    mode_picker(ui, pos, node, action);
     if let Some(process) = recipes::process(node.kind, node.mode as usize) {
         ui.horizontal_wrapped(|ui| {
             for &(i, n) in process.inputs.iter().filter(|&&(_, n)| n > 0) {
@@ -1280,16 +1509,22 @@ fn multiblock_panel(
     });
     ui.horizontal_wrapped(|ui| {
         if ui.button("Load All").clicked() {
-            *action = UiAction::Factory(Action::Load(pos));
+            *action = UiAction::factory(Action::Load(pos));
         }
         if ui.button("Unload").clicked() {
-            *action = UiAction::Factory(Action::Collect(pos));
+            *action = UiAction::factory(Action::Collect(pos));
         }
         if ui.button(if node.enabled { "Bank the fire" } else { "Light" }).clicked() {
-            *action = UiAction::Factory(Action::Toggle(pos));
+            *action = UiAction::factory(Action::Toggle(pos));
         }
     });
     if !node.formed {
+        let (found, needed) = node.structure;
+        ui.label(
+            RichText::new(format!("Guide: {} bricks still missing", needed.saturating_sub(found)))
+                .small()
+                .color(MUTED),
+        );
         shell_plan(ui, node.kind);
     }
     let _ = inventory;
@@ -1378,7 +1613,7 @@ fn transformer_panel(
     ui.small("Connect two cable networks to transfer surplus power.");
     ui.horizontal(|ui| {
         if ui.button(if node.enabled { "Open breaker" } else { "Close breaker" }).clicked() {
-            *action = UiAction::Factory(Action::Toggle(pos));
+            *action = UiAction::factory(Action::Toggle(pos));
         }
         upgrade_button(ui, pos, node, inventory, action);
     });
@@ -1422,7 +1657,7 @@ fn cable_panel(
             })
             .clicked()
         {
-            *action = UiAction::Factory(Action::UpgradeMachine(pos));
+            *action = UiAction::factory(Action::UpgradeMachine(pos));
         }
     }
 }
@@ -1433,6 +1668,7 @@ fn assembler_panel(
     node: &Node,
     grid: Option<NetStats>,
     inventory: &Expedition,
+    step_crafter: bool,
     action: &mut UiAction,
 ) {
     use crate::world::inventory::{Item, all_recipes};
@@ -1455,8 +1691,11 @@ fn assembler_panel(
     ui.horizontal_wrapped(|ui| {
         ui.label("Production");
         for (mode, label) in node.kind.modes().iter().enumerate() {
+            if mode as u32 == assembler::STEP_CRAFTER && !step_crafter && node.mode != assembler::STEP_CRAFTER {
+                continue;
+            }
             if ui.selectable_label(node.mode == mode as u32, *label).clicked() {
-                *action = UiAction::Factory(Action::SetRecipe(pos, mode as u32));
+                *action = UiAction::factory(Action::SetRecipe(pos, mode as u32));
             }
         }
         let start = if node.enabled { "Pause" }
@@ -1464,7 +1703,7 @@ fn assembler_panel(
                 if node.progress > 0 { "Resume Batch" } else { "Craft Batch" }
             } else { "Start" };
         if ui.add_enabled(recipe.is_some() || node.enabled, egui::Button::new(start)).clicked() {
-            *action = UiAction::Factory(Action::Toggle(pos));
+            *action = UiAction::factory(Action::Toggle(pos));
         }
     });
     if node.mode == assembler::SINGLE_BATCH && let Some(recipe) = recipe {
@@ -1516,7 +1755,7 @@ fn assembler_panel(
                 }
                 let on = node.target == i as u32 + 1;
                 if ui.selectable_label(on, r.name).clicked() {
-                    *action = UiAction::Factory(Action::SetTarget(pos, if on { 0 } else { i as u32 + 1 }));
+                    *action = UiAction::factory(Action::SetTarget(pos, if on { 0 } else { i as u32 + 1 }));
                 }
             }
         });
@@ -1524,11 +1763,11 @@ fn assembler_panel(
     ui.ctx().data_mut(|d| d.insert_temp(search_id, query));
     ui.horizontal_wrapped(|ui| {
         if ui.button("Load").on_hover_text("Input Transfer").clicked() {
-            *action = UiAction::Factory(Action::Load(pos));
+            *action = UiAction::factory(Action::Load(pos));
         }
         let collect = if node.stock > 0 { format!("Collect {}", node.stock) } else { "Unload".to_string() };
         if ui.button(collect).clicked() {
-            *action = UiAction::Factory(Action::Collect(pos));
+            *action = UiAction::factory(Action::Collect(pos));
         }
         upgrade_button(ui, pos, node, inventory, action);
     });
@@ -1560,7 +1799,56 @@ pub(super) fn draw(
                 });
             }
             if node.kind == Kind::Storage {
-                container_panel(ui, *pos, node, action);
+                if let Some(issue) = view.focused_binding_issue {
+                    ui.label(issue);
+                }
+                if view.focused_access.len() > 1 {
+                    for line in &view.focused_access {
+                        ui.label(line);
+                    }
+                }
+                container_panel(ui, *pos, node, Some(inventory), &view.focused_network, action);
+                if let Some(craft) = &view.focused_autocraft {
+                    ui.separator();
+                    ui.label("Crafting");
+                    if let Some((item, count, step, steps)) = &craft.job {
+                        ui.label(format!("{item} · {count}x · Step {}/{steps}", step.saturating_add(1).min(*steps)));
+                        if ui.button("Cancel").clicked() {
+                            *action = UiAction::factory(Action::AutocraftCancel(*pos));
+                        }
+                    }
+                    // Requests made while a job runs join the waiting list.
+                    if craft.queue_open {
+                        let queued = craft.job.is_some();
+                        let max = crate::world::factory::AUTOCRAFT_MAX_COUNT;
+                        let count_id = ui.id().with("autocraft_count");
+                        let mut count = ui.data_mut(|d| d.get_temp::<u32>(count_id)).unwrap_or(1).clamp(1, max);
+                        ui.horizontal(|ui| {
+                            ui.label("Count");
+                            ui.add(egui::Slider::new(&mut count, 1..=max).suffix("x"));
+                        });
+                        ui.data_mut(|d| d.insert_temp(count_id, count));
+                        ui.horizontal_wrapped(|ui| {
+                            for (row, item) in craft.items.iter().enumerate().take(u16::MAX as usize) {
+                                let hover = if queued { format!("{count}x · Bins · Queued") } else { format!("{count}x · Bins") };
+                                if ui.button(item).on_hover_text(hover).clicked() {
+                                    *action = UiAction::factory(Action::Autocraft(*pos, row as u16, count));
+                                }
+                            }
+                        });
+                    }
+                    for (index, (item, count)) in craft.waiting.iter().enumerate().take(u16::MAX as usize) {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Queued {} · {item} · {count}x", index + 1));
+                            if ui.small_button("Remove").clicked() {
+                                *action = UiAction::factory(Action::AutocraftCancelWaiting(*pos, index as u16));
+                            }
+                        });
+                    }
+                    if let Some(last) = craft.last {
+                        ui.label(format!("Last: {last}"));
+                    }
+                }
                 return;
             }
             if node.kind == Kind::Pipe {
@@ -1568,18 +1856,52 @@ pub(super) fn draw(
                 return;
             }
             if matches!(node.kind, Kind::Furnace | Kind::AlloyKiln) {
-                smelter_panel(ui, *pos, node, inventory, action);
+                smelter_panel(ui, *pos, node, view.cells_per_metre, inventory, action);
                 power_section(ui, node, view.focused_grid);
                 super::chip_panel::section(ui, view, *pos, action);
                 face_row(ui, *pos, node, action);
                 return;
             }
             if node.kind == Kind::Battery {
+                if node.mode == power::BRIDGE_MODE {
+                    ui.label(format!("Intake {} · Delivered {} · Loss {}",
+                        power::fmt_energy(node.bridge[0] as f64),
+                        power::fmt_energy(node.bridge[1] as f64),
+                        power::fmt_energy(node.bridge[2] as f64)));
+                }
                 battery_panel(ui, *pos, node, view.focused_grid, inventory, view.orbital_cell, action);
                 return;
             }
             if node.kind == Kind::InductionPort {
                 induction_panel(ui, *pos, node, view.focused_grid, view.focused_pool, action);
+                return;
+            }
+            if crate::world::factory::residential::wired_only(node.kind) {
+                let (status, rgb) = crate::world::factory::residential::status(node);
+                let [r, g, b] = rgb.map(|v| (v * 255.0) as u8);
+                let color = Color32::from_rgb(r, g, b);
+                ui.label(RichText::new(node.kind.name()).size(19.0).color(icons::PAPER));
+                ui.colored_label(color, status);
+                ui.label(format!("{} delivered · {} requested",
+                    power::fmt_power(node.service_delivered as f64),
+                    power::fmt_power(node.service_requested as f64)));
+                let transformer = node.kind == Kind::ServiceTransformer;
+                if transformer {
+                    ui.label("32 kW · Steel-tier input · Copper output");
+                } else {
+                    ui.label("Copper service · Household load");
+                    mode_picker(ui, *pos, node, action);
+                    ui.label(format!("Total metered · {}", power::fmt_energy(node.service_energy as f64)));
+                }
+                let label = match (transformer, node.enabled) {
+                    (true, true) => "Isolate Transformer",
+                    (true, false) => "Connect Transformer",
+                    (false, true) => "Trip Breaker",
+                    (false, false) => "Reset Breaker",
+                };
+                if ui.button(label).clicked() {
+                    *action = UiAction::factory(Action::Toggle(*pos));
+                }
                 return;
             }
             if node.kind == Kind::Transformer {
@@ -1590,13 +1912,31 @@ pub(super) fn draw(
                 cable_panel(ui, *pos, node, view.focused_grid, inventory, action);
                 return;
             }
+            if let Some(tier) = node.kind.tower_tier() {
+                use crate::world::factory::transmission as ac;
+                let used = view.focused_grid.map_or(0, |grid| grid.throughput);
+                let cap = power::cable_capacity(tier);
+                let live = node.enabled && node.status == "Live";
+                ui.label(RichText::new(node.kind.name()).size(19.0).color(icons::PAPER));
+                ui.label(RichText::new(if !node.enabled { "Isolated" } else if live { "Live" } else { "Unpowered" })
+                    .color(if live { icons::TEAL } else { icons::GOLD }));
+                ui.small(format!("AC · Span {} m · Coverage ±{} m × ±{} m × ±{} m",
+                    ac::SPAN_M, ac::COVER_XZ_M, ac::COVER_Y_M, ac::COVER_XZ_M));
+                meter(ui, used as f32 / cap as f32, icons::TEAL, &format!(
+                    "{} / {}", power::fmt_power(used as f64), power::fmt_power(cap as f64)
+                ));
+                if ui.button(if node.enabled { "Isolate" } else { "Connect" }).clicked() {
+                    *action = UiAction::factory(Action::Toggle(*pos));
+                }
+                return;
+            }
             if node.kind == Kind::Assembler {
-                assembler_panel(ui, *pos, node, view.focused_grid, inventory, action);
+                assembler_panel(ui, *pos, node, view.focused_grid, inventory, view.step_crafter, action);
                 face_row(ui, *pos, node, action);
                 return;
             }
             if node.kind.generator() {
-                generator_panel(ui, *pos, node, view.focused_grid, inventory, action);
+                generator_panel(ui, *pos, node, view.focused_grid, view.focused_thermal_pairs, inventory, action);
                 if crate::world::factory::chips::controllable(node.kind) {
                     super::chip_panel::section(ui, view, *pos, action);
                 }
@@ -1622,7 +1962,21 @@ pub(super) fn draw(
             ui.horizontal(|ui| {
                 icons::slot(ui,Icon::Machine(node.kind),None,true,detail(node.kind));
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(node.kind.name()).size(20.0).color(icons::PAPER));
+                    let title = ui.label(RichText::new(node.kind.name()).size(20.0).color(icons::PAPER));
+                    if crate::comfort::machine_hover_card() {
+                        title.on_hover_ui(|ui| {
+                            let names: Vec<&str> = (0..NAMES.len()).filter(|&i| node.accepts(i)).map(|i| NAMES[i]).collect();
+                            if !names.is_empty() {
+                                ui.small(format!("Accepts: {}", names.join(", ")));
+                            }
+                            if node.kind.powered() { ui.small("Needs power"); }
+                            if node.kind.water_port() { ui.small("Water port"); }
+                            if node.kind.generator() { ui.small("Makes power"); }
+                            if node.kind.upgradable() {
+                                ingredients(ui, node.kind.upgrade_cost(node.upgrade), inventory);
+                            }
+                        });
+                    }
                     let status = if node.kind == Kind::Quarry && !node.enabled { "Paused" } else { status_label(node.status) };
                     ui.label(RichText::new(status).color(if status == "Working" || status == "Generating" {icons::TEAL}else{icons::GOLD}));
                     if node.kind.powered() {power_section(ui,node,view.focused_grid);}
@@ -1657,9 +2011,17 @@ pub(super) fn draw(
             if let Some(recipe) = grass_recipe {
                 grass_process(ui, node, recipe);
             }
-            let selected_process = node.process().or_else(|| {
+            let active_process = node.process();
+            let selected_process = active_process.or_else(|| {
                 if node.kind == Kind::Fabricator {
                     recipes::process(node.kind, node.mode as usize)
+                } else if node.kind == Kind::Crusher
+                    && node.mode == recipes::SCREEN_MODE
+                    && node.progress == 0
+                {
+                    node.recipe_candidates()
+                        .filter_map(|id| recipes::process(node.kind, id))
+                        .find(|recipe| recipe.byproduct.is_some())
                 } else {
                     None
                 }
@@ -1669,11 +2031,27 @@ pub(super) fn draw(
                     if let Some((material, count)) = recipe.block_cost(view.cells_per_metre) {
                         block_slot(ui, material, count);
                     }
-                    for &(i,n) in &recipe.inputs {if n>0 {icons::slot(ui,Icon::Resource(i),Some(n),false,NAMES[i]);}}
+                    for &(item, count) in recipe.inputs.iter().filter(|&&(_, count)| count > 0) {
+                        icons::slot(ui, Icon::Resource(item), Some(count), false, NAMES[item]);
+                    }
                     ui.label(RichText::new("→").size(26.0).color(icons::GOLD));
-                    icons::slot(ui,Icon::Resource(recipe.output.0),Some(recipe.output.1),true,NAMES[recipe.output.0]);
+                    process_outputs(ui, recipe);
                 });
-                icons::gauge(ui,node.progress as f32/recipe.ticks as f32,icons::TEAL,"Batch progress");
+                if active_process.is_some() || node.kind == Kind::Fabricator {
+                    let ticks = if node.kind == Kind::Crusher && node.upgrade > 0 {
+                        crate::world::factory::upgrade_table::scale_ticks(recipe.ticks, node.upgrade)
+                    } else {
+                        recipe.ticks
+                    };
+                    icons::gauge(ui, node.progress as f32 / ticks as f32, icons::TEAL, "Batch progress");
+                }
+                if let (Some((media, units)), Some((side, _))) = (recipes::grinding_media(node), recipe.byproduct) {
+                    let state = if node.input[media] >= units { "loaded" } else { "not loaded" };
+                    ui.small(format!(
+                        "Grinding media: {units}/64 {} per batch doubles {} ({state})",
+                        NAMES[media], NAMES[side],
+                    ));
+                }
                 if node.kind == Kind::Fabricator {
                     ui.small(format!(
                         "Base cycle {:.2} s · {}",
@@ -1741,25 +2119,38 @@ pub(super) fn draw(
                     });
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if !node.kind.excavates() && ui.button("Load All").clicked(){*action=UiAction::Factory(Action::Load(*pos));}
+                    if !node.kind.excavates() && ui.button("Load All").clicked(){*action=UiAction::factory(Action::Load(*pos));}
                     let collect = if node.kind.excavates() { "Collect" } else { "Unload" };
-                    if ui.button(collect).on_hover_text("Output Transfer").clicked(){*action=UiAction::Factory(Action::Collect(*pos));}
-                    if ui.button(if node.enabled {"Pause"}else{"Start"}).clicked(){*action=UiAction::Factory(Action::Toggle(*pos));}
+                    if ui.button(collect).on_hover_text("Output Transfer").clicked(){*action=UiAction::factory(Action::Collect(*pos));}
+                    if ui.button(if node.enabled {"Pause"}else{"Start"}).clicked(){*action=UiAction::factory(Action::Toggle(*pos));}
                     if node.placer.has_feed() && ui.add_enabled(!node.enabled, egui::Button::new("Flush Sediment"))
                         .on_hover_text("Sediment → Sand · Gold Lost").clicked()
                     {
-                        *action = UiAction::Factory(Action::FlushSediment(*pos));
+                        *action = UiAction::factory(Action::FlushSediment(*pos));
                     }
                     if node.kind.water_port() && node.water>0
-                        && ui.button(if node.draining {"Close drain"}else{"Drain water"}).on_hover_text("Fluid Outlet").clicked(){*action=UiAction::Factory(Action::Drain(*pos));}
+                        && ui.button(if node.draining {"Close drain"}else{"Drain water"}).on_hover_text("Fluid Outlet").clicked(){*action=UiAction::factory(Action::Drain(*pos));}
                     upgrade_button(ui,*pos,node,inventory,action);
                 });
+                if node.kind == Kind::Crusher {
+                    let (byp, spd, pwr) = crate::world::factory::upgrade_table::report(node.upgrade);
+                    let media = recipes::grinding_media(node)
+                        .map(|(item, units)| format!(" · Media: {} {units} per batch", NAMES[item]))
+                        .unwrap_or_default();
+                    ui.small(format!(
+                        "Drive tier {}: byproduct {:+}% · speed {:+}% · power {:+}%{media}",
+                        node.upgrade,
+                        byp as i32 - 100,
+                        spd as i32 - 100,
+                        pwr as i32 - 100,
+                    ));
+                }
                 face_row(ui, *pos, node, action);
             }
-            if matches!(node.kind,Kind::Feeder|Kind::Storage) || (node.kind==Kind::Pipe && node.mode==1) {
-                ui.collapsing("Filter",|ui|{ui.horizontal_wrapped(|ui|{
-                    if ui.selectable_label(node.filter.is_none(),"Any").clicked(){*action=UiAction::Factory(Action::SetFilter(*pos,None));}
-                    for (i,name) in NAMES.iter().enumerate(){if icons::slot(ui,Icon::Resource(i),None,node.filter==Some(i),name).clicked(){*action=UiAction::Factory(Action::SetFilter(*pos,Some(i)));}}
+            if matches!(node.kind,Kind::Feeder|Kind::Storage|Kind::MiningDrill|Kind::Quarry) || (node.kind==Kind::Pipe && node.mode==1) {
+                ui.collapsing(if node.kind.excavates() {"Target"} else {"Filter"},|ui|{ui.horizontal_wrapped(|ui|{
+                    if ui.selectable_label(node.filter.is_none(),"Any").clicked(){*action=UiAction::factory(Action::SetFilter(*pos,None));}
+                    for (i,name) in NAMES.iter().enumerate(){if icons::slot(ui,Icon::Resource(i),None,node.filter==Some(i),name).clicked(){*action=UiAction::factory(Action::SetFilter(*pos,Some(i)));}}
                 });});
             }
         });
@@ -1811,7 +2202,7 @@ pub(super) fn draw(
                         )
                         .clicked()
                     {
-                        *action = UiAction::Factory(Action::CraftSword(1));
+                        *action = UiAction::factory(Action::CraftSword(1));
                     }
                 }
                 {
@@ -1834,7 +2225,7 @@ pub(super) fn draw(
                         )
                         .clicked()
                     {
-                        *action = UiAction::Factory(Action::CraftSword(2));
+                        *action = UiAction::factory(Action::CraftSword(2));
                     }
                 }
                 {
@@ -1851,7 +2242,7 @@ pub(super) fn draw(
                         )
                         .clicked()
                     {
-                        *action = UiAction::Factory(Action::CookRations);
+                        *action = UiAction::factory(Action::CookRations);
                     }
                 }
             });
@@ -1879,10 +2270,26 @@ pub(super) fn draw(
                         )
                         .clicked()
                     {
-                        *action = UiAction::Factory(Action::CraftSword(5));
+                        *action = UiAction::factory(Action::CraftSword(5));
                     }
                 });
             });
+            for tier in 6..=u32::from(crate::world::inventory::LAST_WEAPON) {
+            ui.horizontal(|ui| {
+                let owned = adventure.weapons & (1 << (tier - 1)) != 0;
+                icons::slot(ui, Icon::Sword(tier), None, owned, crate::world::adventure::sword_name(tier));
+                ui.vertical(|ui| {
+                    ui.label(crate::world::adventure::sword_name(tier));
+                    ingredients(ui, crate::world::adventure::sword_recipe(tier), inventory);
+                    ui.small(match tier { 7 => "Shocks creatures; wet targets conduct stronger strikes.", 8 => "Melee hits build poison on creatures.", _ => "Melee hits set creatures alight." });
+                    if ui.add_enabled(view.bench && !owned
+                        && affordable(inventory, crate::world::adventure::sword_recipe(tier)),
+                        egui::Button::new("Forge")).clicked() {
+                        *action = UiAction::factory(Action::CraftSword(tier));
+                    }
+                });
+            });
+            }
             if !view.bench {
                 ui.small("F at a workbench to craft weapons and prepare food.");
             }
@@ -1920,20 +2327,27 @@ pub(super) fn draw(
             .on_hover_text(detail(kind));
         ingredients(ui, kind.recipe(), inventory);
         ui.horizontal_wrapped(|ui| {
+            for &(part, count) in kind.components() {
+                icons::slot(ui, Icon::Machine(part), Some(count * 64), false,
+                    &format!("{} · {} / {count}", part.name(), view.kits[part as usize]));
+            }
+        });
+        let components_ready = kind.components().iter().all(|&(part, count)| view.kits[part as usize] >= count);
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    view.bench && affordable(inventory, kind.recipe()),
+                    view.bench && components_ready && affordable(inventory, kind.recipe()),
                     egui::Button::new(format!("Craft ×{}", kind.yield_count())),
                 )
                 .clicked()
             {
-                *action = UiAction::Factory(Action::Craft(kind));
+                *action = UiAction::factory(Action::Craft(kind));
             }
             if ui
                 .add_enabled(view.kits[selected] > 0, egui::Button::new("Equip kit"))
                 .clicked()
             {
-                *action = UiAction::Factory(Action::Select(kind));
+                *action = UiAction::factory(Action::Select(kind));
             }
             ui.label(RichText::new("?").color(icons::TEAL))
                 .on_hover_text(detail(kind));
@@ -1949,7 +2363,7 @@ pub(super) fn draw(
         super::relics::codex(ui, adventure);
         ui.label(RichText::new("Weapons").size(18.0).color(icons::GOLD));
         let mut owns_any = false;
-        for tier in 1..=5 {
+        for tier in 1..=u32::from(crate::world::inventory::LAST_WEAPON) {
             if adventure.weapons & (1 << (tier - 1)) == 0 {
                 continue;
             }
@@ -2010,7 +2424,7 @@ pub(super) fn draw(
                         .clicked()
                     {
                         *action =
-                            UiAction::Factory(Action::SelectSword(if adventure.weapon == tier {
+                            UiAction::factory(Action::SelectSword(if adventure.weapon == tier {
                                 0
                             } else {
                                 tier
@@ -2038,7 +2452,7 @@ pub(super) fn draw(
                 )
                 .clicked()
             {
-                *action = UiAction::Factory(Action::Wand);
+                *action = UiAction::factory(Action::Wand);
             }
         }
         ui.separator();
@@ -2060,7 +2474,7 @@ pub(super) fn draw(
                 )
                 .clicked()
             {
-                *action = UiAction::Factory(Action::Upgrade);
+                *action = UiAction::factory(Action::Upgrade);
             }
         }
         ui.separator();
@@ -2086,6 +2500,12 @@ pub(super) fn draw(
             icons::TEAL,
             &format!("Hunger · {:.0}%", adventure.hunger),
         );
+        icons::gauge(
+            ui,
+            adventure.thirst / 100.0,
+            icons::TEAL,
+            &format!("Thirst · {:.0}%", adventure.thirst),
+        );
         ui.horizontal(|ui| {
             ui.label(format!("Fungal rations · {}", adventure.rations));
             if ui
@@ -2095,7 +2515,7 @@ pub(super) fn draw(
                 )
                 .clicked()
             {
-                *action = UiAction::Factory(Action::EatRation);
+                *action = UiAction::factory(Action::EatRation);
             }
         });
         ui.small(
@@ -2175,7 +2595,7 @@ pub(super) fn draw(
                         )
                         .clicked()
                     {
-                        *action = UiAction::Factory(Action::Select(kind));
+                        *action = UiAction::factory(Action::Select(kind));
                     }
                 }
             });

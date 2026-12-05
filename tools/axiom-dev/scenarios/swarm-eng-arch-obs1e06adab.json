@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs1e06adab",
+ "parity": [
+  "ENG-ARCH-OBS1E06ADAB"
+ ],
+ "note": "stats_probe {window?} now also returns generated, drawn, delivered, leaked, kits (plus starved, blocked, worst_kind, worst_ticks). Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "stats_probe",
+   "window": "minute",
+   "expect": {
+    "window": "minute"
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "id": "swarm-a10-12",
+ "parity": [
+  "A10-12"
+ ],
+ "note": "stats_probe on a fresh world replies window minute, starved 0, blocked 0, worst_ticks 0; hour window is selectable.",
+ "steps": [
+  {
+   "op": "stats_probe",
+   "expect": {
+    "window": "minute",
+    "starved": 0,
+    "blocked": 0,
+    "worst_ticks": 0
+   }
+  },
+  {
+   "op": "stats_probe",
+   "window": "hour",
+   "expect": {
+    "window": "hour",
+    "starved": {
+     "ge": 0
+    },
+    "worst_ticks": 0
+   }
+  }
+ ]
+}

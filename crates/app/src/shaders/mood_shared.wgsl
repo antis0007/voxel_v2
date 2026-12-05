@@ -277,13 +277,23 @@ fn mood_cosmos_backdrop(dir: vec3<f32>, t: f32) -> vec3<f32> {
     return max(c * (1.0 + n * 0.03) + vec3<f32>(n * 0.0006), vec3<f32>(0.0));
 }
 
+fn mood_chamber() -> f32 {
+    let destination = cam.eye_from_origin.w;
+    return select(clamp(light.mood.x, 0.0, 1.0), max(destination, 0.0), destination != 0.0);
+}
+
+fn mood_cave_darkness() -> f32 {
+    let destination = cam.eye_from_origin.w;
+    return select(clamp(light.sky_art[1].w, 0.0, 1.0), max(-destination, 0.0), destination != 0.0);
+}
+
 // Motes of starlight hung in the air of the chamber: the near star layer.
 // They live in world metres, so they slide past you as you walk (true
 // parallax) and have one density at every voxel scale.
-fn mood_motes(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, t: f32) -> vec3<f32> {
+fn mood_motes(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, pixel: f32, t: f32) -> vec3<f32> {
     let cell_size = 2.8;
-    let reach = min(max_d * cam.world_params.x, 17.0);
-    let o = origin * cam.world_params.x + vec3<f32>(0.0, t * 0.04, 0.0);
+    let reach = min(max_d, 17.0);
+    let o = origin + vec3<f32>(0.0, t * 0.04, 0.0);
     let direction = normalize(dir);
     var cell = floor(o / cell_size);
     let step_dir = select(vec3<f32>(-1.0), vec3<f32>(1.0), direction >= vec3<f32>(0.0));
@@ -304,12 +314,14 @@ fn mood_motes(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, t: f32) -> vec3<f32
             let relative = center - o;
             let along = dot(relative, direction);
             let perpendicular = relative - direction * along;
-            let radius = 0.008 + max(along, 0.0) * 0.0007;
+            let core = 0.012 + max(along, 0.0) * 0.0007;
+            let radius = max(core, max(along, 0.0) * pixel * 0.70);
             let radial = dot(perpendicular, perpendicular) / (radius * radius);
             let envelope = smoothstep(0.3, 1.3, along) * (1.0 - smoothstep(max(reach - 2.0, 0.0), max(reach, 0.001), along));
             let glow = exp(-radial) + exp(-radial * 0.08) * 0.025;
             let tint = mood_star_colour(mood_hash31(cell + vec3<f32>(3.3)));
-            acc += tint * glow * envelope * (0.7 + 0.3 * sin(t * 0.6 + h * 40.0)) * 0.9;
+            acc += tint * glow * envelope * (core / radius)
+                * (0.7 + 0.3 * sin(t * 0.6 + h * 40.0)) * 0.9;
         }
         let distance = min(next.x, min(next.y, next.z));
         if distance >= reach { break; }
@@ -326,11 +338,13 @@ fn mood_motes(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, t: f32) -> vec3<f32
 // Fog that is the cosmos. The same optical-depth idea as the air it replaces,
 // but the in-scattered light is the starfield instead of the sky. Depth is in
 // metres so the room reads the same at every voxel scale.
-fn mood_cosmos_fog(lit: vec3<f32>, view_dir: vec3<f32>, dist: f32, cosmos: f32, t: f32, origin: vec3<f32>) -> vec3<f32> {
-    let fog = (1.0 - exp(-dist * cam.world_params.x / 30.0)) * cosmos;
-    let space = mood_cosmos_backdrop(view_dir, t) + mood_motes(origin, view_dir, dist, t);
-    // Surfaces keep a hint of their own colour so the room is still readable.
-    return mix(lit, space, clamp(fog, 0.0, 0.92));
+fn mood_cosmos_fog(lit: vec3<f32>, view_dir: vec3<f32>, dist: f32, cosmos: f32, astral: bool, pixel: f32, t: f32, origin: vec3<f32>) -> vec3<f32> {
+    let motes = mood_motes(origin, view_dir, dist, pixel, t) * cosmos;
+    // The stone already shows its own layered sky. Preserve its contrast and
+    // keep the near drifting lights in front of geometry and material alike.
+    if astral { return lit + motes; }
+    let fog = (1.0 - exp(-dist / 22.0)) * cosmos;
+    return mix(lit, mood_cosmos_backdrop(view_dir, t), clamp(fog, 0.0, 0.82)) + motes;
 }
 
 // ---- Sky events ----
@@ -454,7 +468,6 @@ fn mood_ambience(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, t: f32, a: vec4<
     let presence = min(total * 0.055, 0.14);
     let far = min(max_d, 22.0);
     let pixel_angle = max(pixel, 1e-4);
-    let wind = capped_surface_wind(16.0) * 0.018;
 
     // One mote per lattice cell, fixed in world space. The ray walks the cells
     // it crosses (Amanatides-Woo) and takes its closest approach to each mote.
@@ -469,15 +482,13 @@ fn mood_ambience(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, t: f32, a: vec4<
     let next_edge = (cell + max(step_dir, vec3<f32>(0.0))) * cell_size;
     var t_max = (next_edge - origin) * step_dir / safe_dir;
 
-    // Screen-aligned axes: they give the offset from the pixel centre in pixels.
-    let up_ref = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir.y) > 0.99);
-    let axis_r = normalize(cross(dir, up_ref));
-    let axis_u = cross(axis_r, dir);
-
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 20; i++) {
         let h = mood_hash31(cell);
         if h < presence {
+            // Wind and screen axes are read only for an occupied cell. Most
+            // rays cross none, so they no longer run once per pixel.
+            let wind = capped_surface_wind(16.0) * 0.018;
             let jitter = vec3<f32>(
                 mood_hash31(cell + vec3<f32>(1.3, 2.1, 3.7)),
                 mood_hash31(cell + vec3<f32>(4.4, 5.2, 6.1)),
@@ -528,6 +539,10 @@ fn mood_ambience(origin: vec3<f32>, dir: vec3<f32>, max_d: f32, t: f32, a: vec4<
             let rel = center - origin;
             let s = dot(rel, dir);
             if s > 0.15 && s < far && vis > 0.05 {
+                // Screen-aligned axes: they give the offset from the pixel centre in pixels.
+                let up_ref = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir.y) > 0.99);
+                let axis_r = normalize(cross(dir, up_ref));
+                let axis_u = cross(axis_r, dir);
                 // Offset from this pixel's ray, measured in pixels at the mote.
                 let perp = rel - dir * s;
                 let one_pixel = s * pixel_angle;
@@ -710,6 +725,12 @@ fn planet_wx_storm(b: vec3<f32>, t: f32) -> f32 {
     let s = planet_wx_snap(b, 192.0);
     let core = mood_noise3(s * 9.0 + vec3<f32>(t * 0.003, 3.1, 0.0));
     return smoothstep(0.66, 0.84, core) * planet_wx_cloud(b, t);
+}
+
+fn planet_wx_storm_c(b: vec3<f32>, t: f32, cloud: f32) -> f32 {
+    let s = planet_wx_snap(b, 192.0);
+    let core = mood_noise3(s * 9.0 + vec3<f32>(t * 0.003, 3.1, 0.0));
+    return smoothstep(0.66, 0.84, core) * cloud;
 }
 
 // Rare lightning flickers in storm cores. Each coarse cell rolls once per 4 s

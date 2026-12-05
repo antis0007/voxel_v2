@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-obsfe73168c",
+ "parity": [
+  "ENG-ARCH-OBSFE73168C"
+ ],
+ "note": "link_probe warp reply gains waypoint_owner and waypoint_shared from global_waypoint/SHARED_WAYPOINT_OWNER. Compiles; NOT measured. Owner: check owner==0, shared true.",
+ "steps": [
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    40,
+    0
+   ],
+   "dst": [
+    5,
+    40,
+    0
+   ],
+   "owner": 1,
+   "frequency": 3,
+   "warp": [
+    10,
+    1000,
+    0
+   ],
+   "expect": {
+    "warp.waypoint_owner": 0,
+    "warp.waypoint_shared": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-a08-06",
+ "parity": [
+  "A08-06"
+ ],
+ "note": "isotope_probe: after reset, row_count is 10 (new Lithium sulfur breeding row loaded from isotopes.ron), no separators placed, found false.",
+ "steps": [
+  {
+   "op": "isotope_probe",
+   "expect": {
+    "row_count": 10,
+    "separators": 0,
+    "found": false
+   }
+  }
+ ]
+}

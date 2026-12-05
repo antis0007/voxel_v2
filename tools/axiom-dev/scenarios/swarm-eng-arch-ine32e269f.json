@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-ine32e269f",
+ "parity": [
+  "ENG-ARCH-INE32E269F"
+ ],
+ "note": "--pacer-outer-shadow-stride[=N] (off): view-64 GPU pressure holds non-forced shadow layers starting >=64m to every Nth frame (2..4); counters in shadow_stats. Not measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "outer_cascade_pacer_stride.stride_setting": 0,
+    "outer_cascade_pacer_stride.active_stride": 0,
+    "outer_cascade_pacer_stride.beyond_m": 64,
+    "outer_cascade_pacer_stride.redraws_deferred": 0
+   }
+  }
+ ]
+}

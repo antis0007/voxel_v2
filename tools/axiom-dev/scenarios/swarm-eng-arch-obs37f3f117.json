@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-obs37f3f117",
+ "parity": [
+  "ENG-ARCH-OBS37F3F117"
+ ],
+ "note": "New read-only op sequence {id,progress,stock,conditions...} runs sequence::advance; replies progress,advanced,note,stock. Compiles; NOT measured or run.",
+ "steps": [
+  {
+   "op": "sequence",
+   "id": "compact_process",
+   "progress": 0,
+   "stock": 5,
+   "input_ready": false,
+   "expect": {
+    "advanced": false,
+    "stock": 5
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "compact_process",
+   "progress": 0,
+   "stock": 5,
+   "input_ready": true,
+   "expect": {
+    "advanced": true,
+    "progress": 1,
+    "stock": 4
+   }
+  }
+ ]
+}

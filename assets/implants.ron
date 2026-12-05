@@ -1,0 +1,18 @@
+// Body implants (PK-17). Each zone becomes one accessory slot beside the figure (at most two).
+// An implant row names its item as (item_kind, item_payload), its zone, the status effect it
+// keeps active and its upkeep in FE per second, paid from charged portable batteries.
+// Values are first-pass and unconfirmed against the reference mechanic.
+(
+    zones: [
+        ("implant_head", "Head implant"),
+        ("implant_body", "Body implant"),
+    ],
+    implants: [
+        // Circuit boards: faster mining.
+        (item: (2, 12), zone: "implant_head", effect: Haste, level: 1, upkeep: 20),
+        // Induction coils: faster movement.
+        (item: (2, 16), zone: "implant_body", effect: Speed, level: 1, upkeep: 30),
+        // Arcane cores: less damage taken.
+        (item: (2, 17), zone: "implant_body", effect: Resistance, level: 1, upkeep: 40),
+    ],
+)

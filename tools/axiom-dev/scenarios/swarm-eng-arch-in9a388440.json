@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in9a388440",
+ "parity": [
+  "ENG-ARCH-IN9A388440"
+ ],
+ "note": "planet_terrain_probe fine_partings_ab: same-grid off/on 4.5 m parting ledges (riser_fraction, bed variety, digest, delta). Default terrain unchanged. Owner must measure riser gain; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "fine_partings_ab": true,
+   "expect": {
+    "fine_partings_ab.applies": true,
+    "samples": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

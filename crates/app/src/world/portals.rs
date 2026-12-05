@@ -5,6 +5,7 @@ use glam::{DQuat, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub mod gates;
+pub mod astral;
 pub mod authored;
 #[cfg(test)]
 mod gates_tests;

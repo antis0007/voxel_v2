@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-ind5d3deb4",
+ "parity": [
+  "ENG-ARCH-IND5D3DEB4"
+ ],
+ "note": "Opt-in far (>64m) rigid contact-pair cap, 32/tick by body index, default off; rigid_sleeping_count/rigid_contacts_deferred counters. Sleep already exists. Step time/replay hashes NOT measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "counters.far_contact_cap": false,
+    "counters.rigid_contacts_deferred": 0,
+    "counters.rigid_sleeping_count": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

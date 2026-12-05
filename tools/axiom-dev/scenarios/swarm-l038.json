@@ -1,0 +1,33 @@
+{
+ "id": "swarm-l038",
+ "parity": [
+  "L038"
+ ],
+ "note": "radiation_probe with 0 steps: rtg_milliwatts of 10 Pu lots at 50 mW each is 500; unlisted isotope adds 0.",
+ "steps": [
+  {
+   "op": "radiation_probe",
+   "rtg": [
+    [
+     "Pu238",
+     50
+    ]
+   ],
+   "lots": [
+    [
+     "Pu238",
+     10
+    ],
+    [
+     "Sr90",
+     5
+    ]
+   ],
+   "steps": 0,
+   "expect": {
+    "rtg_mw_before": 500,
+    "rtg_mw_after": 500
+   }
+  }
+ ]
+}

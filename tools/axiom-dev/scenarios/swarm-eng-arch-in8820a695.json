@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in8820a695",
+ "parity": [
+  "ENG-ARCH-IN8820A695"
+ ],
+ "note": "planet_terrain_probe relay_ramp_ab: same-grid off/on A/B of --tilted-relay-ramp (riser/bed variety delta). Compiles only; owner must measure zero diff off + riser/bed variety on 736/737 belts",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 736,
+   "radius_m": 64,
+   "step_m": 8,
+   "relay_ramp_ab": true,
+   "expect": {
+    "relay_ramp_ab.applies": true,
+    "relay_ramp_ab.switch_on": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-vox-01",
+ "parity": [
+  "ENG-VOX-01"
+ ],
+ "note": "resident_stats reports 64 COW shards on a fresh world with zero edited chunks and zero non-empty shards. Headless runs load no chunks, so edit-copy cost isn't observable.",
+ "steps": [
+  {
+   "op": "resident_stats",
+   "expect": {
+    "shards": 64,
+    "edited_chunks": 0,
+    "non_empty_shards": 0
+   }
+  }
+ ]
+}

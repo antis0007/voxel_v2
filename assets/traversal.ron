@@ -1,0 +1,30 @@
+// Traversal gear tuning, read by crates/app/src/player/magwalk.rs.
+// Metres, seconds and radians; the controller converts to voxels.
+(
+    // Boots whose soles grip metal faces. One row per feet armour tier, so a
+    // new level is a new tier plus a row here.
+    //
+    // tier:             ArmorTier name of the boots.
+    // min_conductivity: S/m. A block grips when its material conducts at least
+    //                   this well: every metal block and the power cable do;
+    //                   stone, soil, wood and crystal do not.
+    // pace:             walk and sprint speed on a gripped face, as a share of
+    //                   ground speed.
+    // attach_seconds:   time pressed into a metal wall before the soles take it.
+    // release_seconds:  time without metal underfoot before the grip lets go.
+    // turn_rate:        how fast the body rolls onto a new face, rad/s.
+    // reach:            how far ahead of the body a face is felt.
+    // ceilings:         false keeps the grip to walls.
+    magnetic_boots: [
+        (
+            tier: "Magnetic",
+            min_conductivity: 1.0e6,
+            pace: 0.8,
+            attach_seconds: 0.2,
+            release_seconds: 0.2,
+            turn_rate: 9.0,
+            reach: 0.25,
+            ceilings: true,
+        ),
+    ],
+)

@@ -306,6 +306,47 @@ fn the_governor_narrows_on_a_cut_and_widens_after_quiet_ticks() {
     assert_eq!(g.region(IVec3::new(5, 6, 7)).radius, 12);
 }
 
+#[test]
+fn narrow_after_three_ignores_isolated_cuts() {
+    use crate::{FineGovernor, FineStepStats};
+    let mut g = FineGovernor::with_narrow_after(3);
+    let cut = FineStepStats { truncated: true, ..Default::default() };
+    let quiet = FineStepStats::default();
+    for _ in 0..4 {
+        g.observe(&cut);
+        g.observe(&quiet);
+    }
+    assert_eq!(g.radius(), 24);
+    for _ in 0..3 {
+        g.observe(&cut);
+    }
+    assert_eq!(g.radius(), 16);
+}
+
+#[test]
+fn the_governed_step_is_deterministic_over_300_ticks() {
+    use crate::FineGovernor;
+    let run = || {
+        let t = table();
+        let mut m = MatterStore::new(256, 1024);
+        stone_floor(&mut m, IVec3::new(-2, 0, -2), IVec3::new(12, 0, 12));
+        for x in 0..8 {
+            let p = IVec3::new(x, 1, 3);
+            m.replace_block(p, Cell { volume: 32, ..Cell::filled(WATER) }).unwrap();
+            m.promote(p, 0).unwrap();
+        }
+        let mut g = FineGovernor::new();
+        let mut last = Default::default();
+        for tick in 0..300 {
+            let s = m.step(&t, 7, tick, g.region(IVec3::new(4, 1, 3)), Budget::UNBOUNDED);
+            g.observe(&s.fine);
+            last = s.fine;
+        }
+        (last, g.radius())
+    };
+    assert_eq!(run(), run());
+}
+
 fn distinct(anchors: &[IVec3]) -> usize {
     let mut sorted = anchors.to_vec();
     sorted.sort_unstable_by_key(|a| (a.z, a.y, a.x));

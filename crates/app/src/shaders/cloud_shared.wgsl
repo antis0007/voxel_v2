@@ -21,6 +21,17 @@ struct CloudLayerBounds {
 // reach, so orbital silhouettes and surrounding sky share one cloud column.
 const CLOUD_MAX_DISTANCE_M: f32 = 16000.0;
 
+// A near surface entirely below the deck may share a reduced-resolution
+// footprint with clear sky. The full-resolution composite owns that edge.
+fn cloud_surface_below_deck(depth: f32, dir: vec3<f32>, base: f32) -> bool {
+    if depth <= 1e-7 || cam.camera_pos.y >= base - 20.0 { return false; }
+    let view_depth = cam.ray_up.w / max(depth + cam.ray_right.w, 1e-8);
+    let hit = dir * (view_depth / max(dot(dir, cam.camera_forward.xyz), 1e-4));
+    let drop = dot(hit.xz, hit.xz) / (2.0 * max(cam.planet[0].x, 1.0));
+    let bent_y = cam.camera_pos.y + hit.y + select(0.0, drop, cam.planet[0].x > 0.0);
+    return bent_y < base - 20.0 && view_depth < CLOUD_MAX_DISTANCE_M;
+}
+
 // Atmosphere height is independent of the editable voxel world's ceiling.
 // Keeping cloud bases at 80-140 m put ordinary hills inside every weather deck.
 const CLOUD_LOW_ALTITUDE_OFFSET_M: f32 = 600.0;
@@ -66,9 +77,10 @@ fn cloud_unscaled_layer_bounds() -> CloudLayerBounds {
     let low_base_center  = mix(80.0, 280.0, base_ctl);
     let low_fair_thick   = mix(420.0, 980.0, thick_ctl);
     let low_storm_extra  = mix(400.0, 1800.0, storm_height_ctl);
-    let storm_amount = clamp(light.cloud_authoring[1].z, 0.0, 1.0);
+    // A distant eyewall can be at full convection even in clear weather at
+    // the eye. The local AABB applies the sampled storm strength.
     b.low_base = max(low_base_center * 0.85 - 2.0, 0.0);
-    b.low_top  = low_base_center * 1.06 + (low_fair_thick + low_storm_extra * storm_amount) * 1.35 + 2.0;
+    b.low_top  = low_base_center * 1.06 + (low_fair_thick + low_storm_extra) * 1.35 + 2.0;
 
     // Mid layer
     let mid_base_center = mix(220.0, 420.0, mid_height_norm);
@@ -111,4 +123,37 @@ struct CellAABB {
 
 fn cell_aabb_valid(aabb: CellAABB) -> bool {
     return aabb.y_max > aabb.y_min;
+}
+
+// One storm stroke at a time, a pure function of the clock, shared by the bolt
+// drawn in the cloud composite and the flash it throws on the ground.
+struct StormStrike {
+    // Brightness of the return strokes now; zero between strikes.
+    env: f32,
+    // Azimuth of the channel's top and its sideways lean, radians.
+    az0: f32,
+    lean: f32,
+    // Elevation where the channel leaves the cloud, radians.
+    el_top: f32,
+    seed: f32,
+};
+fn strike_hash(n: f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
+fn storm_strike() -> StormStrike {
+    var strike = StormStrike(0.0, 0.0, 0.0, 0.5, 0.0);
+    let storm = clamp(light.weather_clip_summaries[0].z, 0.0, 1.0);
+    if storm < 0.25 { return strike; }
+    let t = light.torch_meta.y;
+    let period = 3.1;
+    let slot = floor(t / period);
+    if strike_hash(slot * 1.37) > 0.25 + storm * 0.6 { return strike; }
+    let u = t - slot * period - strike_hash(slot + 9.0) * (period - 0.7);
+    if u < 0.0 || u > 0.6 { return strike; }
+    // A hard first flash and two weaker re-strikes.
+    strike.env = exp(-u * 18.0) + 0.55 * exp(-max(u - 0.13, 0.0) * 24.0) * step(0.13, u)
+        + 0.35 * exp(-max(u - 0.27, 0.0) * 26.0) * step(0.27, u);
+    strike.seed = strike_hash(slot + 4.0) * 40.0;
+    strike.az0 = strike_hash(slot + 2.0) * 6.2831853;
+    strike.lean = (strike_hash(slot + 5.0) - 0.5) * 1.5;
+    strike.el_top = 0.42 + strike_hash(slot + 6.0) * 0.30;
+    return strike;
 }

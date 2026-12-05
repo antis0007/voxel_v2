@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in9005e827",
+ "parity": [
+  "ENG-ARCH-IN9005E827"
+ ],
+ "note": "Breached-anticline crest valleys (<=38m, sin>0.72, 420m strike) in tilted fold behind --tilted-breached-anticline (off) + A/B probe. Compiles only; owner must measure variety/riser/breach count.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 128,
+   "step_m": 8,
+   "breached_anticline_ab": true,
+   "expect": {
+    "breached_anticline_ab.applies": true,
+    "breached_anticline_ab.switch_on": false,
+    "breached_anticline_ab.breached_evals": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

@@ -80,10 +80,10 @@ fn socket(ui: &mut egui::Ui, view: &View, pos: IVec3, action: &mut UiAction) {
                     ui.small(format!("Rated {:.0}% Clock", grade.clock_factor() * 100.0));
                 });
                 if r.clicked() {
-                    *action = UiAction::Chip(Action::Install(pos, serial));
+                    *action = UiAction::chip(Action::Install(pos, serial));
                 }
                 if ui.small_button("Scrap").clicked() {
-                    *action = UiAction::Chip(Action::Scrap(serial));
+                    *action = UiAction::chip(Action::Scrap(serial));
                 }
             });
         }
@@ -107,16 +107,25 @@ fn socket(ui: &mut egui::Ui, view: &View, pos: IVec3, action: &mut UiAction) {
         chip_art::package_lamp(ui.painter(), art, chip_art::task_colour(task), if lit { colour } else { colour.gamma_multiply(0.35) });
         ui.label(RichText::new(format!("{name} {letter} #{}", d.package.serial)).color(icons::PAPER));
         ui.label(RichText::new(state).color(colour));
-        if d.state.phase == Phase::Hung && ui.small_button("Reset").clicked() {
-            *action = UiAction::Chip(Action::Reset(pos));
+        if d.state.phase == Phase::Hung && ui.small_button(crate::text::tr("ui.common.reset", "Reset")).clicked() {
+            *action = UiAction::chip(Action::Reset(pos));
         }
         if ui.small_button("Remove").clicked() {
-            *action = UiAction::Chip(Action::Remove(pos));
+            *action = UiAction::chip(Action::Remove(pos));
         }
     });
     let sensor = task.sensor();
     if d.sensors.is_empty() {
         ui.label(RichText::new(format!("No {}", channel_name(sensor))).color(icons::GOLD));
+    }
+    if crate::world::factory::chips::chip_channel_readout() {
+        // The last service tick is the next wake minus one wake period.
+        let last_seen = d.state.next_wake.saturating_sub(d.model.map_or(0, |m| u64::from(m.wake_ticks)));
+        let line = match crate::world::factory::chips::channel_readout(&d.sensors, last_seen, d.now) {
+            (Some(c), age, false) => format!("Source {} {} {} · Read {age} Ticks Ago", c.x, c.y, c.z),
+            _ => "No Source In Range".to_owned(),
+        };
+        ui.small(line);
     }
     let lower = f32::from(d.state.lower) / 1000.0;
     let upper = f32::from(d.state.upper) / 1000.0;
@@ -149,7 +158,7 @@ fn socket(ui: &mut egui::Ui, view: &View, pos: IVec3, action: &mut UiAction) {
         })
         .inner;
     if changed {
-        *action = UiAction::Chip(Action::Thresholds(pos, lo * 10, hi.max(lo + 1) * 10));
+        *action = UiAction::chip(Action::Thresholds(pos, lo * 10, hi.max(lo + 1) * 10));
     }
     if let Some(m) = d.model {
         ui.small(format!(

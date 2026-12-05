@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a04-02",
+ "parity": [
+  "A04-02"
+ ],
+ "note": "Void tally now reported in inspect world as failure_ledger.voided_items. Still missing: void machine, recipes.ron cost row, gate, ADR. Compile-checked only.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.failure_ledger.voided_items": 0
+   }
+  }
+ ]
+}

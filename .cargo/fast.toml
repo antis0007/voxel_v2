@@ -1,0 +1,21 @@
+# Nightly fast-iteration overlay. Not loaded by plain `cargo`; use
+# `just fast-check` / `fast-build` / `fast-run`, or
+#   cargo +nightly --config .cargo/fast.toml build -p minecraft_style_voxel_prototype
+# Stable builds, CI, benches and shipping ignore this file.
+#
+# - -Zthreads parallelises the rustc frontend (type check, borrowck), which is
+#   most of `cargo check` time on the big app crate.
+# - -Zshare-generics reuses dependency monomorphisations instead of
+#   re-instantiating them in every workspace crate.
+# - Own target dir: nightly artifacts never evict the stable target, and peer
+#   sessions building stable do not invalidate this one.
+#   Wipe with `cargo clean --target-dir target/fast`.
+#
+# Cranelift was measured and rejected (2026-11-17, app crate, touch altitude.rs):
+# incremental build 67-69 s with Cranelift vs 29 s nightly LLVM vs 33 s stable.
+# Re-test with:  --config 'unstable.codegen-backend=true' --config 'profile.dev.codegen-backend="cranelift"'
+# (needs `rustup component add rustc-codegen-cranelift-preview --toolchain nightly`).
+
+[build]
+target-dir = "target/fast"
+rustflags = ["-Zthreads=8", "-Zshare-generics=y"]

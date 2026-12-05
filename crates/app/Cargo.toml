@@ -7,7 +7,7 @@ edition.workspace = true
 
 [features]
 default = ["multiplayer"]
-# Lobby sessions through the relay need no native library.
+# Host and join by session code through the lobby's TCP relay; needs no native library.
 multiplayer = []
 # Direct GameNetworkingSockets addresses. Needs the native library and libclang.
 multiplayer-steam = ["multiplayer", "engine_net/steam"]

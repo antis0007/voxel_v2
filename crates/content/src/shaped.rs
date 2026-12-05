@@ -14,6 +14,20 @@ const FAMILIES: [[B; 4]; 5] = [
 ];
 const SLABS: [B; 3] = [B::PlankSlab, B::BrickSlab, B::CobbleSlab];
 const FENCES: [B; 3] = [B::PlankFence, B::BrickFence, B::CobbleFence];
+const ARCHITECTURAL_BASES: [B; 3] = [B::Planks, B::StoneBricks, B::Cobblestone];
+
+// Shape order is slab, stairs, fence. Columns follow ARCHITECTURAL_BASES.
+const ARCHITECTURAL_SHAPES: [[B; 3]; 3] = [
+    SLABS,
+    [FAMILIES[2][0], FAMILIES[3][0], FAMILIES[4][0]],
+    FENCES,
+];
+
+/// Canonical architectural block IDs for this base material, in shape order.
+pub fn architectural_outputs(base: B) -> Option<[B; 3]> {
+    let material = ARCHITECTURAL_BASES.iter().position(|&block| block == base)?;
+    Some(ARCHITECTURAL_SHAPES.map(|shape| shape[material]))
+}
 /// Work stations whose use opens a page.
 pub const STATIONS: [B; 5] = [B::Anvil, B::BrewingStand, B::Stonecutter, B::Grindstone, B::EnchantingTable];
 
@@ -66,7 +80,7 @@ pub fn base(b: B) -> Option<B> {
         Some((f, _)) => f.saturating_sub(2),
         None => SLABS.iter().chain(FENCES.iter()).position(|&m| m == b).map_or(0, |i| i % 3),
     };
-    Some([B::Planks, B::StoneBricks, B::Cobblestone][material])
+    Some(ARCHITECTURAL_BASES[material])
 }
 
 /// Text capacity of a block holding written lines: (lines, characters per line).
@@ -80,9 +94,21 @@ pub fn text_limits(b: B) -> Option<(usize, usize)> {
     }
 }
 
+/// Every slab and every facing of every stairs family share one solid-face placement rule.
+pub fn requires_solid_placement_face(block: B) -> bool {
+    SLABS.contains(&block) || is_stairs(block)
+}
+
 /// The block to place for `selected` on a face with outward `normal`, with the
 /// placer looking along the horizontal axis `forward`.
 pub fn placed(selected: B, normal: IVec3, forward: IVec3) -> Option<B> {
+    if requires_solid_placement_face(selected)
+        && normal != IVec3::Y
+        && normal != IVec3::NEG_Y
+        && !FACINGS.contains(&normal)
+    {
+        return None;
+    }
     let Some((f, _)) = family(selected) else { return Some(selected) };
     let pick = |f: usize, dir: IVec3| FACINGS.iter().position(|&d| d == dir).map(|i| FAMILIES[f][i]);
     if f < 2 && normal.y == 0 {
@@ -111,7 +137,7 @@ pub fn links(b: B, p: IVec3, get: impl Fn(IVec3) -> B) -> u8 {
     }
     FACINGS.iter().enumerate().fold(0, |m, (i, &d)| {
         let n = get(p + d);
-        if is_fence(n) || n.is_opaque() { m | 1 << i } else { m }
+        if is_fence(n) || n.is_opaque() || (is_shaped(n) && !is_sign(n)) { m | 1 << i } else { m }
     })
 }
 
@@ -184,6 +210,70 @@ pub fn boxes(b: B, p: IVec3, links: u8) -> Vec<(Vec3, Vec3)> {
     }
     let base = p.as_vec3();
     out.into_iter().map(|(lo, hi)| (base + lo, base + hi)).collect()
+}
+
+/// Seat anchor in cell-local voxels for the first surface struck by a unit ray.
+/// `origin` is relative to the target cell and `reach` is measured in voxels.
+pub fn seat_surface(b: B, origin: Vec3, dir: Vec3, reach: f32) -> Option<Vec3> {
+    if !b.is_solid() || !origin.is_finite() || !dir.is_finite() || !reach.is_finite() || reach <= 0.0 {
+        return None;
+    }
+    let full = [(Vec3::ZERO, Vec3::ONE)];
+    let stairs;
+    let bounds = if is_stairs(b) {
+        stairs = boxes(b, IVec3::ZERO, 0);
+        stairs.as_slice()
+    } else if is_shaped(b) {
+        return None;
+    } else {
+        &full[..]
+    };
+
+    let mut nearest = None;
+    for (index, &(lo, hi)) in bounds.iter().enumerate() {
+        let mut entry = f32::NEG_INFINITY;
+        let mut exit = f32::INFINITY;
+        let mut top_entry = f32::NEG_INFINITY;
+        for axis in 0..3 {
+            if dir[axis].abs() <= 1e-6 {
+                if origin[axis] < lo[axis] || origin[axis] > hi[axis] {
+                    exit = f32::NEG_INFINITY;
+                    break;
+                }
+                continue;
+            }
+            let a = (lo[axis] - origin[axis]) / dir[axis];
+            let b = (hi[axis] - origin[axis]) / dir[axis];
+            entry = entry.max(a.min(b));
+            exit = exit.min(a.max(b));
+            if axis == 1 && dir.y < 0.0 {
+                top_entry = b;
+            }
+        }
+        if exit >= entry.max(0.0) && entry <= reach
+            && nearest.is_none_or(|(distance, _, _)| entry < distance)
+        {
+            nearest = Some((entry, index, entry >= 0.0 && entry == top_entry));
+        }
+    }
+
+    let (_, index, true) = nearest? else { return None };
+    let (mut lo, mut hi) = bounds[index];
+    if let [_, (upper_lo, upper_hi)] = bounds
+        && index == 0
+    {
+        // The upper box covers half of the lower box's top. Trim that half
+        // before placing the anchor so it is inset from both the riser and lip.
+        let facing = facing(b)?;
+        let axis = if facing.x != 0 { 0 } else { 2 };
+        if facing[axis] > 0 {
+            hi[axis] = upper_lo[axis];
+        } else {
+            lo[axis] = upper_hi[axis];
+        }
+    }
+    let center = (lo + hi) * 0.5;
+    Some(Vec3::new(center.x, hi.y, center.z))
 }
 
 /// Written face of a sign: centre, outward normal and rightward axis, in world voxels.

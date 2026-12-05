@@ -1,0 +1,20 @@
+{
+ "id": "swarm-a14-011",
+ "parity": [
+  "A14-011"
+ ],
+ "note": "Inspect player section reports thirst field as a number in [0,1] after reset.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "player"
+   ],
+   "expect": {
+    "player.thirst": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

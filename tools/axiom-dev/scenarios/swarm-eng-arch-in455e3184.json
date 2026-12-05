@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in455e3184",
+ "parity": [
+  "ENG-ARCH-IN455E3184"
+ ],
+ "note": "--deterministic-step-budget now drops the wall deadline in WorldSimulation::live_budget for all callers; headless_proof reports live_budget_unbounded per A/B side. Owner: 1v4 TraceMatches; NOT measure",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "frame_steps": 4,
+   "ticks": 120,
+   "edits": 8,
+   "edit_radius": 1,
+   "expect": {
+    "deterministic_ab.ran": true,
+    "deterministic_ab.after.ran": true,
+    "deterministic_ab.after.live_budget_unbounded": true
+   }
+  }
+ ]
+}

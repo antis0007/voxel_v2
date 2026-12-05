@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-in721c4de8",
+ "parity": [
+  "ENG-ARCH-IN721C4DE8"
+ ],
+ "note": "viewmodel_probe sets heat 0.5 and expects kick_m 0.002. A second step sets heat 1 and expects kick_m 0.004. It echoes the formula, so it cannot check the render offset sign.",
+ "steps": [
+  {
+   "op": "viewmodel_probe",
+   "heat": 0.5,
+   "expect": {
+    "heat": 0.5,
+    "kick_m": {
+     "gt": 0.0019,
+     "lt": 0.0021
+    }
+   }
+  },
+  {
+   "op": "viewmodel_probe",
+   "heat": 1,
+   "expect": {
+    "heat": 1,
+    "kick_m": {
+     "gt": 0.0039,
+     "lt": 0.0041
+    }
+   }
+  }
+ ]
+}

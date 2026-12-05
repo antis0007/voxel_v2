@@ -1,0 +1,45 @@
+{
+ "id": "swarm-eng-arch-infc1def91",
+ "parity": [
+  "ENG-ARCH-INFC1DEF91"
+ ],
+ "note": "Capture stats add cloud_cover + overcast_shadow_tint (p10 shadow sat x overcast) to stats/stats_delta and the opt-in metric log line. cargo check only; owner must A/B overcast scenes, not measured",
+ "steps": [
+  {
+   "op": "capture",
+   "name": "ref_tint",
+   "metrics": true,
+   "reference": true,
+   "compare": "tinted",
+   "expect": {
+    "status": "reference_compared",
+    "stats_deterministic": true,
+    "stats_delta.p10_shadow_saturation": {
+     "gt": 0.5
+    },
+    "stats.cloud_cover": {
+     "ge": 0
+    },
+    "compare_stats.overcast_shadow_tint": {
+     "ge": 0
+    },
+    "stats_delta.overcast_shadow_tint": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "capture",
+   "name": "ref_base",
+   "metrics": true,
+   "reference": true,
+   "expect": {
+    "status": "reference",
+    "stats.overcast_shadow_tint": {
+     "ge": 0
+    },
+    "stats_deterministic": true
+   }
+  }
+ ]
+}

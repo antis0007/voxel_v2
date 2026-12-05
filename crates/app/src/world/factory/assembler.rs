@@ -10,6 +10,12 @@ pub const CRAFT_TICKS: u32 = 8;
 pub const POWER: u32 = 5;
 pub const STOCK_LIMIT: u32 = 256;
 pub const SINGLE_BATCH: u32 = 1;
+/// Mode 2: commit up to `GROUP_MAX` crafts at once, same cost as serial.
+pub const GROUPED: u32 = 2;
+pub const GROUP_MAX: u32 = 4;
+/// Mode 3: runs no recipe of its own; it is the "step_crafter" machine that
+/// assets/autocraft.ron rows bind crafting jobs to (autocraft system only).
+pub const STEP_CRAFTER: u32 = 3;
 
 pub fn automatable(recipe: &CraftingRecipe) -> bool {
     recipe
@@ -58,6 +64,48 @@ pub fn accepts(n: &Node, i: usize) -> bool {
     recipe(n).is_some_and(|r| needs(r).any(|(j, _)| j == i))
 }
 
+#[derive(serde::Deserialize)]
+struct TierRow {
+    recipe: String,
+    min_drive: u32,
+}
+
+const TIERS_RON: &str = include_str!("../../../../../assets/assembler_tiers.ron");
+static TIERS: std::sync::LazyLock<Vec<TierRow>> = std::sync::LazyLock::new(|| {
+    ron::from_str(TIERS_RON).unwrap_or_else(|error| {
+        eprintln!("[assets] assembler_tiers.ron refused: {error}");
+        Vec::new()
+    })
+});
+
+/// Drive upgrade level an assembler needs before it admits `recipe`.
+pub fn min_drive(recipe: &CraftingRecipe) -> u32 {
+    TIERS.iter().find(|row| row.recipe == recipe.name).map_or(0, |row| row.min_drive)
+}
+
+/// Why the assembler is stopped on the pre-craft checks: tier, then inputs.
+fn admission(n: &Node, recipe: &CraftingRecipe) -> Option<crate::world::interaction::Text> {
+    if n.upgrade < min_drive(recipe) {
+        return Some(match min_drive(recipe) {
+            1 => "Needs drive upgrade 1",
+            2 => "Needs drive upgrade 2",
+            _ => "Needs drive upgrade 3",
+        });
+    }
+    let items_ok = needs(recipe).all(|(i, k)| n.input[i] >= k);
+    let blocks_ok = block_needs(recipe).all(|(material, count)| n.blocks.input[material.index()] >= count);
+    if !items_ok && !blocks_ok {
+        return Some("Needs input: items and blocks");
+    }
+    if !items_ok {
+        return Some("Needs input: item ingredients");
+    }
+    if !blocks_ok {
+        return Some("Needs input: block ingredients");
+    }
+    None
+}
+
 pub fn block_needs(recipe: &CraftingRecipe) -> impl Iterator<Item = (Material, u32)> + '_ {
     recipe.ingredients.iter().filter_map(|&(item, count)| match item {
         Item::Block(block) => Material::from_block(block).map(|material| (material, count)),
@@ -67,18 +115,25 @@ pub fn block_needs(recipe: &CraftingRecipe) -> impl Iterator<Item = (Material, u
 
 impl Factory {
     pub(super) fn run_assemblers(&mut self) {
-        for n in self.nodes.values_mut() {
+        let mut keys: Vec<_> = self.nodes.keys().copied().collect();
+        keys.sort_by_key(|p| (p.x, p.y, p.z));
+        for key in keys {
+            let Some(n) = self.nodes.get_mut(&key) else { continue };
             if n.kind != Kind::Assembler || !n.enabled {
+                continue;
+            }
+            if n.mode == STEP_CRAFTER {
+                n.progress = 0;
+                n.status = "Ready";
                 continue;
             }
             let Some(recipe) = recipe(n) else {
                 n.status = "No recipe";
                 continue;
             };
-            if !needs(recipe).all(|(i, k)| n.input[i] >= k)
-                || !block_needs(recipe).all(|(material, count)| n.blocks.input[material.index()] >= count) {
+            if let Some(reason) = admission(n, recipe) {
                 n.progress = 0;
-                n.status = "Needs input";
+                n.status = reason;
                 continue;
             }
             let out = recipe.output;
@@ -90,10 +145,10 @@ impl Factory {
                 n.status = "Output blocked";
                 continue;
             }
-            let steps = (1 + n.upgrade).min(CRAFT_TICKS - n.progress);
+            let steps = super::power::machine_steps(1 + n.upgrade).min(CRAFT_TICKS - n.progress);
             let cost = POWER * steps;
             if n.energy < cost {
-                n.status = "Needs cable / power";
+                n.status = if n.energy == 0 { "Needs power: no energy stored" } else { "Needs power: not enough energy for this step" };
                 continue;
             }
             n.energy -= cost;
@@ -112,6 +167,33 @@ impl Factory {
                     _ => n.stock += out.count,
                 }
                 n.progress = 0;
+                if n.mode == GROUPED {
+                    // Extra crafts commit now, each paying full serial power.
+                    for _ in 1..GROUP_MAX {
+                        let extra = POWER * CRAFT_TICKS;
+                        let fits = match out.item {
+                            Item::Resource(r) => n.output[r as usize] + out.count * 64 <= CAPACITY,
+                            _ => n.stock + out.count <= STOCK_LIMIT,
+                        };
+                        if !fits || n.energy < extra
+                            || !needs(recipe).all(|(i, k)| n.input[i] >= k)
+                            || !block_needs(recipe).all(|(m, c)| n.blocks.input[m.index()] >= c) {
+                            break;
+                        }
+                        n.energy -= extra;
+                        self.stats.power(0, extra);
+                        for (i, k) in needs(recipe) {
+                            n.input[i] -= k;
+                        }
+                        for (material, count) in block_needs(recipe) {
+                            n.blocks.input[material.index()] -= count;
+                        }
+                        match out.item {
+                            Item::Resource(r) => n.output[r as usize] += out.count * 64,
+                            _ => n.stock += out.count,
+                        }
+                    }
+                }
                 if n.mode == SINGLE_BATCH {
                     n.enabled = false;
                     n.status = "Batch Complete";

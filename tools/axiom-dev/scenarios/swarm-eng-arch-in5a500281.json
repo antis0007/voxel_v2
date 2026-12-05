@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-in5a500281",
+ "parity": [
+  "ENG-ARCH-IN5A500281"
+ ],
+ "note": "low_spec_preset_probe: near 64 -> Reduced, near 0 -> Off, weak_sim_quota true is kept and both appear in the preset line.",
+ "steps": [
+  {
+   "op": "low_spec_preset_probe",
+   "near_ground_detail_m": 64,
+   "weak_sim_quota": true,
+   "expect": {
+    "preview_near_ground_detail_m": 64,
+    "preview_ground_detail": "Reduced",
+    "preview_weak_sim_quota": true,
+    "preview_preset_line": {
+     "has": "near_ground_detail_m=64 weak_sim_quota=true"
+    }
+   }
+  },
+  {
+   "op": "low_spec_preset_probe",
+   "near_ground_detail_m": 0,
+   "weak_sim_quota": false,
+   "expect": {
+    "preview_ground_detail": "Off",
+    "preview_weak_sim_quota": false,
+    "preview_preset_line": {
+     "has": "near_ground_detail_m=0 weak_sim_quota=false"
+    }
+   }
+  }
+ ]
+}

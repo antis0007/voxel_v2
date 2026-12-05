@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-ine87ea585",
+ "parity": [
+  "ENG-ARCH-INE87EA585"
+ ],
+ "note": "Solar thaw gain scaled by fixed-step season (x1 summer/equator, x0.5 midwinter at full latitude); water_probe adds ice_melt_solar_season. Default off/identical. Melt ticks NOT measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_solar_season.deterministic": true,
+    "ice_melt_solar_season.summer_matches_noon": true,
+    "ice_melt_solar_season.winter_not_faster_than_summer": true,
+    "ice_melt_solar_season.winter_not_slower_than_off": true
+   }
+  }
+ ]
+}

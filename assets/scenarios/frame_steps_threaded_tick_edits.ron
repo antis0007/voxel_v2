@@ -1,0 +1,25 @@
+// Threaded replay check with the `tick_clocked_edits` rule on: the
+// frame_steps_one_tick_edits.ron edits at one step per frame. Run with
+// VOXEL_SIM_THREAD=1 to drive it from the simulation thread; the reference .ron always
+// runs on the inline driver, so the [sim-thread] line's first_diverging_tick /
+// diverging_section is threaded vs single-thread (target: none).
+Scenario(
+    name: "frame_steps_threaded_tick_edits",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TickClockedEdits(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        ToolEdit(offset: (2, 0, 0), block: "Stone"),
+        ToolEdit(offset: (3, 0, 0), block: "Stone"),
+        ToolEdit(offset: (2, 1, 0), block: "Stone"),
+        ToolEdit(offset: (2, -1, 0), block: "Air"),
+        Advance(ticks: 600),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_tick_edits.ron")),
+    ],
+)

@@ -10,11 +10,37 @@ fn world(coords: &[IVec3]) -> World {
             modified_bounds: None,
             structural_bounds: None,
             blocks: Box::new([BlockId::Air; 32768]),
-            light: Box::new([0xB0; 32768]),
+            light: engine_voxel::ChunkLight::from_packed(&[0xB0; 32768]),
             torches: HashSet::new(),
         }));
     }
     world
+}
+
+#[test]
+fn torch_brick_cap_stops_spill_and_removal_reclaims_all_bytes() {
+    use engine_voxel::ChunkLight;
+    let coord = IVec3::new(0, 2, 0);
+    let torch = coord * CHUNK_SIZE + IVec3::new(7, 4, 4);
+    let inside = torch - IVec3::X;
+    let spill = torch + IVec3::X;
+    let index = |p: IVec3| ChunkData::local_index(p.x, p.y, p.z);
+    let mut world = world(&[coord]);
+    Arc::make_mut(&mut world.chunks.get_mut(&coord).unwrap()).light =
+        ChunkLight::with_byte_cap(ChunkLight::ONE_BRICK_BYTES);
+    assert_eq!(world.chunks[&coord].light.allocated_bytes(), 0);
+    world.set(torch, BlockId::Torch);
+    let lit = &world.chunks[&coord].light;
+    assert_eq!(lit.allocated_bytes(), ChunkLight::ONE_BRICK_BYTES);
+    assert_eq!(lit.presence(index(torch)), 1 << 6);
+    assert_eq!(lit.presence(index(spill)), 0);
+    assert_eq!((level_at(&world, torch), level_at(&world, inside), level_at(&world, spill)), (14, 13, 0));
+    world.set(torch, BlockId::Air);
+    assert_eq!(world.chunks[&coord].light.allocated_bytes(), 0);
+    assert_eq!(level_at(&world, inside), 0);
+    world.set(spill, BlockId::Torch);
+    assert_eq!(level_at(&world, spill), 14);
+    assert_eq!(world.chunks[&coord].light.presence(index(torch)), 0);
 }
 
 // Previous cell-wise flood is retained as a differential correctness oracle.
@@ -24,8 +50,8 @@ fn reference(world: &mut World, start: IVec3, level: u8) {
         let Some(mut data) = world.chunks.get_mut(&coord) else { return false; };
         let data = Arc::make_mut(&mut data);
         let index = ChunkData::local_index(pos.x, pos.y, pos.z);
-        if data.blocks[index].is_opaque() || level <= data.light[index] & 15 { return false; }
-        data.light[index] = (data.light[index] & 0xF0) | level;
+        if data.blocks[index].is_opaque() || level <= data.light.get(index) & 15 { return false; }
+        assert!(data.light.set(index, (data.light.get(index) & 0xF0) | level));
         world.regions.mark_dirty(coord);
         true
     }
@@ -37,7 +63,7 @@ fn reference(world: &mut World, start: IVec3, level: u8) {
             let p = p + d;
             let Some(data) = world.chunks.get(&chunk_coord_from_world_block(p)) else { continue; };
             let index = ChunkData::local_index(p.x, p.y, p.z);
-            if !data.blocks[index].is_opaque() && level - 1 > data.light[index] & 15
+            if !data.blocks[index].is_opaque() && level - 1 > data.light.get(index) & 15
                 && write(world, p, level - 1) { queue.push_back((p, level - 1)); }
         }
     }
@@ -52,7 +78,7 @@ fn assert_same(actual: &World, expected: &World) {
         assert_eq!(data.light, reference.light, "chunk {coord:?}");
         assert_eq!(data.torches, reference.torches);
         assert_eq!(actual.regions.source_version(*coord).is_some(), expected.regions.source_version(*coord).is_some());
-        assert!(data.light.iter().all(|level| level & 0xF0 == 0xB0));
+        assert!(data.light.packed().all(|level| level & 0xF0 == 0xB0));
     }
 }
 
@@ -105,7 +131,7 @@ fn chunk_flood_preserves_snapshots_and_unchanged_chunk_ownership() {
     propagate_light(&mut actual,p,14);
     assert_ne!(actual.regions.source_version(coord), before_version);
     assert_eq!(actual.edited_resident_bytes(),bytes);
-    assert!(old.light.iter().all(|level| *level == 0xB0));
+    assert!(old.light.packed().all(|level| level == 0xB0));
     assert!(!Arc::ptr_eq(&old,&actual.chunks[&coord]));
     assert!(Arc::ptr_eq(&neighbor,&actual.chunks[&(coord+IVec3::X)]));
     assert!(!actual.regions.source_version(coord+IVec3::X).is_some());
@@ -130,7 +156,7 @@ fn opaque_and_zero_level_seeds_do_not_clone_or_dirty_chunks() {
     propagate_light(&mut actual,p+IVec3::X,0);
     assert!(Arc::ptr_eq(&before,&actual.chunks[&coord]));
     assert_eq!(actual.regions.source_version(coord),None);
-    assert!(before.light.iter().all(|level| *level == 0xB0));
+    assert!(before.light.packed().all(|level| level == 0xB0));
 }
 
 #[test]

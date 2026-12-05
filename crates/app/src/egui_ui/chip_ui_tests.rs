@@ -42,7 +42,7 @@ impl Harness {
             .textures_delta
             .clear();
         // Apply the drafts the world would store, so generations stay in step.
-        if let UiAction::Chip(Action::SaveDraft { project, design }) = &action
+        if let UiAction::Gameplay(crate::world_actions::Action::Chip(Action::SaveDraft { project, design })) = &action
             && let Some(lib) = self.view.chips.as_mut()
         {
             Arc::make_mut(lib).edit(*project, |d| *d = design.clone());
@@ -93,7 +93,7 @@ fn designer_places_undoes_detaches_and_zooms_from_input() {
     let actions = h.click(at, PointerButton::Primary);
     let ed = h.editor();
     assert_eq!(ed.design.parts.len(), parts + 1, "click placed a module");
-    assert!(actions.iter().any(|a| matches!(a, UiAction::Chip(Action::SaveDraft { .. }))), "the draft is synced");
+    assert!(actions.iter().any(|a| matches!(a, UiAction::Gameplay(crate::world_actions::Action::Chip(Action::SaveDraft { .. })))), "the draft is synced");
 
     // [Ctrl+Z] with the pointer over the designer undoes it.
     h.key(Key::Z, Modifiers::COMMAND);

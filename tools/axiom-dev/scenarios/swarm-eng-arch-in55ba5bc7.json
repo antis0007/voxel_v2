@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in55ba5bc7",
+ "parity": [
+  "ENG-ARCH-IN55BA5BC7"
+ ],
+ "note": "headless_proof radius 1, passes 3: generate reports chunks>0 and no failures (passes agree on content).",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "radius_chunks": 1,
+   "passes": 3,
+   "ticks": 1,
+   "expect": {
+    "generate.chunks": {
+     "gt": 0
+    },
+    "failures": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

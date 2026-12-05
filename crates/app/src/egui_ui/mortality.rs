@@ -24,6 +24,29 @@ pub(super) fn levitation(ctx: &egui::Context, hotbar: egui::Rect, seconds: f32) 
     }
 }
 
+/// Depth readings above the breath row once the water column passes the
+/// table's show depth: pressure, water temperature and remaining daylight.
+pub(super) fn depth(ctx: &egui::Context, vitals: egui::Rect, reading: &crate::player::hazards::DeepWater) {
+    let Some(rules) = crate::player::hazards::deep_water_rules() else { return };
+    if reading.depth_m < rules.show_m {
+        return;
+    }
+    let zone = if reading.trench { "Flooded Trench · " } else { "" };
+    let text = format!(
+        "{zone}Depth: {:.0} m · {:.0} kPa · {:.1}°C · Light: {:.0}%",
+        reading.depth_m,
+        reading.pressure_kpa,
+        reading.temperature_c,
+        reading.light * 100.0
+    );
+    let color = if reading.crushing { Color32::from_rgb(232, 120, 96) } else { style::PAPER };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("depth_row")));
+    let pos = egui::pos2(vitals.right(), (vitals.top() - BUBBLE_RADIUS * 2.0 - 8.0).round());
+    let font = egui::FontId::proportional(12.0);
+    painter.text(pos + vec2(1.0, 1.0), Align2::RIGHT_BOTTOM, &text, font.clone(), style::INK);
+    painter.text(pos, Align2::RIGHT_BOTTOM, text, font, color);
+}
+
 /// Draws breath bubbles over the hunger side while breath is below full.
 pub(super) fn breath(ctx: &egui::Context, vitals: egui::Rect, breath: f32) {
     if breath >= 1.0 {
@@ -87,7 +110,7 @@ pub(super) fn mark_death(ctx: &egui::Context, dead: bool, feet: glam::Vec3) {
 }
 
 /// Full-screen death overlay. Returns `Respawn` when the button is pressed.
-pub(super) fn death_screen(ctx: &egui::Context, death: &Death, keep_inventory: bool, checkpoint: bool) -> UiAction {
+pub(super) fn death_screen(ctx: &egui::Context, death: &Death, keep_inventory: bool, checkpoint: bool, grave: bool) -> UiAction {
     let screen = ctx.content_rect();
     let elapsed = (ctx.input(|i| i.time) - ctx.data(|d| d.get_temp::<f64>(egui::Id::new("death_started"))).unwrap_or(0.0)) as f32;
     let fade = if super::magic_fx::reduced(ctx) { 1.0 } else { (elapsed / 0.65).clamp(0.0, 1.0) };
@@ -128,7 +151,13 @@ pub(super) fn death_screen(ctx: &egui::Context, death: &Death, keep_inventory: b
                     if death.dropped > 0 {
                         let map = crate::keybinds::hint(crate::keybinds::Action::Map);
                         ui.weak(format!("Map [{map}] → Death waypoint"));
-                        ui.weak("Walk over dropped gear to recover it");
+                        if grave {
+                            ui.weak("A grave holds your gear. Walk up to it to recover it");
+                            ui.weak("It never decays. Only you can open it");
+                            ui.weak("Dying again spills it as loose drops");
+                        } else {
+                            ui.weak("Walk over dropped gear to recover it");
+                        }
                     }
                     ui.label(
                         RichText::new(format!(

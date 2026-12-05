@@ -33,10 +33,27 @@ pub struct LookAt<'a> {
     pub bucket_ul: Option<u32>,
     pub environment: Option<crate::world::environment::inspect::Inspection>,
     pub distance_m: Option<f32>,
+    /// Warming (+) or cooling (-) rate in °C/min; `None` until enough samples.
+    pub trend_c_per_min: Option<f32>,
     /// Control hint from `expedition::hint`, e.g. `F  Inspect   ·   E  Inventory`.
     pub hint: &'a str,
     /// The assembly at the crosshair, when the block is one.
     pub machine: Option<&'a Probe>,
+    /// False until the player has discovered this object: only its name shows,
+    /// every property stays hidden.
+    pub known: bool,
+    /// Chiselled shape of the cell (`chisel_shapes` on, non-plain only).
+    pub chisel_shape: Option<&'static str>,
+    /// Crop and soil reading for a farm plot at the crosshair.
+    pub crop: Option<&'a crate::world::farming::agronomy::Reading>,
+}
+
+/// Name shown for an undiscovered target.
+const UNKNOWN_NAME: &str = "Unknown object";
+
+/// Properties show only for discovered targets.
+pub fn details_visible(known: bool) -> bool {
+    known
 }
 
 /// The Jade harvest line: which tool the block needs and whether the held one
@@ -65,9 +82,65 @@ fn scaled(ui: &egui::Ui, value: f32) -> f32 {
     value * super::typography::inspector_scale(ui.ctx())
 }
 
-fn label_text(ui: &egui::Ui, value: impl Into<String>) -> RichText {
+pub(super) fn label_text(ui: &egui::Ui, value: impl Into<String>) -> RichText {
     RichText::new(value).family(super::typography::inspector_family()).size(scaled(ui, SMALL))
 
+}
+
+pub fn wire(ctx: &egui::Context, wire: crate::world::factory::transmission::Reading,
+    plan: Option<crate::world::factory::transmission::Summary>,
+) {
+    let (status, rgb) = wire.status();
+    let [r, g, b] = rgb.map(|v| (v * 255.0) as u8);
+    let color = Color32::from_rgb(r, g, b);
+    let theme = super::themes::current(ctx);
+    let slot = super::hud_layout::place(ctx, "look_at");
+    let shown = egui::Area::new(egui::Id::new("wire_reading"))
+        .anchor(slot.align, slot.offset)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new().fill(theme.panel)
+                .stroke(Stroke::new(1.0, color.gamma_multiply(0.7)))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(scaled(ui, WIDTH + 24.0).min((ctx.content_rect().width() - 32.0).max(80.0)));
+                    let title = if wire.kind == Kind::Cable { power::cable_tier_name(wire.tier) } else { wire.kind.name() };
+                    ui.label(label_text(ui, title).color(PAPER).strong());
+                    ui.label(label_text(ui, status).color(color));
+                    let capacity = wire.capacity();
+                    row(ui, if wire.service.is_some() { "Delivered" } else if plan.is_some() { "Forecast" } else if wire.length.is_none() && wire.kind != Kind::Cable { "Grid Flow" } else { "Wire Flow" },
+                        &format!("{} / {}", power::fmt_power(wire.flow as f64), power::fmt_power(capacity as f64)), color);
+                    let width = ui.available_width();
+                    ui.add(egui::ProgressBar::new(wire.flow as f32 / capacity as f32)
+                        .fill(color).desired_width(width).desired_height(3.0));
+                    if let Some(length) = wire.length {
+                        row(ui, "Span", &format!("{length:.1} m"), MUTED);
+                    }
+                    if let Some(service) = wire.service {
+                        row(ui, "Requested", &power::fmt_power(service.requested as f64),
+                            if service.requested > capacity { color } else { MUTED });
+                        if let Some([total, powered, open]) = service.homes {
+                            row(ui, "Homes Powered", &format!("{powered} / {total}"), color);
+                            row(ui, "Breakers Open", &open.to_string(), MUTED);
+                        }
+                    }
+                    if let Some(plan) = plan {
+                        row(ui, "Requested", &power::fmt_power(plan.requested as f64),
+                            if plan.requested > capacity { DANGER } else { MUTED });
+                        row(ui, "Planned Links", &plan.links.to_string(), MUTED);
+                        if plan.blocked {
+                            ui.label(label_text(ui, "Span Obstructed").color(AMBER));
+                        }
+                    }
+                    if plan.is_none() && wire.service.is_none() && wire.flow == 0 && !wire.energized {
+                        ui.label(label_text(ui, "Disconnected Span").color(AMBER));
+                    }
+                    if wire.grid_flow >= capacity && wire.flow < capacity {
+                        ui.label(label_text(ui, "Grid At Capacity").color(DANGER));
+                    }
+                });
+        });
+    super::hud_layout::claim(ctx, "look_at", shown.response.rect);
 }
 
 pub fn draw(ctx: &egui::Context, look: &LookAt) {
@@ -101,7 +174,14 @@ pub fn draw(ctx: &egui::Context, look: &LookAt) {
                     ui.set_width(width);
                     ui.spacing_mut().interact_size.y = scaled(ui, 16.0);
                     ui.spacing_mut().item_spacing = vec2(scaled(ui, 10.0), scaled(ui, 5.0));
+                    if !details_visible(look.known) {
+                        ui.label(label_text(ui, UNKNOWN_NAME).color(PAPER));
+                        return;
+                    }
                     header(ui, look);
+                    if let Some(crop) = look.crop {
+                        super::crop_panel::lines(ui, crop);
+                    }
                     if let Some(water) = look.water {
                         let prefix = if water.partial || water.scanning { "≥ " } else { "≈ " };
                         row(ui, "Pool", &format!("{prefix}{}", crate::world::water_tools::volume(water.ul)), MANA);
@@ -170,11 +250,9 @@ fn header(ui: &mut egui::Ui, look: &LookAt) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal_wrapped(|ui| {
-                let name = look
-                    .machine
-                    .and_then(|m| m.shell_of)
-                    .map(|_| look.block.display_name())
-                    .unwrap_or(look.block.display_name());
+                use crate::world::factory::bin;
+                let name = look.machine.filter(|probe| bin::is_bin(&probe.node))
+                    .map_or(look.block.display_name(), |probe| bin::name(probe.node.upgrade));
                 ui.label(label_text(ui, name).size(scaled(ui, 12.0)).color(PAPER));
                 let shift = ui.input(|i| i.modifiers.shift);
                 if let Some(temp_c) = look.temperature_c.filter(|t| {
@@ -184,13 +262,14 @@ fn header(ui: &mut egui::Ui, look: &LookAt) {
                     ui.label(label_text(ui, format!("{temp_c:.0}°C")).color(colour));
                 }
             });
+            // The category earns a line only when it says something: every plain block was
+            // labelled "Building block", and its facts wrapped into that line mid-phrase.
+            let category = crate::world::inventory::Item::Block(look.block).category();
+            if category != "Building block" {
+                ui.label(label_text(ui, category).color(JADE));
+            }
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                ui.label(
-                    label_text(ui, crate::world::inventory::Item::Block(look.block).category())
-
-                        .color(JADE),
-                );
+                ui.spacing_mut().item_spacing.x = 8.0;
                 facts(ui, look);
             });
             if let Some(harvest) = look.harvest {
@@ -237,6 +316,9 @@ fn facts(ui: &mut egui::Ui, look: &LookAt) {
         if let Some((text, colour)) = state {
             ui.label(label_text(ui, text).color(colour));
         }
+        if let Some(shape) = look.chisel_shape {
+            ui.label(label_text(ui, format!("Shape: {shape}")).color(MUTED));
+        }
         if (!solid || ui.input(|i| i.modifiers.shift))
             && let Some(volume) = look.volume_ul {
                 ui.label(label_text(ui, format!("Cell: {}", crate::world::water_tools::volume(volume)))
@@ -249,6 +331,10 @@ fn facts(ui: &mut egui::Ui, look: &LookAt) {
         if ui.input(|i| i.modifiers.shift) && solid && material.physics.hardness > 0.0 {
             hardness_pips(ui, material.physics.hardness);
         }
+    }
+    if let Some(r) = look.trend_c_per_min.filter(|r| r.abs() >= 0.05) {
+        let arrow = if r > 0.0 { "▲" } else { "▼" };
+        ui.label(label_text(ui, format!("{arrow} {:.1} °C/min", r.abs())).color(MUTED));
     }
     if let Some(distance) = look.distance_m.filter(|_| ui.input(|i| i.modifiers.shift)) {
         ui.label(label_text(ui, format!("{distance:.1} m")).color(MUTED));
@@ -267,7 +353,7 @@ fn hardness_pips(ui: &mut egui::Ui, hardness: f32) {
 }
 
 /// `label ........ value` on one line.
-fn row(ui: &mut egui::Ui, label: &str, value: &str, colour: Color32) {
+pub(super) fn row(ui: &mut egui::Ui, label: &str, value: &str, colour: Color32) {
     ui.horizontal(|ui| {
         ui.label(label_text(ui, label).color(MUTED));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -322,25 +408,37 @@ fn status_colour(status: &str, enabled: bool) -> Color32 {
         return MUTED;
     }
     match status {
-        "Processing" | "Generating" | "Coking" | "Smelting" | "Charging" | "Full" => {
-            Color32::from_rgb(120, 214, 150)
+        "Processing" | "Generating" | "Coking" | "Smelting" | "Charging" | "Full" | "Mana pool full" => {
+            crate::comfort::success_colour(Color32::from_rgb(120, 214, 150))
         }
         "Discharging" | "Holding" | "Heating" | "Balancing" => AMBER,
         "Idle" | "Ready" => MUTED,
+        _ if status.starts_with("Mana pool ") && status != "Mana pool empty" => MANA,
         _ => DANGER,
     }
 }
 
 fn machine(ui: &mut egui::Ui, probe: &Probe) {
     let n = &probe.node;
+    use crate::world::factory::bin;
+    if bin::is_bin(n) {
+        if ui.input(|i| i.modifiers.shift) && let Some(stack) = n.bin_stock {
+            row(ui, stack.item.name(), &stack.count.to_string(), PAPER);
+        }
+        if bin::ejecting(n) {
+            ui.label(label_text(ui, "Auto-Eject On").color(JADE));
+        }
+        return;
+    }
     // Status line: coloured dot, status, and the live power flow.
     ui.horizontal(|ui| {
-        let colour = status_colour(n.status, n.enabled);
+        let raw_status = power::display_status(n);
+        let colour = status_colour(&raw_status, n.enabled);
         let (dot, _) = ui.allocate_exact_size(vec2(7.0, 10.0), Sense::hover());
         ui.painter().circle_filled(dot.center(), 3.0, colour);
-        let status = if n.enabled { super::factory::status_label(n.status) } else { "Paused" };
+        let status = if n.enabled { super::factory::status_label(&raw_status) } else { "Paused" };
         ui.label(label_text(ui, status).strong().color(colour));
-        if n.upgrade > 0 {
+        if n.upgrade > 0 && n.kind != Kind::Storage {
             let tier = if n.kind == Kind::Battery {
                 power::battery_tier_name(n.upgrade).to_string()
             } else {
@@ -365,6 +463,9 @@ fn machine(ui: &mut egui::Ui, probe: &Probe) {
             super::chip_art::package(ui.painter(), art, MANA);
             ui.label(label_text(ui, controller).color(MANA));
         });
+    }
+    if let Some(awake) = &probe.awake {
+        ui.label(label_text(ui, awake).color(MANA));
     }
     if !ui.input(|i| i.modifiers.shift) {
         if let Some((name, progress)) = probe.lab_work {

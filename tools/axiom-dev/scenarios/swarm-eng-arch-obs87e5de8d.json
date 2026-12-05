@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs87e5de8d",
+ "parity": [
+  "ENG-ARCH-OBS87E5DE8D"
+ ],
+ "note": "resident_stats also replies shared_chunk_percent (shared_chunks*100/edited_chunks). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "resident_stats",
+   "expect": {
+    "shared_chunk_percent": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

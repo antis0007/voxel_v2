@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-sim-15",
+ "parity": [
+  "ENG-SIM-15"
+ ],
+ "note": "Switches the integer heat lattice on via sandbox_observe and checks heat_integer is true, then reads it back and checks heat_cells is present and the flag stays on.",
+ "steps": [
+  {
+   "op": "sandbox_observe",
+   "expect": {
+    "heat_integer": false
+   }
+  },
+  {
+   "op": "sandbox_observe",
+   "heat_integer": true,
+   "expect": {
+    "heat_integer": true
+   }
+  },
+  {
+   "op": "sandbox_observe",
+   "expect": {
+    "heat_integer": true,
+    "heat_cells": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

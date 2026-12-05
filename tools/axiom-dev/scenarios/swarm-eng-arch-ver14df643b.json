@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-ver14df643b",
+ "parity": [
+  "ENG-ARCH-VER14DF643B"
+ ],
+ "note": "Added scenario file runner to headless_observe to verify travel_ring.ron parses and passes; compiles. NOT measured here: run --headless=assets/scenarios/travel_ring.ron and --headless-verify.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "scenario": "travel_ring",
+   "expect": {
+    "scenario": "travel_ring",
+    "failed": 0,
+    "travel.entered_chunks_total": 136,
+    "travel.triangles": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

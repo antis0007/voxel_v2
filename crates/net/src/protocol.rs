@@ -1,7 +1,24 @@
 //! Explicit little-endian wire format; no unbounded peer-controlled allocations.
 use std::fmt;
 
-pub const VERSION: u16 = 14;
+pub const VERSION: u16 = 15;
+/// Oldest wire version this build still decodes.
+pub const MIN_VERSION: u16 = 15;
+/// True when `v` lies in the locally accepted range.
+pub fn version_accepted(v: u16) -> bool {
+    (MIN_VERSION..=VERSION).contains(&v)
+}
+/// Optional features this build supports; none beyond the base protocol yet.
+pub const CAPABILITIES: u32 = 0;
+/// Features both peers support (bitwise intersection).
+pub fn negotiate_capabilities(local: u32, remote: u32) -> u32 {
+    local & remote
+}
+/// Highest wire version both ranges share, if any.
+pub fn negotiate_version(remote_min: u16, remote_max: u16) -> Option<u16> {
+    let hi = VERSION.min(remote_max);
+    (hi >= MIN_VERSION.max(remote_min)).then_some(hi)
+}
 pub const MAX_PLAYERS: usize = 16;
 pub const MAX_PACKET: usize = 1024;
 pub const TICK_HZ: u16 = 30;
@@ -223,7 +240,7 @@ impl Packet {
             return Err(ProtocolError("packet too large"));
         }
         let mut r = Reader(bytes);
-        if r.take::<4>()? != *b"VXMP" || u16::from_le_bytes(r.take()?) != VERSION {
+        if r.take::<4>()? != *b"VXMP" || !version_accepted(u16::from_le_bytes(r.take()?)) {
             return Err(ProtocolError("protocol mismatch"));
         }
         let packet = match r.take::<1>()?[0] {
@@ -532,6 +549,48 @@ mod tests {
         let len_at = bytes.len() - 2 - 2;
         bytes[len_at..len_at + 2].copy_from_slice(&(MAX_TEXT_BYTES as u16 + 1).to_le_bytes());
         assert_eq!(Packet::decode(&bytes), Err(ProtocolError("text too long")));
+    }
+
+    /// Seeded mutation: flipped bytes, truncations and random buffers must
+    /// return Ok or Err, never panic.
+    #[test]
+    fn mutated_and_random_packets_never_panic() {
+        let seeds = [
+            Packet::Frame {
+                tick: 7,
+                players: (1..=4u32).map(|id| (id, Some(intent(id as u64, 7, 3)))).collect(),
+            },
+            Packet::Chat { kind: ChatKind::Say, from: 1, text: "hello".into() },
+            Packet::Command { text: "/help".into() },
+            Packet::Describe,
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for packet in &seeds {
+            let Ok(bytes) = packet.encode() else { continue };
+            for cut in 0..bytes.len() {
+                let _ = Packet::decode(&bytes[..cut]);
+            }
+            for _ in 0..500 {
+                let mut m = bytes.clone();
+                let flips = 1 + (next() % 3) as usize;
+                for _ in 0..flips {
+                    let i = (next() % m.len() as u64) as usize;
+                    m[i] ^= 1 << (next() % 8);
+                }
+                let _ = Packet::decode(&m);
+            }
+        }
+        for _ in 0..500 {
+            let len = (next() % 64) as usize;
+            let buf: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            let _ = Packet::decode(&buf);
+        }
     }
 }
 

@@ -11,18 +11,18 @@ pub type Previews = BTreeMap<String, Arc<VoxelModel>>;
 static PREVIEWS: LazyLock<RwLock<Previews>> = LazyLock::new(|| RwLock::new(BTreeMap::new()));
 static LABELS: LazyLock<RwLock<BTreeSet<String>>> = LazyLock::new(|| RwLock::new(BTreeSet::new()));
 static PREVIEW_ACTIVE: AtomicBool = AtomicBool::new(false);
-pub fn previews() -> Previews { PREVIEWS.read().unwrap().clone() }
+pub fn previews() -> Previews { PREVIEWS.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() }
 pub fn restore_previews(value: Previews) {
     let active = !value.is_empty();
-    *PREVIEWS.write().unwrap() = value;
+    *PREVIEWS.write().unwrap_or_else(std::sync::PoisonError::into_inner) = value;
     PREVIEW_ACTIVE.store(active, Ordering::Relaxed);
 }
-pub fn loaded_assets() -> Vec<String> { LABELS.read().unwrap().iter().cloned().collect() }
+pub fn loaded_assets() -> Vec<String> { LABELS.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned().collect() }
 
 /// Validate the entire small model before publishing. No file reads, partial
 /// parsing, shader changes or accumulated leaked models on repeated edits.
 pub fn preview(asset: &str, source: &str) -> Result<usize, String> {
-    if !LABELS.read().unwrap().contains(asset) { return Err("Model is not loaded in this scene; inspect models for available names".into()); }
+    if !LABELS.read().unwrap_or_else(|e| e.into_inner()).contains(asset) { return Err("Model is not loaded in this scene; inspect models for available names".into()); }
     let Some(n) = source.lines().next().and_then(grid).filter(|_| source.len() <= 16_384) else {
         return Err("Expected size 8 8 8 or size 16 16 16 and at most 16384 bytes".into());
     };
@@ -55,7 +55,7 @@ pub fn preview(asset: &str, source: &str) -> Result<usize, String> {
     let model = VoxelModel::parse(source, "");
     let count = model.voxels.len();
     if count == 0 { return Err("Model must contain at least one voxel".into()); }
-    PREVIEWS.write().unwrap().insert(asset.into(), Arc::new(model));
+    PREVIEWS.write().unwrap_or_else(|e| e.into_inner()).insert(asset.into(), Arc::new(model));
     PREVIEW_ACTIVE.store(true, Ordering::Relaxed);
     Ok(count)
 }
@@ -102,7 +102,7 @@ fn channel(c: u8) -> f32 {
 impl VoxelModel {
     /// Dev-panel overrides are scoped to one playtest process and asset name.
     pub fn with_preview(source: &str, label: &str) -> Self {
-        LABELS.write().unwrap().insert(label.into());
+        LABELS.write().unwrap_or_else(|e| e.into_inner()).insert(label.into());
         let name = std::env::var("VOXEL_FORGE_MODEL").ok();
         if name.as_deref() == Some(label)
             && let Some(file) = std::env::var_os("VOXEL_FORGE_MODEL_FILE")
@@ -171,7 +171,7 @@ impl VoxelModel {
     /// rotated about the cell centre. Faces between filled voxels are skipped.
     pub fn draw(&self, mesh: &mut Model, origin: Vec3, rotation: Quat, tint: &Tint) {
         if PREVIEW_ACTIVE.load(Ordering::Relaxed) && !self.label.is_empty() {
-            let preview = PREVIEWS.read().unwrap().get(&self.label).cloned();
+            let preview = PREVIEWS.read().unwrap_or_else(|e| e.into_inner()).get(&self.label).cloned();
             if let Some(preview) = preview { preview.draw(mesh, origin, rotation, tint); return; }
         }
         let unit = 1.0 / self.per_metre as f32;

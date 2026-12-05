@@ -1,0 +1,41 @@
+// Cellular budget curve: the same fixed water grid runs 600 ticks under three
+// `SimBudget` cell caps. Counters are cumulative, so each phase's limits cover
+// the phases before it. Placed water uses the legacy cellular path that feeds
+// the `work` counters (exact `Water64` cells need --ca-cpu-region, which the
+// counters do not see). Edited cells are admitted before the cap is checked,
+// so the per-step limit is the cap plus the edits of one phase. Tick counts only.
+Scenario(
+    name: "sim_budget_water64",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        SimBudget(cells: Some(16)),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 600),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 4)),
+        Expect(Work(max_cells_per_step: 32, max_exhausted_steps: 630)),
+        SimBudget(cells: Some(256)),
+        Place(offset: (4, 4, 0), block: "Water"),
+        Place(offset: (5, 4, 0), block: "Water"),
+        Place(offset: (4, 4, 1), block: "Water"),
+        Place(offset: (5, 4, 1), block: "Water"),
+        Advance(ticks: 600),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 8)),
+        Expect(Work(max_cells_per_step: 272, max_exhausted_steps: 1230)),
+        SimBudget(cells: Some(4096)),
+        Place(offset: (0, 4, 4), block: "Water"),
+        Place(offset: (1, 4, 4), block: "Water"),
+        Place(offset: (0, 4, 5), block: "Water"),
+        Place(offset: (1, 4, 5), block: "Water"),
+        Advance(ticks: 600),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 12)),
+        Expect(Work(max_cells_per_step: 4112, max_exhausted_steps: 1830)),
+        Expect(Finite),
+    ],
+)

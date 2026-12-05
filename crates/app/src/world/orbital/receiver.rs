@@ -36,6 +36,8 @@ pub enum Action {
     /// Return trip from a cabin docked at the crown.
     Descend,
     OrderCell { supply: super::cargo::Supply, receiver: bool },
+    /// Seal open joints next to leaking station modules (`VOXEL_MODULAR_STATIONS`).
+    SealStationLeaks,
 }
 
 #[derive(Default)]
@@ -106,6 +108,8 @@ pub struct View {
     pub can_recover: bool,
     pub can_board: bool,
     pub recovery_status: &'static str,
+    pub shipment_spent: bool,
+    pub recovery_spent: bool,
     pub freight_unlocked:bool,
     pub freight_status:&'static str,
     pub orbital_iron:u32,
@@ -192,7 +196,9 @@ fn deployment(world: &World, player: &Player) -> Result<IVec3, &'static str> {
         if (player.pos*cfg.voxel_meters()-(a.as_vec3()+Vec3::splat(0.5))*cfg.voxel_meters()).length()<6.0
             && world.get(a)==BlockId::Workbench && world.get(a-IVec3::Y).is_solid() {return Ok(a);}
     }
-    let s = site(world.seed, IVec2::ZERO).unwrap();
+    let Some(s) = site(world.seed, IVec2::ZERO) else {
+        return Err("No receiver alignment site is available on this world.");
+    };
     let scale = world.voxel_scale.meters();
     let origin = player.pos * scale;
     if Vec3::new(origin.x - s.x, 0.0, origin.z - s.z).length() > 96.0 {
@@ -245,7 +251,7 @@ pub fn view(world: &World, day: &DayNightCycle, player: &Player) -> View {
     let local = near(world, player);
     let live = local && intact(world);
     let uplink=super::radio::orbital_uplink(world,day,player);
-    let relay_visible=live && state.stage==2 && uplink && super::megastructures::contacts(world.seed,day,player.pos*world.voxel_scale.meters())
+    let relay_visible=live && state.stage==2 && uplink && super::megastructures::contacts(world.world_type==crate::world::WorldType::Planet,world.seed,day,player.pos*world.voxel_scale.meters())
         .iter().any(|c|c.site.kind==super::megastructures::Kind::DeadRelay && c.elevation_deg>=15.0);
     View {
         position: position(world),
@@ -280,6 +286,8 @@ pub fn view(world: &World, day: &DayNightCycle, player: &Player) -> View {
         can_order: live && state.stage == 0 && affordable(world, ORDER_COST),
         can_collect: live && pending(state.stage) && calendar(day) >= state.due(),
         cargo_ready: cargo_ready(world, day),
+        shipment_spent: state.stage >= 2,
+        recovery_spent: state.stage >= 3,
         freight_unlocked:state.stage>=2,
         freight_status:if world.orbital.dynamics.shipment.is_some() {"In Transit"}
             else if world.orbital.dynamics.strain(world.seed)>=0.025 {"Tether Overload"}
@@ -317,11 +325,13 @@ fn pending(stage:u32)->bool {matches!(stage,1|3)}
 /// Choose an existing hold or reserve a free descent. An occupied booking at
 /// another corridor is preserved; in that case use this corridor's next service.
 fn forecast(world: &World, day: &DayNightCycle, player: &Player) -> (f64, bool) {
-    let site = site(world.seed, IVec2::ZERO).unwrap();
+    let Some(site) = site(world.seed, IVec2::ZERO) else {
+        return (calendar(day), false);
+    };
     let s = service(site, day, &world.orbital);
     if s.phase == Phase::Departed
         && super::contacts(
-            world.seed,
+            world.sample_config(),
             day,
             &world.orbital,
             player.pos * world.voxel_scale.meters(),
@@ -359,6 +369,13 @@ pub fn action(
         }
         Action::DispatchCargo { receiver } => { super::cargo::dispatch(world, player, receiver); return Vec::new(); }
         Action::CollectLoot => { super::cargo::collect(world, player); return Vec::new(); }
+        Action::SealStationLeaks => {
+            if super::modules::enabled() {
+                let sealed = world.orbital.station.seal_leaks();
+                world.expedition.say(if sealed > 0 { "Leaking Module Sealed" } else { "No Open Leaks" });
+            }
+            return Vec::new();
+        }
         _ => {}
     }
     world.orbital.dynamics.advance(world.seed,day);
@@ -446,8 +463,9 @@ pub fn action(
         {
             let (due, book) = forecast(world, day, player);
             if book {
+                let cfg = world.sample_config();
                 world.orbital.request(
-                    world.seed,
+                    cfg,
                     day,
                     player.pos * world.voxel_scale.meters(),
                     IVec2::ZERO,
@@ -488,7 +506,10 @@ pub fn action(
             }
         }
         Action::Restore if view(world, day, player).can_restore => {
-            let a = world.orbital.receiver.anchor.unwrap();
+            let Some(a) = world.orbital.receiver.anchor else {
+                world.expedition.say("Receiver console has no anchor; nothing changed.");
+                return changed;
+            };
             world.set(a, BlockId::Workbench);
             if world.get(a) == BlockId::Workbench {
                 pay(world, &[(8, 2)]);
@@ -499,8 +520,11 @@ pub fn action(
             }
         }
         Action::Board => {
+            // The first scan at any gate issues the Citizen ID; later gates verify it.
+            let first = !world.goals.citizen_registered();
             if !super::express::board(world, player) { return changed; }
-            "Express lift · Departing"
+            if first { world.goals.note(crate::world::goals::Event::CitizenRegistered); }
+            if first { "Citizen ID issued · Express lift departing" } else { "Citizen ID verified · Express lift departing" }
         }
         Action::Descend if super::express::descend(world) => "Express lift · Departing",
         _ => {

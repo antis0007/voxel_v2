@@ -24,12 +24,41 @@
         (resource: 19, rates: (0,2,1,0,1,0)),
         (resource: 20, rates: (0,9,4,0,2,0)),
         (resource: 21, rates: (0,1,0,0,4,0)),
+        (resource: 25, rates: (0,3,0,0,1,0)),
     ],
     diffusion_m2_s: 0.025,
     filter_capture_per_mille: 950,
     scrubber_capture_per_mille: 900,
     rain_capture_s: 0.08,
     repair_cost: [(8,16)],
-    steam_turbine: (steam_mg_per_energy: 96, max_energy_per_tick: 16),
-    fired_boiler: (steam_mg_per_energy: 96, max_fuel_per_tick: 32),
+    // Layouts: rotor is fast and lossy, coil is slow and efficient. rpm = energy per tick * rpm_per_energy, capped at freewheel_rpm.
+    steam_turbine: (steam_mg_per_energy: 96, max_energy_per_tick: 16, layouts: [
+        (name: "Rotor", steam_mg_per_energy: 120, max_energy_per_tick: 16, rpm_per_energy: 150, freewheel_rpm: 2400),
+        (name: "Coil", steam_mg_per_energy: 80, max_energy_per_tick: 10, rpm_per_energy: 60, freewheel_rpm: 600),
+        // Top tier: superheated working fluid, cheapest per energy and highest cap; still above the boiler's paid cost.
+        (name: "Plasma", steam_mg_per_energy: 64, max_energy_per_tick: 24, rpm_per_energy: 100, freewheel_rpm: 2400),
+    ]),
+    fired_boiler: (steam_mg_per_energy: 96, max_fuel_per_tick: 32, vent_above_mg: 0),
+    compressor: (compressed_mg_per_energy: 64, heat_loss_permille: 250, max_fuel_per_tick: 16, vent_above_mg: 0),
+    // Index is the battery upgrade level; capacity Wh, limit kW.
+    battery_tiers: [
+        (name: "Copper cell", capacity_wh: 1000, rate_kw: 4),
+        (name: "Bronze cell", capacity_wh: 4000, rate_kw: 16),
+        (name: "Resonant cell", capacity_wh: 16000, rate_kw: 64),
+        (name: "Mithril cell", capacity_wh: 64000, rate_kw: 256),
+    ],
+    // Generator modes after the hedron tap, in order. Light is daylight times
+    // the share of the top face open to the sky for open_sky_m.
+    solar_tiers: [
+        (label: "Solar panel: open sky gives up to 1 kW in daylight, some even at dawn", peak_kw: 1, min_light_per_mille: 0, open_sky_m: 8),
+        (label: "Solar array: up to 4 kW, only in strong light", peak_kw: 4, min_light_per_mille: 500, open_sky_m: 16),
+        (label: "Solar tower: up to 12 kW, only near noon under fully open sky", peak_kw: 12, min_light_per_mille: 850, open_sky_m: 32),
+        (label: "Orbit relay dish: up to 24 kW from a satellite link, needs open sky and the space system", peak_kw: 24, min_light_per_mille: 0, open_sky_m: 16, requires_system: Some("space")),
+    ],
+    // Formed induction matrices self-discharge: 100 ppm of the pool every
+    // 240 fixed steps (one minute), about 0.6% per hour. Losses are counted.
+    matrix_leak: (period_ticks: 240, parts_per_million: 100),
+    wireless_max_energy: 4096,
+    pylon_link: (period_ticks: 20, rate_per_period: 1024, enabled: true),
+    mana_pool_drain_per_s: 20,
 )

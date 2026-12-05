@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-obs45af3991",
+ "parity": [
+  "ENG-ARCH-OBS45AF3991"
+ ],
+ "note": "New read-only op photo_mode_probe {keys[],show_hud?,freeze?} replies {show_hud,freeze,steps[{key,show_hud,freeze,shot}]} via keybinds::photo_key, now also used by main.rs. Compiles; not run.",
+ "steps": [
+  {
+   "op": "photo_mode_probe",
+   "keys": [
+    "photo_mode"
+   ],
+   "expect": {
+    "show_hud": false,
+    "freeze": true,
+    "steps.0.shot": true
+   }
+  },
+  {
+   "op": "photo_mode_probe",
+   "keys": [
+    "photo_mode",
+    "escape"
+   ],
+   "expect": {
+    "show_hud": true,
+    "freeze": false
+   }
+  }
+ ]
+}

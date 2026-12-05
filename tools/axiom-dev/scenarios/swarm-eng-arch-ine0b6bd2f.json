@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-ine0b6bd2f",
+ "parity": [
+  "ENG-ARCH-INE0B6BD2F"
+ ],
+ "note": "Code already in place; scenario looked in the wrong place: field is under mesh_build_bytes.skip_far_ground_detail. Owner must A/B frames.csv bytes/chunk, mesh build ms, view-64 ms; NOT measured.",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "skip_far_ground_detail": true,
+   "expect": {
+    "mesh_build_bytes.skip_far_ground_detail.enabled": true,
+    "mesh_build_bytes.skip_far_ground_detail.skip_m": 64
+   }
+  },
+  {
+   "op": "chunk_memory",
+   "skip_far_ground_detail": false,
+   "expect": {
+    "mesh_build_bytes.skip_far_ground_detail.enabled": false
+   }
+  }
+ ]
+}

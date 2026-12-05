@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsa49248e4",
+ "parity": [
+  "ENG-ARCH-OBSA49248E4"
+ ],
+ "note": "Op explain_recall_probe {enabled?} returns pref_on, env_set, file_set, recall_active. Compiles only; not run or measured.",
+ "steps": [
+  {
+   "op": "explain_recall_probe",
+   "expect": {
+    "pref_on": false
+   }
+  }
+ ]
+}

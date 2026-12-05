@@ -53,6 +53,8 @@ pub struct Row {
     pub done: bool,
     pub optional: bool,
     pub recipe_item: Option<Item>,
+    /// Who offers this goal, from `assets/goals.ron`; `None` for the general track.
+    pub giver: Option<String>,
 }
 
 /// HUD and Goals page snapshot, rebuilt at each evaluation.
@@ -70,6 +72,11 @@ pub struct View {
 }
 
 impl State {
+    /// The player holds a Citizen ID: issued this session or in an earlier one.
+    pub fn citizen_registered(&self) -> bool {
+        self.events & Event::CitizenRegistered.bit() != 0 || self.is_done("citizen_id")
+    }
+
     pub fn note(&mut self, event: Event) {
         self.events |= event.bit();
     }
@@ -109,6 +116,21 @@ impl State {
         self.completed.iter().any(|c| c == id)
     }
 
+    /// A co-op guest's track as its host decided it. Goals new since the last
+    /// list flash like local ones; the first list is the baseline.
+    pub fn adopt(&mut self, completed: Vec<String>) {
+        if self.baselined {
+            let fresh: Vec<&Goal> = GOALS.iter().filter(|g| completed.contains(&g.id) && !self.is_done(&g.id)).collect();
+            for goal in fresh {
+                self.met_count = self.met_count.wrapping_add(1);
+                self.last_met = Some(goal.title.clone());
+            }
+        }
+        self.baselined = true;
+        self.completed = completed;
+        self.timer = 0.0;
+    }
+
     pub fn view(&self) -> Arc<View> {
         self.view.clone()
     }
@@ -139,13 +161,20 @@ impl State {
         }
     }
 
+    /// Prerequisites are done and the condition plus every parallel objective hold.
+    pub fn ready(&self, goal: &Goal, s: &Signals) -> bool {
+        goal.requires.iter().all(|id| self.is_done(id))
+            && self.met(goal.condition, s)
+            && goal.all.iter().all(|c| self.met(*c, s))
+    }
+
     /// Marks every unmet goal whose condition holds, then rebuilds the view.
     pub fn evaluate(&mut self, goals: &[Goal], s: &Signals) {
         // A fresh track credits what the starting kit already holds without a flash.
         let silent = !self.baselined && self.completed.is_empty();
         self.baselined = true;
         for goal in goals {
-            if !self.is_done(&goal.id) && self.met(goal.condition, s) {
+            if !self.is_done(&goal.id) && self.ready(goal, s) {
                 self.complete(goal, silent);
             }
         }
@@ -168,6 +197,7 @@ impl State {
             done: self.is_done(&g.id),
             optional: g.optional,
             recipe_item: g.recipe_item(),
+            giver: g.giver.clone(),
         };
         let current = self.current(goals);
         View {
@@ -213,6 +243,13 @@ pub fn update(world: &mut World, dt: f32, night: bool) {
         return;
     }
     goals.timer = PERIOD;
+    // A co-op guest never runs the factory tick; the host's replicated
+    // milestone bits carry shared production credit. Idempotent on the host.
+    for event in [Event::DrillDelivered, Event::FurnaceIngot, Event::WaterwheelTurning] {
+        if world.factory.milestones & event.bit() != 0 {
+            goals.note_production(event);
+        }
+    }
     let factory = &world.factory;
     let machine = |kind: Kind| factory.nodes.values().any(|n| n.kind == kind);
     let signals = Signals {
@@ -221,7 +258,33 @@ pub fn update(world: &mut World, dt: f32, night: bool) {
         guardians: world.adventure.records.values().filter(|n| **n & 256 != 0).count(),
         workshop: super::workshop::home(&world.sample_config()).is_some(),
     };
+    let before = world.goals.completed.len();
+    let silent = !world.goals.baselined && before == 0;
     world.goals.evaluate(&GOALS, &signals);
+    if silent { return; }
+    let granted: Vec<(Item, u32)> = world.goals.completed[before..]
+        .iter()
+        .filter_map(|id| GOALS.iter().find(|g| &g.id == id))
+        .flat_map(|g| g.reward.iter().copied())
+        .collect();
+    for (item, count) in granted {
+        world.inventory.try_insert(super::inventory::ItemStack::new(item, count));
+    }
+}
+
+/// Guest side of `update`: the host evaluates the track and pays its rewards,
+/// so only the view is rebuilt, from the replicated inventory.
+pub fn mirror(world: &mut World, dt: f32) {
+    let goals = &mut world.goals;
+    goals.timer -= dt;
+    if goals.timer > 0.0 {
+        return;
+    }
+    goals.timer = PERIOD;
+    let view = goals.build_view(&GOALS, &world.inventory);
+    if *goals.view != view {
+        goals.view = Arc::new(view);
+    }
 }
 
 /// Latches `WorkshopEntered` once the player stands inside the starter workshop.

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-k03",
+ "parity": [
+  "ENG-ARCH-K03"
+ ],
+ "note": "Puddles tagged as water SSR receivers; fixed scenario to use shader_sources_probe. Moves gpu_avg_ms (dry 0ms, rain UHD770 +0.3..0.6ms, bench pose noon full storm); not measured.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "composed_count": 9,
+    "all_nonempty": true,
+    "all_have_entry": true,
+    "render_have_fragment": true
+   }
+  }
+ ]
+}

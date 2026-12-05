@@ -97,12 +97,24 @@ pub(crate) fn solid_contact(world: &World, a: Vec3, b: Vec3) -> Option<SolidCont
 }
 
 pub(crate) fn solid_contact_precise(world: &World, a: DVec3, b: DVec3) -> Option<SolidContact> {
+    solid_contact_impl(world, a, b, false)
+}
+
+/// Sight through resident cells only; an unknown cell blocks the ray.
+pub(crate) fn resident_clear(world: &World, a: Vec3, b: Vec3) -> bool {
+    a.is_finite() && b.is_finite() && (b - a).length_squared() <= 128.0 * 128.0
+        // Test the analytic shell without looking up its owning voxel.
+        && active_curve(world).and_then(|curve| curve.crossing(a, b)).is_none()
+        && solid_contact_impl(world, a.as_dvec3(), b.as_dvec3(), true).is_none()
+}
+
+fn solid_contact_impl(world: &World, a: DVec3, b: DVec3, resident_only: bool) -> Option<SolidContact> {
     let scale = world.voxel_scale.meters();
     let delta = b - a;
     if !a.is_finite() || !b.is_finite() {
         return Some(SolidContact { pos: a.as_vec3(), cell: IVec3::ZERO, normal: Vec3::Y });
     }
-    let shell = shell_hit(world, a.as_vec3(), b.as_vec3());
+    let shell = if resident_only { None } else { shell_hit(world, a.as_vec3(), b.as_vec3()) };
     let start = a / f64::from(scale);
     let d = delta / f64::from(scale);
     let mut cell = start.floor().as_ivec3();

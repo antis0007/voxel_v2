@@ -139,3 +139,6 @@ fn fine_resistance_reuse_matches_frozen_stage_with_parents_and_missing_history()
         compare_chain(&world, &cfg, key, true);
     }
 }
+
+#[path = "fixed_history_inputs.rs"]
+mod fixed_history_inputs;

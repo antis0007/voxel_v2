@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in191d7f89",
+ "parity": [
+  "ENG-ARCH-IN191D7F89"
+ ],
+ "note": "--horizon-batch-reuse (default off) replays last frame's horizon draw ranges when camera still (<0.25m, dot>0.999992) and generation same; counters in report. View-64 ms NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "ring_budget.horizon_adaptive.batch_reuse.enabled": false,
+    "ring_budget.horizon_adaptive.batch_reuse.reused_frames": 0,
+    "ring_budget.horizon_adaptive.batch_reuse.max_move_m": 0.25
+   }
+  }
+ ]
+}

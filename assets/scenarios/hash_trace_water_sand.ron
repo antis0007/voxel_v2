@@ -1,0 +1,25 @@
+// Water and sand settle for 2400 ticks while the world hash is recorded every
+// 120 ticks. Two runs' summaries can be compared with TraceMatches(path: ...)
+// to find the first 120-tick interval where they diverge; TraceRepeats does
+// both runs in one process.
+Scenario(
+    name: "hash_trace_water_sand",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    // Pinned: the hash covers terrain, and each generator bump would move it.
+    generator_version: Some(52),
+    steps: [
+        HashTrace(every: 120),
+        Advance(ticks: 30),
+        Place(offset: (2, 4, 0), block: "Sand"),
+        Place(offset: (3, 4, 0), block: "Sand"),
+        Place(offset: (-2, 3, 0), block: "Water"),
+        Place(offset: (-2, 3, 1), block: "Water"),
+        Advance(ticks: 2370),
+        Expect(Block(offset: (2, 0, 0), is: "Sand")),
+        Expect(Finite),
+        // Runs the scenario a second time and fails with the first divergent tick.
+        Expect(TraceRepeats),
+    ],
+)

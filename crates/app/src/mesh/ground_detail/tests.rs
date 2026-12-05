@@ -19,7 +19,7 @@ fn plan(c: &GeneratedChunk) -> DetailPlan {
 }
 
 fn clumps(p: &DetailPlan) -> impl Iterator<Item = &Detail> {
-    p.items.iter().filter(|d| matches!(d.kind, Kind::Clump(b) if b != Blades::Litter))
+    p.items.iter().filter(|d| matches!(d.kind, Kind::Clump(b) if !b.is_litter()))
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn cover_is_deterministic_and_neighbours_agree_on_shared_columns() {
 
 #[test]
 fn a_tree_clears_a_root_zone_shades_its_floor_and_feeds_its_edge() {
-    let tree = TreeFootprint { x: 0.0, z: 0.0, base_y: 5.0, reach: 6.0, crown_low: 9.0, top: 16.0, rainforest: false };
+    let tree = TreeFootprint { x: 0.0, z: 0.0, base_y: 5.0, reach: 6.0, crown_low: 9.0, top: 16.0, rainforest: false, canopy: engine_worldgen::TreeCanopy::Broadleaf };
     let density = |x: f32, z: f32, trees: &[TreeFootprint]| clumps::density_at(&Column::at(x, z, trees, 5.0));
     for (x, z) in [(0.8, 0.3), (-1.0, 0.5), (0.2, -1.2)] {
         assert!(density(x, z, &[tree]) < 0.15 * density(x, z, &[]), "trunk ring at {x},{z}");
@@ -111,8 +111,8 @@ fn lod1_thins_clumps_instead_of_clearing_them() {
     let p = plan(&c);
     let mut near = ChunkMesh::empty();
     let mut far = ChunkMesh::empty();
-    p.append(&c, &mut near, 0);
-    p.append(&c, &mut far, 1);
+    p.append(&c, &mut near, 0, GroundDetail::Full);
+    p.append(&c, &mut far, 1, GroundDetail::Full);
     let tufts = |m: &ChunkMesh| m.vertices.iter().filter(|v| v.surface[2] == TUFT_KIND).count();
     assert!(tufts(&far) > 0 && tufts(&far) * 2 < tufts(&near));
     assert!(near.indices.len() <= p.indices());
@@ -130,6 +130,7 @@ fn ground_cover_cost() {
             crown_low: 9.0,
             top: 17.0,
             rainforest: false,
+            canopy: engine_worldgen::TreeCanopy::Broadleaf,
         })
         .collect();
     for (label, t) in [("open", Vec::new()), ("wooded", trees)] {

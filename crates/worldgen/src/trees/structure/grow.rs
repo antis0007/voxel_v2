@@ -8,6 +8,8 @@ use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::TAU;
 
 mod anatomy;
+mod bare;
+mod fine_branches;
 pub(super) use anatomy::uses_anatomy;
 
 /// Angular width of the sector no primary limb enters, radians.
@@ -161,7 +163,7 @@ impl Builder {
     }
 
     fn end(&mut self) {
-        if self.s.group_count + 1 >= MAX_GROUPS {
+        if self.s.group_count + 1 >= MAX_GROUPS && !self.s.palm_fronds {
             return;
         }
         let g = &mut self.s.groups[self.s.group_count];
@@ -331,10 +333,13 @@ pub(super) fn build(cfg: &WorldSampleConfig, t: &TreeProfile) -> Structure {
         leaf_habit,
     };
     b.s.relief = Relief::of(cfg, t);
+    b.s.faceted_lobes = crate::trees::roots::active(cfg);
     b.s.sag_seed = cfg.seed.wrapping_add(137_301) ^ (hash2(t.cell_x, t.cell_z, cfg.seed.wrapping_add(137_303)) * 65535.0) as u32;
     if uses_anatomy(cfg, t) {
         b.s.detailed_lobes = true;
         anatomy::grow(&mut b, cfg, t);
+        fine_branches::refine(&mut b.s, cfg, t);
+        lift_crown(&mut b.s, cfg, t);
         finish(&mut b.s);
         return b.s;
     }
@@ -346,7 +351,16 @@ pub(super) fn build(cfg: &WorldSampleConfig, t: &TreeProfile) -> Structure {
     if distinct_foliage && !matches!(leaf_habit, LeafHabit::Rounded) {
         b.s.detailed_lobes = true;
     }
-    let d = design(cfg, t, form);
+    let mut d = design(cfg, t, form);
+    let full = engine_voxel::uses_full_crowns(cfg.generator_version);
+    if full {
+        // Gate 701: larger, rounder leaf masses on a lower fork, so crowns
+        // read as full volumes rather than pads on a long bare bole.
+        d.cluster *= if ceiba { 1.30 } else { 1.50 };
+        d.fork *= if form.is_some() { 0.88 } else { 0.78 };
+        b.mass_depth = b.mass_depth.max(if ceiba { 0.80 } else { 1.0 });
+        b.fill_canopy = true;
+    }
     b.s.flare = d.flare;
     b.s.flare_h = d.trunk_r * if form.is_some() { 2.55 } else { 1.8 } + 0.6;
     let rotation = b.rng.next() * TAU;
@@ -408,11 +422,34 @@ pub(super) fn build(cfg: &WorldSampleConfig, t: &TreeProfile) -> Structure {
     }
     b.end();
 
+    let natural = rainforest && (rainforest::natural_branching(cfg)
+        || cfg.generator_version >= engine_voxel::FINE_TREE_BRANCHES_GENERATOR);
     // Primary limbs share the circle minus one open sector.
     let gap_at = rotation + b.rng.next() * TAU;
     let open_sector = if ceiba { 0.55 } else { OPEN_SECTOR };
     let span = TAU - open_sector;
     for i in 0..d.limbs {
+        if natural {
+            let sector = span / d.limbs as f32;
+            let azimuth = gap_at + open_sector * 0.5
+                + (i as f32 + b.rng.range(0.08, 0.92)) * sector;
+            let start_t = if form.is_some() {
+                b.rng.range(0.82, 1.0)
+            } else {
+                b.rng.range(0.67, 1.0)
+            };
+            // Attach to the same straight segments that represent the curved trunk.
+            let trunk_pos = start_t * 3.0;
+            let segment = trunk_pos.floor().min(2.0);
+            let a = bezier(base, mid, fork, segment / 3.0);
+            let b_end = bezier(base, mid, fork, (segment + 1.0) / 3.0);
+            let start = a.lerp(b_end, trunk_pos - segment);
+            let elevation = b.rng.range(d.rise.0, d.rise.1);
+            let strength = if i < 2 { b.rng.range(0.78, 1.0) } else { b.rng.range(0.38, 0.75) };
+            let radius = fork_r * (0.26 + strength * 0.32);
+            b.limb(start, azimuth, elevation, d.reach * strength, radius, &d);
+            continue;
+        }
         let azimuth = gap_at + open_sector * 0.5 + (i as f32 + 0.5) * span / d.limbs as f32 + (b.rng.next() - 0.5) * 0.35;
         let low = !d.slender && i == 0 && (d.old || rainforest);
         let start_t = if low && form.is_some() { b.rng.range(0.84, 0.92) }
@@ -428,10 +465,15 @@ pub(super) fn build(cfg: &WorldSampleConfig, t: &TreeProfile) -> Structure {
     }
     fit(&mut b.s, d.reach, d.height + d.crown, d.fork);
     if cfg.generator_version >= engine_voxel::CANOPY_UNDERSTORY_GENERATOR && rainforest && (fig || d.height >= 13.0) {
-        widen(&mut b.s, 1.34);
+        widen(&mut b.s, if natural && form.is_none() { 1.10 } else { 1.34 });
     }
+    if full {
+        round_masses(&mut b.s, if ceiba { 0.62 } else { 0.86 });
+    }
+    fine_branches::refine(&mut b.s, cfg, t);
+    lift_crown(&mut b.s, cfg, t);
     finish(&mut b.s);
-    if fig || (rainforest && d.height >= 13.0) {
+    if !b.s.leafless && (fig || (rainforest && d.height >= 13.0)) {
         if rainforest::forest_floor(cfg) {
             // Distant crowns have no vines. Only survey the ground below a
             // liana when the cached structure is used for editable voxels.
@@ -469,25 +511,79 @@ fn grow_palm(b: &mut Builder, cfg: &WorldSampleConfig, tree: &TreeProfile) {
     let radius = cfg.world_x(tree.canopy_radius);
     let crown = cfg.world_y(tree.canopy_height);
     let turn = b.rng.next() * TAU;
-    let lean = direction(turn, 0.0) * height * b.rng.range(0.07, 0.16);
+    let habit = (cfg.generator_version >= engine_voxel::PALM_SPECIES_GENERATOR)
+        .then(|| rainforest::palm_habit(cfg, tree));
+    use rainforest::PalmHabit::{Fan, Feather, Royal};
+    let (lean_min, lean_max, base_radius, tip_radius, frond_count, arch, fall) = match habit {
+        Some(Royal) => (0.008, 0.055, 0.41, 0.24, 7, 2.8, 3.4),
+        Some(Feather) => (0.095, 0.21, 0.30, 0.19, 6, 1.85, 3.1),
+        Some(Fan) => (0.015, 0.08, 0.40, 0.23, 5, 2.3, 1.65),
+        None => (0.07, 0.16, 0.32, 0.20, 6, 1.8, 2.8),
+    };
+    let lean = direction(turn, 0.0) * height * b.rng.range(lean_min, lean_max);
+    let continuous = cfg.generator_version >= engine_voxel::PALM_FRONDS_GENERATOR;
+    b.s.palm_blades = habit.is_some();
+    if continuous {
+        b.s.palm_fronds = true;
+        b.s.relief = None;
+        b.s.wood_floor = 3.0_f32.sqrt() * 0.5;
+    }
     let base = Vec3::NEG_Y;
     let tip = lean + Vec3::Y * height;
+    let trunk_radius = |u| {
+        match habit {
+            Some(_) => base_radius + (tip_radius - base_radius) * u,
+            None if continuous => 0.32 - 0.12 * u,
+            None => 0.44 - 0.14 * u,
+        }
+    };
     let mid = Vec3::Y * (height * 0.47) - lean * 0.18;
     b.begin();
     for k in 0..4 {
         let t = k as f32 / 4.0;
         let next = t + 0.25;
-        b.segment(bezier(base, mid, tip, t), bezier(base, mid, tip, next), 0.44 - 0.14 * t, 0.44 - 0.14 * next);
+        b.segment(bezier(base, mid, tip, t), bezier(base, mid, tip, next), trunk_radius(t), trunk_radius(next));
     }
     b.end();
-    // Narrow overlapping leaf masses trace each feathered frond. The tips
-    // fall below the crown shaft, leaving clear gaps between the six fronds.
-    for k in 0..6 {
-        let angle = turn + k as f32 * TAU / 6.0 + b.rng.range(-0.18, 0.18);
+    if continuous && engine_voxel::uses_palm_coconuts(cfg.generator_version)
+        && matches!(habit, Some(Royal | Feather))
+    {
+        // Under the crownshaft, clear of the trunk wood (tip radius <= 0.24 m).
+        let r = 0.3_f32.max(cfg.voxel_meters() * 0.55);
+        let ring = 0.24 + r;
+        let centres = [0.0_f32, 1.0, 2.0].map(|k| {
+            tip + direction(turn + 0.7 + k * TAU / 3.0, 0.0) * ring - Vec3::Y * (0.35 + r)
+        });
+        b.s.coconuts = Some((centres, r));
+    }
+    // Spread the fronds around the crownshaft, with different lengths and pitch.
+    for k in 0..frond_count {
+        let angle = turn + k as f32 * TAU / frond_count as f32 + b.rng.range(-0.18, 0.18);
         let outward = direction(angle, 0.0);
         let length = radius * b.rng.range(0.78, 1.08);
         let droop = crown * b.rng.range(0.60, 0.86);
         b.begin();
+        if continuous {
+            let rise = habit.map_or(arch, |_| arch + b.rng.range(-0.44, 0.44));
+            let point = |t| tip + outward * (length * t) + Vec3::Y * (droop * t * (rise - fall * t));
+            for i in 0..10 {
+                let t = i as f32 / 10.0;
+                let a = point(t);
+                let end = point((i + 1) as f32 / 10.0);
+                let axis = end - a;
+                let position = t + 0.05;
+                let (span, shape) = match habit {
+                    Some(Fan) => (0.41, (1.0 - ((position - 0.74_f32) / 0.33).abs()).max(0.0)),
+                    Some(Royal) => (0.12, (position * std::f32::consts::PI).sin()),
+                    Some(Feather) => (0.18, (position * std::f32::consts::PI).sin()),
+                    None => (0.15, (position * std::f32::consts::PI).sin()),
+                };
+                let width = 0.12 + length * span * shape;
+                b.cluster((a + end) * 0.5, axis.normalize(), Vec3::new(axis.length() * 0.5, 0.16, width), 1.0);
+            }
+            b.end();
+            continue;
+        }
         for t in [0.09_f32, 0.28, 0.47, 0.66, 0.85, 0.97] {
             let y = droop * t * (1.8 - 2.8 * t);
             let tangent = (outward * length + Vec3::Y * (droop * (1.8 - 5.6 * t))).normalize();
@@ -555,9 +651,41 @@ pub(super) fn hang_vines(s: &mut Structure, cfg: &WorldSampleConfig, tree: &Tree
             IVec3::Z * top.z.signum()
         };
         if let Some(block) = engine_content::thin::attach(BlockId::Vines, normal) {
-            s.vines[count] = Some(Vine { top, bottom_y, block });
+            let across = if normal.x != 0 { IVec3::Z } else { IVec3::X };
+            let (mut first, mut columns, mut hems) = (0i8, 1u8, [0u8; 8]);
+            // Gate 703: a metre of columns side by side. A column hangs only
+            // from leaf or wood, and each stops at its own height so the hem
+            // is ragged; the first column keeps the drawn length.
+            let wide = cfg.blocks_for_span(1.0).clamp(1, 8);
+            if wide > 1 && engine_voxel::uses_vine_curtains(cfg.generator_version) {
+                first = -(wide / 2) as i8;
+                columns = 0;
+                let ragged = cfg.blocks_for_span(1.5).max(1) as f32;
+                for i in 0..wide {
+                    let at = top + across * (first as i32 + i);
+                    let held = at == top
+                        || !matches!(s.sample((at + IVec3::Y).as_vec3() * scale, scale, 0.5), Hit::Air);
+                    if !held {
+                        continue;
+                    }
+                    columns |= 1 << i;
+                    if at != top {
+                        let roll = crate::hash2(tree.anchor_x + at.x, tree.anchor_z + at.z, cfg.seed ^ 0x0703);
+                        hems[i as usize] = ((roll * ragged) as i32).clamp(0, (top.y - bottom_y).max(0)) as u8;
+                    }
+                }
+            }
+            s.vines[count] = Some(Vine { top, bottom_y, block, across, first, columns, hems });
             count += 1;
         }
+    }
+}
+
+/// Gate 701: lifts each leaf mass's height to `ratio` of its widest radius so
+/// widened crowns keep rounded volumes instead of thin pads.
+pub(super) fn round_masses(s: &mut Structure, ratio: f32) {
+    for l in &mut s.clusters[..s.cluster_count] {
+        l.r.y = l.r.y.max(l.r.x.max(l.r.z) * ratio);
     }
 }
 
@@ -590,6 +718,52 @@ fn fit(s: &mut Structure, reach: f32, top: f32, fork: f32) {
     }
 }
 
+/// Gate 713: clear-bole fraction of the trunk height by species, before the
+/// per-tree spread. Open-grown oaks branch low, aspens and acacias high.
+fn clear_bole(t: &TreeProfile) -> f32 {
+    match t.form {
+        TreeForm::Cypress => 0.10,
+        TreeForm::OldOak => 0.24,
+        TreeForm::PlateauCrown | TreeForm::CloudCrown => 0.36,
+        TreeForm::Aspen => 0.42,
+        TreeForm::Acacia => 0.48,
+        _ if t.conifer => 0.14,
+        _ if t.form.is_rainforest() => 0.40,
+        _ => 0.30,
+    }
+}
+
+/// Gate 713: lifts every leaf mass so its lowest point clears the bole, and
+/// gives the base a root flare. Full crowns (701) hung masses and sagging
+/// undersides to the ground and buried the trunk; this keeps the stem, the
+/// lowest limbs and the flare in view. Clusters move up, never shrink, so the
+/// crown keeps its volume and stays joined to the limbs that carry it.
+pub(super) fn lift_crown(s: &mut Structure, cfg: &WorldSampleConfig, t: &TreeProfile) {
+    if !crate::trees::uses_trunk_forms(cfg.generator_version) || s.palm_fronds || s.leafless {
+        return;
+    }
+    let height = cfg.world_y(t.trunk_h);
+    // Deterministic per-tree spread so neighbours of one species differ.
+    let spread = hash2(t.cell_x, t.cell_z, cfg.seed.wrapping_add(713_001));
+    let ratio = clear_bole(t) * (0.80 + 0.45 * spread);
+    // Never below head height, and never above the wood that carries leaves.
+    let wood_top = s.segments[..s.segment_count].iter().map(|g| g.a.y.max(g.b.y)).fold(0.0, f32::max);
+    let floor = (height * ratio).max(1.9).min(wood_top * 0.80);
+    for l in &mut s.clusters[..s.cluster_count] {
+        // The sag can deepen an underside to 1.16 of its radius (see `field`).
+        let bottom = l.c.y - l.r.y.max(cfg.voxel_meters() * super::MIN_LEAF_VOXELS) * 1.16;
+        if bottom < floor {
+            l.c.y += floor - bottom;
+        }
+    }
+    // Root flare: a short swell over the first metre or two of every bole.
+    if s.buttresses.iter().all(Option::is_none) {
+        let base = s.segments[..s.segment_count].first().map_or(0.3, |g| g.ra);
+        s.flare = s.flare.max(0.35 + 0.30 * spread);
+        s.flare_h = s.flare_h.max(base * 2.2 + 0.5);
+    }
+}
+
 fn finish(s: &mut Structure) {
     let out = if s.relief.is_some() { crate::trees::foliage::OUTSET } else { 0.0 };
     for g in &mut s.groups[..s.group_count] {
@@ -608,7 +782,13 @@ fn finish(s: &mut Structure) {
         g.wood_lo = lo;
         g.wood_hi = hi;
         for l in &s.clusters[g.clusters.0 as usize..g.clusters.1 as usize] {
-            let r = Vec3::splat(l.r.max_element() * super::LEAF_REACH + out + 0.5);
+            let r = if s.palm_blades {
+                l.axis.abs() * l.r.x + l.side.abs() * l.r.z + Vec3::splat(0.87)
+            } else if s.palm_fronds {
+                l.axis.abs() * l.r.x + (l.side.abs() * l.r.z + Vec3::splat(l.r.y)).max(Vec3::splat(0.87))
+            } else {
+                Vec3::splat(l.r.max_element() * super::LEAF_REACH + out + 0.5)
+            };
             lo = lo.min(l.c - r);
             hi = hi.max(l.c + r);
         }

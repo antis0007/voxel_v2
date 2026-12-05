@@ -1,0 +1,16 @@
+// Arena boss rows. Dormant: only used when world rule `arena_boss` is on.
+[
+    (
+        id: "arena_example",
+        dimension_gate: 600,
+        arena_radius_m: 48.0,
+        pylon_count: 6,
+        pylon_heal_hp_per_s: 2.0,
+        respawn_item: "Resonant crystal",
+        respawn_cost: 1,
+        max_hp: 200.0,
+        phase_thresholds: [0.66, 0.33],
+        first_kill_xp: 12000,
+        repeat_kill_xp: 500,
+    ),
+]

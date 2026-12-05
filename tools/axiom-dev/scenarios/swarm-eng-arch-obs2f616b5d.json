@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs2f616b5d",
+ "parity": [
+  "ENG-ARCH-OBS2F616B5D"
+ ],
+ "note": "exchange_probe(offer,units,buys) adds average_paid_per_buy; compiles, NOT measured in engine; owner checks stock_used rises and left_in_stock falls as buys rise.",
+ "steps": [
+  {
+   "op": "exchange_probe",
+   "offer": "mana_for_energy",
+   "units": 1,
+   "buys": 2,
+   "expect": {
+    "buys_done": 2,
+    "known": true
+   }
+  }
+ ]
+}

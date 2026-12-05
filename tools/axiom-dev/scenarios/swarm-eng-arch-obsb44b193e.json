@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-obsb44b193e",
+ "parity": [
+  "ENG-ARCH-OBSB44B193E"
+ ],
+ "note": "New read-only op site_probe {site,seed,cells} -> site_count, sites[{id,gate,rooms,spawner_rooms,levels,level_plan,rolls,...}]. Compiles; NOT run.",
+ "steps": [
+  {
+   "op": "site_probe",
+   "seed": 7,
+   "cells": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "expect": {
+    "site_count": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

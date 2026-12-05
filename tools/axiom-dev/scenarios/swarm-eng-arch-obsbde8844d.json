@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obsbde8844d",
+ "parity": [
+  "ENG-ARCH-OBSBDE8844D"
+ ],
+ "note": "Op route (no fields) also replies summary_file and headless_recorder_active=false. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "route",
+   "expect": {
+    "first_ready_frame": -1,
+    "headless_recorder_active": false,
+    "summary_file": "route-timing.json",
+    "recording": false
+   }
+  }
+ ]
+}

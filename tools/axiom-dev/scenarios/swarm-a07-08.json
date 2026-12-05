@@ -1,0 +1,59 @@
+{
+ "id": "swarm-a07-08",
+ "parity": [
+  "A07-08"
+ ],
+ "note": "Places a bin controller and a bin, then checks the access report: 1 linked access point, 1 member bin. Does not reach the stocked-bins line, because no op stocks a bin.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "mode": 5
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    2,
+    40,
+    0
+   ],
+   "kind": "Storage"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    2,
+    40,
+    0
+   ],
+   "mode": 3
+  },
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "members": 1,
+    "lines": {
+     "has": "1 linked access points"
+    }
+   }
+  }
+ ]
+}

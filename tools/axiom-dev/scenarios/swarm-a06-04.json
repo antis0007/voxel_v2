@@ -1,0 +1,64 @@
+{
+ "id": "swarm-a06-04",
+ "parity": [
+  "A06-04"
+ ],
+ "note": "body_probe missile: no fuel->OutOfFuel, unguided->GuidanceLost, hull 0->Destroyed, fuel burns one per step while flying",
+ "steps": [
+  {
+   "op": "body_probe",
+   "missile": [
+    0,
+    1,
+    10,
+    100,
+    5
+   ],
+   "expect": {
+    "missile.fault": "OutOfFuel"
+   }
+  },
+  {
+   "op": "body_probe",
+   "missile": [
+    50,
+    0,
+    10,
+    100,
+    5
+   ],
+   "expect": {
+    "missile.fault": "GuidanceLost",
+    "missile.fuel": 45
+   }
+  },
+  {
+   "op": "body_probe",
+   "missile": [
+    50,
+    1,
+    0,
+    100,
+    5
+   ],
+   "expect": {
+    "missile.fault": "Destroyed",
+    "missile.fuel": 50
+   }
+  },
+  {
+   "op": "body_probe",
+   "missile": [
+    3,
+    1,
+    10,
+    100,
+    2
+   ],
+   "expect": {
+    "missile.fuel": 1,
+    "missile.hull": 10
+   }
+  }
+ ]
+}

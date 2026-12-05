@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obsab7d6687",
+ "parity": [
+  "ENG-ARCH-OBSAB7D6687"
+ ],
+ "note": "New read-only op chest_probe{position}: has_entry,tier,presented,facing,lid,carried,carried_here. No sneak-use injection; owner must sneak-use in game. Compiles; not run.",
+ "steps": [
+  {
+   "op": "chest_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "has_entry": false,
+    "carried": null
+   }
+  }
+ ]
+}

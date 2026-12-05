@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in5293884c",
+ "parity": [
+  "ENG-ARCH-IN5293884C"
+ ],
+ "note": "scienceOnly on now also ends concentration, sustained circle and queued casts (plus own shots), says 'Your spells fade'. Compiles only; owner checks cast recoil + effect end. NOT measured",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule scienceOnly true"
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "discipline": "science_only"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule scienceOnly false"
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "discipline": "both"
+   }
+  }
+ ]
+}

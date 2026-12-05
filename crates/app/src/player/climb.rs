@@ -77,7 +77,7 @@ mod tests {
             modified_bounds: None,
             structural_bounds: None,
             blocks,
-            light: Box::new([0; 32 * 32 * 32]),
+            light: Default::default(),
             torches: HashSet::new(),
         }));
         let inside = Vec3::new(10.5, 5.0, 11.5);

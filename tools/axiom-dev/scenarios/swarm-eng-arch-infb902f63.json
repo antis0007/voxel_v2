@@ -1,0 +1,37 @@
+{
+ "id": "swarm-eng-arch-infb902f63",
+ "parity": [
+  "ENG-ARCH-INFB902F63"
+ ],
+ "note": "Added dev op frame (max_width 160..=1280, default 640) writing downscaled atomic _live.png with seq/pending tracking; engine-cli.mjs skipped (tools/ denied). Windowed capture not tested.",
+ "steps": [
+  {
+   "op": "frame",
+   "max_width": 320,
+   "expect": {
+    "seq": 0,
+    "width": 0,
+    "height": 0,
+    "format": "png",
+    "pending": false,
+    "frame": {
+     "has": "_live.png"
+    }
+   }
+  },
+  {
+   "op": "frame",
+   "max_width": 640,
+   "expect": {
+    "seq": 0,
+    "width": 0,
+    "height": 0,
+    "format": "png",
+    "pending": true,
+    "frame": {
+     "has": "_live.png"
+    }
+   }
+  }
+ ]
+}

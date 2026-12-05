@@ -89,13 +89,16 @@ impl Springs {
         if self.planned != Some(region) {
             return;
         }
+        let units = engine_core::time::UnitBudget { quota: 32 };
+        let mut spent = 0usize;
         for source in &self.outlets {
-            if !budget.has_time() {
+            if !units.has_units(spent) || !budget.has_time() {
                 break;
             }
             if (source.position_m - metric).length_squared() > 128.0 * 128.0 {
                 continue;
             }
+            spent += 1;
             let head = source.position_m / scale;
             let added = admit(world, sources, head, head.y, source.microlitres_per_second / 4);
             if added > 0 && std::env::var_os("VOXEL_RIVER_REVIEW").is_some() {

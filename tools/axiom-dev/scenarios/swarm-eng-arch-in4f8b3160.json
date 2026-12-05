@@ -1,0 +1,38 @@
+{
+ "id": "swarm-eng-arch-in4f8b3160",
+ "parity": [
+  "ENG-ARCH-IN4F8B3160"
+ ],
+ "note": "planet_terrain_probe with seed (scratch Planet) gen 736 and 737 with monocline_ab: applies true and off/on reply fields present.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "monocline_ab": true,
+   "expect": {
+    "scratch": true,
+    "generator": 736,
+    "monocline_ab.applies": true,
+    "monocline_ab.delta.identical": {
+     "eq": false
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "monocline_ab": true,
+   "expect": {
+    "scratch": true,
+    "generator": 737,
+    "monocline_ab.applies": true
+   }
+  }
+ ]
+}

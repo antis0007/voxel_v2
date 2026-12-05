@@ -1,0 +1,32 @@
+// Field plane rules (ADR 0015). Read by crates/content/src/planes.rs and handed to
+// engine_sim::PlaneManager. Planes step only while the session rule
+// `/gamerule planes true` is on; the default is off, so worlds are unchanged.
+//
+// plane:                a name from engine_sim::Plane (unknown names are skipped).
+// bytes_per_cell:       1 for every plane today.
+// diffuse_shift:        each cell gives value >> shift to each of its six neighbours
+//                       inside the brick; 3 is the fastest spread, 8 or more is none.
+// decay_per_100_ticks:  percent lost on each spread, rounded down, at least 1 when above zero.
+// budget_bytes:         most bytes this plane may hold across all bricks.
+// spread_period_ticks:  fixed steps between spreads of one brick.
+// sources:              optional. Blocks that add to this plane at their cell when placed,
+//                       as (block name, amount 1..255). Placeholder amounts.
+// wet_at:               optional, Moisture only. A crop counts as watered while this plane
+//                       holds at least this much at the crop or the cell under it. Placeholder.
+// fertile_at:           optional, Fertility only. The ground counts as soil for a crop while
+//                       this plane holds at least this much at the crop or the cell under it.
+//                       Polluted ground still stalls the crop. Placeholder.
+// crop_draw:            optional, Fertility and Moisture. Each growth stage a crop gains takes
+//                       this much from the plane under the crop, so fed or watered ground runs
+//                       out. Placeholder.
+// The periods and budgets are placeholders until the owner tunes them.
+[
+    (plane: "Aspect", bytes_per_cell: 1, diffuse_shift: 3, decay_per_100_ticks: 0, budget_bytes: 4194304, spread_period_ticks: 200),
+    (plane: "Scent", bytes_per_cell: 1, diffuse_shift: 3, decay_per_100_ticks: 10, budget_bytes: 1048576, spread_period_ticks: 40),
+    (plane: "Moisture", bytes_per_cell: 1, diffuse_shift: 4, decay_per_100_ticks: 1, budget_bytes: 2097152, spread_period_ticks: 400,
+        sources: [("Water", 200), ("Mud", 120)], wet_at: 64, crop_draw: 4),
+    (plane: "Fertility", bytes_per_cell: 1, diffuse_shift: 8, decay_per_100_ticks: 0, budget_bytes: 2097152, spread_period_ticks: 1200,
+        fertile_at: 96, crop_draw: 8),
+    // Fed by waste lots (system radiation_decay) at their own voxel, every 20 steps.
+    (plane: "Radiation", bytes_per_cell: 1, diffuse_shift: 3, decay_per_100_ticks: 5, budget_bytes: 1048576, spread_period_ticks: 100),
+]

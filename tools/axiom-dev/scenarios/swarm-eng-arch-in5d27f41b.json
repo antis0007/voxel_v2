@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in5d27f41b",
+ "parity": [
+  "ENG-ARCH-IN5D27F41B"
+ ],
+ "note": "Probe adds 75-120 m foothill band (samples, riser share, bed variety) and off/on delta to foothill_bridge_ab. Terrain unchanged. Owner must measure foothill gain; NOT measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "x": 4850,
+   "z": 4350,
+   "generator": 737,
+   "foothill_bridge_ab": true,
+   "expect": {
+    "foothill_bridge_ab.applies": true,
+    "foothill_bridge_ab.off.foothill_riser_fraction": {
+     "ge": 0
+    },
+    "foothill_bridge_ab.on.foothill_bed_variety": {
+     "ge": 0
+    },
+    "foothill_bridge_ab.delta.foothill_riser_fraction": {
+     "ge": -1
+    }
+   }
+  }
+ ]
+}

@@ -87,6 +87,15 @@ fn text(p: &Painter, at: egui::Pos2, align: Align2, s: impl ToString, size: f32,
     p.text(at, align, s.to_string(), FontId::proportional(size), c);
 }
 
+/// Number key 1-9 pressed this frame, consumed so the hotbar does not also switch.
+fn slot_key(ui: &egui::Ui) -> Option<usize> {
+    const KEYS: [egui::Key; 9] = [
+        egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5,
+        egui::Key::Num6, egui::Key::Num7, egui::Key::Num8, egui::Key::Num9,
+    ];
+    ui.ctx().input_mut(|i| KEYS.iter().position(|&k| i.consume_key(egui::Modifiers::NONE, k)))
+}
+
 /// Slot clicks and drags shared by the card and the inventory bar.
 fn slot_input(
     response: &egui::Response,
@@ -99,8 +108,9 @@ fn slot_input(
     if response.clicked() {
         *selected = i;
     }
-    if response.secondary_clicked() && spell != wands::EMPTY {
-        *action = UiAction::Factory(Action::SetWandSlot(i as u32, wands::EMPTY));
+    let shift = response.ctx.input(|i| i.modifiers.shift);
+    if (response.secondary_clicked() || (shift && response.clicked())) && spell != wands::EMPTY {
+        *action = UiAction::factory(Action::SetWandSlot(i as u32, wands::EMPTY));
     }
     if response.drag_started() && spell != wands::EMPTY {
         *drag = Some(WandDrag::DeckSlot(i, spell));
@@ -148,7 +158,7 @@ fn card(
             screen::hover(&p, r, U);
         }
         if response.on_hover_text(*tip).clicked() && !on {
-            *action = UiAction::Factory(Action::SetWandMode(k as u32));
+            *action = UiAction::factory(Action::SetWandMode(k as u32));
         }
     }
 
@@ -215,6 +225,14 @@ fn card(
                 egui::StrokeKind::Inside);
         }
         slot_input(&response, i, spell, selected, drag, action);
+        // Minecraft-style: hover a slot and press 1-9 to swap it with that slot.
+        if response.hovered() && drag.is_none()
+            && let Some(to) = slot_key(ui)
+            && to < cap && to != i
+        {
+            *action = UiAction::factory(Action::SwapWandSlots(i as u32, to as u32));
+            *selected = to;
+        }
         response.on_hover_ui(|ui| {
             if spell != wands::EMPTY {
                 show_spell_hover_card(ui, spell, view);
@@ -310,7 +328,7 @@ fn library(
     } else {
         let empty = (0..wands::capacity(view.wand))
             .any(|slot| view.loadout.slot(slot) == wands::EMPTY);
-        let shortcut = if empty { "[Shift-click] Empty Slot" } else { "[Click] Replace Selected" };
+        let shortcut = if empty { "Drag onto a slot · [1-9] Put In Slot · [Shift-click] Empty Slot" } else { "Drag onto a slot · [1-9] Put In Slot · [Click] Replace Selected" };
         format!("{usable} available · {shortcut}")
     };
     ui.label(egui::RichText::new(status).size(12.0)
@@ -343,6 +361,13 @@ fn library(
                 if response.drag_started() && available {
                     *drag = Some(WandDrag::PaletteSpell(spell));
                 }
+                if response.hovered() && available && drag.is_none()
+                    && let Some(to) = slot_key(ui)
+                    && to < cap
+                {
+                    *action = UiAction::factory(Action::SetWandSlot(to as u32, spell));
+                    *selected = to;
+                }
                 let response = response.on_hover_ui(|ui| show_spell_hover_card(ui, spell, view));
                 if (response.clicked() || response.secondary_clicked()) && available {
                     let first_empty = (0..cap).find(|&i| view.loadout.slot(i) == wands::EMPTY);
@@ -354,35 +379,55 @@ fn library(
                     } else {
                         *selected
                     };
-                    *action = UiAction::Factory(Action::SetWandSlot(target as u32, spell));
+                    *action = UiAction::factory(Action::SetWandSlot(target as u32, spell));
                     *selected = target;
                 }
             }
         });
 }
 
-/// Ends a slot or library drag on release. A drop outside a slot cancels.
-fn finish_drag(ui: &egui::Ui, drag: &mut Option<WandDrag>, hovered_slot: Option<usize>, selected: &mut usize, action: &mut UiAction, u: f32) {
+/// Ends a slot or library drag on release. A deck spell dropped back on the spell
+/// grid is taken off the wand; any other miss cancels, so a near-miss never deletes.
+fn finish_drag(ui: &egui::Ui, drag: &mut Option<WandDrag>, hovered_slot: Option<usize>, selected: &mut usize, action: &mut UiAction, u: f32, discard: Rect) {
     let Some(current) = *drag else { return };
+    let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
+    let over_discard = matches!(current, WandDrag::DeckSlot(..)) && pointer.is_some_and(|pos| discard.contains(pos));
+    if matches!(current, WandDrag::DeckSlot(..)) && discard.is_positive() {
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("wand_board_discard")));
+        let glow = ui.ctx().animate_bool_with_time(egui::Id::new("wand_board_discard_glow"), over_discard, 0.12);
+        p.rect_filled(discard, 0, Color32::from_black_alpha(90 + (70.0 * glow) as u8));
+        p.rect_stroke(discard.shrink(u), 0, Stroke::new(u, style::DANGER.gamma_multiply(0.4 + 0.6 * glow)), egui::StrokeKind::Inside);
+        text(&p, discard.center(), Align2::CENTER_CENTER, "Drop To Remove", 7.0 * u, style::PAPER.gamma_multiply(0.6 + 0.4 * glow));
+    }
     let spell = match current {
         WandDrag::DeckSlot(_, s) | WandDrag::PaletteSpell(s) => s,
     };
-    if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos()) {
+    if let Some(pos) = pointer {
         let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("wand_board_ghost")));
-        let r = Rect::from_center_size(pos + vec2(4.0, 4.0) * u, vec2(SLOT, SLOT) * u);
+        // Lifted ghost: drop shadow under a slightly enlarged slot, tilted red over the discard zone.
+        let r = Rect::from_center_size(pos + vec2(4.0, 4.0) * u, vec2(SLOT, SLOT) * u * 1.1);
+        p.rect_filled(r.translate(vec2(2.0, 3.0) * u), 0, Color32::from_black_alpha(110));
         spell_slot(&p, r, u, spell, false, false);
+        if over_discard {
+            p.rect_filled(r.shrink(u), 0, style::DANGER.gamma_multiply(0.35));
+        }
     }
     if !ui.ctx().input(|i| i.pointer.button_released(egui::PointerButton::Primary)) {
         return;
     }
     match (current, hovered_slot) {
         (WandDrag::DeckSlot(from, _), Some(to)) if from != to => {
-            *action = UiAction::Factory(Action::SwapWandSlots(from as u32, to as u32));
+            *action = UiAction::factory(Action::SwapWandSlots(from as u32, to as u32));
             *selected = to;
         }
         (WandDrag::PaletteSpell(s), Some(to)) => {
-            *action = UiAction::Factory(Action::SetWandSlot(to as u32, s));
+            *action = UiAction::factory(Action::SetWandSlot(to as u32, s));
             *selected = to;
+        }
+        // A deck spell dropped back on the spell grid is taken out of its slot.
+        (WandDrag::DeckSlot(from, s), None) if s != wands::EMPTY && over_discard => {
+            *action = UiAction::factory(Action::SetWandSlot(from as u32, wands::EMPTY));
+            *selected = from;
         }
         _ => {}
     }
@@ -406,7 +451,7 @@ pub(super) fn draw(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
         )
     });
     let mut hovered_slot = None;
-    ui.scope(|ui| {
+    let discard = ui.scope(|ui| {
         ui.set_width(W * U);
         ui.spacing_mut().item_spacing = vec2(8.0, 5.0 * U);
         card(ui, view, action, &mut selected, &mut drag, &mut hovered_slot);
@@ -418,14 +463,17 @@ pub(super) fn draw(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
                 if ui.add_enabled(spell != wands::EMPTY,
                     egui::Button::new("Remove spell").min_size(vec2(96.0, 30.0))).clicked()
                 {
-                    *action = UiAction::Factory(Action::SetWandSlot(selected as u32, wands::EMPTY));
+                    *action = UiAction::factory(Action::SetWandSlot(selected as u32, wands::EMPTY));
                 }
             });
         });
+        // Spell grid sits right under the wand slots so drags stay short; runes follow.
+        let discard = ui.scope(|ui| library(ui, view, action, &mut selected, &mut drag, &mut tab, &mut query)).response.rect;
+        ui.separator();
         super::rune_desk::draw(ui, view, action, W * U);
-        library(ui, view, action, &mut selected, &mut drag, &mut tab, &mut query);
-    });
-    finish_drag(ui, &mut drag, hovered_slot, &mut selected, action, U);
+        discard
+    }).inner;
+    finish_drag(ui, &mut drag, hovered_slot, &mut selected, action, U, discard);
     ui.ctx().data_mut(|d| {
         d.insert_temp(ids[0], selected);
         d.insert_temp(ids[1], drag);
@@ -487,7 +535,7 @@ pub(in crate::egui_ui) fn inline_bar(
         });
     }
     // A library drag cannot start here, so only slot swaps resolve.
-    finish_drag(ui, &mut drag, hovered_slot, &mut selected, action, u);
+    finish_drag(ui, &mut drag, hovered_slot, &mut selected, action, u, Rect::NOTHING);
     ui.ctx().data_mut(|d| {
         d.insert_temp(ids[0], selected);
         d.insert_temp(ids[1], drag);

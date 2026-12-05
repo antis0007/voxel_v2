@@ -11,6 +11,11 @@ const SOFT_M: f32 = 1.2;
 
 /// Blocked share of the path, 0 clear to 1 sealed; the source's own cell is not counted.
 pub fn between(get: impl Fn(IVec3) -> BlockId, listener_m: Vec3, source_m: Vec3, meters: f32) -> f32 {
+    between_wet(get, listener_m, source_m, meters, 0.0)
+}
+
+/// As `between`, with each water cell counted as `water` of a solid cell; 0 gives `between` exactly.
+pub fn between_wet(get: impl Fn(IVec3) -> BlockId, listener_m: Vec3, source_m: Vec3, meters: f32, water: f32) -> f32 {
     let delta = source_m - listener_m;
     let length = delta.length();
     if !length.is_finite() || length < STEP_M || meters <= 0.0 {
@@ -20,6 +25,7 @@ pub fn between(get: impl Fn(IVec3) -> BlockId, listener_m: Vec3, source_m: Vec3,
     let (start, end) = (cell(listener_m), cell(source_m));
     let samples = ((length / STEP_M) as usize).min(MAX_SAMPLES);
     let mut solid = 0usize;
+    let mut wet = 0usize;
     let mut last = start;
     for k in 1..samples {
         let here = cell(listener_m + delta * (k as f32 / samples as f32));
@@ -27,10 +33,13 @@ pub fn between(get: impl Fn(IVec3) -> BlockId, listener_m: Vec3, source_m: Vec3,
             continue;
         }
         last = here;
-        solid += usize::from(get(here).is_opaque());
+        let block = get(here);
+        solid += usize::from(block.is_opaque());
+        wet += usize::from(block == BlockId::Water);
     }
     // A cell wider than a sample is counted once, so thickness is cells times their size.
-    let thickness = solid as f32 * meters.max(STEP_M.min(meters));
+    let cells = solid as f32 + if water > 0.0 { wet as f32 * water } else { 0.0 };
+    let thickness = cells * meters.max(STEP_M.min(meters));
     1.0 - (-thickness / SOFT_M).exp()
 }
 

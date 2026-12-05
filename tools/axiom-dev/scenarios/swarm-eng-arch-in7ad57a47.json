@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in7ad57a47",
+ "parity": [
+  "ENG-ARCH-IN7AD57A47"
+ ],
+ "note": "water_probe ice_melt_edit adds on/off verdict: on_all_melted, saved_ticks, edit_faster. Melt latency on vs off NOT measured here; owner must run it.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_edit.on.cells": 8,
+    "ice_melt_edit.on.enrolled_by_edit": {
+     "gt": 0
+    },
+    "ice_melt_edit.off.enrolled_by_edit": 0,
+    "ice_melt_edit.edit_faster": true,
+    "warm_ice_edit_enrol": false
+   }
+  }
+ ]
+}

@@ -34,8 +34,12 @@ pub(super) fn process(
     // Existing water is never deleted to make room for a deposit.
     let mass = cell_volume(world.voxel_scale) * 1_600 / 1_000;
     if block == B::Air && stock >= mass && world.get(p - IVec3::Y).is_solid() {
-        let original = world.environment.sediment[&env::key(p)];
-        world.environment.sediment.get_mut(&env::key(p)).unwrap().remove(mass);
+        let Some(original) = world.environment.sediment.get(&env::key(p)).cloned() else {
+            return false;
+        };
+        if let Some(grains) = world.environment.sediment.get_mut(&env::key(p)) {
+            grains.remove(mass);
+        }
         if stock == mass {
             world.environment.sediment.remove(&env::key(p));
         }
@@ -106,7 +110,7 @@ pub(super) fn process(
         // inserted into an already full water cell above the bank.
         world.environment.sediment.entry(env::key(below)).or_default().suspended += mass;
         world.environment.ledger.eroded_mg += mass;
-        if let Some(patch) = world.environment.patches.get_mut(&env::key(below)) {
+        if let Some(patch) = world.environment.patches.get_mut(&owner) {
             patch.soil.erosion_work = 0;
         }
         changed(below, blocks, chunks);

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs2a8c8084",
+ "parity": [
+  "ENG-ARCH-OBS2A8C8084"
+ ],
+ "note": "New read-only op observe_main (no fields) replies worker_env, worker_set, shared_marker, check_ok, check_error; worker_boundary now built outside tests. Compiles; not run, not measured.",
+ "steps": [
+  {
+   "op": "observe_main",
+   "expect": {
+    "worker_env": "AXIOM_WORKER"
+   }
+  }
+ ]
+}

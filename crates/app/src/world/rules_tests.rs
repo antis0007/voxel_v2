@@ -17,6 +17,12 @@ fn every_rule_flipped() -> Rules {
         pvp: false,
         spawn_protection_m: 48,
         border_m: 0,
+        kernel_powders: false,
+        water_follows_all_players: true,
+        ripple_near_priority: true,
+        step_counted_residency: true,
+        loose_blocks_fall: true,
+        warm_ice_melts: true,
         systems: Default::default(),
     }
 }

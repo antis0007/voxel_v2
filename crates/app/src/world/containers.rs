@@ -9,6 +9,66 @@ pub const LIMIT: usize = 4096;
 pub struct Cache {
     pub cells: Vec<IVec3>,
     pub slots: [Option<ItemStack>; SLOTS],
+    /// Generated site loot handed once to each player; None for placed storage.
+    pub share: Option<Box<Share>>,
+}
+
+/// Most players one site chest records; later players find only what is left.
+pub const SHARE_LIMIT: usize = 64;
+
+/// The chest's generated contents and the players who already took a copy.
+/// `taken` is the ledger of shares: every entry minted `loot` exactly once.
+#[derive(Clone)]
+pub struct Share {
+    pub loot: [Option<ItemStack>; SLOTS],
+    pub taken: Vec<u32>,
+}
+
+/// Stable per-profile mark; 0 stays reserved for the host.
+pub fn player_mark(profile: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in profile.bytes() { h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193); }
+    h.max(1)
+}
+
+/// Record generated loot as a site chest. Unique items (wands, assemblies)
+/// stay with the first opener only, so no record is ever duplicated.
+fn site(world: &mut World, cells: Vec<IVec3>, slots: [Option<ItemStack>; SLOTS]) -> usize {
+    let mut loot = slots;
+    for slot in &mut loot {
+        if slot.is_some_and(|s| matches!(s.item, Item::Wand { .. } | Item::Assembled { .. })) { *slot = None; }
+    }
+    let share = Some(Box::new(Share { loot, taken: vec![world.inventory.loot_mark] }));
+    let id = world.caches.len();
+    world.caches.push(Cache { cells, slots, share });
+    id
+}
+
+/// A player who never opened this site chest gets one copy of its loot,
+/// merged into what is there. What does not fit is not minted.
+fn grant_share(world: &mut World, id: usize) {
+    let mark = world.inventory.loot_mark;
+    let inv = &world.inventory;
+    let Some(cache) = world.caches.get_mut(id) else { return };
+    let Some(share) = cache.share.as_mut() else { return };
+    if share.taken.contains(&mark) || share.taken.len() >= SHARE_LIMIT { return; }
+    share.taken.push(mark);
+    for stack in share.loot.iter().flatten() {
+        let limit = inv.stack_limit(stack.item).max(1);
+        let mut left = stack.count;
+        for slot in cache.slots.iter_mut() {
+            let Some(s) = slot else { continue };
+            if s.item != stack.item { continue; }
+            let n = left.min(limit.saturating_sub(s.count));
+            s.count = s.count.saturating_add(n); left = left.saturating_sub(n);
+        }
+        for slot in cache.slots.iter_mut() {
+            if left == 0 { break; }
+            if slot.is_some() { continue; }
+            let n = left.min(limit);
+            *slot = Some(ItemStack::new(stack.item, n)); left = left.saturating_sub(n);
+        }
+    }
 }
 
 pub fn is_cache(block: BlockId) -> bool {
@@ -43,6 +103,14 @@ pub(crate) fn refresh(world: &mut World) {
     }
 }
 
+/// Online commands read the acting player's view: with loot shares on, a site
+/// chest first adds that player's one share if their mark is not yet recorded.
+pub(crate) fn refresh_share(world: &mut World) {
+    if world.rules.systems.enabled("loot_shares")
+        && let Some(&(id, _)) = world.inventory.container.as_ref() { grant_share(world, id); }
+    refresh(world);
+}
+
 /// Validate the host-held open chest against the player's current body.
 pub(crate) fn reachable(world: &World, player: &crate::player::Player) -> bool {
     let Some((id, _)) = world.inventory.container.as_ref() else { return false; };
@@ -51,6 +119,7 @@ pub(crate) fn reachable(world: &World, player: &crate::player::Player) -> bool {
     let eye = player.eye(world.voxel_scale) * scale;
     eye.is_finite() && cache.cells.iter().any(|&cell| {
         let block = world.get(cell);
+        if world.factory.nodes.get(&cell).is_some_and(super::factory::bin::is_bin) { return false; }
         (is_cache(block) || super::factory::Kind::from_block(block) == Some(super::factory::Kind::Storage))
             && eye.distance_squared((cell.as_vec3() + glam::Vec3::splat(0.5)) * scale) <= 36.0
             && {
@@ -63,14 +132,21 @@ pub(crate) fn reachable(world: &World, player: &crate::player::Player) -> bool {
 }
 
 fn locate(world: &mut World, pos: IVec3) -> Option<usize> {
+    let at = super::factory::anchor(pos, super::factory::step(world));
+    if world.factory.nodes.get(&at).is_some_and(|n| super::factory::bin::is_bin(n) || super::factory::deployer::is(n)
+        || super::factory::bin_network::is(n))
+        && super::factory::Kind::from_block(world.get(pos)) == Some(super::factory::Kind::Storage)
+    {
+        return None;
+    }
     if let Some(id) = world.caches.iter().position(|c| c.cells.contains(&pos)) { return Some(id); }
     if world.caches.len() >= LIMIT { return None; }
     let block = world.get(pos);
     if super::factory::Kind::from_block(block) == Some(super::factory::Kind::Storage) {
-        let p = super::factory::anchor(pos, super::factory::step(world));
+        let p = at;
         if let Some(id) = world.caches.iter().position(|c| c.cells == [p]) { return Some(id); }
         let id = world.caches.len();
-        world.caches.push(Cache { cells: vec![p], slots: [None; SLOTS] });
+        world.caches.push(Cache { cells: vec![p], slots: [None; SLOTS], share: None });
         return Some(id);
     }
     if !is_cache(block) { return None; }
@@ -82,9 +158,7 @@ fn locate(world: &mut World, pos: IVec3) -> Option<usize> {
         slots[2] = Some(ItemStack::new(Item::Resource(3), 1)); // Coal
         slots[3] = Some(ItemStack::new(Item::Bucket(0), 1));
         slots[4] = Some(ItemStack::new(Item::Resource(4), 1)); // Lumen fibre for the copper sword
-        let id = world.caches.len();
-        world.caches.push(Cache { cells: vec![pos], slots });
-        return Some(id);
+        return Some(site(world, vec![pos], slots));
     }
     if block == BlockId::SurveyCache && cfg.world_type.realm() == Some(engine_voxel::RealmKind::Lightless) {
         // A lost miners' camp: what they carried down, rolled from the cell.
@@ -112,17 +186,13 @@ fn locate(world: &mut World, pos: IVec3) -> Option<usize> {
         put(5, Item::Resource(23), u32::from(hash_u32(h ^ 6) % 4 == 0) * roll(7, 1, 3)); // Gold ingot
         put(6, Item::Resource(15), u32::from(hash_u32(h ^ 8) % 5 == 0) * roll(9, 1, 2)); // Steel ingots
         put(7, Item::Block(BlockId::LightlessShaft), u32::from(hash_u32(h ^ 10) % 7 == 0));
-        let id = world.caches.len();
-        world.caches.push(Cache { cells, slots });
-        return Some(id);
+        return Some(site(world, cells, slots));
     }
     if let Some(loot) = engine_worldgen::ruins::cache_loot(&cfg, pos, block) {
         if let Some(text) = engine_worldgen::civilization::archive_text(&cfg, pos, block) {
             world.expedition.say(text);
         }
-        let id = world.caches.len();
-        world.caches.push(Cache { cells: vec![pos], slots: city_salvage(&cfg, pos, loot) });
-        return Some(id);
+        return Some(site(world, vec![pos], city_salvage(&cfg, pos, loot)));
     }
     let mut cells = Vec::new();
     let mut seen = HashSet::new();
@@ -168,9 +238,7 @@ fn locate(world: &mut World, pos: IVec3) -> Option<usize> {
             slots[index] = found_potion(world.seed, anchor);
         }
     }
-    let id = world.caches.len();
-    world.caches.push(Cache { cells, slots });
-    Some(id)
+    Some(site(world, cells, slots))
 }
 
 fn dungeon_treasure(world: &mut World, pos: IVec3, survey: bool, slots: &mut [Option<ItemStack>]) {
@@ -222,6 +290,11 @@ fn city_salvage(
     };
     let mut slots = [None; SLOTS];
     slots[..contents.len()].copy_from_slice(&contents);
+    let index = match loot { Household => 0, Clinic => 1, Dispatch => 2, Freight => 3, Workshop => 4, Relay => 5 };
+    let salt = (x as u32) ^ (y as u32).rotate_left(11) ^ (z as u32).rotate_left(22);
+    if let Some((item, count)) = super::adventure::bestiary::chest_roll(index, cfg.seed, salt) {
+        slots[contents.len()] = Some(ItemStack::new(item, count));
+    }
     slots
 }
 
@@ -264,6 +337,7 @@ mod potion_tests {
 pub fn open(world: &mut World, pos: IVec3) -> bool {
     flush(world);
     let Some(id) = locate(world, pos) else { return false };
+    if world.rules.systems.enabled("loot_shares") { grant_share(world, id); }
     world.inventory.container = Some((id, world.caches[id].slots));
     true
 }
@@ -284,6 +358,7 @@ pub fn harvest(world: &mut World, pos: IVec3,
         world.inventory.dropped.push(super::inventory::DroppedStack { pos: centre, stack });
     }
     world.caches[id].slots = [None; SLOTS];
+    world.caches[id].share = None;
     if world.inventory.container.as_ref().is_some_and(|(active, _)| *active == id) {
         world.inventory.container = None;
     }
@@ -325,7 +400,46 @@ pub fn decode(read: &mut impl FnMut() -> anyhow::Result<u32>, _inventory: &Survi
             anyhow::ensure!((1..=1_048_576).contains(&count), "Invalid cache stack");
             *slot = Some(ItemStack { item, count });
         }
-        caches.push(Cache { cells, slots });
+        caches.push(Cache { cells, slots, share: None });
     }
     Ok(caches)
+}
+
+/// Site chest shares, appended after the session footer (save version 85+).
+pub fn encode_shares(caches: &[Cache], bytes: &mut Vec<u8>) {
+    let mut put = |n: u32| bytes.extend_from_slice(&n.to_le_bytes());
+    put(caches.iter().filter(|c| c.share.is_some()).count() as u32);
+    for (id, share) in caches.iter().enumerate().filter_map(|(i, c)| c.share.as_ref().map(|s| (i, s))) {
+        put(id as u32);
+        put(share.taken.len() as u32);
+        for &mark in &share.taken { put(mark); }
+        for slot in share.loot {
+            let (kind, payload, count) = slot.map_or((0, 0, 0), |s| { let (k, p) = s.item.encode_u32(); (k, p, s.count) });
+            put(kind); put(payload); put(count);
+        }
+    }
+}
+
+pub fn decode_shares(read: &mut impl FnMut() -> anyhow::Result<u32>, caches: &mut [Cache]) -> anyhow::Result<()> {
+    let count = read()? as usize;
+    anyhow::ensure!(count <= caches.len(), "Too many cache shares");
+    for _ in 0..count {
+        let id = read()? as usize;
+        let taken_len = read()? as usize;
+        anyhow::ensure!(id < caches.len() && caches[id].share.is_none(), "Invalid cache share");
+        anyhow::ensure!((1..=SHARE_LIMIT).contains(&taken_len), "Invalid share ledger");
+        let mut taken = Vec::with_capacity(taken_len);
+        for _ in 0..taken_len { taken.push(read()?); }
+        let mut loot = [None; SLOTS];
+        for slot in &mut loot {
+            let (kind, payload, count) = (read()?, read()?, read()?);
+            if kind == 0 { anyhow::ensure!(payload == 0 && count == 0, "Invalid empty share slot"); continue; }
+            let item = Item::decode_u32(kind, payload)?;
+            anyhow::ensure!(!matches!(item, Item::Wand { .. } | Item::Assembled { .. }), "Unique item in share");
+            anyhow::ensure!((1..=1_048_576).contains(&count), "Invalid share stack");
+            *slot = Some(ItemStack { item, count });
+        }
+        caches[id].share = Some(Box::new(Share { loot, taken }));
+    }
+    Ok(())
 }

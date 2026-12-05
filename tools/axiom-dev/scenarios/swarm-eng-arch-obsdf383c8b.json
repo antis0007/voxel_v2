@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsdf383c8b",
+ "parity": [
+  "ENG-ARCH-OBSDF383C8B"
+ ],
+ "note": "water_probe (no request fields) now also replies cellular_debt_us. Compiles; not run or measured. Owner: run with a water cell quota set and check water_cell_quota>0.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "quota_active": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+// Checkpoint resume: water and sand in motion, checkpoint mid-flow, then advance the
+// original and the reloaded session together for 600 ticks and fail on the first
+// tick whose per-section hashes diverge.
+Scenario(
+    name: "checkpoint_resume",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (0, 6, 0), block: "Water"),
+        Place(offset: (2, 8, 0), block: "Sand"),
+        Advance(ticks: 20),
+        MeasureCheckpoint(expect_equal: true, advance_ticks: 600),
+        Expect(Finite),
+    ],
+)

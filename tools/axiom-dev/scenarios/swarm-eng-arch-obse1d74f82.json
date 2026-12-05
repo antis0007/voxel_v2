@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obse1d74f82",
+ "parity": [
+  "ENG-ARCH-OBSE1D74F82"
+ ],
+ "note": "orbital_probe adds booking_day, booking_time (read-only). Compiles; NOT measured. Owner: VOXEL_BOOKING_CHANNELS=1, book corridor, compare cell/day/time.",
+ "steps": [
+  {
+   "op": "orbital_probe",
+   "expect": {
+    "has_booking": false,
+    "booking_day": null
+   }
+  }
+ ]
+}

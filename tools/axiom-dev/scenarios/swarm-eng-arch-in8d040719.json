@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in8d040719",
+ "parity": [
+  "ENG-ARCH-IN8D040719"
+ ],
+ "note": "Live cascade radius cull toggle now clears cached shadow draw-list keys so a still camera rebuilds lists. Owner must measure view-64 shadow/terrain GPU ms on vs off; NOT measured",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "cascade_radius_cull": true,
+   "expect": {
+    "cascade_radius_cull.on": true
+   }
+  },
+  {
+   "op": "shadow_stats",
+   "cascade_radius_cull": false,
+   "expect": {
+    "cascade_radius_cull.on": false,
+    "cascade_radius_cull.chunks_skipped": 0
+   }
+  }
+ ]
+}

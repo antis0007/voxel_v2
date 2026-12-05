@@ -21,7 +21,7 @@ const SECONDS_PER_RUNE: f32 = 2.0;
 /// Seconds between field pulses.
 const PULSE: f32 = 0.5;
 /// A sustained circle ends when its caster is farther than this, in metres.
-const TETHER: f32 = 12.0;
+pub(super) const TETHER: f32 = 12.0;
 /// A ring's band, and the slack allowed around the caster's feet, in metres.
 const BAND: f32 = 1.0;
 const MAX_CELLS: usize = 400;
@@ -55,6 +55,30 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn draw_point(&self, feet: Vec3) -> Option<Vec3> {
+        self.circle.as_ref()
+            .filter(|circle| {
+                if circle.ritual > 0.0 { circle.holds_caster(feet) }
+                else { feet.distance(circle.centre) <= TETHER }
+            })
+            .map(|circle| circle.centre)
+    }
+
+    /// Read-only snapshot of the active circle for the dev engine.
+    pub fn probe_json(&self) -> serde_json::Value {
+        match &self.circle {
+            None => serde_json::json!({"active": false, "purging": self.purging}),
+            Some(c) => serde_json::json!({
+                "active": true, "purging": self.purging,
+                "centre": [c.centre.x, c.centre.y, c.centre.z], "radius": c.radius,
+                "ring": c.ring, "sustain": c.sustain, "has_block": c.block.is_some(),
+                "cells": c.cells.len(), "placed": c.placed,
+                "ritual": c.ritual, "ritual_total": c.ritual_total,
+                "cast_rate": c.cast_rate, "upkeep": c.upkeep, "runes": c.runes.len(),
+            }),
+        }
+    }
+
     /// The caster maintains a SUSTAIN circle (ritual or held), which pauses recovery.
     pub(super) fn sustaining(&self) -> bool {
         self.circle.as_ref().is_some_and(|circle| circle.sustain)
@@ -145,6 +169,46 @@ fn flower_supply(world: &World, centre: Vec3, radius: f32) -> f32 {
         .sum()
 }
 
+#[derive(serde::Deserialize)]
+struct PedestalRule {
+    pedestal_mode: u32,
+    reach_m: f32,
+    max_pedestals: u32,
+    radius_per_pedestal: f32,
+    #[serde(default)]
+    altar_mode: u32,
+    #[serde(default)]
+    altar_reach_m: f32,
+    #[serde(default)]
+    altar_multiplier: f32,
+}
+
+/// Radius multiplier from ritual pedestals (rituals.ron) around the caster.
+fn pedestal_boost(world: &World, centre: Vec3) -> f32 {
+    let Ok(rule) = ron::from_str::<PedestalRule>(include_str!("../../../../../assets/rituals.ron")) else { return 1.0 };
+    let scale = world.voxel_scale.meters();
+    let count = world
+        .factory
+        .nodes
+        .iter()
+        .filter(|(p, n)| {
+            n.kind == crate::world::factory::Kind::Storage
+                && n.mode == rule.pedestal_mode
+                && flat_distance((p.as_vec3() + Vec3::splat(0.5)) * scale, centre) <= rule.reach_m
+        })
+        .count() as u32;
+    let base = rule.radius_per_pedestal.powi(count.min(rule.max_pedestals) as i32);
+    // A central altar (Storage in altar_mode at the circle centre) amplifies pedestals.
+    let altar = rule.altar_mode != 0
+        && count > 0
+        && world.factory.nodes.iter().any(|(p, n)| {
+            n.kind == crate::world::factory::Kind::Storage
+                && n.mode == rule.altar_mode
+                && flat_distance((p.as_vec3() + Vec3::splat(0.5)) * scale, centre) <= rule.altar_reach_m
+        });
+    if altar { base * rule.altar_multiplier.max(1.0) } else { base }
+}
+
 fn footprint(centre: Vec3, radius: f32, ring: bool, scale: f32) -> Vec<IVec3> {
     let reach = (radius / scale).ceil() as i32;
     let origin = (centre / scale).floor().as_ivec3();
@@ -175,8 +239,9 @@ impl Adventure {
         let program = runes::unpack_phrase(word)
             .and_then(|text| table.compile(&text).ok())
             .ok_or("Rune Phrase Invalid")?;
-        if !program.circle {
-            return Err("No Circle Form".into());
+        let missing = program.circle_missing(table);
+        if !missing.is_empty() {
+            return Err(format!("Ritual needs {}", missing.join(", ")));
         }
         runes::fits_wand(&program, self.wand)?;
         let sustain = program.sustained();
@@ -195,6 +260,7 @@ impl Adventure {
         let effect = root.effect.as_ref().ok_or("No Circle Effect")?;
         let field = table.rune(effect.rune).field.ok_or("No Circle Effect")?;
         let (ritual_total, radius) = preview(&program);
+        let radius = radius * pedestal_boost(world, feet);
         let ring = table.rune(root.form).key == "RING";
         let scale = world.voxel_scale.meters();
         let block = effect.material.and_then(|id| table.rune(id).block);
@@ -244,11 +310,12 @@ impl Adventure {
         true
     }
 
-    pub(super) fn tick_circles(&mut self, world: &mut World, feet: Vec3, dt: f32) {
+    pub(super) fn tick_circles(&mut self, world: &mut World, feet: Vec3, dt: f32, direct_draw: Option<Vec3>) {
         self.circles.purging = false;
         let Some(mut circle) = self.circles.circle.take() else { return };
         world.goals.note(crate::world::goals::Event::CircleDrawn);
-        let supply = flower_supply(world, circle.centre, circle.radius) + hedrons::supply(world, circle.centre, element(circle.field));
+        let supply = flower_supply(world, circle.centre, circle.radius)
+            + hedrons::shared_supply(world, circle.centre, element(circle.field), direct_draw);
         let tint = color(circle.field);
         if circle.ritual > 0.0 {
             if !circle.holds_caster(feet) {

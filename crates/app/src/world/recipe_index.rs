@@ -114,6 +114,8 @@ fn machine_note(kind: Kind, id: usize) -> &'static str {
         (Kind::Washer, _) => "Also takes 250 L of piped water per batch.",
         (Kind::Cultivator, 0) => "The biomass is a living culture: it stays in the machine.",
         (Kind::Furnace, 0..=2) => "Ore mode. Crushing or washing first doubles or triples the yield.",
+        (Kind::Furnace, 9..=11) => "Dust mode. Pulverized ingots smelt back one for one.",
+        (Kind::Crusher, 4..=6) => "Turns spare ingots back into dust. Smelting the dust returns the same ingot.",
         (Kind::Fabricator, 2) => "Makes essence.",
         (Kind::Fabricator, 3) => "",
         _ => "",
@@ -178,6 +180,14 @@ fn build(size: i32) -> Vec<Entry> {
             let label = match (kind, id) {
                 (Kind::Crusher, recipes::QUARTZ_RECIPE) => "Crush Gold Quartz".into(),
                 (Kind::Washer, recipes::QUARTZ_RECIPE) => "Wash Gold Quartz".into(),
+                (Kind::Crusher, 0..=2) => format!("Crush {}", super::expedition::NAMES[id]),
+                (Kind::Crusher, 4..=6) => format!("Pulverize {}", super::expedition::NAMES[id]),
+                (Kind::Crusher, _) => {
+                    // Crusher ids are not mode numbers: name each row by the mode that runs it.
+                    let mode = match id { 7 => 1, 8 => 2, 9..=11 => 3, 12 => 4, 13 => 5, 14 => 6, _ => 0 };
+                    let verb = kind.modes().get(mode).and_then(|m| m.split(':').next()).unwrap_or("Grind");
+                    format!("{verb} {}", super::expedition::NAMES[p.inputs[0].0])
+                }
                 (Kind::Furnace, 0..=2) => format!("Smelt {}", super::expedition::NAMES[id]),
                 (Kind::Furnace, 12..=14) => format!("Arc Smelt {}", super::expedition::NAMES[id - 12]),
                 (Kind::Furnace, 15) => "Arc Steel".into(),
@@ -591,12 +601,13 @@ impl Group {
         use super::inventory::{ArmorTier, EquipSlot};
         match item {
             Item::Tool(19)
-            | Item::Armor(EquipSlot::Feet, ArmorTier::Slime)
+            | Item::Armor(EquipSlot::Feet, ArmorTier::Slime | ArmorTier::Magnetic)
             | Item::Armor(EquipSlot::Legs, ArmorTier::Kinetic)
             | Item::Armor(EquipSlot::Chest, ArmorTier::Ballast | ArmorTier::Burner | ArmorTier::Induction | ArmorTier::Glider) => Self::Traversal,
             Item::Resource(_) | Item::Bucket(_) | Item::Cast(_) => Self::Materials,
             Item::Part { .. } | Item::Assembled { .. } | Item::Tool(1 | 2 | 6..=20) => Self::Tools,
             Item::Tool(_) | Item::Wand { .. } => Self::Arcane,
+            Item::Armor(EquipSlot::Head, ArmorTier::Electrician) => Self::Utility,
             Item::Weapon(_) | Item::Armor(..) => Self::Combat,
             Item::Food(_) => Self::Food,
             Item::PowerKit(_) => Self::Machines,
@@ -624,13 +635,14 @@ impl Group {
                 | B::MechanicalButton
                 | B::PressurePlate
                 | B::OakDoor
+                | B::ShieldDoor
                 | B::OakTrapdoor
                 | B::SignPost
                 | B::Lectern
                 | B::Tnt
                 | B::Bookcase,
             ) => Self::Utility,
-            Item::Block(B::Crystal | B::RigidCore | B::StarGlass | B::MirageBrick) => Self::Arcane,
+            Item::Block(B::Crystal | B::RigidCore | B::StarGlass | B::MirageBrick | B::ExposureMeter) => Self::Arcane,
             Item::Block(_) => Self::Building,
         }
     }

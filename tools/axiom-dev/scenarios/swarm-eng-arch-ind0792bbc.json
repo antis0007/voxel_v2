@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ind0792bbc",
+ "parity": [
+  "ENG-ARCH-IND0792BBC"
+ ],
+ "note": "water_probe ice_ambient_radiation adds indoor case (ice in closed stone room, no sky): on/off melt tick, warmed steps, heat tally, determinism. Default-off switch unchanged. Not measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_ambient_radiation.indoor_deterministic": true,
+    "ice_ambient_radiation.indoor_not_slower": true,
+    "ice_ambient_radiation.indoor_warmed_steps": {
+     "gt": 0
+    },
+    "ice_ambient_radiation.deterministic": true
+   }
+  }
+ ]
+}

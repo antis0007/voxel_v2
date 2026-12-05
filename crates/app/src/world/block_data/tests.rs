@@ -22,7 +22,7 @@ fn world() -> World {
         modified_bounds: None,
         structural_bounds: None,
         blocks,
-        light: Box::new([0; 32 * 32 * 32]),
+        light: Default::default(),
         torches: HashSet::new(),
     }));
     w
@@ -51,7 +51,7 @@ fn chest_moves_stacks_and_spills_when_broken() {
     let mut w = world();
     w.set(CHEST, BlockId::Chest);
     w.inventory.hotbar = [None; crate::world::inventory::HOTBAR_SLOTS];
-    w.inventory.pack = [None; crate::world::inventory::PACK_SLOTS];
+    w.inventory.pack.fill(None);
     w.inventory.hotbar[0] = Some(ItemStack::new(Item::Block(BlockId::Planks), 20));
     store(&mut w, CHEST, SlotAddr::Hotbar(0));
     assert_eq!(w.inventory.hotbar[0], None);

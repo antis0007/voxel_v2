@@ -33,7 +33,8 @@ fn historical_layout_widths_are_pinned() {
             9..=16 => 22,
             17 => 23,
             18..=19 => 24,
-            _ => 25,
+            20..=21 => 25,
+            _ => 27,
         };
         let kinds = match format {
             0..=6 => 8,
@@ -43,7 +44,10 @@ fn historical_layout_widths_are_pinned() {
             10..=11 => 27,
             12..=13 => 33,
             14..=15 => 39,
-            _ => 40,
+            16..=23 => 40,
+            24 => 41,
+            25 => 43,
+            _ => 45,
         };
         assert_eq!(resources_in_format(format), resources, "format {format}");
         assert_eq!(Kind::count_in_format(format), kinds, "format {format}");
@@ -58,7 +62,8 @@ fn historical_layout_widths_are_pinned() {
             20..=60 => 22,
             61..=62 => 23,
             63..=65 => 24,
-            _ => 25,
+            66..=77 => 25,
+            _ => 27,
         };
         assert_eq!(resources_in_save(version), expected, "world save {version}");
     }

@@ -1,0 +1,9 @@
+// One row per line. Used by worldgen dungeon v2 purpose.rs at generator 696+.
+[
+(kind:"Cistern", purpose:"water store", shape:Ring, size_m:3.0, strip_w_m:2.4, strip_h_m:2.5, clear_clutter:true),
+(kind:"Shrine", purpose:"worship", shape:Dais, size_m:2.4, strip_w_m:2.4, strip_h_m:2.5, clear_clutter:true),
+(kind:"Crypt", purpose:"burial", shape:Pair, size_m:3.0, strip_w_m:2.4, strip_h_m:2.5, clear_clutter:true),
+(kind:"Ossuary", purpose:"bone store", shape:Pillar, size_m:2.0, strip_w_m:2.4, strip_h_m:2.5, clear_clutter:true),
+(kind:"Barracks", purpose:"sleeping quarters", shape:Dais, size_m:2.4, strip_w_m:2.4, strip_h_m:2.5, clear_clutter:true),
+(kind:"Library", purpose:"reading", shape:Dais, size_m:2.4, strip_w_m:2.4, strip_h_m:2.5, clear_clutter:true),
+]

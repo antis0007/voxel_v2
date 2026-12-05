@@ -130,44 +130,99 @@ fn gilded_rig(hoard: f32, grotto: f32, seed: u32) -> [[f32; 4]; 12] {
 }
 
 /// Pick the realm's light state.
-pub fn realm_lighting(kind: engine_voxel::RealmKind, eye_m: glam::Vec3, seed: u32, state: &mut crate::world::LightingState) {
+pub fn realm_lighting(kind: engine_voxel::RealmKind, eye_m: glam::Vec3, seed: u32, generator: u32, state: &mut crate::world::LightingState) {
     match kind {
-        engine_voxel::RealmKind::Lightless => lightless_lighting(state),
+        engine_voxel::RealmKind::Lightless => {
+            lightless_lighting(state);
+            if generator == engine_voxel::ROMANTIC_REALMS_GENERATOR {
+                // Only the mineral nave carries this sky-free reflected light.
+                // The natural caverns keep their authored darkness and hazards.
+                let edge = ((eye_m.x - 24.0) / 12.0).min((164.0 - eye_m.x) / 12.0)
+                    .min((40.0 - eye_m.z.abs()) / 10.0)
+                    .min((94.0 - eye_m.y) / 12.0).min((eye_m.y + 42.0) / 12.0)
+                    .clamp(0.0, 1.0);
+                let weight = edge * edge * (3.0 - 2.0 * edge);
+                if weight > 0.0 {
+                    state.realm[0] = [1.0, 0.0, 0.0, 1.0];
+                    state.realm[1] = [0.09 * weight, 0.14 * weight, 0.16 * weight, 0.0];
+                    state.realm[2] = [0.004 * weight, 0.010 * weight, 0.013 * weight, 165.0];
+                    state.fog_start = 6.0 + 34.0 * weight;
+                    state.fog_end = 90.0 + 80.0 * weight;
+                }
+            }
+        },
         engine_voxel::RealmKind::Gilded => gilded_lighting(state, eye_m, seed),
         engine_voxel::RealmKind::Highfold => {
             let day = state.daylight;
             let blend = |night: f32, noon: f32| night + (noon - night) * day;
-            state.sky_top = [blend(0.025, 0.19), blend(0.031, 0.37), blend(0.085, 0.72)];
-            state.fog_color = [blend(0.065, 0.41), blend(0.09, 0.63), blend(0.19, 0.78)];
+            state.sky_top = [blend(0.015, 0.13), blend(0.025, 0.29), blend(0.080, 0.49)];
+            state.sky_horizon = [blend(0.070, 0.70), blend(0.10, 0.75), blend(0.19, 0.75)];
+            state.fog_color = [blend(0.036, 0.34), blend(0.065, 0.43), blend(0.13, 0.50)];
+            // Warm sunlit stone, cool undersides and a clear spring canopy.
+            state.sun_color = [blend(state.sun_color[0], 1.0), blend(state.sun_color[1], 0.84), blend(state.sun_color[2], 0.61)];
+            state.ambient_color = [blend(0.040, 0.14), blend(0.056, 0.19), blend(0.11, 0.27)];
+            state.grass_tint = [1.08, 1.20, 0.88];
+            state.foliage_tint = [0.93, 1.20, 1.0];
             state.fog_start = 65.0;
-            state.fog_end = 500.0;
-            state.realm[11] = [1.0, 0.0, 0.0, 1.0];
+            state.fog_end = 1050.0;
+            state.fog_height = engine_worldgen::highfold::SEA_M + 15.0;
+            state.fog_falloff = 0.013;
+            state.realm[11] = [1.0, 1.0, 0.0, 1.0];
         }
-        engine_voxel::RealmKind::Gloaming => gloaming_lighting(state),
+        engine_voxel::RealmKind::Moon => {
+            // No air: a black sky down to the horizon, no haze at any distance,
+            // and shade lit only by the sunlit ground around it.
+            state.sky_top = [0.0; 3];
+            state.sky_horizon = [0.0; 3];
+            state.fog_color = [0.0; 3];
+            state.fog_start = 1.0e6;
+            state.fog_end = 2.0e6;
+            state.sun_color = [1.0, 0.985, 0.96];
+            let day = ((state.sun_dir.y + 0.02) / 0.10).clamp(0.0, 1.0);
+            state.sun_intensity = 1.25 * day;
+            state.moon_intensity = 0.0;
+            state.ambient_color = [0.012 + 0.05 * day, 0.013 + 0.05 * day, 0.016 + 0.05 * day];
+            state.daylight = day;
+            state.twilight = 0.0;
+            state.mood = [0.0; 4];
+            state.mood_tint = [1.0, 1.0, 1.0, 0.0];
+        }
+        engine_voxel::RealmKind::Gloaming => {
+            gloaming_lighting(state);
+            if let Some((pool, radius)) = engine_worldgen::gloaming::shrine_pool(generator) {
+                // Use the shared glow pool without enabling the sunless air rig.
+                state.realm[3] = [pool.x, pool.z, radius, radius];
+                state.realm[4] = [pool.y, 0.52, 0x56B9AE as f32, 1.0];
+            }
+        }
     }
 }
 
-/// The Gloaming is held at dusk: the sun sits 5° over the western rim at
-/// every hour, so the atmosphere draws a sunset; violet ambient and fog fill
-/// the forest under the canopies.
+/// The Gloaming stays at dusk, with a warm western rim and cool canopy shade.
 pub fn gloaming_lighting(state: &mut crate::world::LightingState) {
     let elevation = 5.0f32.to_radians();
     state.sun_dir = glam::Vec3::new(-elevation.cos(), elevation.sin(), 0.18).normalize();
     state.moon_dir = glam::Vec3::new(0.4, 0.55, -0.73).normalize();
-    state.sun_color = [1.0, 0.56, 0.42];
-    state.moon_color = [0.55, 0.62, 1.0];
-    state.sun_intensity = 0.55;
-    state.moon_intensity = 0.18;
+    state.sun_color = [1.0, 0.60, 0.39];
+    state.moon_color = [0.46, 0.70, 1.0];
+    state.sun_intensity = 1.05;
+    state.moon_intensity = 0.22;
     state.fog_height = engine_worldgen::gloaming::POOL_M;
-    state.fog_falloff = 0.008;
-    state.ambient_color = [0.115, 0.090, 0.185];
-    state.sky_top = [0.075, 0.046, 0.19];
-    state.fog_color = [0.21, 0.135, 0.32];
-    state.fog_start = 18.0;
-    state.fog_end = 165.0;
+    state.fog_falloff = 0.028;
+    // Blue-violet bark shadows leave the cool pool and amber fungi to guide the eye.
+    state.ambient_color = [0.29, 0.34, 0.38];
+    state.grass_tint = [0.86, 1.06, 0.98];
+    state.foliage_tint = [1.12, 1.10, 1.02];
+    state.sky_top = [0.021, 0.038, 0.098];
+    state.sky_horizon = [0.140, 0.132, 0.208];
+    state.fog_color = [0.066, 0.137, 0.172];
+    state.fog_start = 24.0;
+    state.fog_end = 620.0;
     state.realm[11] = [1.0, 0.0, 0.0, 1.0];
     state.daylight = 0.35;
     state.twilight = 1.0;
+    state.exposure = 1.08;
+    state.saturation = 0.96;
 }
 
 /// Cold light for the Nether's frozen plain: no day cycle, a dim high source,
@@ -178,23 +233,23 @@ pub fn lighting(state: &mut crate::world::LightingState, hell: bool) {
         // Hell flag for the world shader's Hell-only surfaces (`hell_world()`).
         state.realm[11][1] = 1.0;
         state.moon_dir = -state.sun_dir;
-        state.sun_color = [1.0, 0.57, 0.39];
+        state.sun_color = [1.0, 0.71, 0.40];
         state.moon_color = [0.0; 3];
-        state.ambient_color = [0.17, 0.115, 0.15];
-        state.sky_top = [0.021, 0.004, 0.012];
-        state.sky_horizon = [0.30, 0.049, 0.026];
-        state.fog_color = [0.19, 0.035, 0.029];
-        state.fog_start = 80.0;
-        state.fog_end = 1900.0;
-        state.fog_height = 100.0;
-        state.fog_falloff = 0.008;
+        state.ambient_color = [0.145, 0.112, 0.085];
+        state.sky_top = [0.013, 0.011, 0.016];
+        state.sky_horizon = [0.23, 0.086, 0.025];
+        state.fog_color = [0.105, 0.052, 0.025];
+        state.fog_start = 42.0;
+        state.fog_end = 1050.0;
+        state.fog_height = 45.0;
+        state.fog_falloff = 0.011;
         let day = ((state.sun_dir.y + 0.08) / 0.20).clamp(0.0, 1.0);
         state.sun_intensity = 0.92 * day;
         state.moon_intensity = 0.0;
         state.daylight = day;
         state.twilight = 0.25;
         state.exposure = 1.0;
-        state.saturation = 1.02;
+        state.saturation = 0.94;
         state.mood = [0.0; 4];
         state.mood_tint = [1.0, 1.0, 1.0, 0.0];
         return;

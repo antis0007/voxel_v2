@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inc4fdbd79",
+ "parity": [
+  "ENG-ARCH-INC4FDBD79"
+ ],
+ "note": "[sim-thread] line adds tick_clocked_edits, edit_queued/released/clock_tick. Owner: first diverging tick off vs none on, inline+threaded; NOT measured",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule tick_clocked_edits true",
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule tick_clocked_edits false",
+   "expect": {
+    "ok": true
+   }
+  }
+ ]
+}

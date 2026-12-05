@@ -72,8 +72,10 @@ pub fn fell_tree(world: &mut World, cut: IVec3, direction: Vec3) -> bool {
         .normalize_or(Vec3::X);
     }
     // Use the leading edge of the lowest wood as the pivot.
-    let bottom = logs.iter().map(|p| p.y).min().unwrap();
-    let origin = occupied
+    let Some(bottom) = logs.iter().map(|p| p.y).min() else {
+        return false;
+    };
+    let Some(origin) = occupied
         .iter()
         .map(|(p, _)| *p)
         .filter(|p| p.y == bottom && logs.contains(p))
@@ -83,7 +85,9 @@ pub fn fell_tree(world: &mut World, cut: IVec3, direction: Vec3) -> bool {
                 .dot(fall)
                 .total_cmp(&(*b - cut).as_vec3().dot(fall))
         })
-        .unwrap();
+    else {
+        return false;
+    };
     world.sandbox.bodies.push(RigidBody {
         felled_tree: true,
         origin,
@@ -127,7 +131,7 @@ fn standing_tree(world: &World, cut: IVec3) -> Option<(Vec<(IVec3, B)>, HashSet<
         let below = *p - IVec3::Y;
         !logs.contains(&below) && {
             let block = world.get(below);
-            block.is_solid() && !matches!(block, B::Leaves | B::PineLeaves)
+            block.is_solid() && !matches!(block, B::Leaves | B::PineLeaves | B::PalmLeaves)
         }
     });
     let overlaps_body = world.sandbox.bodies.iter().any(|body| {
@@ -156,7 +160,7 @@ fn crown(world: &World, occupied: &[(IVec3, B)], logs: &HashSet<IVec3>) -> Optio
             return None;
         }
         let material = world.get(p);
-        if !matches!(material, B::Leaves | B::PineLeaves) {
+        if !matches!(material, B::Leaves | B::PineLeaves | B::PalmLeaves) {
             continue;
         }
         leaves.push((p, material));
@@ -235,7 +239,7 @@ pub(crate) fn finish_tree(
     let mut leaves = Vec::new();
     world.set_many_committed(&edits, |p, old, _| {
         removed.insert(p);
-        if matches!(old, B::Leaves | B::PineLeaves) {
+        if matches!(old, B::Leaves | B::PineLeaves | B::PalmLeaves) {
             leaves.push((p, old));
         }
     });
@@ -296,7 +300,9 @@ pub(crate) fn finish_tree(
 
     let mut occupied = body.occupied.iter();
     body.voxels.retain(|_| {
-        let &(p, b) = occupied.next().unwrap();
+        let Some(&(p, b)) = occupied.next() else {
+            return true;
+        };
         !removed.contains(&p) && world.get(p) == b
     });
     body.occupied

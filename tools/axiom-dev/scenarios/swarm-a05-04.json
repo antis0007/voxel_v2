@@ -1,0 +1,28 @@
+{
+ "id": "swarm-a05-04",
+ "parity": [
+  "A05-04"
+ ],
+ "note": "Habitat tank (mode 10) with water+energy in open air (unsealed) must not electrolyse: water stays and no oxygen accumulates. The sealed positive case is not covered.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 10,
+    "energy": 100,
+    "water": 10
+   },
+   "ticks": 10,
+   "expect": {
+    "end.water": 10,
+    "end.chemical": 0
+   }
+  }
+ ]
+}

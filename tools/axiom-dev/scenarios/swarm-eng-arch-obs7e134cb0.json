@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs7e134cb0",
+ "parity": [
+  "ENG-ARCH-OBS7E134CB0"
+ ],
+ "note": "orbital_receiver_probe (no request fields) now also replies mark_spent_env (VOXEL_MARK_SPENT_RECEIVER==1). Compiles; NOT measured. Owner: run with env=1, compare spent flags to panel label.",
+ "steps": [
+  {
+   "op": "orbital_receiver_probe",
+   "expect": {
+    "mark_spent_env": false,
+    "placed": false
+   }
+  }
+ ]
+}

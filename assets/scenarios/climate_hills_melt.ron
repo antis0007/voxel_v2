@@ -1,0 +1,21 @@
+// Non-superflat Hills thermal melt scenario exercising Climate::column (surface_m)
+// and Climate::ambient_parts (lapse_heat) across above-surface and below-surface ice.
+Scenario(
+    name: "climate_hills_melt",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        MeshRing(radius: 2, coarse: false),
+        Advance(ticks: 30),
+        Place(offset: (0, 2, 0), block: "Ice"),
+        Place(offset: (0, -8, 0), block: "Ice"),
+        Place(offset: (0, 24, 0), block: "Ice"),
+        Place(offset: (2, 2, 0), block: "Lava"),
+        Place(offset: (3, 2, 0), block: "Ice"),
+        Advance(ticks: 1800),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 10, min_thermal_cells: 1)),
+        Expect(Finite),
+    ],
+)

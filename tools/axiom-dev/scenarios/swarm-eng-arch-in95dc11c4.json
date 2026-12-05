@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in95dc11c4",
+ "parity": [
+  "ENG-ARCH-IN95DC11C4"
+ ],
+ "note": "--prewarm-pipelines now queues deferred shadow patch-reset on prewarm tier 1; first use takes it via timed (stale after reload). Ledger adds shadow_reset_prewarmed/ms. Default unchanged; NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "shadow_reset_prewarmed": 0,
+    "shadow_reset_prewarm_ms": {
+     "ge": 0
+    },
+    "post_shadow_first_use.deferred": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

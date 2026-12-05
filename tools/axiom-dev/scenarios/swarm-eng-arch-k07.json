@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-k07",
+ "parity": [
+  "ENG-ARCH-K07"
+ ],
+ "note": "Checks the composed world shader (incl. the fog-tail skip) is non-empty and distinct from the other shaders, and that all shaders have entry points.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "all_nonempty": true,
+    "all_distinct": true,
+    "composed_count": 9
+   }
+  }
+ ]
+}

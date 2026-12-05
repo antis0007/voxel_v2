@@ -1,0 +1,7 @@
+// Mutation variants: (parent enemy kind, chance per 1000 spawns, health %, damage %).
+// Parents not listed never mutate. `habitat::mutation` rolls with a seeded hash.
+[
+    (0, (chance: 30, health_pct: 150, damage_pct: 125)),
+    (4, (chance: 25, health_pct: 140, damage_pct: 120)),
+    (12, (chance: 20, health_pct: 160, damage_pct: 130)),
+]

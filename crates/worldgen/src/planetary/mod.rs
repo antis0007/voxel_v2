@@ -36,10 +36,152 @@ mod glacial;
 pub mod erratics;
 pub mod ground_breaks;
 mod fine_relief;
+pub use fine_relief::{TerrainProbe, cap_snap_ab_probe, facing_ab_probe, fault_bench_ab_probe, interbed_ledge_ab_probe, joints_ab_probe, ledges_ab_probe, rib_ab_probe, rotation_ab_probe, terrain_probe};
+mod surface_detail;
 mod rift_valley;
 mod dikes;
-mod carve;
+pub(crate) mod carve;
 mod dunes;
+mod tilted;
+pub use tilted::set_tilted_undercut;
+pub use tilted::set_tilted_cap_snap;
+pub use tilted::set_tilted_fault_bench;
+pub use tilted::set_tilted_fine_partings;
+pub use tilted::set_tilted_fault_recess;
+pub use alluvium::{set_channel_bed_incision, set_channel_strike_incision};
+pub use fine_relief::bed_incision_ab_probe;
+pub use fine_relief::strike_incision_ab_probe;
+pub use alluvium::set_channel_water_gap_notches;
+pub use fine_relief::water_gap_notches_ab_probe;
+pub use fine_relief::low_hill_pose;
+pub use fine_relief::fault_recess_ab_probe;
+pub use tilted::set_tilted_contact_knickpoints;
+pub use fine_relief::knickpoints_ab_probe;
+pub use tilted::set_tilted_fault_rotation;
+pub use tilted::set_tilted_joints;
+pub use tilted::set_tilted_scarp_exposure;
+pub use tilted::set_tilted_outcrop_ribs;
+pub use tilted::{set_tilted_soft_recess, tilted_soft_recess_on};
+pub use fine_relief::soft_recess_ab_probe;
+pub use tilted::set_tilted_scarp_notches;
+pub use fine_relief::scarp_notches_ab_probe;
+pub use tilted::set_scarp_contrast_notches;
+pub use fine_relief::scarp_contrast_notches_ab_probe;
+pub use tilted::set_tilted_scarp_asymmetry;
+pub use fine_relief::scarp_asymmetry_ab_probe;
+pub use tilted::set_tilted_fold_plunge;
+pub use tilted::set_tilted_drag_folds;
+pub use tilted::set_tilted_thrust_asymmetry;
+pub use tilted::set_tilted_ramp_flat;
+pub use fine_relief::thrust_asymmetry_ab_probe;
+pub use fine_relief::ramp_flat_ab_probe;
+pub use tilted::set_tilted_pop_up_wedge;
+pub use fine_relief::pop_up_wedge_ab_probe;
+pub use tilted::{set_tilted_crestal_grabens, tilted_crestal_grabens_on};
+pub use fine_relief::crestal_grabens_ab_probe;
+pub use tilted::{set_tilted_duplex_horses, tilted_duplex_horses_on};
+pub use fine_relief::duplex_horses_ab_probe;
+pub use fine_relief::monocline_ab_probe;
+pub use fine_relief::backthrust_steps_ab_probe;
+pub use fine_relief::relay_ramp_ab_probe;
+pub use tilted::{set_tilted_backthrust_steps, tilted_backthrust_steps_on};
+pub use tilted::{set_tilted_antiformal_stack, tilted_antiformal_stack_on};
+pub use tilted::{set_tilted_relay_ramp, tilted_relay_ramp_on};
+pub use fine_relief::unconformity_cap_ab_probe;
+pub use tilted::{set_tilted_unconformity_cap, tilted_unconformity_cap_on};
+pub use tilted::{set_tilted_rim_synclines, tilted_rim_synclines_on};
+pub use tilted::{set_tilted_axial_cleavage, tilted_axial_cleavage_on};
+pub use tilted::{set_tilted_cuesta_benches, tilted_cuesta_benches_on};
+pub use tilted::{set_tilted_pull_apart_basins, tilted_pull_apart_basins_on};
+pub use tilted::{set_tilted_restraining_pushups, tilted_restraining_pushups_on};
+pub use tilted::{set_tilted_flexural_slip_steps, tilted_flexural_slip_steps_on};
+pub use tilted::{set_tilted_horst_graben, tilted_horst_graben_on};
+pub use tilted::{set_tilted_half_graben_steps, tilted_half_graben_steps_on};
+pub use fine_relief::axial_cleavage_ab_probe;
+pub use tilted::{set_tilted_boudinage_ledges, set_tilted_boudinage_lenses, tilted_boudinage_lenses_on};
+pub use fine_relief::inverted_buttress_ab_probe;
+pub use tilted::{set_tilted_inverted_buttress, tilted_inverted_buttress_on};
+pub use tilted::{set_tilted_flatiron_fold_facets, tilted_flatiron_fold_facets_on};
+pub use fine_relief::en_echelon_folds_ab_probe;
+pub use tilted::{set_tilted_en_echelon_folds, tilted_en_echelon_folds_on};
+pub use tilted::{set_tilted_domino_blocks, tilted_domino_blocks_on};
+pub use fine_relief::rollover_faults_ab_probe;
+pub use tilted::{set_tilted_rollover_faults, tilted_rollover_faults_on};
+pub use fine_relief::thrust_window_ab_probe;
+pub use tilted::{set_tilted_thrust_window, tilted_thrust_window_on};
+pub use fine_relief::piercement_domes_ab_probe;
+pub use tilted::{set_tilted_piercement_domes, tilted_piercement_domes_on};
+pub use fine_relief::triangle_zone_ab_probe;
+pub use tilted::{set_tilted_triangle_zone, tilted_triangle_zone_on};
+pub use fine_relief::fault_propagation_ab_probe;
+pub use fine_relief::klippe_outliers_ab_probe;
+pub use tilted::{set_tilted_fault_propagation_forelimb, tilted_fault_propagation_forelimb_on};
+pub use tilted::{set_tilted_klippe_outliers, tilted_klippe_outliers_on};
+pub use fine_relief::perched_synclines_ab_probe;
+pub use tilted::{set_tilted_perched_synclines, tilted_perched_synclines_on};
+pub use fine_relief::{flower_structures_ab_probe, flower_structures_sweep, FlowerSweep};
+pub use tilted::{set_tilted_flower_structures, tilted_flower_structures_on};
+pub use tilted::{set_tilted_oblique_ramps, tilted_oblique_ramps_on};
+pub use tilted::{set_tilted_overturned_limbs, tilted_overturned_limbs_on};
+pub use fine_relief::breached_anticline_ab_probe;
+pub use tilted::{set_tilted_breached_anticline, tilted_breached_anticline_on};
+pub use fine_relief::parasitic_folds_ab_probe;
+pub use tilted::{set_tilted_parasitic_folds, tilted_parasitic_folds_on};
+pub use fine_relief::bed_thickness_warp_ab_probe;
+pub use tilted::set_tilted_chevron_hinges;
+pub use fine_relief::chevron_hinges_ab_probe;
+pub use tilted::set_tilted_tear_faults;
+pub use fine_relief::tear_faults_ab_probe;
+pub use tilted::set_tilted_kink_bands;
+pub use tilted::set_tilted_bed_thickness_warp;
+pub use fine_relief::kink_bands_ab_probe;
+pub use tilted::set_tilted_imbricate_splay;
+pub use fine_relief::imbricate_splay_ab_probe;
+pub use tilted::set_tilted_listric_rollover;
+pub use fine_relief::listric_rollover_ab_probe;
+pub use tilted::set_tilted_box_folds;
+pub use tilted::{set_tilted_monocline_flexure, tilted_monocline_flexure_on};
+pub use fine_relief::box_folds_ab_probe;
+pub use fine_relief::set_fine_relief_micro_ledges;
+pub use fine_relief::micro_ledges_ab_probe;
+pub use fine_relief::{set_fine_relief_slump_steps, fine_relief_slump_steps_enabled, slump_steps_ab_probe, slump_steps_last_stats, SlumpStepStats};
+pub use fine_relief::{set_fine_relief_joint_clefts, joint_clefts_ab_probe, joint_clefts_last_stats, joint_clefts_footprint_check, joint_clefts_near_roughness, JointCleftStats, JOINT_CLEFT_CAP_M};
+pub use fine_relief::{glacial_whalebacks_ab_probe, glacial_whalebacks_last_stats, glacial_whalebacks_slope_skew, set_fine_relief_glacial_whalebacks, WhalebackStats};
+pub use tilted::set_tilted_dip_joints;
+pub use tilted::set_tilted_dip_joints_world;
+pub use tilted::set_tilted_detachment_core_world;
+pub use tilted::set_hogback_ridges;
+pub use tilted::{set_tilted_flatiron_facets, tilted_flatiron_facets_on};
+pub use fine_relief::flatiron_facets_ab_probe;
+pub use fine_relief::flatiron_fold_facets_ab_probe;
+pub use tilted::set_tilted_fine_steps;
+pub use fine_relief::fine_steps_ab_probe;
+pub use fine_relief::dip_joints_ab_probe;
+pub use fine_relief::boudinage_ledges_ab_probe;
+pub use fine_relief::restraining_pushups_ab_probe;
+pub use tilted::NotchTally;
+pub use fine_relief::detachment_core_ab_probe;
+pub use fine_relief::domino_blocks_ab_probe;
+pub use fine_relief::overturned_limbs_ab_probe;
+pub use fine_relief::oblique_ramps_ab_probe;
+pub use fine_relief::drag_folds_ab_probe;
+pub use fine_relief::bed_resistance_ab_probe;
+pub use fine_relief::fine_partings_ab_probe;
+pub use fine_relief::fold_plunge_ab_probe;
+pub use tilted::set_tilted_cross_fold;
+pub use fine_relief::cross_fold_ab_probe;
+pub use tilted::set_tilted_fault_throw;
+pub use fine_relief::fault_throw_ab_probe;
+pub use tilted::set_tilted_foothill_bridge;
+pub use fine_relief::foothill_bridge_ab_probe;
+pub use tilted::set_tilted_marker_beds;
+pub use tilted::set_tilted_low_hill_ledges;
+pub use tilted::set_tilted_bed_thickness;
+pub use tilted::set_tilted_bed_resistance;
+pub use tilted::set_tilted_bed_thickness_cycle;
+pub use fine_relief::bed_thickness_cycle_ab_probe;
+pub use fine_relief::bed_thickness_ab_probe;
+pub use fine_relief::undercut_ab_probe;
 mod rock_relief;
 
 use crate::{BlockId, ColumnSample, WorldSampleConfig, WorldType, geo};
@@ -49,7 +191,7 @@ use glam::DVec3;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, OnceLock};
 use tectonics::smooth;
-pub use drift::{DriftFrame, DriftTexel, HistoryBudget, HistoryEvent, DRIFT_MYR};
+pub use drift::{DriftFrame, DriftTexel, FineRelief, HistoryBudget, HistoryEvent, DRIFT_MYR};
 pub use solve_atlas::{SolveAtlas, SolveTexel};
 
 /// Configure a dedicated, disposable geology cache before generation starts.
@@ -68,6 +210,33 @@ pub fn relief_cache_stats() -> ReliefCacheStats { slope_relief::cache_stats() }
 pub const FINE_HISTORY_GENERATOR: u32 = 285;
 
 fn fine_history(generator: u32) -> bool { generator == FINE_HISTORY_GENERATOR || deep_time(generator) }
+
+/// Generator 324 terrain with province relief carried by its plate: hills,
+/// spines and country sample the noise at the crust's starting position, so
+/// they travel with the continent and stay under its eroded valleys (opt-in).
+/// Inherits every `>=` gate through 324; not chained with the 326 rivers.
+pub const PLATE_LOCKED_RELIEF_GENERATOR: u32 = 327;
+
+pub fn plate_locked_relief(generator: u32) -> bool { generator == PLATE_LOCKED_RELIEF_GENERATOR }
+
+/// Generator 322 terrain with rivers that sit in their valleys (opt-in):
+/// history deposition limited by transport capacity and spread onto the
+/// floodplain instead of stacking on the thalweg, channel water held at or
+/// below the ground along each routed reach, width growing with the square
+/// root of discharge, canyons where steep reaches cross resistant rock, and
+/// slope tiles that leave the valley floor to the river.
+pub const RIVER_VALLEY_GENERATOR: u32 = 326;
+
+pub fn river_valleys(generator: u32) -> bool {
+    generator == RIVER_VALLEY_GENERATOR || valley_routing(generator)
+}
+
+/// Opt-in river routing over the reconstructed terrain from the history solve.
+pub const VALLEY_ROUTING_GENERATOR: u32 = 331;
+
+fn valley_routing(generator: u32) -> bool {
+    generator == VALLEY_ROUTING_GENERATOR || engine_voxel::uses_planet_valley_routing(generator)
+}
 
 pub const VERSION: u32 = engine_voxel::SEAMLESS_PLANET_GENERATOR;
 /// Opt-in landscape study, independent of the rolling Planet default.
@@ -162,7 +331,9 @@ pub fn carved_surface(generator: u32) -> bool {
 }
 /// Generator 304 keeps the 300 terrain and lets the solved beds raise
 /// hard-bed risers and soft benches (`rock_relief.rs`). It has no 303 dunes.
-pub fn rock_relief(generator: u32) -> bool { generator == ROCK_RELIEF_GENERATOR }
+pub fn rock_relief(generator: u32) -> bool {
+    generator == ROCK_RELIEF_GENERATOR || engine_voxel::uses_player_scale_forms(generator)
+}
 
 /// True where a dike of generator 298 fills this voxel of solid ground.
 pub fn dike_at(cfg: &WorldSampleConfig, p: glam::IVec3, column: &ColumnSample) -> bool {
@@ -181,33 +352,50 @@ pub const DEEP_TIME_MYR: u16 = engine_voxel::FULL_HISTORY_MYR;
 
 /// Simulated history length for a world, in Myr. This is the one source.
 ///
-/// Deep-time planets take, in order: the `VOXEL_HISTORY_MYR` development
-/// override, the world's own choice (`PlanetSettings::history_myr`, set by the
-/// history slider and kept in the save), then the full `DEEP_TIME_MYR`. Earlier
-/// generators always run their fixed 240 Myr drift.
+/// A planet recipe owns its history, including when it selects full history.
+/// Otherwise the generator decides (`engine_voxel::default_history_myr`: the
+/// full 720 Myr before 704, shorter from 704). The development override
+/// applies only to recipe-less review configurations.
 pub fn history_duration_myr(cfg: &WorldSampleConfig) -> u16 {
     if !deep_time(cfg.generator_version) { return DRIFT_MYR; }
-    history_override_myr()
-        .or_else(|| cfg.planet.and_then(engine_voxel::PlanetSettings::history_myr))
-        .unwrap_or(DEEP_TIME_MYR)
+    let default = engine_voxel::default_history_myr(cfg.generator_version);
+    cfg.planet_settings().map_or_else(
+        || history_override_myr().unwrap_or(default),
+        |settings| settings.history_myr().unwrap_or(default),
+    )
 }
 
 /// True when the world runs the full history the geology snapshot was built for.
 pub fn full_history(cfg: &WorldSampleConfig) -> bool { history_duration_myr(cfg) == DEEP_TIME_MYR }
 
-/// Development only: `VOXEL_HISTORY_MYR=20` shortens every deep-time history in
-/// this process so a planet solves in seconds. It wins over the world's own
-/// choice and is not stored, so such a world must not be kept as a save.
+/// History length for testing launches (benchmark and review runs) when
+/// `VOXEL_HISTORY_MYR` is unset; 0 keeps the full history.
+static TESTING_HISTORY_MYR: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// Testing launches call this before any world is sampled, so recipe-less
+/// review planets load with a short history. `VOXEL_HISTORY_MYR` still wins
+/// (`VOXEL_HISTORY_MYR=720` restores the full history).
+pub fn set_testing_history_myr(myr: u16) {
+    TESTING_HISTORY_MYR.store(myr, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Development only: `VOXEL_HISTORY_MYR=20` shortens recipe-less review solves.
 /// Snapped to the range and step the history slider allows; read once per process.
 pub fn history_override_myr() -> Option<u16> {
     static OVERRIDE: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
     *OVERRIDE.get_or_init(|| {
-        let myr = std::env::var("VOXEL_HISTORY_MYR").ok()?.trim().parse::<u16>().ok()?;
+        let (myr, source) = match std::env::var("VOXEL_HISTORY_MYR") {
+            Ok(text) => (text.trim().parse::<u16>().ok()?, "VOXEL_HISTORY_MYR"),
+            Err(_) => {
+                let testing = TESTING_HISTORY_MYR.load(std::sync::atomic::Ordering::Relaxed);
+                (testing != 0).then_some((testing, "testing launch"))?
+            }
+        };
         let myr = engine_voxel::PlanetSettings::snap_history(myr);
-        (myr != DEEP_TIME_MYR).then(|| {
-            eprintln!("[history] VOXEL_HISTORY_MYR: {myr} Myr development history (not save compatible)");
-            myr
-        })
+        // Kept even at the full length: from 704 the default is shorter, so
+        // `VOXEL_HISTORY_MYR=720` must still force the full history.
+        eprintln!("[history] {source}: {myr} Myr development history (not save compatible)");
+        Some(myr)
     })
 }
 pub mod ecoregion;
@@ -361,8 +549,41 @@ thread_local! {
     static HISTORY_ROCK: RefCell<Option<((Key, [u64; 3]), drift::history::RockColumn)>> = const { RefCell::new(None) };
 }
 
+/// Generator whose planet solve (deep-time history, plates, rivers) this one
+/// shares. 701-703 add only crowns, the road web and vine curtains on
+/// generator 700 terrain, none of which the solve reads, so a release that
+/// changes nothing above ground no longer re-runs the whole history or misses
+/// the geology cache. A gate that changes terrain is left out of this list.
+pub const fn terrain_generator(generator: u32) -> u32 {
+    match generator {
+        engine_voxel::FULL_CROWNS_GENERATOR | engine_voxel::ROAD_WEB_GENERATOR
+            | engine_voxel::VINE_CURTAIN_GENERATOR | engine_voxel::TRUNK_FORMS_GENERATOR
+            | engine_voxel::SLENDER_CONIFERS_GENERATOR | engine_voxel::TRUE_OCTAHEDRON_GENERATOR
+            // Gate 731 changes Hills and Ridged ground only; 732 cave cells; 733 dungeon passages.
+            | engine_voxel::STRUCTURAL_RELIEF_GENERATOR | engine_voxel::SEALED_CAVE_WATER_GENERATOR
+            | engine_voxel::DUNGEON_SHORTCUTS_GENERATOR => engine_voxel::INTEGRATED_GENERATOR,
+        // Gate 735 changes dungeon layouts only, on gate 734 ground.
+        engine_voxel::DUNGEON_SPINE_GENERATOR => engine_voxel::PLANET_RELIEF_GENERATOR,
+        // Gate 736 changes visible rock and the carved surface, not the solve.
+        engine_voxel::TILTED_STRATA_GENERATOR => engine_voxel::PLANET_RELIEF_GENERATOR,
+        // Gate 737 buries hold storehouses; the ground is 736's.
+        engine_voxel::BURIED_HISTORY_GENERATOR => engine_voxel::PLANET_RELIEF_GENERATOR,
+        // Gate 738 thins visible cover on slopes; the ground is 737's.
+        engine_voxel::PLANET_BARE_SLOPE_GENERATOR => engine_voxel::PLANET_RELIEF_GENERATOR,
+        // Gate 739 raises crest outcrops on the visible ground; the solve is 738's.
+        engine_voxel::CREST_OUTCROPS_GENERATOR => engine_voxel::PLANET_RELIEF_GENERATOR,
+        // Gate 740 adds thin interbeds to visible rock; the solve is 739's.
+        engine_voxel::THIN_INTERBEDS_GENERATOR => engine_voxel::PLANET_RELIEF_GENERATOR,
+        g => g,
+    }
+}
+
+fn terrain_cfg(cfg: &WorldSampleConfig) -> WorldSampleConfig {
+    WorldSampleConfig { generator_version: terrain_generator(cfg.generator_version), ..*cfg }
+}
+
 fn slot(cfg: &WorldSampleConfig) -> Arc<Slot> {
-    let key = (cfg.seed, cfg.planet_fingerprint(), cfg.generator_version);
+    let key = (cfg.seed, cfg.planet_fingerprint(), terrain_generator(cfg.generator_version));
     if let Some(s) = HOT.with(|h| h.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, s)| Arc::clone(s))) {
         return s;
     }
@@ -386,6 +607,13 @@ fn get(cfg: &WorldSampleConfig) -> Arc<World> {
 }
 
 pub(crate) fn trail_reserves(cfg: &WorldSampleConfig, x: f32, z: f32, radius: f32) -> bool {
+    if engine_voxel::uses_planet_footpaths(cfg.generator_version) && active(cfg) {
+        let at = direction(cfg, x.into(), z.into()) * atlas::RADIUS_M;
+        return get(cfg).alluvium.as_ref().is_some_and(|network| {
+            network.footpath(at, radius.into()).is_some()
+                || network.ford_landing(at).is_some_and(|(_, distance)| distance <= 2.35)
+        });
+    }
     uses_catchment_trails(cfg.generator_version)
         && active(cfg)
         && get(cfg).eroded_region.as_ref().is_some_and(|region| {
@@ -393,9 +621,30 @@ pub(crate) fn trail_reserves(cfg: &WorldSampleConfig, x: f32, z: f32, radius: f3
         })
 }
 
+pub(crate) fn riverside_verge(cfg: &WorldSampleConfig, x: f32, z: f32) -> bool {
+    if !engine_voxel::uses_planet_footpaths(cfg.generator_version) || !active(cfg) {
+        return false;
+    }
+    let at = direction(cfg, x.into(), z.into()) * atlas::RADIUS_M;
+    get(cfg).alluvium.as_ref().and_then(|network| network.footpath(at, 5.4))
+        .is_some_and(|(_, distance)| distance >= 3.2)
+}
+
 fn solve_in(cfg: &WorldSampleConfig, slot: &Slot) -> Arc<World> {
+    /// Clears an abandoned solve's partial progress while it unwinds.
+    struct Abandon<'a>(&'a geo::Entry);
+    impl Drop for Abandon<'_> {
+        fn drop(&mut self) { if std::thread::panicking() { self.0.abandoned(); } }
+    }
     Arc::clone(slot.world.get_or_init(|| {
-        let mut world = build(cfg, &slot.entry.progress, true);
+        // This request wants the solve; an earlier cancel was for an older one.
+        slot.entry.progress.resume();
+        let abandon = Abandon(&slot.entry);
+        // Built from the terrain generator, so the world is the same whichever
+        // generator of a shared slot asked first, and its geology cache key matches.
+        let mut world = build(&terrain_cfg(cfg), &slot.entry.progress, true);
+        std::mem::forget(abandon);
+        world.slope_tiles.seal_publication();
         let construction = world.plates.config();
         world.slope_tiles.attach_cache(&construction, world.plates.shape_shelf, world.checksum);
         let world = Arc::new(world);
@@ -406,6 +655,8 @@ fn solve_in(cfg: &WorldSampleConfig, slot: &Slot) -> Arc<World> {
 
 pub(crate) fn prewarm(cfg: WorldSampleConfig) {
     let slot = slot(&cfg);
+    // A loading world needs this solve even if an editor preview abandoned it.
+    slot.entry.progress.resume();
     if !slot.entry.ready() && slot.entry.claim_prewarm() {
         // The loading screen watches this slot even if newer recipes evict it.
         let worker = Arc::clone(&slot);
@@ -418,8 +669,14 @@ pub(crate) fn prewarm(cfg: WorldSampleConfig) {
 }
 
 pub fn regional_view(cfg: &WorldSampleConfig) -> Arc<geo::Planet> {
-    let _ = get(cfg);
-    entry(cfg).installed().expect("spherical solve publishes its regional view")
+    let world = get(cfg);
+    match entry(cfg).installed() {
+        Some(view) => view,
+        None => {
+            eprintln!("regional view missing after solve; rebuilding from solved world");
+            Arc::new(world.regional_view())
+        }
+    }
 }
 
 pub fn direction(cfg: &WorldSampleConfig, x: f64, z: f64) -> DVec3 {
@@ -446,7 +703,11 @@ fn mesh(generator: u32) -> Arc<topology::Mesh> {
 }
 
 fn map_vertices<T: Send>(count: usize, workers: usize, sample: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    map_ordered(count, workers.min(count.div_ceil(16_384)), sample)
+    let wide = std::thread::available_parallelism().map_or(1, |n| {
+        let reserve = if n.get() <= 4 { 4 } else { 2 };
+        n.get().saturating_sub(reserve).clamp(1, 12)
+    });
+    map_ordered(count, workers.max(wide).min(count.div_ceil(16_384)), sample)
 }
 
 /// History meshes are small (about 42k nodes) and are mapped every plate
@@ -492,23 +753,30 @@ fn map_ordered<T: Send>(count: usize, workers: usize, sample: impl Fn(usize) -> 
         }
         let mut result = Vec::with_capacity(count);
         result.extend((0..batch).map(sample));
-        for job in jobs { result.append(&mut job.join().expect("planet vertex worker panicked")); }
+        for job in jobs {
+            match job.join() {
+                Ok(mut part) => result.append(&mut part),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
         result
     })
 }
 
 fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -> World {
-    let started = std::time::Instant::now();
     progress.set_stage(geo::Stage::Plates);
     // Reserve a core for streaming and presentation on small machines.
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).clamp(1, 4));
+    let workers = std::thread::available_parallelism().map_or(1, |n| {
+        // Same reserve as the app's background budget: 2 threads, 4 on weak machines.
+        let reserve = if n.get() <= 4 { 4 } else { 2 };
+        n.get().saturating_sub(reserve).clamp(1, 4)
+    });
     let mut plates = tectonics::Plates::new(cfg);
     plates.shape_shelf = shape_shelf;
     if drift_active(cfg) && !geology_cache::restore(&mut plates, progress) {
         plates.evolve(progress);
         geology_cache::store(&plates, progress);
     }
-    let drift_ms = started.elapsed().as_secs_f64() * 1000.0;
     let mesh = mesh(cfg.generator_version);
     let provinces = map_vertices(mesh.directions.len(), workers, |i| plates.at(mesh.directions[i]));
     let offshore_trench = if changing_seas(cfg.generator_version) {
@@ -567,7 +835,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
     progress.set_stage(geo::Stage::Climate);
     progress.set_phase(0, 2);
     let settings = cfg.planet_settings();
-    let profile = crate::planet_profile::profile(cfg.seed);
     let mut rain = Vec::with_capacity(height.len());
     let mut temperature = Vec::with_capacity(height.len());
     let mut winter = Vec::with_capacity(height.len());
@@ -575,12 +842,7 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         let d = mesh.directions[i];
         let land = ((height[i] - SEA) / 200.0).clamp(0.0, 1.0);
         let mut c = crate::planet_climate::at(cfg.seed, &PlanetAxis::EARTHLIKE, d, land);
-        if let Some(s) = settings {
-            let swing = c.winter_c - c.annual_c;
-            c.annual_c += (s.unit(4) - 0.5) * 40.0 - f64::from(profile.temperature - 0.5) * 10.0;
-            c.winter_c = c.annual_c + swing * (s.unit(6) * 47.0).to_radians().sin() / 0.3978;
-            c.wet = ((c.wet - f64::from(profile.rainfall - 0.5) * 0.3) * s.unit(5) * 2.0).clamp(0.0, 1.0);
-        }
+        if let Some(s) = settings { c = c.with_settings(s, cfg.seed); }
         if deep_time(cfg.generator_version) {
             let anomaly = plates.climate_anomaly(d);
             c.annual_c += anomaly;
@@ -625,7 +887,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
     // Display-only pass counter; each mark follows one finished pass.
     const CARVING_PASSES: u32 = 5;
     progress.set_phase(0, CARVING_PASSES);
-    let erosion_start = std::time::Instant::now();
     let mut erodibility: Vec<_> = carbonate.iter().zip(&collision).map(|(c, m)| 0.65 + c * 0.7 - m.min(1.0) * 0.25).collect();
     for (rock, damage) in erodibility.iter_mut().zip(&fault_damage) {
         *rock *= 1.0 + 0.55 * damage;
@@ -636,7 +897,7 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         let cover = smooth(10.0, 58.0, edifice.lift);
         *rock += (0.32 + 4.6 * edifice.exposure - *rock) * cover;
     }
-    let strength = settings.map_or(1.0, |s| 0.25 + s.unit(3) * 1.5);
+    let strength = settings.map_or(1.0, engine_voxel::PlanetSettings::erosion_strength);
     let alluvial = cfg.generator_version >= engine_voxel::ALLUVIAL_PLANET_GENERATOR;
     let mut sediment = if alluvial { vec![0.0; height.len()] } else { Vec::new() };
     let rifted = rifted_margins(cfg.generator_version);
@@ -646,7 +907,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         tidal_coasts(cfg) || matches!(cfg.generator_version, COUPLED_SEDIMENT_GENERATOR | DELTA_ISLANDS_GENERATOR
             | MOBILE_DELTA_GENERATOR),
         (rifted || uses_landscape_history(cfg.generator_version)).then(|| epochs::History::new(&temperature, &rain)));
-    let erosion_ms = erosion_start.elapsed().as_secs_f64() * 1000.0;
     progress.set_phase(1, CARVING_PASSES);
     let bare_height = height.clone();
     if let Some(before) = history_height {
@@ -655,7 +915,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         }
     }
     let edifice_lift: Vec<_> = edifices.into_iter().map(|s| s.lift).collect();
-    let flank_start = std::time::Instant::now();
     if cfg.generator_version >= engine_voxel::VOLCANIC_LANDFORM_PLANET_GENERATOR {
         volcanoes.bake_landforms(
             cfg,
@@ -664,7 +923,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
             |dir| mesh.sample(&rain, dir),
         );
     }
-    let flank_ms = flank_start.elapsed().as_secs_f64() * 1000.0;
     progress.set_phase(2, CARVING_PASSES);
     let volcanic_delta = map_vertices(height.len(), workers, |i| {
         let d = mesh.directions[i];
@@ -718,7 +976,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
     progress.set_stage(geo::Stage::Rivers);
     const RIVER_PASSES: u32 = 6;
     progress.set_phase(0, RIVER_PASSES);
-    let routing_start = std::time::Instant::now();
     let history_height = coupled.then(|| height.clone());
     let mut flow = hydrology::route_landscape(&mesh, &height, &rain, SEA, connected);
     if cfg.generator_version >= engine_voxel::RIVER_MORPHOLOGY_GENERATOR {
@@ -731,7 +988,7 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         }
         eprintln!("[worldgen] shallow_spillways breached={breached}");
     }
-    let lake_depth = settings.map_or(30.0, |s| 2.0 + s.unit(11) * 56.0);
+    let lake_depth = settings.map_or(30.0, engine_voxel::PlanetSettings::lake_depth_m);
     let mut lake_bed_changed = false;
     for i in 0..height.len() {
         if height[i] > SEA && flow.spill[i] > height[i] + lake_depth {
@@ -746,13 +1003,12 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
             *cover = (*cover + after - before).max(0.0);
         }
     }
-    let routing_ms = routing_start.elapsed().as_secs_f64() * 1000.0;
     progress.set_phase(1, RIVER_PASSES);
     let gradient = map_vertices(height.len(), workers, |i| terrain_gradient(&mesh, &height, i));
     let edifice_gradient = map_vertices(edifice_lift.len(), workers, |i| {
         terrain_gradient(&mesh, &edifice_lift, i)
     });
-    let river_nodes = if refined {
+    let river_nodes = if refined || valley_routing(cfg.generator_version) {
         alluvium::channel_anchors(&mesh, &height, &flow, &erodibility, cfg.seed)
     } else {
         map_vertices(height.len(), workers, |i| {
@@ -779,7 +1035,7 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         }
         let supply = coast_export.as_deref().unwrap_or(&sediment);
         let gravel = if mobile { inland_load.as_deref().unwrap_or(&sediment) } else { &[] };
-        alluvium::Network::build(&mesh, &river_nodes, &height, &flow, supply, gravel, &erodibility,
+        alluvium::Network::build(&mesh, &river_nodes, &height, &gradient, &flow, supply, gravel, &erodibility,
             gold.as_deref().unwrap_or(&[]), cfg.generator_version, cfg.seed)
     });
     progress.set_phase(3, RIVER_PASSES);
@@ -823,8 +1079,9 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
         plates, volcanoes, bare_height, edifice_lift, edifice_gradient, volcanic_delta, fault_damage, fault_offset, aquifer, former_ice, structure_gradient,
         eroded_region: None, rift_valley, rift_scale, slope_tiles: slope_relief::Tiles::default(), checksum };
     progress.set_phase(4, RIVER_PASSES);
-    let riverbed_start = std::time::Instant::now();
+    let mobile_valleys = cfg.generator_version >= engine_voxel::PLANET_MOBILE_CHANNELS_GENERATOR;
     if cfg.generator_version >= engine_voxel::MOBILE_RIVERBED_GENERATOR
+        && (!valley_routing(cfg.generator_version) || mobile_valleys)
         && let Some(network) = &world.alluvium
     {
         let rock_strength = (cfg.generator_version >= engine_voxel::BEDROCK_RIVER_GENERATOR)
@@ -844,10 +1101,14 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
                 world.ground(cfg, dir, 1.0)
             }
         };
-        let tiles = network.bake_riverbeds(workers, valley_ground, rock_strength);
+        let expose_bars = cfg.generator_version >= engine_voxel::PLANET_EMERGENT_BARS_GENERATOR;
+        let mut tiles = network.bake_riverbeds(workers, valley_ground, rock_strength, mobile_valleys, expose_bars);
         let scrolls = cfg.generator_version >= engine_voxel::FLOODPLAIN_SCROLL_GENERATOR;
         let bend = (cfg.generator_version >= engine_voxel::FLOODPLAIN_MEANDER_GENERATOR)
-            .then(|| network.bake_meander(scrolls, valley_ground)).flatten();
+            .then(|| network.bake_meander(scrolls, valley_ground, mobile_valleys)).flatten();
+        if mobile_valleys && let Some(bend) = &bend {
+            tiles.retain(|tile| !bend.overlaps(tile.origin, tile.radius()));
+        }
         for tile in &tiles {
             let p = atlas::from_body(tile.origin);
             eprintln!("[worldgen] inland_river x={:.1} z={:.1} split_sections={} bank_m3={:.1} headcut_m3={:.1} incised_m3={:.1} water_error_m3={:.6} sediment_error_m3={:.6}",
@@ -864,7 +1125,6 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
             }
         }
     }
-    let riverbed_ms = riverbed_start.elapsed().as_secs_f64() * 1000.0;
     progress.set_phase(5, RIVER_PASSES);
     if cfg.generator_version == ESTUARY_OUTLOOK_GENERATOR && let Some(network) = &world.alluvium {
         let surveys = network.survey_outlooks(|dir| world.ground(cfg, dir, 1.0));
@@ -885,9 +1145,19 @@ fn build(cfg: &WorldSampleConfig, progress: &geo::Progress, shape_shelf: bool) -
     if reference_relief::active(cfg) {
         world.checksum = reference_relief::checksum(world.checksum);
     }
+    if engine_voxel::uses_planet_footpaths(cfg.generator_version)
+        && let Some(network) = &world.alluvium
+    {
+        let connected = engine_voxel::uses_watershed_walks(cfg.generator_version);
+        let paths = network.survey_footpaths(connected, |dir| world.ground_base(cfg, dir, 1.0, world.volcano_shape(dir)));
+        if let Some(network) = &mut world.alluvium {
+            network.install_footpaths(paths);
+        }
+    }
+    progress.set_phase(RIVER_PASSES, RIVER_PASSES);
     if layered_canyons { progress.publish_atlas(SolveAtlas::finished(&world, cfg)); }
-    eprintln!("[worldgen] spherical seed={} nodes={} alluvial_reaches={reaches} deltas={deltas} solve_ms={:.1} drift_ms={drift_ms:.1} flank_ms={flank_ms:.1} riverbed_ms={riverbed_ms:.1} erosion_ms={erosion_ms:.1} routing_ms={routing_ms:.1} checksum={:016x}",
-        cfg.seed, world.height.len(), started.elapsed().as_secs_f64() * 1000.0, world.checksum);
+    eprintln!("[worldgen] spherical seed={} nodes={} alluvial_reaches={reaches} deltas={deltas} checksum={:016x}",
+        cfg.seed, world.height.len(), world.checksum);
     world
 }
 
@@ -1002,7 +1272,8 @@ fn weathered_bed(seed: u32, body: DVec3, bed: f64, footprint: f64) -> (f64, f64)
 }
 
 #[derive(Clone, Copy)]
-struct Channel { distance: f64, width: f64, level: f64, depth: f64 }
+/// `offset` runs from the nearest channel point to the sample, metres.
+struct Channel { distance: f64, width: f64, level: f64, depth: f64, downstream: DVec3, offset: DVec3 }
 
 impl World {
     fn surface_query(&self, dir: DVec3) -> surface_query::SurfaceQuery<'_> {
@@ -1084,12 +1355,13 @@ impl World {
             let b = self.river_nodes[r];
             let ab = b - a;
             let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-            let distance = (p - (a + ab * t).normalize() * atlas::RADIUS_M).length();
+            let offset = p - (a + ab * t).normalize() * atlas::RADIUS_M;
+            let distance = offset.length();
             if distance >= REACH || best.is_some_and(|c| c.distance <= distance) { continue; }
             let size = (self.flow.discharge[i] / 1e6).sqrt();
             let level = self.flow.spill[i] * (1.0 - t) + self.flow.spill[r] * t;
             best = Some(Channel { distance, width: (1.3 + size * 1.4).min(22.0),
-                depth: (0.8 + size * 0.45).min(6.0), level: level.max(SEA) });
+                depth: (0.8 + size * 0.45).min(6.0), level: level.max(SEA), downstream: ab, offset });
         }
         best
     }
@@ -1130,16 +1402,165 @@ impl World {
         let carved = carved_surface(cfg.generator_version);
         let point = self.surface_query(dir);
         let mut local_envelope = dunes::Envelope::default();
+        let seated_rivers = engine_voxel::uses_seated_rivers(cfg.generator_version);
+        if seated_rivers { alluvium::publish_bank_floor(None); }
         let mut ground = if cfg.generator_version == dunes::ENVELOPE_GENERATOR {
             self.ground_base_prepared(cfg, &point, footprint, volcanic, Some(&mut local_envelope))
         } else { point.ground_base(cfg, footprint, volcanic) };
         // Read before the tiles can run a nested ground query on this thread.
         let open = if carved { carve::take_open() } else { 0.0 };
+        let bank_floor = if seated_rivers { alluvium::take_bank_floor() } else { None };
+        let uneroded_top = ground.top_m;
+        // Downhill direction of the refined surface, for gate 740's bench facing.
+        let mut downslope = DVec3::ZERO;
         if uses_headwater_relief(cfg.generator_version) {
             let drainage = self.slope_tiles.apply(self, cfg, dir, footprint, &mut ground);
+            if let Some((_, gradient)) = drainage { downslope = -gradient; }
             if carved && let Some((weight, gradient)) = drainage {
                 self.carve_ground(cfg, &point, footprint, &mut ground, open * weight, gradient);
             }
+        }
+        // Generator 736: tilted beds of mountain belts stand as dipping cliffs
+        // and benches at every footprint, so a distant range keeps its slabs.
+        if tilted::active(cfg.generator_version) && ground.water_m.is_none() && !ground.river_gravel {
+            let top = f64::from(ground.top_m);
+            // Channel fade where the carve published one; the shore fade everywhere.
+            let near_water = if carved && footprint < 36.0 { open } else { 1.0 };
+            let keep = near_water * smooth(SEA + 3.0, SEA + 12.0, top);
+            let relief = self.mesh.sample(&self.height, dir) - SEA;
+            // Gate 737 snaps bench treads to the nearest bed contact.
+            let snap = engine_voxel::uses_buried_history(cfg.generator_version).then_some(cfg.generator_version);
+            // One fold solve per column: the bench shares the column the
+            // carve and the rock lookups use (same fields, bit-identical; the
+            // collision clamp cannot move `belt`'s saturated smoothstep).
+            let shared = if tilted::bench_skipped(f64::from(footprint), keep) { None }
+                else { shared_tilted_column(self, cfg, dir) };
+            let lift = match &shared {
+                Some(col) => tilted::bench_faced_at(cfg.seed, &col, top, f64::from(footprint),
+                    f64::from(ground.slope), keep, snap, downslope)
+                    * tilted::scarp_asymmetry_scale(cfg.seed, &col, dir * atlas::RADIUS_M,
+                        f64::from(footprint), snap, downslope),
+                None => tilted::bench_snapped(cfg.seed, dir * atlas::RADIUS_M, top, f64::from(footprint),
+                    point.collision().clamp(0.0, 1.0), relief, f64::from(ground.slope), keep, snap),
+            };
+            ground.top_m = (top + lift).max(SEA + 1.5) as f32;
+            // Gate 737, opt in (`--tilted-scarp-notches`): softer interbed notches on scarps.
+            if let (Some(col), Some(generator)) = (&shared, snap) {
+                let top = f64::from(ground.top_m);
+                // `--scarp-contrast-notches`: cap over interbed resistance
+                // across the local bed contact, read only when it applies.
+                let contrast = |span: f64| {
+                    let column = self.history_strata_prepared(cfg, &point)?;
+                    let ceiling = column.top - 0.25;
+                    let h = top.min(ceiling) - 0.5;
+                    let r = |y: f64| column.resistance_for(cfg.seed, generator, y);
+                    let soft = r(h);
+                    let cap = r((h + span).min(ceiling)).max(r(h - span));
+                    (soft > 1e-6).then(|| cap / soft)
+                };
+                let notch = tilted::scarp_notch(cfg.seed, generator, col, top, f64::from(footprint),
+                    f64::from(ground.slope), keep, downslope, contrast);
+                if notch != 0.0 { ground.top_m = (top + notch).max(SEA + 1.5) as f32; }
+            }
+            // Gate 740: snap fine tilted ground to an interbed tread, last.
+            if let (Some(col), Some(generator)) = (&shared, snap) {
+                let top = f64::from(ground.top_m);
+                let tread = tilted::interbed_tread(cfg.seed, generator, col, top, f64::from(footprint), f64::from(ground.slope));
+                if tread != 0.0 { ground.top_m = (top + tread).max(SEA + 1.5) as f32; }
+            }
+        }
+        // Gate 737, opt-in: low-order channels on sloped flanks cut a bedrock step.
+        if carved && footprint <= 4.0 && ground.water_m.is_none() && !ground.river_gravel
+            && (alluvium::bed_incision_enabled() || alluvium::water_gap_notches_enabled())
+            && engine_voxel::uses_buried_history(cfg.generator_version)
+            && let Some(channel) = self.channel(dir)
+        {
+            let bed_on = alluvium::bed_incision_enabled();
+            let top = f64::from(ground.top_m);
+            // Step depth follows the bed exposed at the floor (read only
+            // inside the incision reach), or fault damage where weaker.
+            let weakness = || {
+                let fault = self.mesh.sample(&self.fault_damage, dir);
+                let resist = self.history_strata_prepared(cfg, &point).map(|column| {
+                    let h = top.min(column.top - 0.25) - 0.5;
+                    column.resistance_for(cfg.seed, cfg.generator_version, h)
+                });
+                alluvium::bed_incision_weakness(resist, fault)
+            };
+            // `--channel-strike-incision`: scale the step by how closely the
+            // reach follows the tilted-bed strike and by interbed contrast.
+            let strike_on = alluvium::strike_incision_enabled() && tilted::active(cfg.generator_version);
+            let strike = |weak: f64| {
+                let Some(col) = shared_tilted_column(self, cfg, dir) else { return 1.0 };
+                let s = tilted::strike_at(cfg.seed, &col, dir * atlas::RADIUS_M);
+                let d = channel.downstream.normalize_or(DVec3::ZERO);
+                if s == DVec3::ZERO || d == DVec3::ZERO { return 1.0; }
+                let contrast = self.history_strata_prepared(cfg, &point).and_then(|column| {
+                    let ceiling = column.top - 0.25;
+                    let h = top.min(ceiling) - 0.5;
+                    let r = |y: f64| column.resistance_for(cfg.seed, cfg.generator_version, y);
+                    let soft = r(h);
+                    (soft > 1e-6).then(|| r((h + 2.0).min(ceiling)).max(r(h - 2.0)) / soft)
+                }).unwrap_or(1.0);
+                alluvium::strike_incision_factor(d.dot(s).abs(), weak, contrast)
+            };
+            let strike_ref: Option<&dyn Fn(f64) -> f64> = if strike_on { Some(&strike) } else { None };
+            let mut cut = if bed_on {
+                alluvium::bed_incision_step(cfg.seed, dir * atlas::RADIUS_M, f64::from(ground.slope),
+                    f64::from(footprint), channel.distance, channel.width, weakness, strike_ref)
+            } else { 0.0 };
+            // `--channel-water-gap-notches`: a stepped bedrock notch where the
+            // channel crosses a tilted strike ridge on steep ground.
+            let mut notched = false;
+            let mut gap_side = 0.0;
+            // Tier edges wander a seeded +-1.5 m so risers are not parallel lines.
+            let mut gap_distance = if alluvium::water_gap_notches_enabled() {
+                alluvium::water_gap_edge_distance(cfg.seed, dir * atlas::RADIUS_M, channel.distance)
+            } else { channel.distance };
+            if alluvium::water_gap_notches_enabled() && tilted::active(cfg.generator_version)
+                && let Some(col) = shared_tilted_column(self, cfg, dir)
+            {
+                let s = tilted::strike_at(cfg.seed, &col, dir * atlas::RADIUS_M);
+                let d = channel.downstream.normalize_or(DVec3::ZERO);
+                if s != DVec3::ZERO && d != DVec3::ZERO {
+                    // Oblique gaps: scarp wall down-dip has narrower tiers, slab wall wider.
+                    let dip = s.cross(dir).normalize_or(DVec3::ZERO);
+                    let side = channel.offset.normalize_or(DVec3::ZERO).dot(dip);
+                    gap_side = side;
+                    gap_distance = alluvium::water_gap_side_distance(gap_distance, side);
+                    let notch = alluvium::water_gap_notch_step(cfg.seed, dir * atlas::RADIUS_M, f64::from(ground.slope),
+                        f64::from(footprint), gap_distance, channel.width, 1.0 - d.dot(s).abs());
+                    // Full notch through resistant ridge beds, shallower over weak ones.
+                    let notch = if notch > cut { notch * alluvium::water_gap_ridge_factor(weakness()) } else { notch };
+                    if notch > cut {
+                        // The tread settles on the hardest bed within 0.75 m.
+                        let column = self.history_strata_prepared(cfg, &point);
+                        let snapped = alluvium::water_gap_tread_snap(notch, |c| column.as_ref().map(|column| {
+                            let h = top.min(column.top - 0.25) - c - 0.5;
+                            column.resistance_for(cfg.seed, cfg.generator_version, h)
+                        }));
+                        cut = snapped.max(cut);
+                        notched = true;
+                    }
+                }
+            }
+            ground.top_m = (top - cut).max(channel.level.max(SEA + 1.5)).min(top) as f32;
+            let applied = top - f64::from(ground.top_m);
+            if bed_on { alluvium::bed_incision_record(applied); }
+            // Notch risers (within 1 m of a tier edge) show bare bedrock even
+            // on shallow cuts, so the stepped gap walls expose the beds.
+            let riser = notched && applied > 0.0 && (alluvium::water_gap_riser(gap_distance)
+                || alluvium::water_gap_scarp_bare(applied, gap_side));
+            let bare = applied >= alluvium::BED_INCISION_BARE_M || riser;
+            if notched { alluvium::water_gap_record(applied, bare, gap_distance); }
+            // The full step floor (cut of 0.8 m or more) shows bare bedrock
+            // instead of soil cover, so the incised channel reads as rock.
+            if bare { ground.river_bedrock = true; }
+        }
+        if let Some((floor, levee)) = bank_floor && ground.water_m.is_none() {
+            // Undo erosion below the river stage; never build above the
+            // uneroded ground except for the levee at the water's edge.
+            ground.top_m = ground.top_m.max((floor as f32).min(uneroded_top + levee as f32));
         }
         if cfg.generator_version == dunes::ENVELOPE_GENERATOR {
             // Sample eligibility on a fixed body-space lattice: local slope
@@ -1178,9 +1599,15 @@ impl World {
             ground.deposit_m *= if ground.water_m.is_none() && !ground.river_bedrock { 1.0 } else { 0.0 };
             ground.top_m += ground.deposit_m;
         }
+        if cfg.generator_version >= engine_voxel::MULTISCALE_SURFACE_GENERATOR
+            && !volcanic.active_caldera && volcanic.lake.is_none() {
+            surface_detail::apply(cfg.seed, dir * atlas::RADIUS_M, dir, f64::from(footprint), &mut ground);
+        }
         if reference_relief::active(cfg) {
             reference_relief::apply(dir, &mut ground);
         }
+        // Opt in: hand the downhill direction to this column's cover rule.
+        if tilted::scarp_exposure_enabled() { tilted::publish_downslope(downslope); }
         ground
     }
 
@@ -1200,7 +1627,18 @@ impl World {
         let hard = (point.collision().clamp(0.0, 1.0) * 0.8 + point.fault_damage().clamp(0.0, 1.0) * 0.3).min(1.0);
         let site = carve::Site { up: dir, hard, wet: f64::from(ground.moisture), open };
         let cut = carve::carve(cfg.seed, p, f64::from(footprint), &site, |x, y, z| self.carve_lattice(cfg, x, y, z));
-        let mut top = top + cut.delta_m;
+        // Gate 740: gullies cut deeper in soft tilted beds, shallower across
+        // resistant ones; one tilted column solve per sample. 1.0 below it.
+        let bed_factor = if engine_voxel::uses_thin_interbeds(cfg.generator_version) && cut.delta_m != 0.0 {
+            let col = rock_shown_column(self, cfg, dir);
+            let factor = col.as_ref()
+                .and_then(|col| tilted::rock_at(cfg.seed, cfg.generator_version, col, top))
+                .map_or(1.0, |rock| carve::bed_depth_factor(drift::history::bed_resistance(rock)));
+            // Hand the solve to `column_ground` so the fold is not solved twice.
+            if let Some(col) = col { publish_carved_column(self, cfg, dir, col); }
+            factor
+        } else { 1.0 };
+        let mut top = top + cut.delta_m * bed_factor;
         let mut uphill = gradient - dir * gradient.dot(dir) + cut.steer;
         // Loose debris collects in the creases of steep ground; ribs shed it.
         let crease = smooth(0.15, 0.7, -cut.rib) * cut.strength;
@@ -1243,7 +1681,8 @@ impl World {
                     let h = h.min(column.top - 0.25);
                     let crystalline = !(column.lava_m > 0.0 && h > column.top - column.lava_m)
                         && column.beds.block(column.top - column.lava_m - h).is_none();
-                    (column.resistance(h), crystalline)
+                    // Gate 740: interbeds resist like the bed they repeat.
+                    (column.resistance_for(cfg.seed, cfg.generator_version, h), crystalline)
                 }),
                 None => rock_relief::Profile::NONE,
             }
@@ -1415,24 +1854,24 @@ impl World {
         let filtered = |w: f64| 1.0 - smooth(w * 0.25, w * 2.0, f64::from(footprint));
         // Province-conditioned relief: rounded uplands, resistant crags,
         // limestone terraces and sinkholes, volcanic ridges. All wavelengths are metres.
-        let round = (noise(cfg.seed, p / 150.0, 1001) - 0.5) * (10.0 + collision * 22.0) * filtered(150.0);
-        let crag = (1.0 - (noise(cfg.seed, p / 48.0, 1009) * 2.0 - 1.0).abs()).powi(3) * collision * 12.0 * filtered(48.0);
-        let dissolution = if valley_guided {
-            // Develop hollows in wet carbonate depressions, where water can
-            // collect and enter the rock. Carbonate by itself is insufficient.
-            carbonate * smooth(0.2, 0.65, c.wet) * smooth(0.3, 3.0, spill - coarse)
-        } else {
-            carbonate
-        };
-        let sink = smooth(0.65, 0.88, noise(cfg.seed, p / 85.0, 1013)) * dissolution * 10.0 * filtered(85.0);
-        let basalt = (noise(cfg.seed, p / 110.0, 1019) - 0.5) * rift * 16.0 * filtered(110.0);
         let micro = (noise(cfg.seed, p / 7.0, 1021) - 0.5) * 0.9 * filtered(7.0);
-        // Leave the highlands' sharp relief to the routed erosion and beds.
-        let crag_weight = if cfg.generator_version == LAYERED_CANYON_GENERATOR { 0.18 }
-            else if connected_relief(cfg.generator_version) { 0.36 } else { 1.0 };
         let detail = if geological_history(cfg.generator_version) || cfg.generator_version == COUPLED_RIFT_GENERATOR {
+            // History worlds discard the old province fields. Do not compute
+            // four unused noise samples for every near and distant column.
             micro
-        } else { round + crag * crag_weight - sink + basalt + micro };
+        } else {
+            let round = (noise(cfg.seed, p / 150.0, 1001) - 0.5) * (10.0 + collision * 22.0) * filtered(150.0);
+            let crag = (1.0 - (noise(cfg.seed, p / 48.0, 1009) * 2.0 - 1.0).abs()).powi(3) * collision * 12.0 * filtered(48.0);
+            // Develop hollows in wet carbonate depressions where water gathers.
+            let dissolution = if valley_guided {
+                carbonate * smooth(0.2, 0.65, c.wet) * smooth(0.3, 3.0, spill - coarse)
+            } else { carbonate };
+            let sink = smooth(0.65, 0.88, noise(cfg.seed, p / 85.0, 1013)) * dissolution * 10.0 * filtered(85.0);
+            let basalt = (noise(cfg.seed, p / 110.0, 1019) - 0.5) * rift * 16.0 * filtered(110.0);
+            let crag_weight = if cfg.generator_version == LAYERED_CANYON_GENERATOR { 0.18 }
+                else if connected_relief(cfg.generator_version) { 0.36 } else { 1.0 };
+            round + crag * crag_weight - sink + basalt + micro
+        };
         let detail = detail.min(0.0) + detail.max(0.0) * (1.0 - smooth(470.0, 500.0, h));
         let mut top = h + detail * calm * land;
         if living_surface(cfg.generator_version) && lake.is_none() && !volcanic.active_caldera {
@@ -1446,6 +1885,12 @@ impl World {
                     noise(cfg.seed, p / 61.0, 300_707) - 0.5) * 70.0
             } else { p };
             let relief = fine_relief::upland(cfg.seed, relief_at, f64::from(footprint), &ground);
+            // Imbricate splay riser reinforcement: exactly 0 unless
+            // `--tilted-imbricate-splay` is on at gate 736+.
+            let riser = if tilted::active(cfg.generator_version) {
+                fine_relief::splay_risers(cfg.seed, p, f64::from(footprint), &ground)
+            } else { 0.0 };
+            let relief = if riser != 0.0 { relief + riser } else { relief };
             let relief = relief.max(0.0) * (1.0 - smooth(470.0, 500.0, h)) + relief.min(0.0) * calm;
             // Generator 300: coastal and alluvial flats keep a gentle roll; the
             // knolls and hollows read as rows of dimples on level sand.
@@ -1490,6 +1935,11 @@ impl World {
         let mut outlook_grade = None;
         let mut placer = 0.0;
         let mut fresh_sand = 0.0;
+        let mut bank_gravel = false;
+        let mut bank_talus = 0.0_f64;
+        let mut bank_cut_weight = 0.0_f64;
+        let seated_rivers = engine_voxel::uses_seated_rivers(cfg.generator_version);
+        let mut river_outlet = None;
         // Generator 296 moves the routed stage down with the corridor, never below sea.
         let alluvial = alluvial.map(|mut a| {
             if lowland && corridor_drop < 0.0 {
@@ -1502,8 +1952,21 @@ impl World {
                 a.placer = a.placer.map(|(c, g)| (c + d, g));
                 a.swamp = a.swamp.map(|(w, s)| (w, stage(s)));
             }
+            if river_valleys(cfg.generator_version) {
+                // Generator 326: where the ground meets the sea the river meets
+                // it too. A reach routed to an offshore solve node held its
+                // stage above sea and built levees out of the water, a jetty.
+                let shore = smooth(SEA + 0.5, SEA + 4.0, h.min(top));
+                let stage = |s: f64| if s > SEA { SEA + (s - SEA) * shore } else { s };
+                a.bed = a.bed.map(|(bed, head, w)| (bed.min(stage(head) - 0.3), stage(head), w));
+                a.channel_head = a.channel_head.map(stage);
+                a.overbank = a.overbank.map(stage);
+                a.levee *= shore;
+                a.splay *= shore;
+            }
             a
         });
+        let braid_crest = alluvial.as_ref().and_then(|a| a.braid_crest);
         if let Some(a) = alluvial {
             delta = a.delta;
             if lowland { fresh_sand = a.sand; }
@@ -1511,12 +1974,35 @@ impl World {
                 top += (a.deposit - top).clamp(0.0, 34.0) * delta;
             }
             if let Some(plain) = a.floodplain {
+                let uncut = top;
                 top -= (top - plain.ceiling).max(0.0) * plain.weight;
+                bank_gravel = plain.shoal > 0.30 && plain.weight > 0.5
+                    && lake.is_none() && top <= plain.ceiling + 0.8;
+                if plain.weathered && lake.is_none() && a.channel_head.is_none() && uncut > top {
+                    bank_cut_weight = plain.weight * smooth(0.0, 4.0, uncut - top);
+                    bank_talus = 4.8 * plain.talus;
+                }
+                if cfg.generator_version >= engine_voxel::PLANET_STRATIFIED_CANYONS_GENERATOR
+                    && plain.bank > 0.0 && uncut > top
+                    && a.channel_head.is_none() && a.overbank.is_none() && water.is_none()
+                    && let Some(column) = point.history_strata(cfg)
+                {
+                    let shoulder = smooth(0.0, 16.0, plain.bank) * smooth(0.0, 8.0, uncut - top);
+                    top += shoulder * column.canyon_retention(top, uncut);
+                }
                 if a.bed.is_none() && lake.is_none()
                     && !(landscape_cycles(cfg.generator_version) && a.channel_head.is_some()) {
                     top += plain.fill.min((plain.ceiling - top).max(0.0));
                 }
                 valley_wall = plain.wall;
+                if seated_rivers && a.bed.is_none() && lake.is_none() && plain.bank < 60.0 {
+                    // Erosion tiles may not cut the valley floor below the
+                    // river beside it. The hold eases off with distance, and
+                    // only the bank itself may be raised, by a low levee.
+                    let floor = plain.stage + 0.25 - 0.12 * (plain.bank - 8.0).max(0.0);
+                    let levee = 1.0 - smooth(2.0, 6.0, plain.bank);
+                    alluvium::publish_bank_floor(Some((floor, levee)));
+                }
                 if lowland && a.bed.is_none() && lake.is_none() {
                     // Low natural levee beside the bank, then a backswamp held
                     // near the water table: shallow marsh water where it reaches it.
@@ -1538,7 +2024,14 @@ impl World {
                 // Generator 296 bars stand just clear of the (shifted) stage.
                 let bed = if lowland { bed + (head.max(SEA) + 0.6 - bed).max(0.0) * a.bar } else { bed };
                 top -= (top - bed).max(0.0) * weight;
+                if a.ford > 0.0 {
+                    top += (bed - top).max(0.0) * a.ford;
+                    bank_gravel |= a.ford > 0.55;
+                }
                 if lowland { top += (bed - top).max(0.0) * weight * a.bar; }
+                // Deposited mid-channel bars split wide reaches into threads.
+                // The common head and the clear margins keep both threads joined.
+                top += (head + 1.2 - top).max(0.0) * weight * a.island;
                 if top < head {
                     water = Some(water.map_or(head, |l| l.max(head)));
                 }
@@ -1552,6 +2045,7 @@ impl World {
                 // water disappear and abruptly enable dry-slope erosion.
                 water = Some(water.map_or(head, |old| old.max(head)));
             }
+            river_outlet = a.outlet.filter(|_| lake.is_none());
             placer = a.placer.filter(|&(ceiling, _)| top <= ceiling).map_or(0.0, |(_, grade)| grade);
             riparian = a.riparian.max(delta * 0.7);
             if let Some(m) = a.morph {
@@ -1698,8 +2192,9 @@ impl World {
             riparian = valley;
         }
         let area = sample(&self.flow.discharge);
-        let mut slope = (gradient.length() * (1.0 - delta * 0.85)).max(valley_wall).max(rift_scarp);
-        let mut scree_m = 0.0;
+        let mut slope = (gradient.length() * (1.0 - delta * 0.85) * (1.0 - 0.55 * bank_cut_weight))
+            .max(valley_wall).max(rift_scarp);
+        let mut scree_m = bank_talus;
         // The tributary solve uses these beds as erodibility and repose
         // limits, without imposing contour ripples on its parent surface.
         if layered && !composed_drainage(cfg.generator_version) {
@@ -1784,14 +2279,24 @@ impl World {
             top += (grade.level - top).clamp(-3.0, 3.0) * weight;
             outlook_clearing = grade.clearing as f32;
         }
-        let mut river_gravel = false;
+        let mut river_gravel = bank_gravel;
         let mut river_bedrock = false;
+        let regional_stage = water;
         if let Some(river) = riverbed.filter(|_| lake.is_none() && delta < 0.1) {
             let old_depth = water.map_or(0.0, |head| (head - top).max(0.0));
             if old_depth > 0.0 || river.depth > 0.08 || river.shift.abs() > 0.035 {
                 top += (river.bed - top) * river.blend;
-                let depth = old_depth + (river.depth - old_depth) * river.blend;
-                water = (depth > 0.11).then_some(top + depth);
+                let simulated_head = river.bed + river.depth;
+                let stage = if cfg.generator_version >= engine_voxel::PLANET_EMERGENT_BARS_GENERATOR {
+                    // Blend elevations at the edge of the bake. Blending depth
+                    // over a separately blended bed can mark dry gravel as wet.
+                    let parent_head = water.unwrap_or(top);
+                    parent_head + (simulated_head - parent_head) * river.blend
+                } else {
+                    top + old_depth + (river.depth - old_depth) * river.blend
+                };
+                let depth = (stage - top).max(0.0);
+                water = (depth > 0.11).then_some(stage);
                 river_gravel = if clean_riverbeds(cfg.generator_version) {
                     // Pilot fill and flood spread raised `shift` across whole
                     // straight tiles; keep gravel on the wet bed and real bars.
@@ -1803,6 +2308,22 @@ impl World {
                 river_bedrock = river.rock_exposure * river.blend > 0.62
                     && river.shift < -0.25 && depth > 0.11;
             }
+        }
+        if let Some((crest, weight)) = riverbed.and_then(|river| river.bar).filter(|_| delta < 0.1) {
+            // A regional spill or backwater can hold the whole valley at one
+            // head. Build the crest relative to that head and retain it in the
+            // channels alongside the deposit.
+            let stage = regional_stage.into_iter().chain(water).reduce(f64::max);
+            let crest = stage.map_or(crest, |head| crest.max(head + 1.45));
+            top += (crest - top).clamp(0.0, 8.0) * weight;
+            water = water.filter(|head| *head > top);
+            river_gravel |= weight > 0.35 && water.is_none();
+        }
+        if let Some((crest, weight)) = braid_crest.filter(|_| delta < 0.1) {
+            let crest = lake.map_or(crest, |stage| crest.max(stage + 1.35));
+            top += (crest - top).clamp(0.0, 7.0) * weight;
+            water = water.filter(|head| *head > top);
+            river_gravel |= weight > 0.35 && water.is_none();
         }
         let mut sediment = ((area.sqrt() / 5000.0).min(1.0) * (1.0 - collision)
             + riparian * 0.4).max(delta).min(1.0);
@@ -1889,6 +2410,11 @@ impl World {
             carve::publish_open(if lake.is_some() || volcanic.active_caldera || volcanic.lake.is_some() { 0.0 }
                 else { calm * land * (1.0 - smooth(0.0, 0.5, riparian)) });
         }
+        if let Some(head) = river_outlet {
+            // An erosion grid samples this point for a cell the river crosses.
+            top = top.min(head - 0.05);
+            water = Some(water.map_or(head, |old| old.max(head)));
+        }
         let t = c.lifted((top - SEA).max(0.0));
         geo::Ground { deposit_material: if cfg.generator_version == dunes::DEPOSIT_GENERATOR { BlockId::Sand } else { BlockId::Stone }, deposit_bed_top: 0.0, deposit_bed_slope: 0.0, deposit_m, top_m: top as f32,
             slope: slope as f32,
@@ -1937,6 +2463,35 @@ impl World {
 
 pub fn ground(cfg: &WorldSampleConfig, x: f32, z: f32, footprint: f32) -> geo::Ground {
     get(cfg).ground(cfg, direction(cfg, f64::from(x), f64::from(z)), footprint)
+}
+
+/// Project the routed reach tangent into the local atlas chart for surface shading.
+pub(super) fn river_direction(cfg: &WorldSampleConfig, x: f32, z: f32, head: f32) -> glam::Vec2 {
+    let (face, p) = atlas::split(DVec3::new(f64::from(x), 0.0, f64::from(z)));
+    let (s, t) = (p.x / atlas::HALF_M, p.z / atlas::HALF_M);
+    let projection = Projection::Tangent;
+    let dir = projection.to_sphere(face, s, t);
+    let world = get(cfg);
+    let (ids, weights) = world.mesh.stencil(dir);
+    // A routed reach can cross an impounded lake whose level controls the surface.
+    let lake = |i: usize| world.height[i] > SEA && world.flow.spill[i] > world.height[i] + 0.75;
+    if ids.into_iter().zip(weights).filter(|&(i, _)| lake(i)
+        && (world.flow.spill[i] - f64::from(head)).abs() < 0.10)
+        .map(|(_, w)| w).sum::<f64>() > 0.5 {
+        return glam::Vec2::ZERO;
+    }
+    let downstream = if let Some(network) = &world.alluvium {
+        network.sample(dir * atlas::RADIUS_M, f64::from(head), cfg.voxel_meters())
+            .current.map(|(_, tangent)| tangent)
+    } else {
+        world.channel(dir).filter(|c| c.distance < c.width).map(|c| c.downstream)
+    };
+    let Some(downstream) = downstream else { return glam::Vec2::ZERO; };
+    let (ds, dt) = projection.tangents(face, s, t);
+    // The chart axes need not be orthogonal at a face edge.
+    let cross = ds.cross(dt);
+    glam::DVec2::new(downstream.cross(dt).dot(cross), ds.cross(downstream).dot(cross))
+        .normalize_or_zero().as_vec2()
 }
 
 /// Build-local probe for whether a patch can overlap the baked meander.
@@ -1999,6 +2554,15 @@ pub fn ready_weather_site(cfg: &WorldSampleConfig, dir: DVec3) -> Option<Weather
     Some(slot(cfg).world.get()?.weather_site(dir))
 }
 
+/// Read the physical ground and ecology together so distant trees and voxels
+/// share the same establishment decision without a second terrain query.
+pub(crate) fn woodland_site(cfg: &WorldSampleConfig, x: i32, z: i32) -> (ColumnSample, Option<f32>, crate::landscape::Landscape) {
+    let (column, head, g) = column_ground(cfg, x, z, cfg.voxel_meters(), false);
+    let site = crate::landscape::classify_landscape(cfg, cfg.world_x(x), cfg.world_z(z),
+        g.top_m - cfg.voxel_meters(), g.slope, g.temperature, g.moisture, g.sediment);
+    (column, head, crate::landscape::Landscape { riparian: g.riparian, ..site })
+}
+
 /// Worker-only initialization: fill the solver's static surface once per world.
 pub fn weather_surface(cfg: &WorldSampleConfig, grid: &crate::sphere::SphereGrid) -> crate::sphere::Surface {
     let mut surface = crate::sphere::Surface::ocean(grid.len());
@@ -2054,15 +2618,114 @@ pub fn vents_near(cfg: &WorldSampleConfig, dir: DVec3, reach_m: f64) -> Vec<crat
 pub fn rock_at(cfg: &WorldSampleConfig, p: glam::IVec3) -> BlockId {
     let w = get(cfg);
     let dir = direction(cfg, f64::from(cfg.world_x(p.x)), f64::from(cfg.world_z(p.z)));
-    rock_in(&w, cfg, dir, f64::from(cfg.world_y(p.y)))
+    let col = voxel_column(&w, cfg, dir);
+    rock_shown_with(&w, cfg, dir, col.as_ref(), f64::from(cfg.world_y(p.y)))
+}
+
+/// Gate 740 tilted-bed fault planes per km around world column (x, z);
+/// `None` on older generators, which carry no fault throw.
+pub fn fault_contacts_per_km(cfg: &WorldSampleConfig, x: i32, z: i32) -> Option<u32> {
+    if !engine_voxel::uses_thin_interbeds(cfg.generator_version) { return None; }
+    let dir = direction(cfg, f64::from(cfg.world_x(x)), f64::from(cfg.world_z(z)));
+    Some(tilted::fault_contacts_per_km(cfg.seed, dir * atlas::RADIUS_M))
+}
+
+thread_local! {
+    /// The last tilted column `rock_at` solved on this thread: the voxels of
+    /// one column share its fold. Keyed like `CARVED_COLUMN`, so bit-identical.
+    static VOXEL_COLUMN: std::cell::RefCell<Option<(CarvedColumnKey, Option<tilted::Column>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `rock_shown_column`, reused while consecutive voxels stay in one column.
+fn voxel_column(w: &World, cfg: &WorldSampleConfig, dir: DVec3) -> Option<tilted::Column> {
+    if !tilted::active(cfg.generator_version) { return None; }
+    let key = carved_column_key(w, cfg, dir);
+    if let Some(col) = VOXEL_COLUMN.with(|slot| match *slot.borrow() {
+        Some((k, col)) if k == key => Some(col),
+        _ => None,
+    }) {
+        return col;
+    }
+    let col = rock_shown_column(w, cfg, dir);
+    VOXEL_COLUMN.with(|slot| *slot.borrow_mut() = Some((key, col)));
+    col
+}
+
+/// The tilted column of the rock a player sees, or `None` before generator
+/// 736. The solve and its river erosion keep reading `rock_in`.
+fn rock_shown_column(w: &World, cfg: &WorldSampleConfig, dir: DVec3) -> Option<tilted::Column> {
+    if !tilted::active(cfg.generator_version) { return None; }
+    let collision = w.mesh.sample(&w.collision, dir);
+    let relief = w.mesh.sample(&w.height, dir) - SEA;
+    Some(tilted::rock_column(cfg.seed, cfg.generator_version, dir * atlas::RADIUS_M, collision, relief))
+}
+
+/// Key of a tilted column the gully carve solved: world checksum, seed,
+/// generator and the exact direction bits, so a reuse is bit-identical.
+type CarvedColumnKey = (u64, u32, u32, [u64; 3]);
+
+thread_local! {
+    /// The last tilted column `carve_ground` solved on this thread.
+    static CARVED_COLUMN: std::cell::RefCell<Option<(CarvedColumnKey, tilted::Column)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn carved_column_key(w: &World, cfg: &WorldSampleConfig, dir: DVec3) -> CarvedColumnKey {
+    (w.checksum, cfg.seed, cfg.generator_version, [dir.x.to_bits(), dir.y.to_bits(), dir.z.to_bits()])
+}
+
+fn publish_carved_column(w: &World, cfg: &WorldSampleConfig, dir: DVec3, col: tilted::Column) {
+    let key = carved_column_key(w, cfg, dir);
+    CARVED_COLUMN.with(|slot| *slot.borrow_mut() = Some((key, col)));
+}
+
+/// The carve's solve for this column when it published one, else a fresh
+/// `rock_shown_column` published for `column_ground` to take.
+fn shared_tilted_column(w: &World, cfg: &WorldSampleConfig, dir: DVec3) -> Option<tilted::Column> {
+    let key = carved_column_key(w, cfg, dir);
+    if let Some(col) = CARVED_COLUMN.with(|slot| match *slot.borrow() {
+        Some((k, col)) if k == key => Some(col),
+        _ => None,
+    }) {
+        return Some(col);
+    }
+    let col = rock_shown_column(w, cfg, dir)?;
+    publish_carved_column(w, cfg, dir, col);
+    Some(col)
+}
+
+/// `rock_shown_column`, taking the carve's solve when it matches this column.
+fn rock_shown_column_reused(w: &World, cfg: &WorldSampleConfig, dir: DVec3) -> Option<tilted::Column> {
+    let key = carved_column_key(w, cfg, dir);
+    let taken = CARVED_COLUMN.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match slot.take() {
+            Some((k, col)) if k == key => Some(col),
+            other => { *slot = other; None }
+        }
+    });
+    taken.or_else(|| rock_shown_column(w, cfg, dir))
+}
+
+/// `rock_shown` on a column solved once by `rock_shown_column`.
+fn rock_shown_with(w: &World, cfg: &WorldSampleConfig, dir: DVec3, col: Option<&tilted::Column>, elevation: f64) -> BlockId {
+    if let Some(col) = col
+        && let Some(rock) = tilted::rock_at(cfg.seed, cfg.generator_version, col, elevation)
+    {
+        return rock;
+    }
+    rock_in(w, cfg, dir, elevation)
 }
 
 fn rock_in(w: &World, cfg: &WorldSampleConfig, dir: DVec3, elevation: f64) -> BlockId {
     if let Some(rock) = w.volcanoes.reef_material(dir, elevation) { return rock; }
-    if let Some(rock) = w.eroded_region.as_ref().and_then(|region| region.rock_at(dir, elevation)) {
+    if let Some(rock) = w.eroded_region.as_ref().and_then(|region| region.rock_at(cfg.seed, cfg.generator_version, dir, elevation)) {
         return rock;
     }
-    if let Some(column) = w.history_strata(cfg, dir) { return column.block(elevation); }
+    if let Some(column) = w.history_strata(cfg, dir) {
+        return column.block_for(cfg.seed, cfg.generator_version, elevation);
+    }
     if w.edifice_lift(dir) > 12.0 { return BlockId::Basalt; }
     let carbonate = w.mesh.sample(&w.carbonate, dir);
     let collision = w.mesh.sample(&w.collision, dir);
@@ -2071,7 +2734,8 @@ fn rock_in(w: &World, cfg: &WorldSampleConfig, dir: DVec3, elevation: f64) -> Bl
     if rift > 0.25 { return BlockId::Basalt; }
     let offset = if w.fault_offset.is_empty() { 0.0 } else { w.mesh.sample(&w.fault_offset, dir) };
     if cfg.generator_version == LAYERED_CANYON_GENERATOR {
-        return strata::Column::new(cfg.seed, body, collision, carbonate, rift, offset).block(elevation);
+        return strata::Column::new(cfg.seed, body, collision, carbonate, rift, offset)
+            .block_for(cfg.generator_version, elevation);
     }
     let bed = bedding_height(cfg, body, collision, elevation - offset);
     if cfg.generator_version >= engine_voxel::BEDROCK_RIVER_GENERATOR
@@ -2087,6 +2751,16 @@ fn rock_in(w: &World, cfg: &WorldSampleConfig, dir: DVec3, elevation: f64) -> Bl
         }
     }
     if cfg.generator_version >= engine_voxel::BEDDING_PLANET_GENERATOR {
+        // Gate 740: thin interbeds swap the band's rock and the stone between.
+        if engine_voxel::uses_thin_interbeds(cfg.generator_version) {
+            let band = if carbonate > 0.5 { Some(BlockId::Limestone) }
+                else if collision < 0.35 { Some(BlockId::Sandstone) } else { None };
+            if let Some(rock) = band
+                && let Some(in_band) = strata::banded_interbed(cfg.seed, bed, BED_INTERVAL, 10.0, 38.0)
+            {
+                return if in_band { BlockId::Stone } else { rock };
+            }
+        }
         if (10.0..38.0).contains(&bed) {
             if carbonate > 0.5 { return BlockId::Limestone; }
             if collision < 0.35 { return BlockId::Sandstone; }
@@ -2176,7 +2850,29 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
             vegetation_density: 0.0, cave: Default::default() }, None, ground);
     }
     let volcanic = world.volcano_shape(dir);
-    let final_ground = world.ground_shaped_height(cfg, dir, footprint, volcanic);
+    let mut final_ground = world.ground_shaped_height(cfg, dir, footprint, volcanic);
+    let scarp_downslope = if tilted::scarp_exposure_enabled() { tilted::take_downslope() } else { DVec3::ZERO };
+    let dry_trail = engine_voxel::uses_planet_footpaths(cfg.generator_version)
+        && footprint <= 6.0 && final_ground.water_m.is_none() && volcanic.lake.is_none()
+        && !volcanic.active_caldera;
+    let landing = if dry_trail {
+        world.alluvium.as_ref().and_then(|network| network.ford_landing(dir * atlas::RADIUS_M))
+    } else { None };
+    let riverside_trail = if dry_trail {
+        world.alluvium.as_ref()
+            .and_then(|network| network.footpath(dir * atlas::RADIUS_M, 3.5))
+            .filter(|(grade, _)| (*grade - f64::from(final_ground.top_m)).abs() <= 2.4)
+    } else { None };
+    if let Some((grade, distance)) = landing {
+        // Wear the approach into a shallow gravel fan. In-water bed and
+        // water stage retain their hydraulic solve.
+        let weight = (1.0 - smooth(1.65, 3.5, distance)) * (1.0 - smooth(2.0, 6.0, f64::from(footprint)));
+        let cut = (f64::from(final_ground.top_m) - grade).clamp(0.0, 2.5);
+        final_ground.top_m -= (cut * weight) as f32;
+    } else if let Some((grade, distance)) = riverside_trail {
+        let weight = (1.0 - smooth(1.25, 3.5, distance)) * (1.0 - smooth(2.0, 6.0, f64::from(footprint)));
+        final_ground.top_m += ((grade - f64::from(final_ground.top_m)) * weight) as f32;
+    }
     // Material identity is evaluated at the buried bed, not at the new crest.
     let g = if final_ground.deposit_m > 0.0 {
         geo::Ground { top_m: final_ground.deposit_bed_top,
@@ -2185,7 +2881,11 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
     let c = world.climate(dir);
     let vm = f64::from(cfg.voxel_meters());
     let elevation = (f64::from(g.top_m) / vm).floor() * vm;
-    let rock = || rock_in(&world, cfg, dir, elevation);
+    // One tilted fold solve per surface column, shared by every rock query below.
+    let tilted_col = std::cell::OnceCell::new();
+    let shown = |at: f64| rock_shown_with(&world, cfg, dir,
+        tilted_col.get_or_init(|| rock_shown_column_reused(&world, cfg, dir)).as_ref(), at);
+    let rock = || shown(elevation);
     let mut cover = crate::planet_climate::cover(c, f64::from(g.top_m), SEA + 2.0);
     if matches!(cover.0, BlockId::Stone) {
         cover.0 = rock();
@@ -2242,7 +2942,7 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
         if g.scree_m > 0.9 + fragments * 1.6 {
             // Angular fragments inherit rock from the bed above the apron.
             let surface = if fragments > 0.57 && g.scree_m > 2.0 {
-                rock_in(&world, cfg, dir, f64::from(g.top_m) + 12.0)
+                shown(f64::from(g.top_m) + 12.0)
             } else {
                 BlockId::Gravel
             };
@@ -2272,7 +2972,7 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
         cover.2 = (cover.2 + 0.15).min(0.85);
     }
     if g.water_m.is_none() && !matches!(cover.0, BlockId::Ice | BlockId::SnowGrass)
-        && let Some(bed) = world.eroded_region.as_ref().and_then(|region| region.outcrop(dir, elevation))
+        && let Some(bed) = world.eroded_region.as_ref().and_then(|region| region.outcrop(cfg.seed, cfg.generator_version, dir, elevation))
     {
         cover = (bed, bed, 0.0);
     }
@@ -2321,6 +3021,9 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
             (BlockId::Gravel, BlockId::Paydirt, 0.0)
         };
     }
+    if crate::trees::habitats::watershed(cfg) && cover.2 > 0.0 {
+        cover.2 *= crate::trees::habitats::occupancy(cfg, cfg.world_x(x), cfg.world_z(z), footprint, &g);
+    }
     if g.outlook_clearing > 0.0 {
         cover.2 *= 1.0 - g.outlook_clearing;
     }
@@ -2350,11 +3053,68 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
         // below the hydraulic head even when a shallow bed rounds upward.
         height = height.min((f64::from(head) / vm).ceil() as i32 - 2);
     }
-    let height = cfg.clamp_height(height);
+    let mut height = cfg.clamp_height(height);
     if g.river_bedrock {
-        let bed = rock_in(&world, cfg, dir, f64::from(cfg.world_y(height)));
-        let below = rock_in(&world, cfg, dir, f64::from(cfg.world_y(height - 1)));
+        let bed = shown(f64::from(cfg.world_y(height)));
+        let below = shown(f64::from(cfg.world_y(height - 1)));
         cover = (bed, below, 0.0);
+    }
+    // Generator 738: cover thins from full at tan 0.47 to none at tan 0.84,
+    // with a seeded 4 m jitter of about 3 degrees so the edge is no contour.
+    // Thin cover keeps its top over the bed; bare cells show the tilted beds.
+    if engine_voxel::uses_bare_slopes(cfg.generator_version) && !g.river_bedrock && !g.river_gravel
+        && g.water_m.is_none() && volcanic.lake.is_none() && g.deposit_m <= 0.0
+        && g.top_m > SEA as f32 + 2.0 && cover.0 != BlockId::Ice
+    {
+        let jitter = (noise(cfg.seed, dir * atlas::RADIUS_M / 4.0, 738_001) - 0.5) * 0.15;
+        // Opt in, gate 740: scarps cutting across the beds start thinning
+        // lower, down to tan 0.22 on a full scarp; dip slopes keep 0.47.
+        let mut onset = 0.47;
+        if tilted::scarp_exposure_enabled() && engine_voxel::uses_thin_interbeds(cfg.generator_version)
+            && scarp_downslope != DVec3::ZERO
+            && let Some(col) = tilted_col.get_or_init(|| rock_shown_column_reused(&world, cfg, dir)).as_ref()
+        {
+            let scarp = tilted::scarp_exposure(col, scarp_downslope);
+            onset -= (0.47 - 0.22) * scarp;
+            if scarp > 0.0 {
+                let bare = (f64::from(g.slope) + jitter - onset) / (0.84 - onset) >= 0.5;
+                tilted::scarp_count_note(bare);
+            }
+        }
+        let thin = ((f64::from(g.slope) + jitter - onset) / (0.84 - onset)).clamp(0.0, 1.0);
+        if thin >= 0.5 {
+            let bed = shown(f64::from(cfg.world_y(height)));
+            let below = shown(f64::from(cfg.world_y(height - 1)));
+            cover = (bed, below, cover.2 * (1.0 - thin as f32));
+        } else if thin > 0.0 {
+            cover.1 = shown(f64::from(cfg.world_y(height - 1)));
+        }
+    }
+    // Generator 739: a convex crest with thin cover sheds it and stands bed
+    // rock proud. Near ground only; the horizon and globe keep the smooth crest.
+    if engine_voxel::uses_crest_outcrops(cfg.generator_version) && footprint <= 4.0
+        && !g.river_bedrock && !g.river_gravel && g.water_m.is_none() && volcanic.lake.is_none()
+        && g.deposit_m <= 0.0 && g.top_m > SEA as f32 + 2.0 && cover.0 != BlockId::Ice
+    {
+        let (wx, wz) = (f64::from(cfg.world_x(x)), f64::from(cfg.world_z(z)));
+        let s = rock_relief::CREST_STENCIL_M;
+        let around = [(s, 0.0), (-s, 0.0), (0.0, s), (0.0, -s)].iter().map(|&(dx, dz)| {
+            let d = direction(cfg, wx + dx, wz + dz);
+            f64::from(world.ground_shaped_height(cfg, d, footprint, world.volcano_shape(d)).top_m)
+        }).sum::<f64>() * 0.25;
+        let convexity = f64::from(g.top_m) - around;
+        let body = dir * atlas::RADIUS_M;
+        let offset = if world.fault_offset.is_empty() { 0.0 } else { world.mesh.sample(&world.fault_offset, dir) };
+        let beds = strata::Column::new(cfg.seed, body, world.mesh.sample(&world.collision, dir),
+            world.mesh.sample(&world.carbonate, dir), world.mesh.sample(&world.rift, dir), offset);
+        if let Some(lift) = rock_relief::crest_lift(cfg.seed, body, convexity,
+            f64::from(g.deposit_m + g.scree_m), beds.bed_for(cfg.generator_version, f64::from(g.top_m)))
+        {
+            height = cfg.clamp_height(height + (lift / vm).round() as i32);
+            let bed = shown(f64::from(cfg.world_y(height)));
+            let below = shown(f64::from(cfg.world_y(height - 1)));
+            cover = (bed, below, 0.0);
+        }
     }
     if matches!(cfg.generator_version, VALLEY_FORM_GENERATOR | SILL_EROSION_GENERATOR)
         && g.water_m.is_none() && volcanic.lake.is_none()
@@ -2362,9 +3122,13 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
     {
         cover = (deposit, cover.1, cover.2 * 0.15);
     }
-    if uses_catchment_trails(cfg.generator_version)
+    if ((riverside_trail.is_some_and(|(_, distance)| distance <= 1.7)
+        || landing.is_some_and(|(_, distance)| distance <= 2.35))
+        && (!engine_voxel::uses_watershed_walks(cfg.generator_version)
+            || cover.0 != BlockId::Paydirt))
+        || (uses_catchment_trails(cfg.generator_version)
         && g.water_m.is_none() && volcanic.lake.is_none()
-        && world.eroded_region.as_ref().is_some_and(|region| region.on_trail(dir))
+        && world.eroded_region.as_ref().is_some_and(|region| region.on_trail(dir)))
     {
         cover = (BlockId::Gravel, cover.1, 0.0);
     }
@@ -2406,7 +3170,12 @@ pub fn cave_carves(cfg: &WorldSampleConfig, p: glam::IVec3, column: &ColumnSampl
     let body = dir * (atlas::RADIUS_M + y);
     let a = (noise(cfg.seed, body / 46.0, 1103) * 2.0 - 1.0).abs();
     let b = (noise(cfg.seed, body / 46.0, 1109) * 2.0 - 1.0).abs();
-    a < 0.16 && b < 0.16
+    if !(a < 0.16 && b < 0.16) { return false; }
+    // Saturated ground above the flood cover stays solid. Carving it left an
+    // air strip whose water surface copied the hillside, under river beds too.
+    !(engine_voxel::uses_sealed_cave_water(cfg.generator_version)
+        && p.y > column.height - cfg.blocks_for_span(crate::CAVE_FLOOD_COVER_M)
+        && p.y <= crate::water_table(cfg, p.x, p.z))
 }
 
 pub fn river_sources(cfg: &WorldSampleConfig, center: glam::Vec2, radius: f32) -> Vec<crate::drainage::Spring> {

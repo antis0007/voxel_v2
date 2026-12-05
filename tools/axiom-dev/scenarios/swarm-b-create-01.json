@@ -1,0 +1,102 @@
+{
+ "id": "swarm-b-create-01",
+ "parity": [
+  "B-CREATE-01"
+ ],
+ "note": "Generator with 3 adjacent low-energy presses (GasTank mode 9) overloads the shaft; checks a press reports 'Shaft overloaded'.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "energy": 5000
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "mode": 9,
+   "enabled": true,
+   "energy": 0
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    -1,
+    40,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    -1,
+    40,
+    0
+   ],
+   "mode": 9,
+   "enabled": true,
+   "energy": 0
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    41,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    41,
+    0
+   ],
+   "mode": 9,
+   "enabled": true,
+   "energy": 0
+  },
+  {
+   "op": "step_factory",
+   "ticks": 240
+  },
+  {
+   "op": "machine",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "expect": {
+    "status": "Shaft overloaded"
+   }
+  }
+ ]
+}

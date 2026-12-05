@@ -9,6 +9,7 @@
 mod climate;
 pub mod corridor;
 mod detail;
+pub mod drylands;
 pub(crate) mod erosion;
 mod erratic;
 pub(crate) mod grid;
@@ -19,7 +20,9 @@ mod noise;
 mod periglacial;
 mod pingo;
 mod planet;
+pub(crate) use planet::purge as purge_planets;
 mod rivers;
+pub(crate) mod strata;
 mod tectonics;
 #[cfg(test)]
 mod tests;
@@ -33,6 +36,7 @@ use engine_content::BlockId;
 use engine_voxel::{WATER_LEVEL_METERS, WorldSampleConfig, WorldType};
 
 pub use planet::{Entry, Planet, Preview, Progress, Stage};
+pub(crate) use planet::solve_note;
 
 pub const GEO_GENERATOR: u32 = 73;
 pub const INTEGRATED_GENERATOR: u32 = 76;
@@ -166,12 +170,12 @@ fn params(cfg: &WorldSampleConfig) -> PlanetParams {
     if let Some(s) = cfg.planet_settings() {
         p.ocean_bias = (s.unit(0) - 0.5) * 0.95;
         p.continent_scale = 2.0_f64.powf((0.5 - s.unit(1)) * 2.0);
-        p.relief_m = 80.0 + s.unit(2) * 400.0;
-        p.erosion = 0.25 + s.unit(3) * 1.5;
+        p.relief_m = s.relief_m();
+        p.erosion = s.erosion_strength();
         p.temperature_bias = (s.unit(4) - 0.5) * 40.0;
         p.rainfall = s.unit(5) * 2.0;
         p.tilt_sin = (s.unit(6) * 47.0).to_radians().sin();
-        p.lake_depth_m = 2.0 + s.unit(11) * 56.0;
+        p.lake_depth_m = s.lake_depth_m();
     }
     p
 }
@@ -222,6 +226,12 @@ thread_local! {
     static INTEGRATED_HOT: RefCell<Option<((u32, u64), Arc<Planet>)>> = const { RefCell::new(None) };
 }
 
+/// Sine of the climate latitude at world metres (`x`, `z`); negative south of
+/// the climate equator, where the seasons run half a year out of phase.
+pub fn sin_latitude(cfg: &WorldSampleConfig, x: f64, z: f64) -> f64 {
+    climate::sin_latitude(&params(cfg), x, z)
+}
+
 pub fn planet_for(cfg: &WorldSampleConfig) -> Arc<Planet> {
     if crate::planetary::active(cfg) { return crate::planetary::regional_view(cfg); }
     if !integrated(cfg) { return planet(cfg.seed); }
@@ -237,6 +247,12 @@ pub fn planet_for(cfg: &WorldSampleConfig) -> Arc<Planet> {
 pub fn entry_for(cfg: &WorldSampleConfig) -> Arc<Entry> {
     if crate::planetary::active(cfg) { return crate::planetary::entry(cfg); }
     planet::entry(cfg.seed, &params(cfg))
+}
+
+/// Abandon `cfg`'s unfinished planetary solve; no-op once solved. A thread
+/// blocked in `planet_for` on it unwinds with `planet::SolveCancelled`.
+pub fn cancel_for(cfg: &WorldSampleConfig) {
+    if crate::planetary::active(cfg) { crate::planetary::entry(cfg).cancel(); }
 }
 
 pub fn prewarm_for(cfg: WorldSampleConfig) {
@@ -494,6 +510,9 @@ pub fn ground(cfg: &WorldSampleConfig, wx: f32, wz: f32, footprint: f32) -> Grou
     } else {
         (((maat+15.0)/45.0).clamp(0.0,1.0) as f32,(wet+(1.0-calm)*0.25).min(1.0) as f32)
     };
+    if drylands::active(cfg) && water.is_none() && top > SEA_M + 1.5 {
+        top += drylands::relief(cfg, &pl, x, z, top, slope, calm, f64::from(footprint));
+    }
     if cfg.world_type == WorldType::Hills && crate::trees::rainforest::forest_floor(cfg)
         && footprint < 9.0 && water.is_none()
     {
@@ -527,8 +546,11 @@ pub fn ground(cfg: &WorldSampleConfig, wx: f32, wz: f32, footprint: f32) -> Grou
 }
 
 /// The routed channel still has a downstream direction at a level reach.
-pub fn flat_river_current(cfg: &WorldSampleConfig, wx: f32, wz: f32) -> glam::Vec2 {
-    if !active(cfg) || crate::planetary::active(cfg) {
+pub fn river_direction(cfg: &WorldSampleConfig, wx: f32, wz: f32, head: f32) -> glam::Vec2 {
+    if crate::planetary::active(cfg) {
+        return crate::planetary::river_direction(cfg, wx, wz, head);
+    }
+    if !active(cfg) {
         return glam::Vec2::ZERO;
     }
     let planet = planet_for(cfg);
@@ -541,7 +563,7 @@ pub fn flat_river_current(cfg: &WorldSampleConfig, wx: f32, wz: f32) -> glam::Ve
     {
         return glam::Vec2::ZERO;
     }
-    channel.downstream * 0.5
+    channel.downstream
 }
 
 /// Erratic height where no river or lake claims the ground; `ground` and

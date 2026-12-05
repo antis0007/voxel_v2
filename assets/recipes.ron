@@ -5,6 +5,84 @@
 (
     hand: [
         (
+            name: "Computer Case · Tier 1",
+            output: (
+                item: Tool(60),
+                count: 1,
+            ),
+            pattern: [
+                "III",
+                "I I",
+                "III",
+            ],
+            key: [
+                ('I', Resource(6)),
+            ],
+            description: "Holds 1 card for a programmable computer · Hardware item only",
+        ),
+        (
+            name: "Photograph",
+            output: (
+                item: Tool(63),
+                count: 1,
+            ),
+            pattern: [
+                "II",
+            ],
+            key: [
+                ('I', Resource(4)),
+            ],
+            description: "A blank print · Frame capture not yet stored",
+        ),
+        (
+            name: "Processor Card",
+            output: (
+                item: Tool(62),
+                count: 1,
+            ),
+            pattern: [
+                "LI",
+            ],
+            key: [
+                ('I', Resource(6)),
+                ('L', Resource(4)),
+            ],
+            description: "Sets how fast a computer runs · Hardware item only",
+        ),
+        (
+            name: "Revolver",
+            output: (
+                item: Tool(50),
+                count: 1,
+            ),
+            pattern: [
+                "II ",
+                " PI",
+            ],
+            key: [
+                ('I', Resource(6)),
+                ('P', Block(Planks)),
+            ],
+            description: "Fires one round per shot · Uses stocked ammunition",
+        ),
+        (
+            name: "Railgun",
+            output: (
+                item: Tool(51),
+                count: 1,
+            ),
+            pattern: [
+                "III",
+                "L P",
+            ],
+            key: [
+                ('I', Resource(6)),
+                ('L', Resource(4)),
+                ('P', Block(Planks)),
+            ],
+            description: "Fires one charged slug per shot · Uses stocked ammunition",
+        ),
+        (
             name: "Hang glider",
             output: (
                 item: Armor(Chest, Glider),
@@ -245,6 +323,23 @@
                 ('P', Block(Planks)),
             ],
             description: "",
+        ),
+        (
+            name: "Chisel",
+            output: (
+                item: Tool(21),
+                count: 1,
+            ),
+            pattern: [
+                "  I",
+                " P ",
+                "P  ",
+            ],
+            key: [
+                ('I', Resource(8)),
+                ('P', Block(Planks)),
+            ],
+            description: "Cycles a block's shape while Chisel Shapes is on.",
         ),
         (
             name: "Hand-wound induction coil",
@@ -1455,7 +1550,31 @@
                 (Resource(8), 2),
                 (Block(Planks), 3),
             ],
-            description: "Range 4 m · Harvest, replant · Output: touching chest",
+            description: "Range 4 m · Crops and tilled-bed saplings · Output: touching chest",
+        ),
+        (
+            name: "Mob grinder",
+            output: (
+                item: Block(MobGrinder),
+                count: 1,
+            ),
+            ingredients: [
+                (Resource(8), 3),
+                (Block(Cobblestone), 2),
+            ],
+            description: "Lure 10 m · Blades 1.5 m · Pair with a collector flower and chest",
+        ),
+        (
+            name: "Coal bloom",
+            output: (
+                item: Block(CoalBloom),
+                count: 1,
+            ),
+            ingredients: [
+                (Block(ImpChunk), 4),
+                (Block(WheatCrop), 1),
+            ],
+            description: "Plant on grass or dirt · Harvest: coal",
         ),
         (
             name: "Compost: water plants",
@@ -1538,6 +1657,26 @@
                 (Resource(11), 4),
             ],
             description: "Tilled bed · Harvest: iron dust",
+        ),
+        // Crop tier upgrade (parity L120): the seed sits in the centre, ringed by the
+        // next tier's harvest (iron dust) with a resonant crystal as the infusion crystal.
+        (
+            name: "Iron fern: upgrade",
+            output: (
+                item: Block(IronFern),
+                count: 1,
+            ),
+            pattern: [
+                "CD ",
+                "DSD",
+                " D ",
+            ],
+            key: [
+                ('C', Resource(5)),
+                ('D', Resource(11)),
+                ('S', Block(CoalBloom)),
+            ],
+            description: "Upgrade a coal bloom · Harvest: iron dust",
         ),
         (
             name: "Claim Stake",
@@ -1657,8 +1796,24 @@
             ],
             description: "",
         ),
+        (name: "Bind torch fuel", output: (item: Block(BoundTorch), count: 1), ingredients: [(Block(Torch), 1), (Resource(4), 2), (Resource(3), 1)], description: "Bind extra combustible fibre around a field torch. Stronger light; extinguishes in water."),
     ],
     bench: [
+        (name: "Stormglass Sabre", output: (item: Weapon(7), count: 1),
+            pattern: ["CEC", " E ", " GI"],
+            key: [('E', Resource(15)), ('G', Resource(6)), ('I', Resource(16)), ('C', Resource(5))],
+            description: "Shocks creatures; wet targets conduct stronger strikes."),
+        (name: "Venomthorn", output: (item: Weapon(8), count: 1),
+            pattern: ["WEW", " F ", " FB"],
+            key: [('E', Resource(15)), ('F', Resource(4)), ('W', Resource(18)), ('B', Resource(13))],
+            description: "Melee hits build poison on creatures."),
+        (
+            name: "Inferno Blade",
+            output: (item: Weapon(6), count: 1),
+            pattern: ["CEC", " E ", " GA"],
+            key: [('E', Resource(15)), ('G', Resource(23)), ('A', Resource(17)), ('C', Resource(19))],
+            description: "Melee hits set creatures alight.",
+        ),
         (
             name: "Steel plate",
             output: (
@@ -1668,7 +1823,19 @@
             ingredients: [
                 (Resource(15), 2),
             ],
-            description: "Slows sulfuric acid corrosion.",
+            description: "Blocks hedron exposure. Slows sulfuric acid corrosion.",
+        ),
+        (
+            name: "Window glass",
+            output: (
+                item: Block(WindowGlass),
+                count: 4,
+            ),
+            ingredients: [
+                (Block(StarGlass), 2),
+                (Block(SteelPlate), 1),
+            ],
+            description: "Blocks hedron exposure. Allows observation.",
         ),
         (
             name: "Clock",
@@ -1863,6 +2030,7 @@
             ],
             description: "Coke-bonded refractory. 35 bricks around a tuyere form a blast furnace.",
         ),
+        (name: "Forge iron torch", output: (item: Block(IronTorch), count: 1), ingredients: [(Block(BoundTorch), 1), (Resource(8), 2), (Resource(3), 2)], description: "Fit an iron fuel holder to a bound torch. Brightest torch tier; extinguishes in water."),
     ],
     crystal_tech: [
         (
@@ -2163,6 +2331,163 @@
             description: "",
         ),
         (
+            name: "Fried egg",
+            output: (
+                item: Food(FriedEgg),
+                count: 1,
+            ),
+            ingredients: [
+                (Food(Egg), 1),
+                (Resource(3), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Omelet",
+            output: (
+                item: Food(Omelet),
+                count: 1,
+            ),
+            ingredients: [
+                (Food(Egg), 2),
+                (Block(Onion), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Potato soup",
+            output: (
+                item: Food(PotatoSoup),
+                count: 2,
+            ),
+            ingredients: [
+                (Block(Potato), 2),
+                (Block(Cabbage), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Apple pie",
+            output: (
+                item: Food(ApplePie),
+                count: 1,
+            ),
+            ingredients: [
+                (Block(Apple), 2),
+                (Block(WheatCrop), 2),
+            ],
+            description: "",
+        ),
+        (
+            name: "Tomato soup",
+            output: (
+                item: Food(TomatoSoup),
+                count: 2,
+            ),
+            ingredients: [
+                (Block(Tomato), 2),
+                (Block(Onion), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Cabbage soup",
+            output: (
+                item: Food(CabbageSoup),
+                count: 2,
+            ),
+            ingredients: [
+                (Block(Cabbage), 2),
+                (Block(Onion), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Onion soup",
+            output: (
+                item: Food(OnionSoup),
+                count: 2,
+            ),
+            ingredients: [
+                (Block(Onion), 3),
+                (Block(Potato), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Berry jam",
+            output: (
+                item: Food(BerryJam),
+                count: 2,
+            ),
+            ingredients: [
+                (Block(SweetBerries), 2),
+                (Block(Sugarcane), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Berry pie",
+            output: (
+                item: Food(BerryPie),
+                count: 1,
+            ),
+            ingredients: [
+                (Block(SweetBerries), 2),
+                (Block(WheatCrop), 2),
+            ],
+            description: "",
+        ),
+        (
+            name: "Berry toast",
+            output: (
+                item: Food(BerryToast),
+                count: 1,
+            ),
+            ingredients: [
+                (Food(Bread), 1),
+                (Food(BerryJam), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Fish stew",
+            output: (
+                item: Food(FishStew),
+                count: 1,
+            ),
+            ingredients: [
+                (Food(CookedFish), 1),
+                (Block(Potato), 1),
+                (Block(Onion), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Mutton stew",
+            output: (
+                item: Food(MuttonStew),
+                count: 1,
+            ),
+            ingredients: [
+                (Food(CookedMutton), 1),
+                (Block(Potato), 1),
+                (Block(Onion), 1),
+            ],
+            description: "",
+        ),
+        (
+            name: "Cracked coconut",
+            output: (
+                item: Food(Coconut),
+                count: 2,
+            ),
+            ingredients: [
+                (Block(Coconut), 1),
+            ],
+            description: "",
+        ),
+        (
             name: "Copper chest",
             output: (
                 item: Block(ChestCopper),
@@ -2238,6 +2563,94 @@
                 (Block(GoldBlock), 1),
             ],
             description: "",
+        ),
+        (
+            name: "Torch (Charcoal)",
+            output: (
+                item: Block(Torch),
+                count: 4,
+            ),
+            pattern: ["C", "P"],
+            key: [
+                ('C', Resource(25)),
+                ('P', Block(Planks)),
+            ],
+            description: "",
+        ),
+    ],
+    // Appended after the existing crafting index, including machine recipes.
+    facility: [
+        (
+            name: "Exposure meter",
+            output: (item: Block(ExposureMeter), count: 1),
+            ingredients: [(Block(CopperBlock), 1), (Block(Clay), 1)],
+            description: "Measures local hedron exposure.",
+        ),
+        (
+            name: "Shield door",
+            output: (item: Block(ShieldDoor), count: 1),
+            ingredients: [(Block(SteelPlate), 2), (Resource(15), 1)],
+            description: "Blocks hedron exposure while closed.",
+        ),
+    ],
+    electrical: [
+        (
+            name: "Electrician’s Goggles",
+            output: (item: Armor(Head, Electrician), count: 1),
+            pattern: ["CWC", "G G"],
+            key: [('C', Resource(6)), ('W', Block(PowerCable)), ('G', Block(WindowGlass))],
+            description: "",
+        ),
+        (
+            name: "Thermoelectric hot block",
+            output: (item: Block(ThermalHotBlock), count: 2),
+            ingredients: [(Block(Hellstone), 2), (Resource(6), 1)],
+            description: "A solid hot interface for a thermoelectric generator. Pair with a cold block across the generator.",
+        ),
+        (
+            name: "Thermoelectric cold block",
+            output: (item: Block(ThermalColdBlock), count: 2),
+            ingredients: [(Block(Ice), 2), (Resource(6), 1)],
+            description: "A solid cold interface for a thermoelectric generator. Pair with a hot block across the generator.",
+        ),
+        (
+            name: "Soul vial",
+            output: (item: Bucket(2684354560), count: 1),
+            pattern: [" I ", "G G", " G "],
+            key: [('I', Resource(8)), ('G', Block(WindowGlass))],
+            description: "Use on an animal to capture it. Use the filled vial on the ground to release it into your herd.",
+        ),
+    ],
+    // Placed after every other recipe, derived machine kits included, so no
+    // saved recipe index moves. Add new rows at the end of this list only.
+    appended: [
+        (
+            name: "Hazmat hood",
+            output: (item: Armor(Head, Hazmat), count: 1),
+            pattern: ["PGP"],
+            key: [('P', Block(SteelPlate)), ('G', Block(WindowGlass))],
+            description: "Radiation: sealed as a full set.",
+        ),
+        (
+            name: "Hazmat suit",
+            output: (item: Armor(Chest, Hazmat), count: 1),
+            pattern: ["PCP", "PPP"],
+            key: [('P', Block(SteelPlate)), ('C', Block(Clay))],
+            description: "Radiation: sealed as a full set.",
+        ),
+        (
+            name: "Hazmat leggings",
+            output: (item: Armor(Legs, Hazmat), count: 1),
+            pattern: ["PCP", "P P"],
+            key: [('P', Block(SteelPlate)), ('C', Block(Clay))],
+            description: "Radiation: sealed as a full set.",
+        ),
+        (
+            name: "Hazmat boots",
+            output: (item: Armor(Feet, Hazmat), count: 1),
+            pattern: ["C C", "P P"],
+            key: [('P', Block(SteelPlate)), ('C', Block(Clay))],
+            description: "Radiation: sealed as a full set.",
         ),
     ],
 )

@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-sim-22",
+ "parity": [
+  "ENG-SIM-22"
+ ],
+ "note": "Switches water_drop_foam on then off via the systems op; an unknown id would error. Reply has no keyed lookup, so on/off is not asserted, only the source field.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "water_drop_foam": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 5
+  },
+  {
+   "op": "systems",
+   "set": {
+    "water_drop_foam": false
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

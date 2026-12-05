@@ -21,7 +21,7 @@
 // are capped, output is a small JSON schema, and a 429 is never retried: the provider is parked until its
 // stated reset and every later call returns at once without touching the network.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { providerLimitText } from "./parity-provider.mjs";
@@ -181,8 +181,9 @@ function parseJsonText(text) {
   return null;
 }
 
-async function callApi({ model, system, prompt, schema, maxOutputTokens, timeoutMs }) {
-  const body = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }],
+async function callApi({ model, system, prompt, schema, maxOutputTokens, timeoutMs, images = [] }) {
+  const pictures = images.map(f => ({ inlineData: { mimeType: /\.png$/i.test(f) ? "image/png" : "image/jpeg", data: readFileSync(f).toString("base64") } }));
+  const body = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [...pictures, { text: prompt }] }],
     generationConfig: { temperature: 0.2, maxOutputTokens, ...(schema ? { responseMimeType: "application/json", responseSchema: schema } : {}) } };
   const reply = await fetch(`${apiBase()}/models/${encodeURIComponent(model)}:generateContent`, { method: "POST",
     headers: { "x-goog-api-key": apiKey(), "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
@@ -199,9 +200,13 @@ async function callApi({ model, system, prompt, schema, maxOutputTokens, timeout
   return { text, usage };
 }
 
-function callAgy({ model, system, prompt, schema, timeoutMs }) {
+function callAgy({ model, system, prompt, schema, timeoutMs, images = [] }) {
   return new Promise((resolve, reject) => {
-    const whole = `${system}\n\n${prompt}`;
+    // Pictures: the CLI is an agent that can open files in its working directory (verified 2026-12-04 on Hydrogen
+    // low), so a call with pictures gets its own scratch directory holding copies named picture-N.
+    const names = images.map((f, i) => `picture-${i + 1}${/\.png$/i.test(f) ? ".png" : ".jpg"}`);
+    const look = names.length ? `Before answering, open and look at these image files in the current directory, in this order: ${names.join(", ")}. They are the pictures the text below refers to (picture 1 is ${names[0]}, and so on).\n\n` : "";
+    const whole = `${system}\n\n${look}${prompt}`;
     if (whole.length > AGY_PROMPT_CHARS) return reject(Error(`prompt is ${whole.length} chars; the agy backend takes at most ${AGY_PROMPT_CHARS}`));
     // Plan mode is the CLI's read-only mode; the sandbox and the empty working directory are the second guard.
     const args = ["-p", whole, "--output-format", "json", "--mode", "plan", "--sandbox", "--print-timeout", Math.ceil(timeoutMs / 1000) + "s"];
@@ -212,15 +217,17 @@ function callAgy({ model, system, prompt, schema, timeoutMs }) {
     // Never spend paid AI credits when the quota runs out (docs: useG1Credits, "AI Credit Overages").
     args.push("--settings", JSON.stringify({ useG1Credits: false }));
     // An empty scratch directory as cwd: the CLI is an agent, and it gets no tree to read or edit.
-    const cwd = file("agy-cwd"); mkdirSync(cwd, { recursive: true });
+    let cwd = file("agy-cwd"); mkdirSync(cwd, { recursive: true });
+    if (names.length) { cwd = mkdtempSync(path.join(cwd, "pictures-")); images.forEach((f, i) => copyFileSync(f, path.join(cwd, names[i]))); }
+    const tidy = () => { if (names.length) try { rmSync(cwd, { recursive: true, force: true }); } catch { /* windows may hold a handle briefly */ } };
     const child = spawn(agyPath(), args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     const kill = setTimeout(() => child.kill(), timeoutMs + 15_000);
     child.stdout.setEncoding("utf8").on("data", c => { out = (out + c).slice(-400_000); });
     child.stderr.setEncoding("utf8").on("data", c => { err = (err + c).slice(-2000); });
-    child.once("error", e => { clearTimeout(kill); reject(e); });
+    child.once("error", e => { clearTimeout(kill); tidy(); reject(e); });
     child.once("close", code => {
-      clearTimeout(kill);
+      clearTimeout(kill); tidy();
       if (providerLimitText.test(out.slice(-2000) + err) || /quota reached|resource.?exhausted|locked out/i.test(out.slice(-2000) + err)) {
         park(resetFrom(out.slice(-2000) + err, NaN, 6 * 3_600_000), "Antigravity CLI reported a usage limit");
         return reject(Error("usage limit: Antigravity quota; not retried"));
@@ -238,7 +245,8 @@ function callAgy({ model, system, prompt, schema, timeoutMs }) {
 
 // One question. Returns { ok, json, text, usage, model, backend, ms } or { ok: false, skipped | error }.
 // Never throws: a second opinion that is unavailable must not stop the caller's work.
-export async function askGoogle({ role = "strong", system, prompt, schema, purpose = "ask", maxOutputTokens = 4096, timeoutMs = 180_000 }) {
+// `images`: absolute paths of PNG or JPEG files the model should look at (both backends).
+export async function askGoogle({ role = "strong", system, prompt, schema, purpose = "ask", maxOutputTokens = 4096, timeoutMs = 180_000, images = [] }) {
   const blocked = googleBlocked();
   if (blocked) return { ok: false, skipped: blocked };
   if (system.length + prompt.length > MAX_PROMPT_CHARS) return { ok: false, error: `prompt is ${system.length + prompt.length} chars (cap ${MAX_PROMPT_CHARS}); send less` };
@@ -247,7 +255,7 @@ export async function askGoogle({ role = "strong", system, prompt, schema, purpo
   try {
     model = (await googleModels())[role === "cheap" ? "cheap" : "strong"];
     if (backend === "api" && !model) throw Error("no usable Gemini model in the live list; set AXIOM_GOOGLE_MODEL");
-    ({ text, usage } = await (backend === "api" ? callApi : callAgy)({ model, system, prompt, schema, maxOutputTokens, timeoutMs }));
+    ({ text, usage } = await (backend === "api" ? callApi : callAgy)({ model, system, prompt, schema, maxOutputTokens, timeoutMs, images }));
     ok = true;
   } catch (e) { error = String(e.message ?? e).slice(0, 400); usage = e.usage ?? usage; }
   const ms = Date.now() - started;

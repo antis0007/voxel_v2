@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in14fef3c6",
+ "parity": [
+  "ENG-ARCH-IN14FEF3C6"
+ ],
+ "note": "Tiered fluid: off-phase far cells defer without the far-window lock once tick is open (same admission); granular_quota.tiered_fluid_lockless_defers. Default off. 4-core ms+replay NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "tiered_fluid_cadence": true,
+   "expect": {
+    "tiered_fluid_cadence": true,
+    "tiered_fluid_lockless_defers": {
+     "ge": 0
+    },
+    "tiered_fluid_rewind.same": true
+   }
+  },
+  {
+   "op": "granular_quota",
+   "tiered_fluid_cadence": false,
+   "expect": {
+    "tiered_fluid_cadence": false,
+    "tiered_fluid_lockless_defers": 0
+   }
+  }
+ ]
+}

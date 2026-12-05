@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-inbf462cbd",
+ "parity": [
+  "ENG-ARCH-INBF462CBD"
+ ],
+ "note": "pref_probe sets/reports near_fine_first, coarse_within_64m, radius + scale self-check. Compiles only; MeasureTravel coarse 4-crossing on/off peak drop NOT measured.",
+ "steps": [
+  {
+   "op": "pref_probe",
+   "near_fine_first": false,
+   "expect": {
+    "near_fine_first": false,
+    "coarse_within_64m": 0,
+    "near_fine_radius_m": 64,
+    "near_selftest_adjacent": true,
+    "near_selftest_far": false
+   }
+  },
+  {
+   "op": "pref_probe",
+   "near_fine_first": true,
+   "expect": {
+    "near_fine_first": true
+   }
+  },
+  {
+   "op": "pref_probe",
+   "expect": {
+    "near_fine_first": true
+   }
+  },
+  {
+   "op": "pref_probe",
+   "near_fine_first": false,
+   "expect": {
+    "near_fine_first": false
+   }
+  }
+ ]
+}

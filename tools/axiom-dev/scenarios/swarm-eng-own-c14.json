@@ -1,0 +1,95 @@
+{
+ "id": "swarm-eng-own-c14",
+ "parity": [
+  "ENG-OWN-C14"
+ ],
+ "note": "Rule planes on: each crop growth stage also takes crop_draw (4) Moisture, so watered ground dries out; probe shows it. Default off = identical. Compile only; CHECK items NOT measured.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule planes true"
+  },
+  {
+   "op": "probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "plane": "Moisture",
+   "feed_aspect": 100,
+   "crop_stages": 2,
+   "expect": {
+    "plane_value": 92,
+    "plane_wet": true,
+    "plane_crop_drawn": 0,
+    "plane_has_rule": true
+   }
+  },
+  {
+   "op": "probe",
+   "position": [
+    64,
+    40,
+    64
+   ],
+   "plane": "Fertility",
+   "feed_aspect": 100,
+   "crop_stages": 1,
+   "expect": {
+    "plane_value": 92,
+    "plane_crop_drawn": 8
+   }
+  },
+  {
+   "op": "probe",
+   "position": [
+    128,
+    40,
+    128
+   ],
+   "plane": "Moisture",
+   "feed_aspect": 70,
+   "crop_stages": 2,
+   "expect": {
+    "plane_value": 62,
+    "plane_wet": false
+   }
+  },
+  {
+   "op": "probe",
+   "position": [
+    640,
+    80,
+    640
+   ],
+   "plane": "Moisture",
+   "crop_stages": 3,
+   "expect": {
+    "plane_value": 0,
+    "plane_crop_drawn": 0
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule planes false"
+  },
+  {
+   "op": "probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "plane": "Moisture",
+   "crop_stages": 2,
+   "expect": {
+    "plane_value": {
+     "le": 92
+    },
+    "plane_crop_drawn": 0,
+    "plane_wet": false
+   }
+  }
+ ]
+}

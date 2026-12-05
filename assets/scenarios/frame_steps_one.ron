@@ -1,0 +1,24 @@
+// Steps-per-frame replay check, reference run: one step per frame (today's
+// headless path, each step settles unbounded). Records a per-section hash every
+// tick into the summary `trace`; save that summary and point the
+// TraceMatches path in frame_steps_four.ron at it. Placed water uses the legacy
+// cellular path, the one the shared frame budget actually bounds.
+Scenario(
+    name: "frame_steps_one",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        MeasureCheckpoint(expect_equal: false),
+        Expect(Finite),
+    ],
+)

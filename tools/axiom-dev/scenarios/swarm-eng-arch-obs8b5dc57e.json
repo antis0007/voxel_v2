@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs8b5dc57e",
+ "parity": [
+  "ENG-ARCH-OBS8B5DC57E"
+ ],
+ "note": "New op chest_io_probe {pos:[x,y,z]} -> found,kind,enabled,mode,chest_feeder,processor,has_output,output_total,output_full_units,adjacent_chests,transfer_limit,interval. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "chest_io_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": false,
+    "transfer_limit": 16
+   }
+  }
+ ]
+}

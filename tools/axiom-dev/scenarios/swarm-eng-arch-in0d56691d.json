@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in0d56691d",
+ "parity": [
+  "ENG-ARCH-IN0D56691D"
+ ],
+ "note": "FineGovernorProbe reply echoes clamped narrow_after; governor/streak/tests already existed. Compiles; not measured; live step still ungoverned.",
+ "steps": [
+  {
+   "op": "fine_governor_probe",
+   "steps": 60,
+   "narrow_after": 3,
+   "expect": {
+    "narrow_after": 3,
+    "final_radius_m": 24
+   }
+  }
+ ]
+}

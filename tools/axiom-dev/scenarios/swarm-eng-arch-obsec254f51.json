@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obsec254f51",
+ "parity": [
+  "ENG-ARCH-OBSEC254F51"
+ ],
+ "note": "Op planet_climate {celsius?,heat01?} replies heat01_of_celsius, celsius_round_trip, celsius_delta, celsius_of_heat01, heat01_delta. Compiles; not run, round trip unmeasured.",
+ "steps": [
+  {
+   "op": "planet_climate",
+   "celsius": 15,
+   "heat01": 0.5,
+   "expect": {
+    "celsius_delta": {
+     "le": 0.01
+    },
+    "heat01_delta": {
+     "le": 0.01
+    }
+   }
+  }
+ ]
+}

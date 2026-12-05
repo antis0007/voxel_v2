@@ -38,8 +38,17 @@ const ENTER_MARGIN_M: f64 = crate::altitude::HYSTERESIS_M;
 pub const MU: f64 = 9.81 * atlas::RADIUS_M * atlas::RADIUS_M;
 /// Creative thrust per metre per second of the flight speed setting, per second.
 const CREATIVE_THRUST: f64 = 4.0;
-/// Suit thrust outside Creative, m/s².
-const SUIT_THRUST: f64 = 12.0;
+/// Suit thrust outside Creative, m/s². About 2 g: responsive manoeuvring
+/// near a station without overshooting a docking port.
+const SUIT_THRUST: f64 = 20.0;
+/// Holding Sprint outside Creative spools the drive: thrust doubles every
+/// this many seconds up to `DRIVE_MAX_THRUST`, so a hop to orbit or across
+/// the planet takes seconds while a tap stays gentle.
+const DRIVE_DOUBLING_S: f32 = 0.9;
+const DRIVE_MAX_THRUST: f64 = 4000.0;
+/// Flight-assist braking outside Creative: Dash cancels drift relative to
+/// the turning ground over about this many seconds, at least suit thrust.
+const SUIT_BRAKE_SECONDS: f64 = 1.5;
 /// Sprint doubles Creative thrust once per this many seconds held.
 const BOOST_DOUBLING_S: f32 = 1.0;
 /// Numeric ceiling on thrust, m/s²; no speed limit applies.
@@ -113,6 +122,76 @@ impl Orbit {
     }
 }
 
+/// Integer-only transfer planning between two circular orbits about home.
+/// Radii are whole metres from home's centre; times are whole milliseconds and
+/// angles whole millidegrees, so every client agrees on a window exactly.
+pub mod transfer {
+    const MU_INT: u128 = super::MU as u128;
+    /// pi as a ratio, accurate to 1e-9.
+    const PI_NUM: u128 = 355_113;
+    const PI_DEN: u128 = 113_000;
+
+    fn isqrt(n: u128) -> u128 {
+        if n < 2 {
+            return n;
+        }
+        let mut x = n;
+        let mut y = (x + 1) / 2;
+        while y < x {
+            x = y;
+            y = (x + n / x) / 2;
+        }
+        x
+    }
+
+    /// Half-period of an orbit with semi-major axis `a_m`, in milliseconds.
+    fn half_period_ms(a_m: u128) -> u128 {
+        let a3 = a_m.saturating_mul(a_m).saturating_mul(a_m);
+        let secs_milli = isqrt(a3.saturating_mul(1_000_000) / MU_INT.max(1));
+        secs_milli * PI_NUM / PI_DEN
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Window {
+        /// Coast time of the transfer half-ellipse, milliseconds.
+        pub transfer_ms: u64,
+        /// Angle the target must lead the ship at burn, millidegrees; negative when it must trail.
+        pub lead_mdeg: i64,
+        /// Wait until the next window, milliseconds, given the current lead.
+        pub wait_ms: u64,
+    }
+
+    /// Hohmann window from circular radius `r1_m` to `r2_m` when the target
+    /// currently leads the ship by `lead_now_mdeg` (0..360000).
+    pub fn window(r1_m: u64, r2_m: u64, lead_now_mdeg: i64) -> Option<Window> {
+        if r1_m == 0 || r2_m == 0 || r1_m == r2_m {
+            return None;
+        }
+        let (r1, r2) = (r1_m as u128, r2_m as u128);
+        let transfer = half_period_ms((r1 + r2) / 2);
+        let t_target = 2 * half_period_ms(r2);
+        let t_ship = 2 * half_period_ms(r1);
+        if t_target == 0 || t_ship == 0 {
+            return None;
+        }
+        let lead = (180_000 - (360_000 * transfer / t_target) as i128).rem_euclid(360_000);
+        // Synodic rate in millidegrees per second times 1000 to stay integral.
+        let rate = (360_000_000 / t_ship as i128 - 360_000_000 / t_target as i128).abs();
+        if rate == 0 {
+            return None;
+        }
+        let ship_ahead = t_ship < t_target;
+        let gap = if ship_ahead {
+            (lead_now_mdeg as i128 - lead).rem_euclid(360_000)
+        } else {
+            (lead - lead_now_mdeg as i128).rem_euclid(360_000)
+        };
+        // Closing a gap of `gap` mdeg at `rate` mdeg per second.
+        let wait = gap * 1_000_000 / rate;
+        Some(Window { transfer_ms: transfer as u64, lead_mdeg: lead as i64, wait_ms: wait as u64 })
+    }
+}
+
 /// One coasting step with a constant thrust acceleration: kick, drift, kick.
 pub fn integrate(pos: &mut DVec3, vel: &mut DVec3, thrust: DVec3, dt: f64) {
     let pull = |p: DVec3| {
@@ -151,7 +230,8 @@ fn near_structure(world: &crate::world::World, from: DVec3, to: DVec3) -> bool {
 fn thrust(player: &crate::player::Player, input: &crate::player::Input, creative: bool, boost_held: f32) -> f64 {
     let fine = if input.alt_down { 0.1 } else { 1.0 };
     if !creative {
-        return SUIT_THRUST * if input.sprint { 2.0 } else { 1.0 } * fine;
+        let ramp = if input.sprint { 2f64.powf(1.0 + f64::from(boost_held / DRIVE_DOUBLING_S).min(20.0)) } else { 1.0 };
+        return (SUIT_THRUST * ramp).min(DRIVE_MAX_THRUST) * fine;
     }
     let base = f64::from(crate::player::creative_flight::base_speed(&player.flight, input)) * CREATIVE_THRUST;
     let ramp = 2f64.powf(f64::from(boost_held / BOOST_DOUBLING_S).min(40.0));
@@ -206,7 +286,7 @@ pub fn step(player: &mut crate::player::Player, input: &crate::player::Input, wo
 
     let dt64 = f64::from(dt);
     let creative = world.rules.mode.creative_tools();
-    orbit.boost_held = if input.sprint && creative { orbit.boost_held + dt } else { 0.0 };
+    orbit.boost_held = if input.sprint { orbit.boost_held + dt } else { 0.0 };
     orbit.age += dt;
 
     let (sy, cy) = f64::from(player.yaw).sin_cos();
@@ -223,7 +303,7 @@ pub fn step(player: &mut crate::player::Player, input: &crate::player::Input, wo
         // Brake against the ground turning below: the speed the atlas shows.
         let ground = (orbit.pos - before * (rot.inverse() * orbit.pos)) / TICK_SECONDS;
         let drift = orbit.vel - ground;
-        let rate = if creative { (drift.length() / BRAKE_SECONDS).max(power) } else { power };
+        let rate = if creative { (drift.length() / BRAKE_SECONDS).max(power) } else { (drift.length() / SUIT_BRAKE_SECONDS).max(power) };
         push += -drift.normalize_or_zero() * rate.min(drift.length() / dt64.max(1e-6)).min(MAX_THRUST);
         if creative {
             // Creative holds station while braking instead of falling out of the sky.
@@ -247,7 +327,8 @@ pub fn step(player: &mut crate::player::Player, input: &crate::player::Input, wo
     place(player, rot, &mut orbit, scale);
     if leaving {
         release(player, rot, before, orbit, scale);
-        return false;
+        // This step already integrated dt. The receiving frame starts next tick.
+        return true;
     }
     player.orbit = Some(orbit);
     true
@@ -284,3 +365,7 @@ fn release(player: &mut crate::player::Player, rot: DQuat, before: DQuat, orbit:
     player.gravity_frame = Quat::IDENTITY;
     player.orbit = None;
 }
+
+#[cfg(test)]
+#[path = "orbit_tests.rs"]
+mod tests;

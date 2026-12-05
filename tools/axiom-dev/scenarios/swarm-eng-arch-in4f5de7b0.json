@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-in4f5de7b0",
+ "parity": [
+  "ENG-ARCH-IN4F5DE7B0"
+ ],
+ "note": "Planet terrain probe with seed+generator 737 and knickpoints_ab. It checks the reply has the bench, riser and low-hill counts, micro_step_density and deltas. Needs no loaded world.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 737,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 1024,
+   "step_m": 32,
+   "knickpoints_ab": true,
+   "expect": {
+    "knickpoints_ab.applies": true,
+    "knickpoints_ab.off.low_hill_samples": {
+     "ge": 0
+    },
+    "knickpoints_ab.on.low_hill_samples": {
+     "ge": 0
+    },
+    "knickpoints_ab.on.contact_bench_samples": {
+     "ge": 0
+    },
+    "knickpoints_ab.on.micro_step_density": {
+     "ge": 0
+    },
+    "knickpoints_ab.micro_step_density_delta": {
+     "ge": 0
+    },
+    "knickpoints_ab.delta.riser_fraction": {
+     "ge": -1
+    }
+   }
+  }
+ ]
+}

@@ -2,6 +2,9 @@
 //! each from its virtual eye into a pooled target, then composite with the veil.
 mod composite;
 mod scene;
+mod reflection;
+
+pub(crate) use composite::portal_flag_counters;
 
 use super::origin::RenderOrigin;
 use super::streaming::{ChunkCache, ChunkKey, chunk_bounds_sphere, extract_planes};
@@ -21,6 +24,7 @@ struct Root {
 pub struct Stage {
     composite: composite::Renderer,
     root: Option<Root>,
+    reflection: reflection::PlanarReflection,
     network: Network,
     revision: Option<u64>,
     plan: Plan,
@@ -37,6 +41,7 @@ impl Stage {
         Self {
             composite: composite::Renderer::new(device, camera_layout),
             root: None,
+            reflection: reflection::PlanarReflection::default(),
             network: Network::default(),
             revision: None,
             plan: Plan::default(),
@@ -144,7 +149,7 @@ impl Stage {
         self.draws.push(Vec::new());
         for view in self.plan.views.iter().skip(1) {
             let Some(exit) = exit_plane(&self.network, view) else { self.draws.push(Vec::new()); continue };
-            let list = draw_list(cache, view, exit, root.scale);
+            let list = draw_list(cache, &view.camera, exit, root.scale, f32::INFINITY);
             coords.extend(list.iter().map(|k| k.coord));
             self.draws.push(list);
         }
@@ -154,8 +159,15 @@ impl Stage {
     /// Camera uniform for a destination view, derived from the primary one so
     /// lighting, weather and coverage terms match.
     pub(super) fn camera_uniform(&self, view: &View) -> Option<CameraUniform> {
+        let mut uniform = self.virtual_uniform(&view.camera, exit_plane(&self.network, view)?)?;
+        if let Some(id) = view.portal_id {
+            uniform.eye_from_origin[3] = crate::world::portals::astral::view_mood(id);
+        }
+        Some(uniform)
+    }
+
+    fn virtual_uniform(&self, camera: &Camera, plane: ClipPlane) -> Option<CameraUniform> {
         let root = self.root.as_ref()?;
-        let camera = &view.camera;
         let eye = camera.eye.as_vec3();
         let residual = (camera.eye - eye.as_dvec3()).as_vec3();
         let rotation = camera.rotation.as_quat();
@@ -166,7 +178,6 @@ impl Stage {
         let up = rotation * Vec3::Y;
         let right = forward.cross(up).normalize() / projection.x_axis.x;
         let ray_up = right.normalize().cross(forward) / projection.y_axis.y;
-        let plane = exit_plane(&self.network, view)?;
         let mut u = root.uniform;
         u.view_proj = view_proj.to_cols_array_2d();
         u.prev_view_proj = u.view_proj;
@@ -178,7 +189,8 @@ impl Stage {
         u.ray_up = [ray_up.x, ray_up.y, ray_up.z, projection.w_axis.z];
         u.world_params[2] = 0.0;
         u.eye_from_origin = root.origin.eye_uniform(camera.eye, f64::from(root.scale), residual).extend(0.0).to_array();
-        u.portal_clip = plane.relative_to(camera.eye);
+        u.portal_clip = plane.relative_to(eye.as_dvec3());
+        u.reflection_plane = [0.0; 4];
         Some(u)
     }
 }
@@ -205,8 +217,7 @@ pub fn veil_strength() -> f32 {
 }
 
 /// Published chunks in the virtual frustum and in front of the exit plane.
-fn draw_list(cache: &ChunkCache, view: &View, exit: ClipPlane, scale: f32) -> Vec<ChunkKey> {
-    let camera = &view.camera;
+fn draw_list(cache: &ChunkCache, camera: &Camera, exit: ClipPlane, scale: f32, reach_m: f32) -> Vec<ChunkKey> {
     let eye = (camera.eye / f64::from(scale)).as_vec3();
     let rotation = camera.rotation.as_quat();
     let p = camera.projection;
@@ -234,7 +245,9 @@ fn draw_list(cache: &ChunkCache, view: &View, exit: ClipPlane, scale: f32) -> Ve
             && coverage.contains_column(coord.x, coord.z))
         .filter(|(coord, _)| {
             let (center, radius) = chunk_bounds_sphere(**coord);
-            planes[..4].iter().all(|pl| pl.truncate().dot(center) + pl.w >= -radius)
+            let max_distance = reach_m / scale + radius;
+            center.distance_squared(eye) <= max_distance * max_distance
+                && planes[..4].iter().all(|pl| pl.truncate().dot(center) + pl.w >= -radius)
                 && (center - exit_point).dot(exit_normal) >= -radius
         })
         .map(|(&coord, mesh)| ChunkKey { coord, lod: mesh.lod })

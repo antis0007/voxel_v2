@@ -9,11 +9,20 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 fn main() {
     // Keep the failure text in the report instead of a second copy on stderr.
     std::panic::set_hook(Box::new(|_| {}));
-    let checks: [(&str, fn()); 4] = [
+    let checks: [(&str, fn()); 7] = [
         ("assets/materials.ron", || drop(engine_content::MATERIAL_TABLE.len())),
         ("assets/reactions.ron", || drop(engine_content::reactions::ROWS.len())),
         ("assets/environment.ron", || drop(&*engine_content::environment::DEFINITIONS)),
-        ("portal layout", || drop(&*engine_content::portal_layout::LAYOUT)),
+        ("assets/mana_sources.ron", || drop(&*engine_content::mana_sources::TABLE)),
+        ("assets/aura.ron", || drop(&*engine_content::aura::DIALS)),
+        ("assets/entity_anim.ron", || drop(&*engine_content::entity_anim::ENTITY_ANIM)),
+        ("portal layout", || {
+            let errors = engine_content::portal_layout::authored_errors();
+            if !errors.is_empty() {
+                panic!("{}", errors.join("; "));
+            }
+            drop(&*engine_content::portal_layout::LAYOUT)
+        }),
     ];
     let mut failed = 0;
     for (name, load) in checks {

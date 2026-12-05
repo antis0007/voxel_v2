@@ -1,0 +1,43 @@
+{
+ "id": "swarm-eng-arch-inb9379f02",
+ "parity": [
+  "ENG-ARCH-INB9379F02"
+ ],
+ "note": "Opt-in low_spec far table (switch VOXEL_LOW_SPEC_FAR_TABLE=1) raises distance LOD 1 tier earlier past 64m; default unchanged. Hysteresis stateless yet; bytes/chunk + mesh waits NOT measured",
+ "steps": [
+  {
+   "op": "far_region_probe",
+   "dist": 2,
+   "expect": {
+    "low_spec_desired": 1,
+    "desired_far_step": 0,
+    "low_spec_steps": 3,
+    "low_spec_hysteresis": 2,
+    "rule_count": 3
+   }
+  },
+  {
+   "op": "far_region_probe",
+   "dist": 1,
+   "expect": {
+    "low_spec_desired": 0
+   }
+  },
+  {
+   "op": "far_region_probe",
+   "dist": 24,
+   "expect": {
+    "low_spec_desired": 2,
+    "desired_far_step": 1
+   }
+  },
+  {
+   "op": "far_region_probe",
+   "dist": 48,
+   "expect": {
+    "low_spec_desired": 3,
+    "desired_far_step": 2
+   }
+  }
+ ]
+}

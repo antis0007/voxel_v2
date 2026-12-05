@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-indd0c0aef",
+ "parity": [
+  "ENG-ARCH-INDD0C0AEF"
+ ],
+ "note": "--pacer-shadow-cutout-cull multidraw path: cascade1 drops tufts >64m+halfdiag from two-sided lane, counted in culled_tufts. Far depth-only split todo. Shadow ms/p95/p99 NOT measured",
+ "steps": [
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "adaptive_budget.shadow_cutout_cull.enabled": false,
+    "adaptive_budget.shadow_cutout_cull.active": false,
+    "adaptive_budget.shadow_cutout_cull.culled_tufts": 0
+   }
+  }
+ ]
+}

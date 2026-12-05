@@ -1,5 +1,6 @@
 //! Online sessions through a lobby. The lobby lists hosts, answers searches and relays bytes.
 
+pub mod policy;
 pub mod relay;
 pub mod wire;
 

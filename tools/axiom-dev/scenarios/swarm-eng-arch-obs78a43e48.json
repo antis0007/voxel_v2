@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-obs78a43e48",
+ "parity": [
+  "ENG-ARCH-OBS78A43E48"
+ ],
+ "note": "pile_probe halts at first Meltdown; adds ticks_run and melt_tick reply fields so heat reads 1000. Compiles; NOT run.",
+ "steps": [
+  {
+   "op": "pile_probe",
+   "heat": 990,
+   "fuel": 64,
+   "water": 0,
+   "energy": 0,
+   "adjacent": 0,
+   "ticks": 400,
+   "expect": {
+    "melted_down": true,
+    "status": "Meltdown",
+    "heat": 1000,
+    "melt_tick": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

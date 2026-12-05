@@ -1,0 +1,9 @@
+// Single balance profile. Percent multipliers; 100 = unchanged.
+(
+    cable_capacity_percent: 100,
+    cable_loss_percent: 100,
+    gear_loss_percent: 100,
+    transformer_rate_percent: 100,
+    generator_output_percent: 100,
+    machine_speed_percent: 100,
+)

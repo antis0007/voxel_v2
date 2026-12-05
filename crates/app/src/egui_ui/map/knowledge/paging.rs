@@ -103,7 +103,10 @@ impl Knowledge {
             .as_ref()
             .is_some_and(|job| wait || job.is_finished())
         {
-            match self.pager.job.take().unwrap().join() {
+            let Some(job) = self.pager.job.take() else {
+                return;
+            };
+            match job.join() {
                 Ok(Completed::Written(pages)) => {
                     if pages.is_empty() {
                         self.pager.error = true;

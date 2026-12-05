@@ -88,7 +88,7 @@ pub(super) fn paste(ui: &mut egui::Ui, ed: &mut Editor, action: &mut UiAction) {
         if ui.button("Load").clicked() {
             *ok = parsed.is_some();
             if let Some(d) = parsed {
-                *action = UiAction::Chip(Action::NewProject(d.name.clone(), d));
+                *action = UiAction::chip(Action::NewProject(d.name.clone(), d));
             }
         }
     });

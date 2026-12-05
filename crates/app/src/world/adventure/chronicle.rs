@@ -51,14 +51,16 @@ pub fn grant(world: &mut World, id: usize) -> bool {
     if !(11..INSCRIPTIONS.len()).contains(&id) || world.progression.lore & (1 << id) != 0 {
         return false;
     }
+    let Some(entry) = INSCRIPTIONS.get(id) else {
+        return false;
+    };
     world.progression.lore |= 1 << id;
     world.adventure.discoveries |= 1 << id;
-    world.adventure.spell_log.add(INSCRIPTIONS[id].spell);
+    world.adventure.spell_log.add(entry.spell);
     crate::world::progression::grant_xp(world, if id == 13 { 40 } else { 25 });
-    world.expedition.say(format!(
-        "{} · {}",
-        INSCRIPTIONS[id].name, INSCRIPTIONS[id].benefit
-    ));
+    world
+        .expedition
+        .say(format!("{} · {}", entry.name, entry.benefit));
     true
 }
 
@@ -92,8 +94,9 @@ fn target(world: &World, player: &Player) -> Option<usize> {
 
 pub fn prompt(world: &World, player: &Player) -> Option<Prompt> {
     let id = target(world, player)?;
+    let title = INSCRIPTIONS.get(id)?.name;
     Some(Prompt {
-        title: INSCRIPTIONS[id].name,
+        title,
         action: "[F] Read",
     })
 }
@@ -104,6 +107,8 @@ pub fn interact(world: &mut World, player: &Player) -> bool {
     };
     if id >= 15 { grant(world, 11); }
     grant(world, id);
-    world.expedition.say(history(id).unwrap());
+    if let Some(text) = history(id) {
+        world.expedition.say(text);
+    }
     true
 }

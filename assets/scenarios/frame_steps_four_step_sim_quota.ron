@@ -1,0 +1,26 @@
+// Steps-per-frame replay check with the `fixed_step_sim_quota` world system on: the same
+// edits as frame_steps_one_step_sim_quota.ron, but four steps per frame. With the system
+// on, every 120 Hz step gets the same counted fluid/thermal/rigid caps and the frame budget
+// has no wall deadline, so TraceMatches should report no diverging tick.
+Scenario(
+    name: "frame_steps_four_step_sim_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedStepSimQuota(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Place(offset: (2, 4, 0), block: "Sand"),
+        Place(offset: (2, 5, 0), block: "Sand"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_step_sim_quota.ron")),
+    ],
+)

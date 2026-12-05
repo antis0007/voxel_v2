@@ -56,7 +56,7 @@ impl StagedChunk {
 
 fn chunk_bytes(data: &ChunkData) -> usize {
     data.blocks.len() * size_of::<BlockId>()
-        + data.light.len()
+        + data.light.reserved_bytes()
         + data.torches.capacity() * (size_of::<IVec3>() + 1) * 2
 }
 

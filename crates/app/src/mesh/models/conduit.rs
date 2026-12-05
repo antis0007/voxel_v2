@@ -1,7 +1,7 @@
 //! Conduits from voxel assets (cables 16 per metre, pipes 8) (`assets/models/factory`): a thin arm
 //! per connection, a junction block where the run bends or branches, framed
 //! sockets on faces with no arm, and a flange where an arm enters a machine.
-use super::Model;
+use super::{Model, posed};
 use super::voxel_asset::{Tint, VoxelModel};
 use crate::world::{World, factory::{DIRS, Kind, Node}};
 use glam::{IVec3, Quat, Vec3};
@@ -70,17 +70,28 @@ fn tint(n: &Node) -> Tint {
 
 /// `near` selects the voxel model; far runs are one box per arm.
 pub(super) fn draw(mesh: &mut Model, world: &World, p: IVec3, n: &Node, o: Vec3, step: i32, near: bool) {
-    let set: &Set = match n.kind {
-        Kind::Cable => &CABLE,
-        Kind::FluidPipe => &FLUID,
-        _ => &PIPE,
-    };
-    let tint = tint(n);
     let target = |side: usize| world.factory.nodes.get(&(p + DIRS[side] * step));
-    let joins = |side: usize| world.factory.conduit_join(p, side, step);
-    let arms: Vec<usize> = (0..6).filter(|s| joins(*s)).collect();
-    let straight = arms.len() == 2 && arms[0] ^ 1 == arms[1];
+    let mask = (0..6).filter(|&side| world.factory.conduit_join(p, side, step))
+        .fold(0u8, |mask, side| mask | (1 << side));
+    let arms = || (0..6).filter(|&side| mask & (1 << side) != 0);
     let c = o + Vec3::splat(0.5);
+
+    if n.kind == Kind::Cable && world.inventory.electrician_goggles() {
+        if mask == 0 {
+            if let Some(reading) = world.factory.conductor_reading(p, None) {
+                mesh.cuboid(c, Vec3::splat(0.16), Quat::IDENTITY, reading.status().1, 0.0);
+            }
+        }
+        for side in arms() {
+            if let Some(reading) = world.factory.conductor_reading(p, Some(side)) {
+                let dir = DIRS[side].as_vec3();
+                let size = dir.abs() * 0.504 + (Vec3::ONE - dir.abs()) * 0.16;
+                mesh.cuboid(c + dir * 0.25, size, Quat::IDENTITY, reading.status().1,
+                    if reading.flow > 0 { 1.15 } else { 0.0 });
+            }
+        }
+        return;
+    }
 
     if !near {
         // Matches the near tube: pipes 0.5 m, fluid 0.25 m, cables a 1/8 m core.
@@ -89,23 +100,45 @@ pub(super) fn draw(mesh: &mut Model, world: &World, p: IVec3, n: &Node, o: Vec3,
             Kind::Cable => 0.0625,
             _ => 0.125,
         };
-        for &s in &arms {
-            let dir = DIRS[s].as_vec3();
-            let size = dir.abs() * 0.5 + (Vec3::ONE - dir.abs()) * (half * 2.0);
-            mesh.cuboid(c + dir * 0.25, size, Quat::IDENTITY, STEEL, 0.0);
+        let draw_arms = |shape: &mut Model, center: Vec3| {
+            for side in arms() {
+                let dir = DIRS[side].as_vec3();
+                let size = dir.abs() * 0.5 + (Vec3::ONE - dir.abs()) * (half * 2.0);
+                shape.cuboid(center + dir * 0.25, size, Quat::IDENTITY, STEEL, 0.0);
+            }
+        };
+        if !super::share_factory_geometry() {
+            draw_arms(mesh, c);
+        } else if mask != 0 {
+            let surface = mesh.surface_kind;
+            let key = posed::key(&[0x434f_4e44, surface.to_bits(), n.kind as u32, u32::from(mask)]);
+            let range = posed::intern(key, || {
+                let mut shape = Model::with_vertices(1.0, Vec::new());
+                shape.surface_kind = surface;
+                draw_arms(&mut shape, Vec3::ZERO);
+                shape.vertices
+            });
+            posed::place(mesh, range, Quat::IDENTITY, c);
         }
         return;
     }
 
+    let set: &Set = match n.kind {
+        Kind::Cable => &CABLE,
+        Kind::FluidPipe => &FLUID,
+        _ => &PIPE,
+    };
+    let tint = tint(n);
+    let straight = matches!(mask, 0b000011 | 0b001100 | 0b110000);
     let turn = |s: usize| Quat::from_rotation_arc(Vec3::X, DIRS[s].as_vec3());
     if !straight {
         set.hub.draw(mesh, o, Quat::IDENTITY, &tint);
-        for s in (0..6).filter(|s| !arms.contains(s)) {
+        for s in (0..6).filter(|s| mask & (1 << s) == 0) {
             set.socket.draw(mesh, o, turn(s), &tint);
         }
     }
     let extractor = n.kind == Kind::Pipe && (n.mode == 1 || n.mode == 2);
-    for &s in &arms {
+    for s in arms() {
         let q = turn(s);
         if n.kind == Kind::Pipe && n.activity > 0.0 {
             // Flow: a brightness wave whose phase advances with cell position
@@ -126,13 +159,17 @@ pub(super) fn draw(mesh: &mut Model, world: &World, p: IVec3, n: &Node, o: Vec3,
         } else {
             set.joint.draw(mesh, o, q, &tint);
         }
-        if n.activity > 0.0 && n.kind != Kind::Pipe {
-            let travel = (world.adventure.time * 1.8).fract() * 0.4 + 0.05;
+        let flow = (n.kind == Kind::Cable).then(|| n.cable_trace.map_or(0, |trace| trace[s]));
+        if n.activity > 0.0 && n.kind != Kind::Pipe && flow != Some(0) {
+            let phase = (world.adventure.time * 1.8).fract();
+            let travel = if flow.is_some_and(|flow| flow < 0) { 1.0 - phase } else { phase };
+            let travel = travel * 0.4 + 0.05;
             let dir = DIRS[s].as_vec3();
             let bead = if n.kind == Kind::Cable { [0.2, 0.9, 1.0] } else { [0.55, 0.85, 1.0] };
             // The cable pulse sits just proud of its 1/8 m core.
             let size = if n.kind == Kind::Cable { 0.14 } else { 0.125 };
-            mesh.cuboid(c + dir * travel, Vec3::splat(size), Quat::IDENTITY, bead, n.activity * 1.8);
+            let brightness = flow.map_or(1.0, |flow| (f32::from(flow.abs()) / 6.0).clamp(0.25, 1.0));
+            mesh.cuboid(c + dir * travel, Vec3::splat(size), Quat::IDENTITY, bead, n.activity * brightness * 1.8);
         }
     }
 }

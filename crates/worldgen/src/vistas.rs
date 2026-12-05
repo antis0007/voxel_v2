@@ -198,6 +198,12 @@ pub fn span_soffit(cfg:&WorldSampleConfig,x:f32,z:f32)->Option<f32>{
     let (across,_,soffit)=s.arch(a,b);
     (across<2.0).then_some(s.base+soffit)
 }
+/// Whether `priority_block` or `block` can return anything in voxel column
+/// (x, z): both stop at this same height-free lookup at the voxel centre.
+pub(crate) fn reaches_column(cfg:&WorldSampleConfig,x:i32,z:i32)->bool{
+    let v=cfg.voxel_meters();
+    active(cfg)&&at(cfg,(x as f32+0.5)*v,(z as f32+0.5)*v).is_some()
+}
 pub fn priority_block(cfg:&WorldSampleConfig,p:IVec3,column:crate::ColumnSample)->Option<B>{
     if cfg.generator_version<96||!active(cfg){return None;}
     let m=(p.as_vec3()+Vec3::splat(0.5))*cfg.voxel_meters();

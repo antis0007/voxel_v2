@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-ind3c0af94",
+ "parity": [
+  "ENG-ARCH-IND3C0AF94"
+ ],
+ "note": "Benchmark summary prints a [benchmark] applied line with live ground detail/horizon/budgets/full flag. Owner: terrain ms + triangles with VOXEL_BENCH_FULL_PROFILE on vs off, NOT measured",
+ "steps": [
+  {
+   "op": "switches",
+   "expect": {
+    "bench_profile.matches_weak": true,
+    "bench_profile.full": false,
+    "bench_profile.horizon_m": 2048
+   }
+  }
+ ]
+}

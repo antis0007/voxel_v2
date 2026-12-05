@@ -38,6 +38,75 @@ pub fn apply_role(n: &mut Node, face: u8, role: u8) -> bool {
     true
 }
 
+/// Colour channel (0 = any, 1..=3 = named channel) of one face, in bits 12..24 of `faces`.
+pub fn channel(n: &Node, face: usize) -> u8 {
+    ((n.faces >> (12 + face * 2)) & 3) as u8
+}
+
+/// Wrench cycle for the channel of one face.
+pub fn cycle_channel(n: &mut Node, face: u8) -> bool {
+    if face >= 6 || n.kind.conduit() || n.kind.structural() {
+        return false;
+    }
+    let shift = 12 + u32::from(face) * 2;
+    let next = (((n.faces >> shift) & 3) + 1) & 3;
+    n.faces = (n.faces & !(3u32 << shift)) | (next << shift);
+    true
+}
+
+/// True when two faces may exchange items: either side on channel 0 matches any.
+pub fn channels_match(a: &Node, af: usize, b: &Node, bf: usize) -> bool {
+    let (x, y) = (channel(a, af), channel(b, bf));
+    x == 0 || y == 0 || x == y
+}
+
+/// Controller action: select one face's channel directly (0..=3). Rejects
+/// conduits, structural nodes and out-of-range requests; returns whether it changed.
+pub fn select_channel(n: &mut Node, face: u8, ch: u8) -> bool {
+    if face >= 6 || ch > 3 || n.kind.conduit() || n.kind.structural() || channel(n, face as usize) == ch {
+        return false;
+    }
+    let shift = 12 + u32::from(face) * 2;
+    n.faces = (n.faces & !(3u32 << shift)) | (u32::from(ch) << shift);
+    true
+}
+
+/// Sorter lock bit of one face (bits 24..30 of `faces`; 0 on old saves). A locked
+/// face passes only the item that `sorter_allows` is given as its configured item.
+pub fn sorter_locked(n: &Node, face: usize) -> bool {
+    face < 6 && (n.faces >> (24 + face)) & 1 != 0
+}
+
+/// Toggle the sorter lock of one face. Rejects conduits and structural nodes.
+pub fn toggle_sorter(n: &mut Node, face: u8) -> bool {
+    if face >= 6 || n.kind.conduit() || n.kind.structural() {
+        return false;
+    }
+    n.faces ^= 1u32 << (24 + u32::from(face));
+    true
+}
+
+/// Whether `item` may cross a face: unlocked faces pass everything, locked ones
+/// only the configured item.
+pub fn sorter_allows(n: &Node, face: usize, configured: Option<u32>, item: u32) -> bool {
+    !sorter_locked(n, face) || configured == Some(item)
+}
+
+/// Filter predicate: None admits everything, Some(id) only that exact item.
+pub fn filter_admits(filter: Option<usize>, item: usize) -> bool {
+    filter.is_none_or(|f| f == item)
+}
+
+/// Per-channel work quota: a match that has already moved `moved` items this
+/// step on a named channel is refused once `quota` is reached (channel 0 is unmetered).
+pub fn channel_within_quota(a: &Node, af: usize, b: &Node, bf: usize, moved: u32, quota: u32) -> bool {
+    if !channels_match(a, af, b, bf) {
+        return false;
+    }
+    let ch = channel(a, af).max(channel(b, bf));
+    ch == 0 || moved < quota
+}
+
 /// Sets one item face and marks the networks dirty.
 pub fn set_face(world: &mut World, p: IVec3, face: u8, role: u8) -> bool {
     let ok = world
@@ -56,10 +125,27 @@ pub fn set_face(world: &mut World, p: IVec3, face: u8, role: u8) -> bool {
     true
 }
 
+/// Why a face refuses an item move, naming the face and the failing predicate.
+/// `outgoing` is true when the item leaves the node through `face`.
+/// `None` means the face role permits the move.
+pub fn face_block_reason(n: &Node, face: usize, outgoing: bool) -> Option<String> {
+    if face >= 6 {
+        return None;
+    }
+    let r = role(n, face);
+    let (blocked, why) = match (r, outgoing) {
+        (Role::Off, _) => (true, "face is off"),
+        (Role::In, true) => (true, "face is input only"),
+        (Role::Out, false) => (true, "face is output only"),
+        _ => (false, ""),
+    };
+    blocked.then(|| format!("{} face blocked: {}", FACE_NAME[face], why))
+}
+
 pub const SIDE_BITS: u32 = (1 << 6) - 1;
 
 pub fn is_conduit(kind: Kind) -> bool {
-    super::ports::conduit(kind).is_some()
+    kind.tower_tier().is_none() && super::ports::conduit(kind).is_some()
 }
 
 impl Factory {
@@ -86,6 +172,12 @@ impl Factory {
             return false;
         }
         if !super::ports::accepts(node.kind, other.kind) { return false; }
+        if let Some(tier) = other.kind.tower_tier() {
+            return node.kind == Kind::Cable && node.upgrade == tier && other.enabled;
+        }
+        if node.kind == Kind::Cable && !super::residential::accepts_tier(other.kind, node.upgrade) {
+            return false;
+        }
         if node.kind == Kind::ExhaustDuct { return true; }
         if other.kind == node.kind {
             return node.kind != Kind::Cable || node.upgrade == other.upgrade;
@@ -99,7 +191,9 @@ impl Factory {
 pub fn side_toward(world: &World, cell: IVec3, front: IVec3) -> Option<(IVec3, u8)> {
     let size = step(world);
     let p = anchor(cell, size);
-    if !is_conduit(world.factory.nodes.get(&p)?.kind) {
+    let n = world.factory.nodes.get(&p)?;
+    // Filtered machines also take face aim, for the sorter lock.
+    if !is_conduit(n.kind) && !(n.filter.is_some() && !n.kind.structural()) {
         return None;
     }
     let out = front - cell;
@@ -127,6 +221,16 @@ pub fn toggle_side(world: &mut World, p: IVec3, side: u8) -> bool {
     let Some(n) = world.factory.nodes.get_mut(&p) else {
         return false;
     };
+    if !is_conduit(n.kind) && side < 6 && world.rules.systems.enabled("automation") {
+        if !toggle_sorter(n, side) {
+            return false;
+        }
+        let locked = sorter_locked(n, side as usize);
+        world
+            .expedition
+            .say(if locked { "Face filter on." } else { "Face filter off." });
+        return true;
+    }
     if !is_conduit(n.kind) || side >= 6 {
         return false;
     }

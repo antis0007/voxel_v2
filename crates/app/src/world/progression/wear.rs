@@ -31,10 +31,10 @@ impl Slot {
     }
 
     pub fn from_code(code: u8) -> Option<Self> {
-        use crate::world::inventory::{CRAFT_SLOTS, EQUIP_SLOTS, HOTBAR_SLOTS, PACK_SLOTS};
+        use crate::world::inventory::{CRAFT_SLOTS, EQUIP_SLOTS, HOTBAR_SLOTS, MAX_PACK_SLOTS};
         Some(match code {
             c if (c as usize) < HOTBAR_SLOTS => Self::Hotbar(c),
-            c if (32..32 + PACK_SLOTS as u8).contains(&c) => Self::Pack(c - 32),
+            c if (32..32 + MAX_PACK_SLOTS as u8).contains(&c) => Self::Pack(c - 32),
             c if (96..96 + EQUIP_SLOTS as u8).contains(&c) => Self::Equipment(c - 96),
             120 => Self::Offhand,
             121 => Self::Cursor,
@@ -78,11 +78,11 @@ impl Slot {
     }
 }
 
-fn slots() -> impl Iterator<Item = Slot> {
-    use crate::world::inventory::{CRAFT_SLOTS, EQUIP_SLOTS, HOTBAR_SLOTS, PACK_SLOTS};
+fn slots(pack_slots: usize) -> impl Iterator<Item = Slot> {
+    use crate::world::inventory::{CRAFT_SLOTS, EQUIP_SLOTS, HOTBAR_SLOTS};
     (0..HOTBAR_SLOTS as u8)
         .map(Slot::Hotbar)
-        .chain((0..PACK_SLOTS as u8).map(Slot::Pack))
+        .chain((0..pack_slots as u8).map(Slot::Pack))
         .chain((0..EQUIP_SLOTS as u8).map(Slot::Equipment))
         .chain([Slot::Offhand, Slot::Cursor])
         .chain((0..CRAFT_SLOTS as u8).map(Slot::CraftGrid))
@@ -103,7 +103,7 @@ pub struct Wear {
 }
 
 fn durable(inv: &SurvivalInventory) -> Vec<(Slot, Item)> {
-    slots()
+    slots(inv.pack.len())
         .filter_map(|s| s.get(inv).map(|st| (s, st.item)))
         .filter(|(_, item)| table::max_durability(*item).is_some())
         .collect()

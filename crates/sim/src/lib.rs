@@ -5,18 +5,22 @@
 //! blocks, driven only by the packed material table. `pinned` holds every definition that fixes
 //! the result. See docs/adr/0007-bricks-and-scale.md and docs/adr/0008-ca-determinism.md.
 mod anchors;
+pub mod kernel_pool;
 pub mod atmosphere;
 pub mod environment;
+pub mod radiation;
 mod cell;
 mod codec;
 mod dam_break;
 mod digest;
+mod dimension;
 mod fine;
 mod matter;
 mod matter_jobs;
 mod kernel;
 mod offload;
 mod pinned;
+mod planes;
 mod react;
 mod replay;
 mod rules;
@@ -45,6 +49,7 @@ pub use cell::{
 pub use codec::CheckpointError;
 pub use dam_break::{DAM_BREAK_200K, DamBreak};
 pub use digest::{RegionDigest, brick_hash, step_tracked};
+pub use dimension::{DimensionGate, DimensionState, can_enter, dimension_tick};
 pub use fine::{
     BLOCK_UNITS, Collapse, FINE_CELLS, FINE_SIZE, FineStore, SUB_BRICK_BYTES, collapsed,
 };
@@ -54,6 +59,7 @@ pub use matter::{
 };
 pub use matter_jobs::{FineJob, FineJobs, FineJobStats, FineRegion};
 pub use replay::{Action, RunCheckpoint, decode_log, encode_log, run_log};
+pub use planes::{Plane, PlaneBudgetFull, PlaneManager, PlaneMask, PlaneReplay, PlaneRule, PlaneStore};
 pub use store::{BrickStore, NO_SLOT, PoolFull};
 pub use kernel::{StepStats, set_kernel_workers, step, step_skipping, step_with};
 pub use offload::{PhaseBlocks, gather, scatter};

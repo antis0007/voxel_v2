@@ -3,11 +3,13 @@
 //!
 //! ```text
 //! planet_lab <command> [--option value]...
-//!   patch   top-down window            --side 512 --px 768 --layer shaded|cover|slope|height|detail
+//!   patch   top-down window            --side 512 --px 768 --layer shaded|cover|slope|height|detail|temp-annual|temp-cold|temp-warm|temp-range|wet
 //!   view    eye-level perspective      --alt 1.7 --yaw 0 --pitch -5 --fov 70 --size 960x540
 //!   globe   whole planet, orthographic --lon 0 --lat 0 --size 900 --phase 30
-//!                                      --layer shaded|height|tectonics|flow|sediment|climate
+//!                                      --layer shaded|height|tectonics|flow|sediment|climate|temp-annual|temp-cold|temp-warm|temp-range|wet
 //!   stats   JSON metrics for a window  --side 512 --spacing 1
+//!   section ground/water along a line  --yaw deg --half m --step m
+//!   rivers  river leak/width/valley-depth numbers  --side 3072 --spacing 2
 //!   where   print named places (spawn, coast, confluence) as chart metres
 //!   probe   height, slope, measured and tile-reported gradient at --at
 //!   find    places by cover and form   --block Sand --min-h 3 --max-h 14 --min-slope 0 --max-slope 9
@@ -22,8 +24,10 @@
 //! shortens the plate history for a fast loop (not save compatible).
 //! Docs: tools/axiom-dev/PLANET_LAB.md.
 mod field;
+mod horizon;
 mod png;
 mod render;
+mod rivers;
 mod stats;
 
 use anyhow::{Context, bail, ensure};
@@ -176,6 +180,28 @@ fn run(command: &str, opts: &Options) -> anyhow::Result<()> {
             }
             if found.is_empty() { println!("{{\"found\":0}}"); }
         }
+        "rivers" => {
+            let (side, spacing) = (opts.number("side", 3072.0_f64)?, opts.number("spacing", 2.0_f64)?);
+            ensure!(spacing > 0.0 && side >= spacing * 32.0, "window too small for its spacing");
+            let n = ((side / spacing) as usize).clamp(32, 4096);
+            for cfg in &cfgs {
+                println!("{}", rivers::window(&field::Grid::build(cfg, x, z, spacing, n), cfg.generator_version));
+            }
+        }
+        "offsets" => {
+            let (side, spacing) = (opts.number("side", 3072.0_f64)?, opts.number("spacing", 16.0_f64)?);
+            for cfg in &cfgs { println!("{}", rivers::offsets(cfg, x, z, side, spacing)); }
+        }
+        "section" => {
+            let (yaw, half, step) = (opts.number("yaw", 0.0_f64)?, opts.number("half", 120.0_f64)?, opts.number("step", 4.0_f64)?);
+            ensure!(step > 0.0 && half > 0.0 && half / step <= 2000.0, "section wants a positive step and half length");
+            for cfg in &cfgs { println!("{}", rivers::section(cfg, x, z, yaw, half, step)); }
+        }
+        "climate" => {
+            let samples = opts.number("samples", 20000.0_f64)? as usize;
+            ensure!((100..=2_000_000).contains(&samples), "samples must be 100..2000000");
+            for cfg in &cfgs { println!("{}", stats::climate_report(cfg, samples)); }
+        }
         "stats" => {
             let (side, spacing) = (opts.number("side", 512.0_f64)?, opts.number("spacing", 1.0_f64)?);
             ensure!(spacing > 0.0 && side >= spacing * 16.0, "window too small for its spacing");
@@ -242,9 +268,26 @@ fn run(command: &str, opts: &Options) -> anyhow::Result<()> {
                 save(&png_path(""), size, size, &images[0], exposure)?;
             }
         }
+        "horizon" => {
+            // horizon --layer openness|viewshed [--target lon,lat --height m] --lon --lat --size
+            let size = opts.number("size", 384_usize)?;
+            ensure!((64..=2048).contains(&size), "horizon size out of range");
+            let (lon, lat) = (opts.number("lon", 0.0_f64)?, opts.number("lat", 0.0_f64)?);
+            let mode = match opts.text("layer", "openness").as_str() {
+                "openness" => horizon::Mode::Openness,
+                "viewshed" => {
+                    let (tl, tb) = opts.pair("target", (lon, lat), ',')?;
+                    horizon::Mode::Viewshed { target: horizon::dir_of(tl, tb), height_m: opts.number("height", 300.0_f64)? }
+                }
+                other => bail!("unknown horizon layer {other}: openness|viewshed"),
+            };
+            let (pixels, stats) = horizon::globe(&cfgs[0], lon, lat, size, &mode);
+            println!("{stats}");
+            save(&png_path(""), size, size, &pixels, exposure)?;
+        }
         other => bail!("unknown command {other}; see the header of examples/planet_lab/main.rs"),
     }
-    if !matches!(command, "where" | "stats" | "find" | "probe") {
+    if !matches!(command, "where" | "stats" | "climate" | "find" | "probe" | "rivers" | "section" | "offsets") {
         println!("{{\"command\":\"{command}\",\"generators\":\"{label}\",\"at\":[{x:.1},{z:.1}],\"out\":\"{}\",\"render_ms\":{:.0}}}",
             png_path("").display().to_string().replace('\\', "/"), rendered.elapsed().as_secs_f64() * 1000.0);
     }
@@ -257,7 +300,7 @@ fn main() -> anyhow::Result<()> {
         bail!("usage: planet_lab <patch|view|globe|stats|where|find|batch> [--option value]...");
     };
     let cache = std::env::var_os("PLANET_LAB_CACHE").map_or_else(|| PathBuf::from("target/planet-lab/geology"), PathBuf::from);
-    if std::env::var_os("VOXEL_HISTORY_MYR").is_none() && std::fs::create_dir_all(&cache).is_ok() {
+    if std::fs::create_dir_all(&cache).is_ok() {
         planetary::configure_geology_cache(cache);
     }
     if command == "batch" {

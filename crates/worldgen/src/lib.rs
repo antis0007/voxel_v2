@@ -13,14 +13,23 @@ use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 pub use engine_core::hash::{hash01, hash_u32};
 
+/// SHA-256 of `bytes`, for exchanged files that need more than a 64-bit hash.
+pub fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
+
 /// Ribs, camps, hall hazard shifts and manyfold beacons. Older versions keep their samplers.
 pub const SEEDED_REALMS: u32 = 111;
 /// Original leaf-relief authoring version, also available in tree-only release 127.
 pub const TREE_FOLIAGE_VERSION: u32 = trees::foliage::VERSION;
 
+pub mod structure_language;
 pub mod amberroot;
+pub mod hedrons;
 mod column_memo;
 pub mod nether;
+pub(crate) mod romantic;
 pub mod hell_gate;
 pub mod planet;
 pub mod planet_freight;
@@ -40,6 +49,7 @@ pub mod volcano;
 pub mod vistas;
 pub mod manyfold;
 pub mod moon;
+pub mod moonscape;
 pub mod station;
 pub mod hall;
 pub mod lightless;
@@ -54,12 +64,33 @@ pub mod cistern;
 pub mod fernwake;
 pub mod households;
 pub mod civilization;
+pub mod burial;
+pub mod context;
+pub use context::{release_world, WorldContext};
+mod village_detail;
 pub mod public_works;
 pub mod karst;
 pub mod dungeon;
 pub mod habitats_region;
 #[cfg(test)]
 mod gen_golden;
+
+/// Versions in `1..=current` with no row in the golden digest text. Bad lines are skipped.
+pub fn unpinned_versions(current: u32, text: &str) -> Vec<u32> {
+    let pinned: std::collections::BTreeSet<u32> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#'))
+        .filter_map(|l| {
+            let flat: String = l.chars().map(|c| if c == '(' || c == ')' { ' ' } else { c }).collect();
+            let first = flat.split(',').next()?.trim();
+            first.parse::<u32>().ok().or_else(|| {
+                l.split_whitespace().find_map(|t| t.strip_prefix('v').and_then(|n| n.parse().ok()))
+            })
+        })
+        .collect();
+    (1..=current).filter(|v| !pinned.contains(v)).collect()
+}
 #[cfg(test)]
 mod seam_route;
 #[cfg(test)]
@@ -71,9 +102,11 @@ mod planet_probe;
 #[cfg(test)]
 mod horizon_agreement;
 mod generation_cache;
+pub mod surface_frame;
 pub mod ground_exposure;
 pub mod landscape;
 pub mod ecology;
+pub mod soil;
 pub mod drainage;
 pub mod gates;
 pub mod features;
@@ -86,6 +119,12 @@ pub mod meridian_terminal;
 mod ore_geology;
 pub mod prism_sanctum;
 pub mod ruins;
+/// Startup switch for parasitic limb folds on gate 736/737 tilted strata.
+pub use planetary::{set_tilted_parasitic_folds, tilted_parasitic_folds_on};
+/// Startup switch for pull-apart basins on gate 736/737 tilted strata.
+pub use planetary::{set_tilted_pull_apart_basins, tilted_pull_apart_basins_on};
+/// Startup switch for restraining-bend push-ups on gate 736/737 tilted strata.
+pub use planetary::{set_tilted_restraining_pushups, tilted_restraining_pushups_on};
 /// Eye and target along the east road link of region (rx, rz), for review.
 pub fn road_review_view(cfg: &WorldSampleConfig, rx: i32, rz: i32) -> Option<(Vec3, Vec3)> {
     surface::road_review_view(cfg, rx, rz)
@@ -170,6 +209,14 @@ pub struct ClimateSample {
     temperature: f32,
     moisture: f32,
     continentalness: f32,
+}
+
+/// Probe view of a tree profile in voxels: anchor ground cell, trunk height,
+/// branch start above ground, crown radius and height, and form name.
+#[doc(hidden)]
+pub fn tree_probe_info(t: &TreeProfile) -> (IVec3, i32, i32, i32, i32, String) {
+    (IVec3::new(t.anchor_x, t.ground_y, t.anchor_z), t.trunk_h, t.branch_start_y - t.ground_y,
+        t.canopy_radius, t.canopy_height, format!("{:?}{}", t.form, if t.conifer { "/c" } else { "" }))
 }
 
 #[derive(Clone, Copy)]
@@ -399,6 +446,7 @@ pub fn tree_trunk_center(tree: TreeProfile, y: i32) -> (i32, i32) {
 }
 
 pub fn tree_block(cfg: &WorldSampleConfig, tree: TreeProfile, p: IVec3) -> BlockId {
+    if trees::roots::tree(cfg, &tree, p) { return BlockId::Log; }
     if cfg.generator_version >= 6 {
         return trees::block(cfg, tree, p);
     }
@@ -531,6 +579,15 @@ pub fn sample_climate(cfg: &WorldSampleConfig, x: i32, z: i32) -> ClimateSample 
     }
 }
 
+/// Landform-derived ecology for pocket realms with open skies, in metres.
+pub fn pocket_biome(cfg: &WorldSampleConfig, x: f32, z: f32) -> Option<landscape::Biome> {
+    match cfg.world_type.realm()? {
+        RealmKind::Gloaming => Some(gloaming::biome(cfg, x, z)),
+        RealmKind::Highfold => Some(highfold::biome(cfg, x, z)),
+        _ => None,
+    }
+}
+
 pub fn biome_weights(cfg: &WorldSampleConfig, x: i32, z: i32) -> BiomeWeights {
     let climate = sample_climate(cfg, x, z);
     let mx = cfg.world_x(x);
@@ -579,11 +636,14 @@ pub fn sample_column_uncached(cfg: &WorldSampleConfig, x: i32, z: i32) -> Column
     if cfg.world_type == WorldType::Realm(RealmKind::Gilded) { return gilded::column(cfg, x, z); }
     if cfg.world_type == WorldType::Realm(RealmKind::Highfold) { return highfold::column(cfg, x, z); }
     if cfg.world_type == WorldType::Realm(RealmKind::Gloaming) { return gloaming::column(cfg, x, z); }
+    if cfg.world_type == WorldType::Realm(RealmKind::Moon) { return moonscape::column(cfg, x, z); }
     if cfg.world_type == WorldType::Manyfold { return manyfold::column(cfg, x, z); }
-    if cfg.world_type == WorldType::Planet { return planet::column(cfg, x, z); }
+    if cfg.world_type == WorldType::Planet {
+        return biome::variant_flora::surface(cfg, x, z, planet::column(cfg, x, z));
+    }
     if cfg.world_type == WorldType::Nether { return nether::column(cfg,x,z); }
     if cfg.generator_version >= 2 {
-        return landscape::column(cfg, x, z);
+        return biome::variant_flora::surface(cfg, x, z, landscape::column(cfg, x, z));
     }
     let weights = biome_weights(cfg, x, z);
     let seed = cfg.seed;
@@ -661,11 +721,15 @@ pub fn sample_column_uncached(cfg: &WorldSampleConfig, x: i32, z: i32) -> Column
     }
 }
 
+/// Dry ground kept over flooded planet caves, metres: cave water never rises
+/// closer to the surface of its column than this.
+pub(crate) const CAVE_FLOOD_COVER_M: f32 = 7.0;
+
 /// Carved cell: water only in a sparse one-cell pocket on the water table.
 pub(crate) fn aquifer_pocket(cfg: &WorldSampleConfig, p: IVec3, column: &ColumnSample) -> BlockId {
     let table = water_table(cfg, p.x, p.z);
     if cfg.world_type == WorldType::Planet && planetary::watershed_erosion(cfg.generator_version) {
-        return if p.y <= table.min(column.height - cfg.blocks_for_span(7.0)) {
+        return if p.y <= table.min(column.height - cfg.blocks_for_span(CAVE_FLOOD_COVER_M)) {
             BlockId::Water
         } else {
             BlockId::Air
@@ -766,7 +830,7 @@ pub fn tree_profile_for_cell(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) 
 /// Intermediate woodland uses the same cached spawn decision as editable trees.
 /// Dimensions are metres, so quarter-metre worlds do not lose their forest LOD.
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub enum TreeCanopy { Broadleaf, Conifer, Cycad, Fungal, Rainforest, Redwood, Cypress }
+pub enum TreeCanopy { Broadleaf, Conifer, Cycad, Fungal, Rainforest, Redwood, Cypress, Leafless, Palm }
 
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct TreeVisual {
@@ -784,7 +848,49 @@ pub struct TreeVisual {
     pub lobe_count: u8,
 }
 
-pub use trees::structure::Lobe as TreeLobe;
+pub use trees::structure::{Lobe as TreeLobe, PalmSegment};
+
+/// Tapered wood in metres relative to the centre of a tree's ground voxel.
+#[derive(Clone, Copy)]
+pub struct TreeBranch {
+    pub start: Vec3,
+    pub end: Vec3,
+    pub start_radius: f32,
+    pub end_radius: f32,
+}
+
+pub fn bare_tree_branches(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) -> Vec<TreeBranch> {
+    tree_profile_for_cell(cfg, cell_x, cell_z)
+        .map_or_else(Vec::new, |tree| trees::structure::branches(cfg, &tree, true))
+}
+
+/// Authored woody segments for skeleton-based trees. Palms use their frond source.
+pub fn tree_branches(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) -> Vec<TreeBranch> {
+    tree_profile_for_cell(cfg, cell_x, cell_z)
+        .map_or_else(Vec::new, |tree| trees::structure::branches(cfg, &tree, false))
+}
+
+/// An oriented leaf mass in the same ground-voxel frame as `TreeBranch`.
+#[derive(Clone, Copy)]
+pub struct TreeLeafCluster {
+    pub centre: Vec3,
+    pub axis: Vec3,
+    pub side: Vec3,
+    pub up: Vec3,
+    /// Radii along `axis`, `up`, and `side`, in that order.
+    pub radii: Vec3,
+}
+
+/// The individual cached leaf masses. Palms and bare trees have separate geometry.
+pub fn tree_leaf_clusters(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) -> Vec<TreeLeafCluster> {
+    tree_profile_for_cell(cfg, cell_x, cell_z)
+        .map_or_else(Vec::new, |tree| trees::structure::leaf_clusters(cfg, &tree))
+}
+
+pub fn palm_segments(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) -> Vec<PalmSegment> {
+    tree_profile_for_cell(cfg, cell_x, cell_z)
+        .map_or_else(Vec::new, |tree| trees::structure::palm_segments(cfg, &tree))
+}
 pub use trees::WOODLAND_HABITAT_PREVIEW;
 
 pub fn tree_visual(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) -> Option<TreeVisual> {
@@ -795,21 +901,25 @@ pub fn tree_visual(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32) -> Option<
 /// Same anchor, placement lottery, soil/biome policy and crown profile as the
 /// authoritative tree source. Only sub-footprint ground relief is filtered.
 pub fn tree_visual_lod(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32, footprint: f32) -> Option<TreeVisual> {
-    let tree = tree_profile_evaluated(cfg, cell_x, cell_z, Some(footprint))?;
+    let tree = if trees::habitats::watershed(cfg) {
+        tree_profile_for_cell(cfg, cell_x, cell_z)?
+    } else {
+        tree_profile_evaluated(cfg, cell_x, cell_z, Some(footprint))?
+    };
     Some(tree_visual_from_profile(cfg, tree))
 }
 
 pub fn tree_visual_from_profile(cfg: &WorldSampleConfig, tree: TreeProfile) -> TreeVisual {
     let scale = cfg.voxel_meters();
-    let ((reach, top), lobes, lobe_count) = if trees::structure::applies(cfg, &tree) {
-        let (bounds, mut lobes, count) = trees::structure::visual(cfg, &tree);
+    let ((reach, top), lobes, lobe_count, leafless) = if trees::structure::applies(cfg, &tree) {
+        let (bounds, mut lobes, count, leafless) = trees::structure::visual(cfg, &tree);
         // Lobes are metres above the ground voxel; the proxy base is one voxel up.
         for lobe in &mut lobes[..count] {
             lobe.centre.y -= scale;
         }
-        (bounds, lobes, count)
+        (bounds, lobes, count, leafless)
     } else {
-        (trees::crown_bounds(cfg, &tree), [TreeLobe::default(); 8], 0)
+        (trees::crown_bounds(cfg, &tree), [TreeLobe::default(); 8], 0, false)
     };
     TreeVisual {
         // The first trunk voxel sits one cell above the surface voxel, so the
@@ -819,19 +929,21 @@ pub fn tree_visual_from_profile(cfg: &WorldSampleConfig, tree: TreeProfile) -> T
             (tree.ground_y + 1) as f32,
             tree.anchor_z as f32,
         ) * scale,
-        height: tree.trunk_h as f32 * scale,
+        height: if leafless { (top - scale).max(scale) } else { tree.trunk_h as f32 * scale },
         // True leaf footprint in metres, from the same limb math as `block()`.
         // Lobes reach well past `canopy_radius`, so a proxy sized from the
         // radius alone shrinks the tree when its LOD changes.
         radius: reach,
         // Proxy crown height is set so base + height + crown_height is the true
         // leaf top, measured from the same base the proxy is drawn from.
-        crown_height: (top - tree.trunk_h as f32 * scale).max(scale),
+        crown_height: if leafless { 0.0 } else { (top - tree.trunk_h as f32 * scale).max(scale) },
         conifer: tree.conifer,
         canopy: match tree.form {
+            _ if leafless => TreeCanopy::Leafless,
             trees::TreeForm::Cycad => TreeCanopy::Cycad,
             trees::TreeForm::Fungal => TreeCanopy::Fungal,
             trees::TreeForm::Cypress => TreeCanopy::Cypress,
+            trees::TreeForm::RainforestPalm => TreeCanopy::Palm,
             form if form.is_rainforest() => TreeCanopy::Rainforest,
             trees::TreeForm::Redwood if trees::is_tall_redwood(cfg, &tree) => TreeCanopy::Redwood,
             _ if tree.conifer => TreeCanopy::Conifer,
@@ -839,6 +951,9 @@ pub fn tree_visual_from_profile(cfg: &WorldSampleConfig, tree: TreeProfile) -> T
         },
         foliage: if tree.form==trees::TreeForm::Fungal {
             if hash2(tree.cell_x,tree.cell_z,cfg.seed.wrapping_add(19431))>0.5 {BlockId::UmberCap} else {BlockId::AmberCap}
+        } else if tree.form == trees::TreeForm::RainforestPalm
+            && cfg.generator_version >= engine_voxel::PALM_FRONDS_GENERATOR {
+            BlockId::PalmLeaves
         } else if tree.conifer {BlockId::PineLeaves} else {BlockId::Leaves},
         seed: (tree.cell_x as u32).wrapping_mul(73856093)
             ^ (tree.cell_z as u32).wrapping_mul(19349663)
@@ -893,10 +1008,17 @@ pub fn tree_profile_evaluated(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32,
     {
         return None;
     }
-    let (column, preview) = footprint.map_or_else(
-        || (sample_column(cfg, anchor_x, anchor_z), None),
-        |step| landscape::preview_column_and_landscape(cfg, anchor_x, anchor_z, step),
-    );
+    let habitat = trees::habitats::watershed(cfg);
+    let (column, preview) = if habitat {
+        let (column, head, site) = planetary::woodland_site(cfg, anchor_x, anchor_z);
+        if head.is_some() || site.slope > 0.78 { return None; }
+        (column, Some(site))
+    } else {
+        footprint.map_or_else(
+            || (sample_column(cfg, anchor_x, anchor_z), None),
+            |step| landscape::preview_column_and_landscape(cfg, anchor_x, anchor_z, step),
+        )
+    };
     let ground_y = column.height;
     let woodland_soil = cfg.generator_version >= 11
         && matches!(
@@ -921,17 +1043,35 @@ pub fn tree_profile_evaluated(cfg: &WorldSampleConfig, cell_x: i32, cell_z: i32,
     if cfg.generator_version >= 54 && sites::tree_reserved(cfg,cfg.world_x(anchor_x),cfg.world_z(anchor_z)) {
         return None;
     }
+    // Gate 713: a trail cleared the trunk column and left the crown floating.
+    // Root no tree inside a corridor; its crown may still overhang one.
+    if trees::uses_trunk_forms(cfg.generator_version) && {
+        let m = Vec3::new(cfg.world_x(anchor_x), cfg.world_y(ground_y + 1), cfg.world_z(anchor_z));
+        // The axis plus a bole-width ring, so a corridor edge cannot shave one side.
+        [(0.0, 0.0), (1.2, 0.0), (-1.2, 0.0), (0.0, 1.2), (0.0, -1.2)].into_iter()
+            .any(|(dx, dz)| surface::trail_clears(cfg, m + Vec3::new(dx, 0.0, dz)))
+        // Authored sites and settlements answer before trees and clear the
+        // base of a bole while the crown above them survives.
+        || [1, cfg.blocks_for_span(2.0)].into_iter().any(|dy| {
+            let p = IVec3::new(anchor_x, ground_y + dy, anchor_z);
+            authored_block(cfg, p, column, false).is_some()
+                || (features::shared_line(cfg) && settlement_block(cfg, p, column, true, false).is_some())
+        })
+    } {
+        return None;
+    }
     // Gate 136 riparian woods crowd the banks; their trunks stay out of the water.
-    if geo::corridor::active(cfg) && footprint.is_none()
+    if !habitat && geo::corridor::active(cfg) && footprint.is_none()
         && geo::ground(cfg, cfg.world_x(anchor_x), cfg.world_z(anchor_z), cfg.voxel_meters()).water_m.is_some()
     {
         return None;
     }
     let slope_limit = cfg.blocks_for_span(0.9);
-    if ground_y <= cfg.water_level() + cfg.blocks_for_span(2.2).max(2)
-        || [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().any(|(dx, dz)| {
-            (column_at(anchor_x + dx, anchor_z + dz).height - ground_y).abs() > slope_limit
-        })
+    if (habitat && ground_y < cfg.water_level())
+        || (!habitat && (ground_y <= cfg.water_level() + cfg.blocks_for_span(2.2).max(2)
+            || [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().any(|(dx, dz)| {
+                (column_at(anchor_x + dx, anchor_z + dz).height - ground_y).abs() > slope_limit
+            })))
     {
         return None;
     }
@@ -1138,8 +1278,11 @@ pub fn bush_contains(cfg: &WorldSampleConfig, bush: BushProfile, p: IVec3) -> bo
         let across = (z * lx - x * lz) as f32 / r;
         let y = dy as f32 / (bush.top_dy + 1) as f32;
         // A larger mound with a second offset shoulder, both joined at the base.
-        let main = ((along + 0.14) / 0.79).powi(2) + (across / 0.81).powi(2) + ((y - 0.29) / 0.69).powi(2);
-        let wing = ((along - 0.49) / 0.59).powi(2) + ((across - 0.16) / 0.60).powi(2) + ((y - 0.12) / 0.57).powi(2);
+        let field = |q: Vec3| if trees::roots::active(cfg) {
+            trees::foliage::faceted_field(q)
+        } else { q.x * q.x + q.y * q.y + q.z * q.z };
+        let main = field(Vec3::new((along + 0.14) / 0.79, across / 0.81, (y - 0.29) / 0.69));
+        let wing = field(Vec3::new((along - 0.49) / 0.59, (across - 0.16) / 0.60, (y - 0.12) / 0.57));
         let shape = main.min(wing);
         if shape < 0.87 || shape >= 1.10 {
             return shape < 0.87;
@@ -1206,8 +1349,14 @@ pub struct CachedProfiles;
 /// Generated inland water occupies the surface column above its bed.
 /// Cache both wet and dry columns so simulation and meshing can reuse the plan.
 pub fn steady_water_column(cfg: &WorldSampleConfig, x: i32, z: i32) -> Option<(i32, f32)> {
-    use std::{cell::RefCell, collections::HashMap};
-    type Columns = HashMap<(i32, i32), Option<(i32, f32)>>;
+    use std::cell::RefCell;
+    // The water step asks about a dozen cells per stepped cell, so this map is
+    // on the simulation's hot path: integer keys take the fast hasher.
+    type Columns = engine_core::fast_hash::FastMap<(i32, i32), Option<(i32, f32)>>;
+    // A wide flood or soil pass spans far more than 8192 columns. At that cap
+    // the whole map was dropped and every column re-sampled several times a
+    // second. 2^17 columns is about 3 MiB per thread.
+    const MAX_COLUMNS: usize = 1 << 17;
     thread_local! {
         static COLUMNS: RefCell<(Option<WorldSampleConfig>, Columns)> = RefCell::default();
     }
@@ -1219,7 +1368,7 @@ pub fn steady_water_column(cfg: &WorldSampleConfig, x: i32, z: i32) -> Option<(i
     COLUMNS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let (previous, columns) = &mut *cache;
-        if *previous != Some(*cfg) || columns.len() >= 8192 {
+        if *previous != Some(*cfg) || columns.len() >= MAX_COLUMNS {
             columns.clear();
             *previous = Some(*cfg);
         }
@@ -1398,18 +1547,31 @@ pub fn structure_block(
             }
             let block = tree_block(cfg, tree, p);
             // Giants keep their crowns over trails; only head height is cleared.
+            // Gate 713: trunks are never anchored in a trail corridor (see
+            // `tree_profile_evaluated`), so every crown keeps head clearance
+            // over a path instead of losing the wood that holds it up.
+            let trunk_gate = trees::uses_trunk_forms(cfg.generator_version);
             let cleared = |p: IVec3| {
-                (tree.form != trees::TreeForm::Giant || p.y <= tree.ground_y + cfg.blocks_for_span(4.5))
+                let headroom = if trunk_gate { 3.0 } else { 4.5 };
+                (!(trunk_gate || tree.form == trees::TreeForm::Giant) || p.y <= tree.ground_y + cfg.blocks_for_span(headroom))
                     && surface::trail_clears(cfg, p.as_vec3() * cfg.voxel_meters())
             };
             if block != BlockId::Air && !cleared(p) {
+                // Gate 713: a neighbouring crown never replaces a bole. Every
+                // tree's wood wins; foliage waits until all trees are asked.
+                if trunk_gate && block != BlockId::Log {
+                    if overlapping_foliage == BlockId::Air || matches!(block, BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves) {
+                        overlapping_foliage = block;
+                    }
+                    continue;
+                }
                 // Wide crowns can cross several placement cells. Prefer a
                 // neighboring bole to foliage when both occupy this voxel.
                 let wide_crown = tree.form.is_rainforest()
                     || matches!(tree.form, trees::TreeForm::OldOak | trees::TreeForm::CloudCrown | trees::TreeForm::PlateauCrown)
                     || trees::is_tall_redwood(cfg, &tree);
                 if wide_crown && block != BlockId::Log {
-                    if overlapping_foliage == BlockId::Air || matches!(block, BlockId::Leaves | BlockId::PineLeaves) {
+                    if overlapping_foliage == BlockId::Air || matches!(block, BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves) {
                         overlapping_foliage = block;
                     }
                     continue;
@@ -1487,11 +1649,13 @@ pub struct PaddedTerrain {
     pub partial_water: Vec<(IVec3, u64)>,
     /// Highest sky-occluding cell per padded column (terrain height when it lies above the chunk).
     pub sky_ceiling: Vec<i32>,
+    /// Smoothed slope lattice (`surface_frame`); empty where columns are not a heightfield.
+    pub surface_frame: Vec<u16>,
 }
 
 impl PaddedTerrain {
     fn sky_occluder(block: BlockId) -> bool {
-        block.is_opaque() && !matches!(block, BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush)
+        block.is_opaque() && !block.is_leaf_cutout()
     }
 
     /// World y of the highest occluder in padded column (x, z), or one below the chunk when none.
@@ -1516,6 +1680,32 @@ impl PaddedTerrain {
     }
 }
 
+enum RealmColumn {
+    Highfold(highfold::BlockColumn),
+    Gloaming(gloaming::BlockColumn),
+    Moon(moonscape::BlockColumn),
+}
+
+impl RealmColumn {
+    fn new(cfg: &WorldSampleConfig, x: i32, z: i32, vm: f32) -> Option<Self> {
+        let (x, z) = ((x as f32 + 0.5) * vm, (z as f32 + 0.5) * vm);
+        match cfg.world_type.realm() {
+            Some(RealmKind::Highfold) => Some(Self::Highfold(highfold::BlockColumn::new(cfg, x, z))),
+            Some(RealmKind::Gloaming) => Some(Self::Gloaming(gloaming::BlockColumn::new(cfg, x, z))),
+            Some(RealmKind::Moon) => Some(Self::Moon(moonscape::BlockColumn::new(cfg, x, z))),
+            _ => None,
+        }
+    }
+
+    fn block(&self, y: f32) -> BlockId {
+        match self {
+            Self::Highfold(column) => column.block(y),
+            Self::Gloaming(column) => column.block(y),
+            Self::Moon(column) => column.block(y),
+        }
+    }
+}
+
 pub fn generate_padded(
     cfg: &WorldSampleConfig,
     coord: IVec3,
@@ -1532,6 +1722,8 @@ pub fn generate_padded(
     let plane = (size * size) as usize;
     let mut wet_columns = [false; (PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE) as usize];
     let mut occupied_columns = [false; (PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE) as usize];
+    let vm = cfg.voxel_meters();
+    let gate = ColumnGateScope::enter();
     for z in 0..size {
         for x in 0..size {
             if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1542,15 +1734,20 @@ pub fn generate_padded(
             bed_height[column_index] = column.height;
             let world_x = origin.x + x;
             let world_z = origin.z + z;
+            gate.column(cfg, world_x, world_z);
             let basin = basin::covers(cfg, world_x, world_z);
+            let realm = RealmColumn::new(cfg, world_x, world_z, vm);
+            let hedron = hedrons::column(cfg, world_x, world_z);
             let mut wet = false;
             let mut occupied = false;
             let slots = blocks[column_index..].iter_mut().step_by(plane);
             for (y, slot) in (min_y..end_y).zip(slots.skip(min_y as usize)) {
                 // The loop bounds already exclude voxels outside the world.
-                let block = sample_block_in_world(
-                    cfg, IVec3::new(world_x, origin.y + y, world_z), column, &profiles, Some(basin),
-                );
+                let block = if let Some(realm) = &realm {
+                    realm.block(((origin.y + y) as f32 + 0.5) * vm)
+                } else { sample_block_in_world(
+                    cfg, IVec3::new(world_x, origin.y + y, world_z), column, &profiles, Some(basin), Some(hedron),
+                ) };
                 *slot = block;
                 wet |= block == BlockId::Water;
                 occupied |= block != BlockId::Air;
@@ -1592,7 +1789,13 @@ pub fn generate_padded(
             }
         }
     }
-    let mut terrain = PaddedTerrain { coord, origin, blocks, bed_height, bed_frac, partial_water, sky_ceiling: Vec::new() };
+    // Realm columns are not described by `ColumnSample::height`.
+    let surface_frame = if cfg.world_type.realm().is_none() && cfg.world_type != WorldType::Superflat {
+        surface_frame::build(cfg, coord.x, coord.z, &columns, cancelled)?
+    } else {
+        Vec::new()
+    };
+    let mut terrain = PaddedTerrain { coord, origin, blocks, bed_height, bed_frac, partial_water, sky_ceiling: Vec::new(), surface_frame };
     let mut sky_ceiling = terrain.bed_height.clone();
     let voxel_meters = cfg.voxel_meters();
     let top = origin.y + size;
@@ -1648,15 +1851,65 @@ fn settlement_block(cfg: &WorldSampleConfig, p: IVec3, column: ColumnSample, fre
 /// Hand-placed sites in hills order; `cavern` adds the underground site pass.
 pub(crate) fn authored_block(cfg: &WorldSampleConfig, p: IVec3, column: ColumnSample, cavern: bool) -> Option<BlockId> {
     let m = (p.as_vec3() + Vec3::splat(0.5)) * cfg.voxel_meters();
-    vistas::priority_block(cfg,p,column)
+    let gate = COLUMN_GATE.get().filter(|g| g.x == p.x && g.z == p.z && g.cfg == *cfg);
+    let (in_vista, in_grove) = gate.map_or((true, true), |g| (g.vistas, g.amberroot));
+    (if in_vista { vistas::priority_block(cfg,p,column) } else { None })
         .or_else(|| fernwake::sample(cfg, m))
         .or_else(|| households::sample(cfg, m))
         .or_else(|| meridian_terminal::block(cfg, p, column.height))
         .or_else(|| undercrown::block(cfg, p, column.height))
-        .or_else(|| amberroot::block(cfg, p, column.height))
+        .or_else(|| if in_grove { amberroot::block(cfg, p, column.height) } else { None })
         .or_else(|| sites::block(cfg, p, column.height))
         .or_else(|| if cavern { sites::cavern(cfg, p, column.height) } else { None })
-        .or_else(|| vistas::block(cfg,p,column))
+        .or_else(|| if in_vista { vistas::block(cfg,p,column) } else { None })
+}
+
+/// Site tests that read no height, answered once for the voxel column
+/// `generate_padded` is filling instead of once per voxel. Each flag is the
+/// module's own first test, so a clear flag means that module returns `None`
+/// for every voxel of the column.
+#[derive(Clone, Copy)]
+struct ColumnGate {
+    cfg: WorldSampleConfig,
+    x: i32,
+    z: i32,
+    vistas: bool,
+    amberroot: bool,
+}
+
+thread_local! {
+    static COLUMN_GATE: std::cell::Cell<Option<ColumnGate>> = const { std::cell::Cell::new(None) };
+    /// Tests compare gated generation with the per-voxel chain.
+    static COLUMN_GATE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Restores the caller's gate when a chunk finishes or is cancelled, so a gate
+/// never outlives the generation it was computed in.
+struct ColumnGateScope(Option<ColumnGate>);
+
+impl ColumnGateScope {
+    fn enter() -> Self {
+        Self(COLUMN_GATE.get())
+    }
+
+    fn column(&self, cfg: &WorldSampleConfig, x: i32, z: i32) {
+        if cfg!(test) && COLUMN_GATE_OFF.get() {
+            return;
+        }
+        COLUMN_GATE.set(Some(ColumnGate {
+            cfg: *cfg,
+            x,
+            z,
+            vistas: vistas::reaches_column(cfg, x, z),
+            amberroot: amberroot::column_gate(cfg, x, z),
+        }));
+    }
+}
+
+impl Drop for ColumnGateScope {
+    fn drop(&mut self) {
+        COLUMN_GATE.set(self.0);
+    }
 }
 
 pub fn sample_block_with(
@@ -1668,7 +1921,7 @@ pub fn sample_block_with(
     if p.y < cfg.min_world_y() || p.y >= cfg.max_world_y() {
         return BlockId::Air;
     }
-    sample_block_in_world(cfg, p, column, profiles, None)
+    sample_block_in_world(cfg, p, column, profiles, None, None)
 }
 
 fn sample_block_in_world(
@@ -1677,13 +1930,17 @@ fn sample_block_in_world(
     column: ColumnSample,
     profiles: &impl Profiles,
     basin: Option<bool>,
+    hedron: Option<Option<hedrons::Hedron>>,
 ) -> BlockId {
+    if let Some(block) = hedron.unwrap_or_else(|| hedrons::column(cfg, p.x, p.z))
+        .and_then(|h| h.material(p, cfg.voxel_meters())) { return block; }
     if let Some(block) = planetary::reference_relief::block(cfg, p, column) { return block; }
     if cfg.world_type == WorldType::Hall { return hall::block(cfg, p); }
     if cfg.world_type == WorldType::Realm(RealmKind::Lightless) { return lightless::block(cfg, p); }
     if cfg.world_type == WorldType::Realm(RealmKind::Gilded) { return gilded::block(cfg, p); }
     if cfg.world_type == WorldType::Realm(RealmKind::Highfold) { return highfold::block(cfg, p); }
     if cfg.world_type == WorldType::Realm(RealmKind::Gloaming) { return gloaming::block(cfg, p); }
+    if cfg.world_type == WorldType::Realm(RealmKind::Moon) { return moonscape::block(cfg, p); }
     if let Some(block) = hell_gate::block(cfg, p, column) { return block; }
     if cfg.world_type == WorldType::Nether { return nether::block_with(cfg, p, column, profiles); }
     if cfg.world_type == WorldType::Manyfold { return manyfold::block(cfg,p); }
@@ -1709,6 +1966,9 @@ fn sample_block_in_world(
         if let Some(block) = settlement_block(cfg, p, column, !crater_lake, true) {
             return block;
         }
+        if !crater_lake && let Some(block) = dungeon::planet_orrery_block(cfg, p, column.height) {
+            return block;
+        }
         let block = planet::block_with(cfg, p, column, profiles);
         if block == BlockId::Air && p.y > column.height && cfg.generator_version >= planet::BIOME_VERSION {
             let structure = structure_block(cfg, p, column, profiles);
@@ -1716,7 +1976,7 @@ fn sample_block_in_world(
                 return structure;
             }
         }
-        return block;
+        return trees::roots::buried(cfg, p, column, block, profiles);
     }
 
     if cfg.generator_version >= bedrock::VERSION
@@ -1815,7 +2075,7 @@ fn sample_block_in_world(
     if geo::active(cfg)
         && let Some(block) = geo::subsurface(cfg, cfg.world_x(p.x), cfg.world_z(p.z), depth as f32 * cfg.voxel_meters())
     {
-        return block;
+        return trees::roots::buried(cfg, p, column, block, profiles);
     }
     if basin && depth <= cfg.blocks_for_span(1.5)
         && placer::grade(cfg, cfg.world_x(p.x), cfg.world_z(p.z)).is_some_and(|g| g > placer::PAYDIRT_GRADE)
@@ -1868,9 +2128,10 @@ fn sample_block_in_world(
         }
     }
 
-    if depth == 0 {
+    let block = if depth == 0 {
         if basin && cfg.generator_version >= deep::VERSION {
-            return deep::surface_tell(cfg, p.x, p.z, &column).unwrap_or(column.surface);
+            return trees::roots::buried(cfg, p, column,
+                deep::surface_tell(cfg, p.x, p.z, &column).unwrap_or(column.surface), profiles);
         }
         column.surface
     } else if depth
@@ -1896,7 +2157,8 @@ fn sample_block_in_world(
         landscape::geological_stratum(cfg, p, column.height, depth)
     } else {
         BlockId::Stone
-    }
+    };
+    trees::roots::buried(cfg, p, column, block, profiles)
 }
 
 
@@ -1908,14 +2170,21 @@ pub fn generate(cfg: &WorldSampleConfig, chunk_coord: IVec3) -> ChunkData {
     let profiles = RegionProfiles::new(cfg, chunk_origin.x, chunk_origin.z, CHUNK_SIZE);
     // Torch index feeds the light list; it must match the torch blocks written here.
     let mut torches = HashSet::new();
+    let vm = cfg.voxel_meters();
 
     for z in 0..CHUNK_SIZE {
         for x in 0..CHUNK_SIZE {
             let column = sample_column(cfg, chunk_origin.x + x, chunk_origin.z + z);
+            let realm = RealmColumn::new(cfg, chunk_origin.x + x, chunk_origin.z + z, vm);
             for y in 0..CHUNK_SIZE {
                 let world_pos = chunk_origin + IVec3::new(x, y, z);
                 let index = ChunkData::local_index(x, y, z);
-                let block = sample_block_with(cfg, world_pos, column, &profiles);
+                let block = match &realm {
+                    Some(realm) if (cfg.min_world_y()..cfg.max_world_y()).contains(&world_pos.y) =>
+                        realm.block((world_pos.y as f32 + 0.5) * vm),
+                    Some(_) => BlockId::Air,
+                    None => sample_block_with(cfg, world_pos, column, &profiles),
+                };
                 if block.is_light_source() {
                     torches.insert(world_pos);
                 }
@@ -1928,8 +2197,42 @@ pub fn generate(cfg: &WorldSampleConfig, chunk_coord: IVec3) -> ChunkData {
         blocks,
         modified_bounds: None,
         structural_bounds: None,
-        light: Box::new([0; (CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) as usize]),
+        light: Default::default(),
         torches,
+    }
+}
+
+#[cfg(test)]
+mod column_gate {
+    use super::*;
+
+    /// The per-column site tests must not change a single generated voxel,
+    /// in columns inside a grove or vista and in columns outside them.
+    #[test]
+    fn gated_chunks_equal_the_per_voxel_chain() {
+        let cfg = crate::test_world::World::with_seed(WorldType::Hills, VoxelScalePreset::OneMeter, 7).sample_config();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        // First column each test accepts on a coarse lattice, then the chunks around it.
+        let find = |accepts: &dyn Fn(i32, i32) -> bool| {
+            (-160..160).flat_map(|z| (-160..160).map(move |x| (x * 24, z * 24))).find(|&(x, z)| accepts(x, z))
+        };
+        let mut columns = vec![(0, 0), (700, -900)];
+        let grove = find(&|x, z| amberroot::column_gate(&cfg, x, z));
+        let vista = find(&|x, z| vistas::reaches_column(&cfg, x, z));
+        assert!(grove.is_some() && vista.is_some(), "seed 7 must hold a grove and a vista to cover both flags");
+        columns.extend(grove.into_iter().chain(vista));
+        for (x, z) in columns {
+            let surface = sample_column(&cfg, x, z).height;
+            for dy in -1..=2 {
+                let coord = IVec3::new(floor_div(x, CHUNK_SIZE), floor_div(surface, CHUNK_SIZE) + dy, floor_div(z, CHUNK_SIZE));
+                let gated = generate_padded(&cfg, coord, &never).map(|t| t.blocks);
+                COLUMN_GATE_OFF.set(true);
+                let plain = generate_padded(&cfg, coord, &never).map(|t| t.blocks);
+                COLUMN_GATE_OFF.set(false);
+                assert!(gated == plain, "chunk {coord} differs with the column gate");
+            }
+        }
+        assert!(COLUMN_GATE.get().is_none(), "the gate must not outlive generation");
     }
 }
 
@@ -2065,7 +2368,7 @@ mod generation_bench {
                     );
                     structures += usize::from(matches!(
                         b,
-                        BlockId::Leaves | BlockId::PineLeaves | BlockId::Log | BlockId::Bush
+                        BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::Log | BlockId::Bush
                     ));
                 }
                 for (i, &b) in data.blocks.iter().enumerate() {
@@ -2145,7 +2448,7 @@ mod tree_lod_accuracy {
                                 let p = anchor + IVec3::new(x, y - anchor.y, z);
                                 // This tree alone: neighbours' crowns overlap at 12 m spacing.
                                 let b = tree_block(&cfg, profile, p);
-                                if matches!(b, BlockId::Leaves | BlockId::PineLeaves) {
+                                if matches!(b, BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves) {
                                     top = top.max(y);
                                     low = low.min(y);
                                     max_r = max_r.max(glam::Vec2::new(x as f32, z as f32).length());

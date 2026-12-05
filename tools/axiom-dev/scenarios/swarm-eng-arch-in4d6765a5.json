@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in4d6765a5",
+ "parity": [
+  "ENG-ARCH-IN4D6765A5"
+ ],
+ "note": "Batch cap acceptance adds engagement (no_on_frames/idle/partial/mostly_capped), capped_share_pct and engagement_check; flag off by default. View-64 frame gain NOT measured here.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "horizon_adaptive.batch_budget_cap.acceptance.engagement_check.empty": "no_on_frames",
+    "horizon_adaptive.batch_budget_cap.acceptance.engagement_check.idle": "idle",
+    "horizon_adaptive.batch_budget_cap.acceptance.engagement_check.partial": "partial",
+    "horizon_adaptive.batch_budget_cap.acceptance.engagement_check.mostly": "mostly_capped",
+    "horizon_adaptive.batch_budget_cap.acceptance.engagement": "no_on_frames"
+   }
+  }
+ ]
+}

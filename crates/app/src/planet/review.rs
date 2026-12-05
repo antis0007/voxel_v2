@@ -1,11 +1,24 @@
 //! Isolated native flight review through ordinary fixed-step movement.
 use crate::{player::{Input, Player}, world::{World, WorldType}};
-use glam::Vec2;
+use glam::{DVec3, Vec2};
 use std::sync::{Mutex, OnceLock};
 
+use engine_core::cube_sphere::{Face, atlas};
+
 #[derive(Default)]
-struct State { ticks: u64, phase: u8, pending: Option<&'static str>, landed: bool }
-static STATE: Mutex<State> = Mutex::new(State { ticks: 0, phase: 0, pending: None, landed: false });
+struct State {
+    ticks: u64,
+    phase: u8,
+    pending: Option<&'static str>,
+    landed: bool,
+    orbit_face: Option<Face>,
+    departure: Option<Vec2>,
+    landing_site: Option<Vec2>,
+}
+static STATE: Mutex<State> = Mutex::new(State {
+    ticks: 0, phase: 0, pending: None, landed: false, orbit_face: None,
+    departure: None, landing_site: None,
+});
 
 #[derive(Default)]
 struct Walk {
@@ -39,18 +52,19 @@ pub fn walking() -> bool { !walk_route().is_empty() }
 pub fn install_walk(world: &World, player: &mut Player) -> bool {
     if world.world_type != WorldType::Planet || !walking() { return false; }
     let scale = world.voxel_scale.meters();
-    let start = walk_route()[0] / scale;
+    let Some(first) = walk_route().first() else { return false; };
+    let start = *first / scale;
     let height = world.terrain_height_at(start.x.floor() as i32, start.y.floor() as i32);
     *player = Player::new();
     player.pos = glam::Vec3::new(start.x, height as f32 + 1.2, start.y);
     player.precise_pos = player.pos.as_dvec3();
-    *WALK.lock().expect("walk state") = Walk { next: 1, last_jump: -1.0, ..Walk::default() };
+    *WALK.lock().unwrap_or_else(|e| e.into_inner()) = Walk { next: 1, last_jump: -1.0, ..Walk::default() };
     eprintln!("[planet-walk] seed={} generator={} route_m={:?}", world.seed, world.generator_version, walk_route());
     true
 }
 
 fn walk_input(world: &World, player: &mut Player, input: &mut Input) {
-    let mut walk = WALK.lock().expect("walk state");
+    let Ok(mut walk) = WALK.lock() else { return; };
     if walk.next == 0 { return; }
     input.clear();
     let Some(target) = walk_route().get(walk.next) else { return; };
@@ -94,15 +108,89 @@ fn moon_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("VOXEL_PLANET_MOON_REVIEW").as_deref() == Ok("1"))
 }
 
-/// Teleports `height` metres above the moon's ground, released from any earlier anchor.
+/// Teleports `height` metres above the moon's sunlit ground, released from any earlier anchor.
 fn place(world: &World, player: &mut Player, height: f64, flying: bool) {
-    let scale = world.voxel_scale.meters() as f64;
-    let Some(point) = super::influence::moon_ground_point(world.orbital.planet_tick, world.seed, height) else { return };
-    player.anchor = None;
-    player.precise_pos = point / scale;
-    player.pos = player.precise_pos.as_vec3();
-    player.vel = glam::Vec3::ZERO;
-    player.flying = flying;
+    if super::bodies::go(world, player, "moon", height, "day").is_ok() {
+        player.flying = flying;
+    }
+}
+
+fn dry_landing_site(world: &World, chart: DVec3) -> Option<Vec2> {
+    let cfg = world.sample_config();
+    let scale = cfg.voxel_meters();
+    let dry_height = cfg.water_level() + (8.0 / scale).ceil() as i32;
+    let direction = atlas::to_body(chart).normalize();
+    let frame = atlas::frame(chart);
+    // Chart faces can be disconnected in storage even when their shores
+    // meet. Search on the body, then convert each candidate to its atlas.
+    for radius in [0.0, 128.0, 384.0, 800.0, 1_600.0, 3_200.0, 6_400.0, 12_800.0, 25_600.0] {
+        let count = if radius == 0.0 { 1 } else { 24 };
+        let (reach, stay) = (radius / atlas::RADIUS_M).sin_cos();
+        for i in 0..count {
+            let (z, x) = (std::f64::consts::TAU * f64::from(i) / f64::from(count)).sin_cos();
+            let tangent = frame.x_axis * x + frame.z_axis * z;
+            let projected = atlas::from_body((direction * stay + tangent * reach) * atlas::RADIUS_M);
+            let (_, local) = atlas::split(projected);
+            if local.x.abs().max(local.z.abs()) > atlas::HALF_M - 64.0 { continue; }
+            let site = Vec2::new(projected.x as f32, projected.z as f32);
+            // Leave room to brake and keep the final descent clear of shoals.
+            if [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].into_iter().all(|offset| {
+                let sample = ((site + offset * 40.0) / scale).floor();
+                let height = world.terrain_height_at(sample.x as i32, sample.y as i32);
+                height > dry_height && (height as f32) * scale < 850.0
+            }) {
+                return Some(site);
+            }
+        }
+    }
+    None
+}
+
+struct BodyPose {
+    id: String,
+    height_m: f64,
+    side: String,
+    pitch: f32,
+    name: &'static str,
+}
+
+/// Poses from `VOXEL_PLANET_BODY_REVIEW`: `id,height_m,side,pitch;...`, captured as `body-NN-id-height-side`.
+fn body_poses() -> &'static [BodyPose] {
+    static POSES: OnceLock<Vec<BodyPose>> = OnceLock::new();
+    POSES.get_or_init(|| {
+        let Ok(text) = std::env::var("VOXEL_PLANET_BODY_REVIEW") else { return Vec::new() };
+        text.split(';').enumerate().filter_map(|(i, pose)| {
+            let mut parts = pose.split(',');
+            let (id, height, side, pitch) = (parts.next()?.trim(), parts.next()?.trim(), parts.next()?.trim(), parts.next()?.trim());
+            // One leaked label per pose of a review run.
+            let name: &'static str = Box::leak(format!("body-{i:02}-{id}-{height}-{side}").into_boxed_str());
+            Some(BodyPose { id: id.to_owned(), height_m: height.parse().ok()?, side: side.to_owned(), pitch: pitch.parse().ok()?, name })
+        }).collect()
+    })
+}
+
+/// Stands at each pose for 2.5 s so the upright settles, aims, then captures.
+fn body_pose_input(world: &World, player: &mut Player, state: &mut State) {
+    let Some(pose) = body_poses().get(usize::from(state.phase)) else { return };
+    let settle: u64 = if pose.side == "stay" { 60 } else { 300 };
+    match state.ticks {
+        // Side `stay` keeps the previous pose's place and only re-aims.
+        1 if pose.side != "stay" => {
+            if let Err(error) = super::bodies::go(world, player, &pose.id, pose.height_m, &pose.side) {
+                eprintln!("[planet-body] {}: {error}", pose.name);
+            }
+        }
+        t if t + 60 == settle || pose.side == "stay" && t < settle => player.pitch = pose.pitch,
+        t if t == settle => {
+            for body in super::bodies::report(world, player).iter().filter(|b| b.id == pose.id) {
+                eprintln!("[planet-body] {} distance_m={:.1} altitude_m={:.2} drawn_as={} anchored={} pitch={:.2}",
+                    pose.name, body.distance_m, body.altitude_m, body.drawn_as, body.anchored, player.pitch);
+            }
+            state.pending = Some(pose.name);
+        }
+        t if t >= settle + 30 => { state.phase += 1; state.ticks = 0; }
+        _ => {}
+    }
 }
 
 pub fn input(world: &World, player: &mut Player, input: &mut Input) {
@@ -114,14 +202,21 @@ pub fn input(world: &World, player: &mut Player, input: &mut Input) {
     let Ok(mut state) = STATE.lock() else { return; };
     input.clear();
     state.ticks += 1;
-    let height = player.pos.y * world.voxel_scale.meters();
+    if !body_poses().is_empty() {
+        body_pose_input(world, player, &mut state);
+        return;
+    }
+    let scale = world.voxel_scale.meters();
+    let chart = player.precise_pos * f64::from(scale);
+    let (face, local) = atlas::split(chart);
+    let height = local.y;
     player.flight.speed = 64.0;
     player.flight.boost = 4.0;
     match state.phase {
         0 if state.ticks >= 240 && moon_enabled() => { state.phase = 10; state.ticks = 0; }
         10 => {
             place(world, player, 12_000.0, true);
-            player.pitch = -0.6;
+            player.pitch = -1.35;
             if state.ticks >= 120 { state.pending = Some("07-moon-far"); state.phase = 11; state.ticks = 0; }
         }
         11 if state.ticks == 1 => { place(world, player, 600.0, false); player.pitch = -1.2; }
@@ -136,43 +231,117 @@ pub fn input(world: &World, player: &mut Player, input: &mut Input) {
             input.forward = true;
             if state.ticks == 600 { state.pending = Some("11-moon-walk"); state.phase = 14; }
         }
-        0 if state.ticks >= 240 => {
-            state.pending = Some("01-ground"); state.phase = 1;
-            player.flying = true;
-            player.pitch = -0.25;
+        0 if state.ticks >= 240 && player.on_ground => {
+            state.departure = Some(Vec2::new(chart.x as f32, chart.z as f32));
+            state.pending = Some("01-ground"); state.phase = 1; state.ticks = 0;
         }
         1 => {
             player.flying = true;
             input.jump = true; input.sprint = true;
-            if height >= 1000.0 { state.pending = Some("02-ascent"); state.phase = 2; }
+            player.pitch = 0.08;
+            if height >= 620.0 { state.pending = Some("02-cloud-base"); state.phase = 2; }
         }
         2 => {
             player.flying = true;
-            input.jump = true; input.sprint = true;
-            player.pitch = -1.50;
-            if height >= 24_000.0 {
-                state.pending = Some("03-space"); state.phase = 3; state.ticks = 0;
-            }
+            input.jump = true; input.sprint = true; input.alt_down = true;
+            player.pitch = -0.10;
+            if height >= 850.0 { state.pending = Some("03-in-cloud"); state.phase = 3; }
         }
         3 => {
-            // Traverse a face boundary in the actual movement path.
-            player.flying = true; input.forward = true; input.sprint = true;
-            if state.ticks >= 1200 {
-                state.pending = Some("04-face-crossing"); state.phase = 4;
-            }
+            input.jump = true; input.sprint = true; input.alt_down = true;
+            player.pitch = -0.42;
+            if height >= 1_260.0 { state.pending = Some("04-above-cloud"); state.phase = 4; }
         }
         4 => {
-            player.flying = true; input.sneak = true; input.sprint = true;
-            player.pitch = -0.55;
-            if height < 500.0 { state.pending = Some("05-descent"); state.phase = 5; }
+            input.jump = true; input.sprint = true;
+            if height >= 1_950.0 { state.pending = Some("05-ascent-handoff"); state.phase = 5; }
         }
         5 => {
-            input.sneak = true;
-            if player.on_ground {
-                state.phase = 6; state.landed = true; state.ticks = 0;
+            input.jump = true;
+            input.sprint = player.orbit.is_none();
+            player.pitch = -1.25;
+            if height >= crate::altitude::ORBIT_M + 2_000.0 {
+                input.jump = false; input.sprint = false; input.dash = true;
+                state.phase = 6; state.ticks = 0;
             }
         }
-        6 if state.ticks >= 240 => { state.pending = Some("06-landed"); state.phase = 7; }
+        6 => {
+            input.dash = true;
+            player.yaw = 0.0;
+            player.pitch = -1.12;
+            if state.ticks >= 240 {
+                state.orbit_face = Some(face);
+                state.pending = Some("06-orbit"); state.phase = 7;
+            }
+        }
+        7 | 8 => {
+            // Check the actual atlas face. Distance covered in a fixed number
+            // of ticks is insufficient proof of crossing an edge.
+            let speed = player.vel.length() * scale;
+            input.right = speed < 4_000.0;
+            input.sprint = speed < 2_800.0;
+            if state.orbit_face != Some(face) {
+                input.right = false; input.sprint = false; input.dash = true;
+                state.pending = Some("08-seam-after"); state.phase = 9; state.ticks = 0;
+            } else if state.phase == 7 && local.x > atlas::HALF_M - 5_000.0 {
+                state.pending = Some("07-seam-before"); state.phase = 8;
+            }
+        }
+        9 => {
+            input.dash = true;
+            if state.ticks >= 240 { state.phase = 20; }
+        }
+        20 => {
+            input.sneak = true; input.sprint = player.orbit.is_none();
+            player.pitch = -0.85;
+            if height < 2_000.0 { state.pending = Some("09-descent-handoff"); state.phase = 21; }
+        }
+        21 => {
+            input.sneak = true; input.sprint = true; input.alt_down = true;
+            player.pitch = -0.36;
+            if height < 920.0 {
+                state.pending = Some("10-descent-cloud");
+                let origin = Vec2::new(player.pos.x, player.pos.z) * scale;
+                state.landing_site = dry_landing_site(world, chart).or(state.departure);
+                eprintln!("[planet-flight] landing target_m={:?} from={origin:?}", state.landing_site);
+                state.phase = 22;
+            }
+        }
+        22 => {
+            let here = atlas::to_body(chart).normalize();
+            let there = state.landing_site.map_or(here, |site| {
+                atlas::to_body(DVec3::new(f64::from(site.x), 0.0, f64::from(site.y))).normalize()
+            });
+            let distance = here.distance(there) * atlas::RADIUS_M;
+            if distance > 20.0 {
+                let local = atlas::frame(chart).transpose() * (there - here);
+                player.flight.camera_direction = false;
+                player.yaw = local.x.atan2(-local.z) as f32;
+                input.forward = true;
+                input.sprint = true;
+                input.alt_down = distance < 400.0;
+            } else {
+                state.phase = 26;
+            }
+        }
+        26 => {
+            input.sneak = true; input.sprint = true;
+            player.pitch = -0.58;
+            if height < 250.0 {
+                let ground = world.terrain_height_at(player.pos.x.floor() as i32, player.pos.z.floor() as i32);
+                if height < f64::from(ground as f32 * scale + 18.0) {
+                    player.flying = false;
+                    state.phase = 23;
+                }
+            }
+        }
+        23 if player.on_ground => {
+            state.landed = true; state.phase = 24; state.ticks = 0;
+        }
+        24 if state.ticks >= 240 => {
+            player.pitch = -0.08;
+            state.pending = Some("11-landed"); state.phase = 25;
+        }
         _ => {}
     }
 }

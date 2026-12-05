@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inc0e9e187",
+ "parity": [
+  "ENG-ARCH-INC0E9E187"
+ ],
+ "note": "--pacer-far-prepass-clamp now also caps low-spec prepass ranges to 64 m under view-64 backpressure; counter capped_range_lookups. Prepass ms NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "prepass_cutoff.pacer_far_clamp.enabled": false,
+    "prepass_cutoff.pacer_far_clamp.active": false,
+    "prepass_cutoff.pacer_far_clamp.capped_range_lookups": 0
+   }
+  }
+ ]
+}

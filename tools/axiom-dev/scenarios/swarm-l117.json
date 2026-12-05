@@ -1,0 +1,22 @@
+{
+ "id": "swarm-l117",
+ "parity": [
+  "L117"
+ ],
+ "note": "Gives and eats Bread via food_probe; checks the food is found, one is held before eating, and has_returns is false because no row sets Food.returns. No empty-bowl item exists, so the return can't be o",
+ "steps": [
+  {
+   "op": "food_probe",
+   "food": "Bread",
+   "give": true,
+   "eat": true,
+   "expect": {
+    "found": true,
+    "count_before": {
+     "ge": 1
+    },
+    "has_returns": false
+   }
+  }
+ ]
+}

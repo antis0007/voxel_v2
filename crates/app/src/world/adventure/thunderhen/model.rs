@@ -40,9 +40,11 @@ pub(in crate::world::adventure) fn model(e: &Enemy, m: &mut Model, time: f32) {
     let core = o + Vec3::Y * (2.1 - crouch + breath * 0.03);
     let at = |v: Vec3| core + body_q * v;
     let roosting = kind == Some(Action::Roost);
-    // Legs: scaled shanks, knuckled knees, three toes each.
+    // Legs: scaled shanks, knuckled knees, three toes each. The stride phase is
+    // blended between steps like the drawn body, so planted feet hold still.
+    let drawn = crate::world::adventure::enemy_presentation::gait_phase(e);
     for side in [-1.0f32, 1.0] {
-        let gait = if roosting { 0.0 } else { (e.phase * 3.2 + side * 1.6).sin() };
+        let gait = if roosting { 0.0 } else { (drawn * 3.2 + side * 1.6).sin() };
         let hip = at(Vec3::new(side * 0.6, -0.6, 0.1));
         let foot = o + Vec3::new(side * 0.75, 0.05, -0.2 + gait * 0.35);
         let knee = Vec3::new((hip.x + foot.x) * 0.5, hip.y - 0.55 + gait.max(0.0) * 0.2, (hip.z + foot.z) * 0.5 - 0.3);

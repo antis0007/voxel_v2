@@ -1,0 +1,35 @@
+// SIMPLIFIED MODEL DISCLOSURE: no heat storage or time-varying temperature. Each check sets
+// water to a fixed target from sun exposure, vapour cooling, air conduction and ice contact.
+// Failure conditions: cells at or above sealed_pressure_pa are skipped; boiling and freezing
+// are instant; sunlight ignores blocked light that is not solid; vapour is a flat gas add.
+// Simplified habitat water model (space system). Each gas cell is checked in turn.
+// Sunlit: a straight walk along `sun_axis` reaches the gas grid edge without a solid
+// block. Sunlit water sits at `sunlit_c`, shaded water at `shaded_c` (no conduction,
+// no latent heat, no vapour added to the cell gas: boiled water is vented).
+// Water boils off when cell pressure is below the Magnus vapour pressure at that
+// temperature; shaded water below 0 C at that pressure freezes to ice instead.
+(
+    sun_axis: (1, 0, 0),
+    sunlit_c: 120.0,
+    shaded_c: -100.0,
+    // Cells with at least this much gas are treated as sealed and left alone.
+    sealed_pressure_pa: 30000.0,
+    // Water voxels changed per check, so a large pool boils over several checks.
+    max_changes: 8,
+    // Sunlit ice sublimates (vented) when cell pressure is below this, Pa (water triple point).
+    sublimate_below_pa: 611.0,
+    // The sun direction steps through sun_axis then these, one step per period of checks.
+    orbit_axes: [(0, 0, 1), (-1, 0, 0), (0, 0, -1)],
+    orbit_period_turns: 4000,
+    // Vapour kept in the cell gas per boiled or sublimated voxel, Pa m3 (not vented).
+    vapour_pa_m3: 40.0,
+    // Latent-heat link: sunlit water cools this many C per Pa of cell vapour pressure.
+    vapour_cooling_c_per_pa: 0.05,
+    // Air conduction: water moves toward air_c in proportion to pressure / conduction_full_pa.
+    air_c: 20.0,
+    conduction_full_pa: 20000.0,
+    // Each adjacent ice voxel pulls water this fraction of the way toward 0 C.
+    ice_contact_weight: 0.2,
+    // Cell air is this much warmer when the cell is sunlit.
+    air_sunlit_bonus_c: 15.0,
+)

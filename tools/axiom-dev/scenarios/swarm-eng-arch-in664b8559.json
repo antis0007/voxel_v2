@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in664b8559",
+ "parity": [
+  "ENG-ARCH-IN664B8559"
+ ],
+ "note": "water_probe: default water_cell_quota is 0, quota_active false, cells_stepped non-negative (wall-clock default path).",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "water_cell_quota": 0,
+    "quota_active": false,
+    "cells_stepped": {
+     "ge": 0
+    },
+    "budget_exhausted_steps": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+// Shared body controller configurations. Speeds are milli-blocks per fixed step.
+// capabilities: Thrust, Rail, TargetSeek, PathFollow. Edit here, not in Rust.
+[
+    (kind: "vessel",  capabilities: [Thrust],                 max_speed: 400, accel: 20, turn: 0,  range: 0),
+    (kind: "missile", capabilities: [Thrust, TargetSeek],     max_speed: 900, accel: 60, turn: 30, range: 64000),
+    (kind: "quarry",  capabilities: [Rail],                   max_speed: 100, accel: 10, turn: 0,  range: 0),
+    (kind: "train",   capabilities: [Rail],                   max_speed: 500, accel: 15, turn: 0,  range: 0),
+    (kind: "drone",   capabilities: [Thrust, PathFollow],     max_speed: 300, accel: 25, turn: 40, range: 32000),
+    (kind: "robot",   capabilities: [Thrust, PathFollow],     max_speed: 450, accel: 40, turn: 60, range: 64000),
+    (kind: "locomotive", capabilities: [Rail],             max_speed: 400, accel: 10, turn: 0,  range: 0),
+    (kind: "contraption", capabilities: [Rail],               max_speed: 120, accel: 12, turn: 0,  range: 0, max_cells: 512, detach_on_break: true, demo_lane: 16),
+    (kind: "dragon", capabilities: [Thrust, TargetSeek],      max_speed: 350, accel: 20, turn: 25, range: 0),
+    (kind: "rover",   capabilities: [PathFollow],             max_speed: 80,  accel: 8,  turn: 20, range: 48000),
+    (kind: "golem",capabilities: [PathFollow],             max_speed: 150, accel: 30, turn: 60, range: 16000),
+]

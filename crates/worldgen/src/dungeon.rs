@@ -5,7 +5,7 @@
 //! tiers reuse the same machinery with hand-authored layouts.
 use super::architecture::{Building, Door, Palette, Roof, Windows, Wing, WingSpec};
 use super::{BlockId as B, WorldSampleConfig, WorldType, hash2, sample_column};
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use std::cell::RefCell;
 use engine_core::fast_hash::FastMap;
 use std::rc::Rc;
@@ -15,6 +15,7 @@ mod layout;
 pub mod v2;
 
 pub const CELL: f32 = 144.0;
+const MAX_SITE_GROUND_M: f32 = 460.0;
 const SLOT: f32 = 28.0;
 const LEVEL_STEP: f32 = 8.0;
 
@@ -1614,10 +1615,9 @@ fn plan_cell(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<Dungeon> {
 
 /// Seed, centre and collar ground of the complex a cell owns, if it has one.
 fn site(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<(u32, f32, f32, f32)> {
-    let seed = cfg
-        .seed
-        .wrapping_add((ix as u32).wrapping_mul(2246822519))
-        .wrapping_add((iz as u32).wrapping_mul(3266489917));
+    let seed = site_seed(cfg.seed, ix, iz);
+    let planet = cfg.world_type == WorldType::Planet
+        && cfg.generator_version >= engine_voxel::PLANET_ASTRAL_DUNGEONS_GENERATOR;
     let empty = if cfg.generator_version >= 90 { 0.34 } else { 0.52 };
     if hash2(ix, iz, cfg.seed.wrapping_add(2301)) < empty {
         return None;
@@ -1631,9 +1631,12 @@ fn site(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<(u32, f32, f32, f32
         return None;
     }
     let v = cfg.voxel_meters();
+    let dry_ground = cfg.world_y(cfg.water_level()) + 5.0;
     let ground =
         sample_column(cfg, cfg.blocks_for_height(cx), cfg.blocks_for_height(cz)).height as f32 * v;
-    if !(30.0..if cfg.generator_version>=91 {460.0}else{130.0}).contains(&ground) {
+    let ceiling = if cfg.generator_version >= 91 { MAX_SITE_GROUND_M } else { 130.0 };
+    let min_ground = if planet { dry_ground } else { 30.0 };
+    if !(min_ground..ceiling).contains(&ground) {
         return None;
     }
     if super::undercrown::reserved(cfg, Vec3::new(cx, ground, cz)) {
@@ -1648,11 +1651,22 @@ fn site(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<(u32, f32, f32, f32
         )
         .height as f32
             * v;
-        if g < ground - 16.0 || g < 26.0 {
+        let min_collar = if planet { dry_ground } else { 26.0 };
+        if g < ground - 16.0 || g < min_collar {
             return None;
         }
     }
     Some((seed, cx, cz, ground))
+}
+
+fn site_seed(seed: u32, x: i32, z: i32) -> u32 {
+    seed.wrapping_add((x as u32).wrapping_mul(2246822519))
+        .wrapping_add((z as u32).wrapping_mul(3266489917))
+}
+
+fn planet_orrery_cell(cfg: &WorldSampleConfig, x: i32, z: i32) -> bool {
+    cfg.generator_version >= engine_voxel::PLANET_ASTRAL_DUNGEONS_GENERATOR
+        && v2::Job::for_seed(site_seed(cfg.seed, x, z), cfg.generator_version) == v2::Job::Orrery
 }
 
 fn cell_at(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Option<Rc<Dungeon>> {
@@ -1694,6 +1708,12 @@ thread_local! {
 /// Generator 32 complex owned by a cell, cached like `cell_at` (a one-entry
 /// fast path in front of the map, since neighbouring voxels share a cell).
 fn complex_at(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> ComplexSlot {
+    if cfg.world_type == WorldType::Planet
+        && cfg.generator_version >= engine_voxel::PLANET_ASTRAL_DUNGEONS_GENERATOR
+        && !planet_orrery_cell(cfg, ix, iz)
+    {
+        return None;
+    }
     let key = cell_key(cfg, ix, iz);
     if let Some(hit) = LAST_COMPLEX.with(|l| l.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, d)| d.clone())) {
         return hit;
@@ -1730,6 +1750,56 @@ fn cell_index(v: f32) -> i32 {
     (v / CELL).round() as i32
 }
 
+pub const ASTRAL_GATE_HALF_WIDTH: f32 = 0.88;
+pub const ASTRAL_GATE_HALF_HEIGHT: f32 = 1.24;
+
+#[derive(Clone, Copy, Debug)]
+pub struct AstralLink {
+    pub cell: (i32, i32),
+    pub approach: Vec3,
+    pub chamber: Vec3,
+    pub inward: Vec3,
+}
+
+/// A deterministic pair from an unlocked passage into its own orrery.
+/// The pair uses the saved generator's geometry and owns no voxel edits.
+pub fn astral_link_near(cfg: &WorldSampleConfig, p: Vec3) -> Option<AstralLink> {
+    if cfg.generator_version < v2::VERSION
+        || !matches!(cfg.world_type, WorldType::Hills | WorldType::Ridged | WorldType::Planet)
+        || p.y > MAX_SITE_GROUND_M
+        || p.abs().max_element() >= 999_900.0
+    {
+        return None;
+    }
+    let cell = (cell_index(p.x), cell_index(p.z));
+    if crate::planetary::active(cfg) {
+        // The complex itself is the seeded rare feature on Planet.
+        if !planet_orrery_cell(cfg, cell.0, cell.1) { return None; }
+    } else if hash2(cell.0, cell.1, cfg.seed ^ 0x796d_a271) >= 0.50 {
+        return None;
+    }
+    let complex = complex_at(cfg, cell.0, cell.1)?;
+    if p.y < complex.min.y - 28.0 || p.y > complex.ground + 3.0 {
+        return None;
+    }
+    let link = (*complex.astral_link.get_or_init(|| v2::starry::link(cfg, &complex, cell)))?;
+    (link.approach.distance_squared(p).min(link.chamber.distance_squared(p)) < 28.0f32.powi(2))
+        .then_some(link)
+}
+
+/// Only astral complexes enter the continuous Planet terrain's site pass.
+/// Keep the lookup off the hot paths for sky, deep strata and other cells.
+pub(crate) fn planet_orrery_block(cfg: &WorldSampleConfig, p: IVec3, height: i32) -> Option<B> {
+    if cfg.generator_version < engine_voxel::PLANET_ASTRAL_DUNGEONS_GENERATOR
+        || p.y > height + cfg.blocks_for_span(28.0)
+        || p.y < height - cfg.blocks_for_span(165.0)
+    {
+        return None;
+    }
+    let m = (p.as_vec3() + Vec3::splat(0.5)) * cfg.voxel_meters();
+    block(cfg, m, height)
+}
+
 /// Block contributed by a random underground complex, if the voxel is inside one.
 pub fn block(cfg: &WorldSampleConfig, m: Vec3, height: i32) -> Option<B> {
     if cfg.generator_version < 16 || cfg.world_type == WorldType::Superflat {
@@ -1761,6 +1831,9 @@ pub fn reserved(cfg: &WorldSampleConfig, m: Vec3) -> bool {
 /// a few metres so the doorway already glows before you step through it.
 pub fn cosmos_at(cfg: &WorldSampleConfig, p: Vec3) -> f32 {
     if cfg.generator_version < 21 || cfg.world_type == WorldType::Superflat {
+        return 0.0;
+    }
+    if crate::planetary::active(cfg) && cfg.generator_version < engine_voxel::PLANET_ASTRAL_DUNGEONS_GENERATOR {
         return 0.0;
     }
     if cfg.generator_version >= v2::VERSION {
@@ -1797,6 +1870,25 @@ pub fn cosmos_at(cfg: &WorldSampleConfig, p: Vec3) -> f32 {
     best
 }
 
+/// Only the shrine chamber has sacred ground. Adjacent storerooms and
+/// corridors still use the surrounding cave's mana.
+pub fn shrine_at(cfg: &WorldSampleConfig, p: Vec3) -> bool {
+    if !matches!(cfg.world_type, WorldType::Hills | WorldType::Ridged | WorldType::Planet) {
+        return false;
+    }
+    if crate::planetary::active(cfg) && cfg.generator_version < engine_voxel::PLANET_ASTRAL_DUNGEONS_GENERATOR {
+        return false;
+    }
+    let id = (cell_index(p.x), cell_index(p.z));
+    if cfg.generator_version >= v2::VERSION {
+        return complex_at(cfg, id.0, id.1).is_some_and(|d| d.shrine_at(p));
+    }
+    cfg.generator_version >= 16 && cell_at(cfg, id.0, id.1).is_some_and(|d| {
+        d.rooms.iter().any(|r| r.kind == Kind::Shrine && p.x >= r.x0 && p.x < r.x1
+            && p.z >= r.z0 && p.z < r.z1 && p.y >= r.floor && p.y < r.floor + r.h)
+    })
+}
+
 /// Name and anchor of the complex at a position, for the HUD and encounters.
 pub fn record_near(cfg: &WorldSampleConfig, p: Vec3) -> Option<Vec3> {
     if cfg.generator_version < v2::sprawl::VERSION || !crate::features::enabled(cfg, crate::features::Feature::DungeonSprawl) { return None; }
@@ -1827,15 +1919,34 @@ pub struct QuestHere {
     pub small_locks: usize,
     pub great_lock: bool,
     pub key_here: Option<(usize, QuestKey)>,
+    /// Barred Doors in this complex (generator 733).
+    pub shortcuts: usize,
+}
+
+/// For a Barred Door at `door`: whether someone standing at `from` is on the
+/// side it opens from. `None` when the door is an ordinary lock.
+pub fn barred_door_at(cfg: &WorldSampleConfig, door: Vec3, from: Vec3) -> Option<bool> {
+    if !engine_voxel::uses_dungeon_shortcuts(cfg.generator_version) || cfg.world_type == WorldType::Superflat {
+        return None;
+    }
+    let d = complex_at(cfg, cell_index(door.x), cell_index(door.z))?;
+    let s = d.quest.shortcuts.iter().find(|s| {
+        let off = door - s.at;
+        // Within the two-metre slab along the passage, and inside its section.
+        off.dot(s.toward).abs() < 1.5 && (off - s.toward * off.dot(s.toward)).length() < 5.0
+    })?;
+    Some((from - s.at).dot(s.toward) > 0.0)
 }
 
 pub fn quest_at(cfg: &WorldSampleConfig, p: Vec3) -> Option<QuestHere> {
-    if !crate::features::legacy_preview(cfg.generator_version, v2::quest::VERSION) || cfg.world_type == WorldType::Superflat {
+    let planned = crate::features::legacy_preview(cfg.generator_version, v2::quest::VERSION)
+        || v2::climb::active(cfg.generator_version);
+    if !planned || cfg.world_type == WorldType::Superflat {
         return None;
     }
     let id = (cell_index(p.x), cell_index(p.z));
     let d = complex_at(cfg, id.0, id.1)?;
-    if !d.contains(p) || d.quest.doors.is_empty() && d.quest.keys.is_empty() {
+    if !d.contains(p) || d.quest.doors.is_empty() && d.quest.keys.is_empty() && d.quest.climb.is_none() {
         return None;
     }
     let room = d.rooms.iter().position(|r| {
@@ -1845,7 +1956,11 @@ pub fn quest_at(cfg: &WorldSampleConfig, p: Vec3) -> Option<QuestHere> {
         id,
         small_locks: d.quest.small_locks(),
         great_lock: d.quest.great_lock(),
-        key_here: room.and_then(|r| d.quest.key_in(r).map(|k| (r, k))),
+        shortcuts: d.quest.shortcuts.len(),
+        // The crate at the foot of a climb belongs to no room; it takes the last ring slot.
+        key_here: room.and_then(|r| d.quest.key_in(r).map(|k| (r, k))).or_else(|| {
+            (d.quest.foot_cache && d.corrs.iter().any(|k| v2::climb::at_foot_cache(k, p))).then_some((63, QuestKey::Boots))
+        }),
     })
 }
 

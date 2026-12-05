@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in51cc0367",
+ "parity": [
+  "ENG-ARCH-IN51CC0367"
+ ],
+ "note": "reload_shaders gains include_shadow (default off): live shadow pipeline swap, old kept on error; replies shadow_swapped/ms/error. Compiles only; owner must measure <200ms swap.",
+ "steps": [
+  {
+   "op": "reload_shaders",
+   "include_shadow": true,
+   "expect": {
+    "include_shadow": true
+   }
+  },
+  {
+   "op": "reload_shaders",
+   "expect": {
+    "include_shadow": false,
+    "shadow_queued": false
+   }
+  }
+ ]
+}

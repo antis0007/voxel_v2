@@ -1,0 +1,35 @@
+{
+ "id": "swarm-l013",
+ "parity": [
+  "L013"
+ ],
+ "note": "site_probe woodland_hall: loaded, 3 rooms, 1 spawner room, dark_forest biome",
+ "steps": [
+  {
+   "op": "site_probe",
+   "site": "woodland_hall",
+   "seed": 1,
+   "cells": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "expect": {
+    "site_count": {
+     "ge": 3
+    },
+    "sites.0.id": "woodland_hall",
+    "sites.0.rooms": 3,
+    "sites.0.spawner_rooms": 1,
+    "sites.0.biomes": {
+     "has": "dark_forest"
+    }
+   }
+  }
+ ]
+}

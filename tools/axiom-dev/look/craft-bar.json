@@ -1,0 +1,118 @@
+{
+ "note": "The craft bar: what the best-looking and best-running sandbox games do, written as things a viewer can see or a bench can measure. The swarm critic (tools/axiom-dev/swarm-critic.mjs) holds stills of this engine against it. Titles under seen_in are named as a quality level to reach, never as a look to copy: Axiom keeps its own authored direction. To anchor a dimension with pictures, drop screenshots into assets/source/reference/bar/<dimension id>/ (local comparison only, never shipped); the critic attaches up to two per call. `priority` ties a dimension to an item in OWNER_PRIORITIES.md; a dimension without one, or with route main, is never built by the swarm: its findings wait on the board for the owner or a main session. Edit freely; the file is read on every critic run.",
+ "style": [
+  "This is a voxel game. Visible cubes, blocky silhouettes and stepped terrain are the authored style, not a flaw. Judge it against the best voxel and sandbox games, not against a photoreal game for being made of blocks.",
+  "Shading must stay smooth and continuous. Never ask for a posterised, cel-shaded, palette-quantised or banded look.",
+  "Exposure stays balanced. Never ask for more bloom, more contrast, more saturation or a different colour grade as a fix: those are the owner's calls.",
+  "Sky and cloud hue is the owner's art direction. A banding or blocky artefact in the sky is a flaw; its colour is not.",
+  "The still is a fixed benchmark camera with the HUD hidden. An empty foreground or missing player is the capture, not a flaw."
+ ],
+ "dimensions": [
+  {
+   "id": "light", "name": "Lighting and shadow", "priority": "P7", "route": "swarm",
+   "scenes": ["hills-no-clouds", "quarter-static"],
+   "bar": "Light reads as one coherent system. Creases, overhangs and the foot of every block sit in soft contact shadow, so objects look planted. Shadowed ground still shows form from bounced sky and ground light instead of one flat ambient tone. Shadow edges are stable and soften with distance from the caster. Sunlit and shaded sides differ in colour temperature as well as brightness. No light leaks through walls or along chunk edges.",
+   "tells": ["shaded areas are one flat grey with no form", "blocks seem to float: no darkening where they meet the ground", "shadow edges are jagged, stair-stepped or crawl", "bright seams or dark lines along chunk or block edges", "the unlit side of a hill is as bright as the lit side"],
+   "seen_in": ["Teardown", "Enshrouded", "Minecraft with Vibrant Visuals", "Alan Wake 2"],
+   "paths": ["crates/app/src/shaders/world_shader.wgsl", "crates/app/src/shaders/indirect_gather.wgsl"]
+  },
+  {
+   "id": "surface", "name": "Surface and material detail", "priority": "P7", "route": "swarm",
+   "scenes": ["hills-no-clouds", "quarter-static"],
+   "bar": "Each material is recognisable by how it takes light, not only by its colour: rock is rough and broken, wet ground is darker and sharper, sand is soft, metal glints. Close faces carry relief at a finer scale than the block, and texture detail holds from one metre to the horizon without tiling into a visible grid, shimmering, or melting into a blur at mid distance.",
+   "tells": ["a visible repeating grid or stripe pattern across a hillside", "every material has the same matte response", "close block faces are flat colour with no relief", "detail shimmers or crawls at mid distance", "a hard line where near detail switches off"],
+   "seen_in": ["Enshrouded", "Vintage Story", "Hytale", "Horizon Forbidden West"],
+   "paths": ["crates/app/src/shaders/world_shader.wgsl", "assets/materials.ron"]
+  },
+  {
+   "id": "terrain", "name": "Terrain form", "priority": "P3", "route": "swarm",
+   "scenes": ["hills-no-clouds", "hills-static"],
+   "bar": "Landforms look made by processes: ridges and valleys follow drainage, cliffs expose layered rock, slopes change material with steepness and height, and there is a clear hierarchy of large, medium and small shapes. A viewer can pick out landmarks and read a route across the land.",
+   "tells": ["hills are uniform noise bumps with no ridge lines or valleys", "one material covers every slope regardless of steepness", "no medium-scale features: only big hills and single blocks", "terraces or contour rings that follow height levels mechanically"],
+   "seen_in": ["Enshrouded", "Vintage Story", "No Man's Sky", "Red Dead Redemption 2"],
+   "paths": ["crates/worldgen/src/planetary/tilted.rs"]
+  },
+  {
+   "id": "life", "name": "Vegetation and ground cover", "priority": "P8", "route": "swarm",
+   "scenes": ["hills-static", "hills-no-clouds"],
+   "bar": "Ground is covered, not painted: grass, litter, stones and shrubs break up every surface near the camera, thin out believably with slope, shade and altitude, and persist into the distance as colour and texture instead of stopping at a line. Trees have distinct species silhouettes and cluster into stands with clearings rather than an even scatter.",
+   "tells": ["bare flat-coloured ground between trees", "vegetation ends at a visible ring around the camera", "every tree is the same shape and size", "trees are scattered evenly like a grid or noise", "foliage is a flat unlit colour"],
+   "seen_in": ["Horizon Forbidden West", "Ghost of Yotei", "Kingdom Come: Deliverance II", "Valheim"],
+   "paths": ["crates/app/src/shaders/foliage_surface.wgsl", "assets/biomes.ron"]
+  },
+  {
+   "id": "place", "name": "Sense of place", "priority": "P8", "route": "swarm",
+   "scenes": ["hills-static", "superflat-static"],
+   "bar": "A single frame tells you where you are. Each biome has its own palette, ground materials, plant shapes and light mood, different enough that two screenshots from two biomes could not be confused, and the frame has a focal point and depth layers instead of an even field of one colour.",
+   "tells": ["the frame is one green and one brown", "nothing in the frame says which biome this is", "no focal point: the eye has nowhere to land", "ground and foliage share one hue"],
+   "seen_in": ["Valheim", "Enshrouded", "No Man's Sky", "Hytale"],
+   "paths": ["assets/biomes.ron", "assets/materials.ron", "scripts/identity_bench.py"]
+  },
+  {
+   "id": "air", "name": "Atmosphere and distance", "priority": "P9", "route": "swarm",
+   "scenes": ["hills-static", "superflat-static"],
+   "bar": "Distance is felt. Far terrain fades through haze in clean, smooth steps of value so ridges separate into layers; the horizon meets the sky without a hard line or a band; near and far terrain join with no visible seam, pop or change of detail; clouds have volume, light and soft edges.",
+   "tells": ["a hard line or colour step where far terrain begins", "distant hills are the same contrast as near ones", "visible bands or rings in fog, haze or sky gradient", "the horizon is a razor edge against the sky", "clouds are flat, blocky or noisy", "distant terrain is a smear with no shape"],
+   "seen_in": ["Red Dead Redemption 2", "Horizon Forbidden West", "No Man's Sky", "Valheim"],
+   "paths": ["crates/app/src/shaders/atmosphere_shared.wgsl"]
+  },
+  {
+   "id": "water", "name": "Water", "priority": "P9", "route": "swarm",
+   "scenes": ["hills-static", "superflat-static"],
+   "bar": "Water has depth and a shore. It is clear in the shallows and darkens with depth, reflects sky and terrain at glancing angles, shows fine moving normals without a tiling pattern, and meets land with wet sand, foam or a soft edge instead of a hard cut.",
+   "tells": ["water is one flat opaque colour", "a hard straight line where water meets land", "a visible repeating wave pattern", "no reflection of sky or shore", "water looks like tinted glass with no surface"],
+   "seen_in": ["No Man's Sky", "Enshrouded", "Minecraft with Vibrant Visuals", "Assassin's Creed Shadows"],
+   "paths": ["crates/app/src/shaders/fluid_surface_shared.wgsl", "crates/app/src/shaders/underwater_shared.wgsl"]
+  },
+  {
+   "id": "stable", "name": "Image stability", "priority": "P7", "route": "swarm",
+   "scenes": ["hills-no-clouds", "quarter-static"],
+   "bar": "The picture is clean at one sample per pixel: silhouette edges are anti-aliased, thin features do not break into dots, fine texture does not sparkle, dither or stipple patterns are invisible at normal viewing size, and there is no noise in shadow or fog.",
+   "tells": ["stair-stepped silhouette edges against the sky", "visible dither or stipple dots", "sparkling pixels on distant slopes", "grainy noise in shadows or fog", "moire on fine repeating detail"],
+   "seen_in": ["Teardown", "Enshrouded", "Cyberpunk 2077"],
+   "paths": ["crates/app/src/shaders/world_shader.wgsl"]
+  },
+  {
+   "id": "models", "name": "Models, creatures and props", "priority": null, "route": "main",
+   "scenes": [],
+   "bar": "Every creature, machine and prop reads from its silhouette alone, has one clear idea, a consistent voxel density with the world around it, and material breakup (trim, wear, emissive accents) that says what it is made of and what it does. Things that move have weight: anticipation, follow-through and contact with the ground.",
+   "tells": ["a model is a box with a texture", "voxel density differs wildly from the world around it", "no silhouette: it reads as a blob at ten metres", "feet slide or hover", "all models share one material response"],
+   "seen_in": ["Hytale", "Teardown", "Valheim", "Satisfactory"],
+   "paths": ["assets/models"]
+  },
+  {
+   "id": "ui", "name": "Interface layout and design", "priority": null, "route": "main",
+   "scenes": [],
+   "bar": "The interface has one type scale, one spacing unit and one icon style. The most important thing on each screen is the largest and best contrasted; related controls group; nothing overlaps or clips at 1280x720; text is legible over any background; a new player can tell what is clickable and what state it is in without reading a manual. The HUD shows only what matters right now and gets out of the way.",
+   "tells": ["text clipped or overflowing its box", "three or more unrelated font sizes on one screen", "low-contrast text over the world", "uneven margins and misaligned columns", "debug-looking panels shown to the player", "icons in mixed styles or resolutions"],
+   "seen_in": ["Satisfactory", "Hytale", "Valheim", "Dune: Awakening"],
+   "paths": ["crates/app/src/egui_ui/UI_RULES.md"]
+  },
+  {
+   "id": "identity", "name": "Identity and art direction", "priority": null, "route": "main",
+   "scenes": ["hills-static"],
+   "bar": "A stranger could name the game from one unlabelled screenshot. There is a consistent point of view across palette, shape language, light mood and interface, and it is this game's own rather than the default look of its genre.",
+   "tells": ["could be any voxel game", "world, models and interface look like three different games", "no recurring shape or colour motif"],
+   "seen_in": ["Valheim", "Teardown", "No Man's Sky", "Hytale"],
+   "paths": ["docs/THE_GAME.md"]
+  }
+ ],
+ "critic_scenes": {
+  "note": "Poses only the critic captures (not timed by the perf feeder). The bench scenes pin generator 53 and look down from a height; these use the current generator and the player's eye level. Camera is x,z,clearance,yaw,pitch.",
+  "now-eye-level": { "args": ["--benchmark-world=hills", "--benchmark-seed=74", "--benchmark-weather=clear", "--benchmark-width=1600", "--benchmark-height=900", "--benchmark-warmup=10", "--benchmark-motion=static", "--benchmark-terrain-camera=0,0,1.7,0.8,-0.04"] },
+  "now-ridge-view": { "args": ["--benchmark-world=hills", "--benchmark-seed=74", "--benchmark-weather=clear", "--benchmark-width=1600", "--benchmark-height=900", "--benchmark-warmup=10", "--benchmark-motion=static", "--benchmark-terrain-camera=0,0,24,3.9,-0.18"] },
+  "now-half-metre": { "args": ["--benchmark-world=hills", "--benchmark-seed=74", "--benchmark-scale=half", "--benchmark-weather=clear", "--benchmark-width=1600", "--benchmark-height=900", "--benchmark-warmup=10", "--benchmark-motion=static", "--benchmark-terrain-camera=40,-60,1.7,2.2,-0.06"] }
+ },
+ "perf": {
+  "note": "Budgets in milliseconds for the stage times the perf feeder measures (target/axiom-dev/swarm/perf-feed.json, keys stage@scene, 1600x900 on this machine). First settings, derived from the owner's 480 fps goal (2.08 ms a frame) and the frame-pacing standard shipped games hold (worst frames within 2 ms of the median); the owner tunes them. A stage over budget becomes a finding with no model involved.",
+  "budgets": [
+   { "id": "terrain", "match": "^gpu_terrain@", "budget_ms": 1.0, "priority": "P11", "why": "Terrain is the largest pass. A full frame at 480 fps is 2.08 ms, so terrain gets about half." },
+   { "id": "shadow", "match": "^gpu_shadow@", "budget_ms": 0.4, "priority": "P11", "why": "Shadow maps for a static sun and static terrain should mostly be cached, not redrawn." },
+   { "id": "clouds", "match": "^gpu_raymarch@", "budget_ms": 0.3, "priority": "P11", "why": "Volumetric sky is low frequency: quarter resolution with reprojection is the norm." },
+   { "id": "cpu-render", "match": "^render_call@", "budget_ms": 0.4, "priority": "P6", "why": "CPU time to record and submit the frame; draw-call count drives it." },
+   { "id": "hitch", "match": "^hitch@", "budget_ms": 2.0, "priority": "P6", "why": "Worst frames minus the median. Over 2 ms reads as stutter even at a high average." },
+   { "id": "stream", "match": "^stream@", "budget_ms": 0.3, "priority": "P6", "why": "Streaming and meshing work on the frame thread." },
+   { "id": "gameplay", "match": "^gameplay@", "budget_ms": 0.2, "priority": "P6", "why": "Simulation and game logic on the frame thread." }
+  ]
+ }
+}

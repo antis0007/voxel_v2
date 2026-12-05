@@ -1,6 +1,8 @@
 //! Planet frame transitions for the ordinary player and renderer.
 use engine_core::cube_sphere::atlas;
 use glam::{DVec3, Vec3};
+use influence::system;
+pub mod bodies;
 pub mod ground_mesh;
 pub(crate) mod hell_moons;
 pub mod influence;
@@ -9,10 +11,6 @@ pub mod review;
 pub(crate) mod rails;
 pub mod void;
 
-/// Smallest drawn angular radius in radians for the sun.
-const MIN_DISC_RADIUS: f64 = 0.0035;
-/// Moon radius floor, 2.2 degrees; the flat-world sky uses the same size.
-const MIN_MOON_RADIUS: f64 = 0.0384;
 /// Giant radius floor, 2.6 degrees. Its true size is under 0.1 degree, which
 /// leaves bands and ring invisible, so the sky exaggerates it.
 const MIN_GIANT_RADIUS: f64 = 0.045;
@@ -48,18 +46,38 @@ pub fn cruise_velocity(point_m: DVec3, velocity: Vec3) -> Vec3 {
     Vec3::new((f64::from(velocity.x) / x) as f32, velocity.y, (f64::from(velocity.z) / z) as f32)
 }
 
-pub fn lighting(state: &mut crate::world::LightingState, eye: DVec3, tick: u64) {
+pub fn lighting(
+    day: &crate::world::DayNightCycle,
+    clouds: crate::world::CloudControls,
+    eye: DVec3,
+    tick: u64,
+) -> crate::world::LightingState {
     let sky = camera(eye, true, tick);
-    state.sun_dir = Vec3::from_array([sky[5][0],sky[5][1],sky[5][2]]);
-    state.moon_dir = Vec3::from_array([sky[6][0],sky[6][1],sky[6][2]]);
-    state.daylight = ((state.sun_dir.y + 0.10) / 0.20).clamp(0.0,1.0);
-    state.sun_intensity = state.daylight * 1.4;
-    state.moon_intensity = 0.05;
+    let directions = (sky[5][3] > 0.0).then(|| {
+        let sun = glam::Vec4::from_array(sky[5]).truncate();
+        let moon = glam::Vec4::from_array(sky[6]).truncate();
+        (sun, moon)
+    });
+    day.lighting_for_sky(solar_time(eye, tick), clouds, directions)
 }
 
-/// Orbital tick for the flat calendar; the planet turns once per 480 s day.
+/// Orbital tick for the calendar. The reference rotation is 480 simulation
+/// seconds per calendar day, independent of the configured real-time pace.
 pub fn tick_of(day: &crate::world::DayNightCycle) -> u64 {
     ((day.day_index() as f64 + day.time_of_day() as f64) * 480.0 * 120.0) as u64
+}
+
+/// Tick to draw the sky and bodies at: the one that placed the player's atlas pose.
+///
+/// The fixed step places the player with the tick it started on, then advances the
+/// clock. In open space or anchored to another body the atlas pose is a state in
+/// another frame seen through home's turn, which moves it by `spin * distance` per
+/// tick (about 100 km at 1e9 m), so a sky drawn one tick later puts every body
+/// degrees off, and the f32 day clock's occasional 0- or 2-tick steps make it jump.
+/// `clock` is the current tick, kept on the ground where the atlas pose has no lag.
+pub fn drawn_tick(world: &crate::world::World, player: &crate::player::Player, clock: u64) -> u64 {
+    let placed = world.orbital.placed_tick;
+    if (player.void.is_some() || player.anchor.is_some()) && placed != 0 { placed } else { clock }
 }
 
 /// Time of day where the player stands: solar on planets, the flat clock elsewhere.
@@ -90,10 +108,8 @@ pub fn set_local_time(world_type: crate::world::WorldType, eye_m: DVec3, day: &m
 
 /// Local solar time at `eye`: 0.5 at noon, 0 at midnight.
 ///
-/// Sky gradient, fog, ambient and sun colour are authored against the flat
-/// clock. The clock comes from the hour angle, the sun's turn about the spin
-/// axis from the local meridian, so it holds at every latitude and tilt; the
-/// sun's height alone saturates wherever it never reaches the flat zenith.
+/// The hour angle provides a stable local clock at different latitudes.
+/// Local sky lighting uses the actual solar elevation separately.
 pub fn solar_time(eye: DVec3, tick: u64) -> f32 {
     let Some((system, home, star)) = system().and_then(|s| Some((s, s.id("home")?, s.id("star")?))) else {
         return 0.5;
@@ -130,21 +146,14 @@ pub fn flat_sky_axes(sun: Vec3) -> [[f32; 4]; 3] {
     [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
 }
 
-fn system() -> Option<&'static engine_space::System> {
-    static SYSTEM: std::sync::OnceLock<Option<engine_space::System>> = std::sync::OnceLock::new();
-    SYSTEM.get_or_init(|| {
-        let file = engine_space::parse(include_str!("../../../assets/star_systems.ron")).ok()?;
-        engine_space::System::compile(file.systems.first()?, 1.0 / 120.0).ok()
-    }).as_ref()
-}
-
 /// Camera-relative planet coordinates share the world camera's local axes.
 pub fn camera(eye: DVec3, enabled: bool, tick: u64) -> [[f32; 4]; 8] {
     if !enabled { return [[0.0; 4]; 8]; }
     let frame = atlas::frame(eye);
+    let eye_body = atlas::to_body(eye);
     let mut result = [
         [atlas::RADIUS_M as f32, atlas::HALF_M as f32, atlas::PITCH_M as f32, 1.0],
-        atlas::to_body(eye).as_vec3().extend(eye.y as f32).to_array(),
+        eye_body.as_vec3().extend(eye.y as f32).to_array(),
         frame.x_axis.as_vec3().extend(0.0).to_array(),
         frame.y_axis.as_vec3().extend(0.0).to_array(),
         frame.z_axis.as_vec3().extend(0.0).to_array(),
@@ -152,26 +161,60 @@ pub fn camera(eye: DVec3, enabled: bool, tick: u64) -> [[f32; 4]; 8] {
     ];
     if let Some(system) = system()
         && let Some(home) = system.id("home") {
-            let mut snapshot = engine_space::Snapshot::default();
-            system.evaluate(tick, &mut snapshot);
+        rails::with_snapshot(system, tick, |snapshot| {
             let rotation = system.orientation(home, tick).conjugate();
+            let body_to_local = frame.transpose();
             // The giant's spin axis in the eye frame rides in w of the frame rows; the sky
             // draws its bands and ring about it. Ecliptic north stands in without a giant.
             let pole = system.id("giant").map_or(DVec3::Y, |giant| system.orientation(giant, tick) * DVec3::Y);
-            let pole = frame.transpose() * (rotation * pole);
+            let pole = body_to_local * (rotation * pole);
             for (row, value) in [pole.x, pole.y, pole.z].into_iter().enumerate() {
                 result[2 + row][3] = value as f32;
             }
-            for (slot, name, floor) in [(5, "star", MIN_DISC_RADIUS), (6, "moon", MIN_MOON_RADIUS), (7, "giant", MIN_GIANT_RADIUS)] {
+            // w is the sine of the angular radius, R / d: exact in f32 at any range, where a
+            // cosine rounds to 1 for small discs. The sky keeps sub-pixel bodies as a dimmed
+            // pixel (celestial_bodies.wgsl), so the sun and moon shrink by true geometry.
+            for (slot, name, floor) in [(5, "star", 0.0), (6, "moon", 0.0), (7, "giant", MIN_GIANT_RADIUS)] {
                 if let Some(body) = system.id(name) {
-                    let delta = rotation * (snapshot.position(body) - snapshot.position(home)) - atlas::to_body(eye);
-                    let direction = frame.transpose() * delta.normalize();
-                    let cos_radius = (system.radius(body) / delta.length()).clamp(0.0, 0.95).asin().max(floor).cos();
-                    result[slot] = direction.as_vec3().extend(cos_radius as f32).to_array();
+                    let delta = rotation * (snapshot.position(body) - snapshot.position(home)) - eye_body;
+                    let direction = body_to_local * delta.normalize();
+                    let sin_radius = (system.radius(body) / delta.length()).clamp(0.0, 0.999_999).max(f64::sin(floor));
+                    result[slot] = direction.as_vec3().extend(sin_radius as f32).to_array();
                 }
             }
-        }
+        });
+    }
     result
+}
+
+/// Eye to the moon's centre in home's body axes, metres, with its radius in w; zero
+/// while its ground mesh is drawn instead of the sky disc (`hide_meshed_bodies`).
+/// Body axes turn with home, so the moon moves only metres per tick in them and the
+/// clock tick serves even in open space.
+pub fn moon_disc(eye: DVec3, tick: u64) -> [f32; 4] {
+    let Some(system) = system() else { return [0.0; 4] };
+    let (Some(home), Some(moon)) = (system.id("home"), system.id("moon")) else { return [0.0; 4] };
+    let offset = rails::with_snapshot(system, tick, |snapshot| {
+        system.orientation(home, tick).conjugate() * (snapshot.position(moon) - snapshot.position(home))
+    }) - atlas::to_body(eye);
+    if system.soi(moon).is_some_and(|soi| offset.length() < soi * ground_mesh::MESH_FULL_SOI) {
+        return [0.0; 4];
+    }
+    offset.as_vec3().extend(system.radius(moon) as f32).to_array()
+}
+
+/// Shrinks the moon's sky disc to nothing once its ground mesh covers it (`ground_mesh`).
+pub fn hide_meshed_bodies(sky: &mut [[f32; 4]; 8], eye: DVec3, tick: u64) {
+    let Some(system) = system() else { return };
+    let (Some(home), Some(moon)) = (system.id("home"), system.id("moon")) else { return };
+    let Some(soi) = system.soi(moon) else { return };
+    let distance = rails::with_snapshot(system, tick, |snapshot| {
+        let offset = system.orientation(home, tick).conjugate() * (snapshot.position(moon) - snapshot.position(home));
+        offset.distance(atlas::to_body(eye))
+    });
+    if distance < soi * ground_mesh::MESH_FULL_SOI {
+        sky[6][3] = 0.0;
+    }
 }
 
 pub fn spawn(cfg: &crate::world::WorldSampleConfig) -> Vec3 {

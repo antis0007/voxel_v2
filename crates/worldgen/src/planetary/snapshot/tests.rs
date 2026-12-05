@@ -1,6 +1,6 @@
 use super::*;
 use engine_core::VoxelScalePreset;
-use crate::planetary::{DriftTexel, HistoryBudget, HistoryEvent};
+use crate::planetary::{DriftTexel, FineRelief, HistoryBudget, HistoryEvent};
 
 fn cfg() -> WorldSampleConfig {
     let mut planet = engine_voxel::PlanetSettings::default();
@@ -29,7 +29,10 @@ fn frame(index: usize) -> DriftFrame {
             vec![HistoryEvent { myr: f64::from(myr) - 0.25, direction: [1.0, -0.0, 0.0],
                 metres: -2.25, eruption: index % 2 == 0 }]
         },
-        motion: (0..19).map(|k| [k as f32 * 0.001, -0.002, 0.0]).collect() }
+        motion: (0..19).map(|k| [k as f32 * 0.001, -0.002, 0.0]).collect(),
+        fine: Some(FineRelief { n: FINE_N, height_q: (0..FINE_TEXELS).map(|i| (i % 4001) as i16 - 2000).collect(),
+            plate: (0..FINE_TEXELS).map(|i| (i % 19) as u8).collect(),
+            climate: (0..FINE_TEXELS).map(|i| [(i % 251) as u8, (i % 7) as u8]).collect() }) }
 }
 
 fn same_frame(a: &DriftFrame, b: &DriftFrame) {
@@ -53,7 +56,8 @@ fn same_frame(a: &DriftFrame, b: &DriftFrame) {
         assert_eq!(a.myr.to_bits(),b.myr.to_bits());
         assert_eq!(a.direction.map(f32::to_bits),b.direction.map(f32::to_bits));
         assert_eq!(a.metres.to_bits(),b.metres.to_bits()); assert_eq!(a.eruption,b.eruption);
-    }
+    }    let (fa, fb) = (a.fine.as_ref().unwrap(), b.fine.as_ref().unwrap());
+    assert_eq!((fa.n, &fa.height_q, &fa.plate, &fa.climate), (fb.n, &fb.height_q, &fb.plate, &fb.climate));
 }
 
 #[test]
@@ -120,11 +124,11 @@ fn snapshot_primitives_and_frame_validation_are_bounded() {
     assert!(Decoder::new(&u32::MAX.to_le_bytes()).unwrap().count(0, 40, 24).is_err());
     assert!(Decoder::new(&f64::NEG_INFINITY.to_bits().to_le_bytes()).unwrap().f64().is_err());
     let mut f = frame(0); let mut e = Encoder::new();
-    frames::write(&mut e, &f, 0).unwrap();
+    frames::write(&mut e, &f, 0, crate::planetary::DEEP_TIME_MYR).unwrap();
     let mut bytes = e.finish();
     bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(frames::read(&mut Decoder::new(&bytes).unwrap(), 0).is_err());
+    assert!(frames::read(&mut Decoder::new(&bytes).unwrap(), 0, crate::planetary::DEEP_TIME_MYR).is_err());
     f.texels[0].climate = None;
-    assert!(frames::write(&mut Encoder::new(), &f, 0).is_err());
+    assert!(frames::write(&mut Encoder::new(), &f, 0, crate::planetary::DEEP_TIME_MYR).is_err());
     assert!(encode(&Plates::new(&cfg()), &Progress::default()).is_err());
 }

@@ -19,9 +19,9 @@ static EMBEDDED_FONTS: LazyLock<[Arc<FontData>; 3]> = LazyLock::new(|| {
     ]
     .map(|packed| {
         let mut bytes = Vec::new();
-        GzDecoder::new(packed)
-            .read_to_end(&mut bytes)
-            .expect("embedded UI font");
+        if let Err(err) = GzDecoder::new(packed).read_to_end(&mut bytes) {
+            eprintln!("embedded UI font failed to decompress: {err}");
+        }
         Arc::new(FontData::from_owned(bytes))
     })
 });
@@ -212,7 +212,7 @@ pub(super) fn controls(ui: &mut egui::Ui, scale: &mut f32) {
             for (label, value) in [("100%", 1.0), ("125%", 1.25), ("150%", 1.5), ("175%", 1.75), ("200%", 2.0)] {
                 if ui.small_button(label).clicked() { *scale = value; }
             }
-            if ui.small_button("Reset").clicked() {
+            if ui.small_button(crate::text::tr("ui.common.reset", "Reset")).clicked() {
                 settings = Settings::default();
                 *scale = crate::preferences::UI_SCALE_DEFAULT;
             }

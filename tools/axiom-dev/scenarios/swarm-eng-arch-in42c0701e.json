@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in42c0701e",
+ "parity": [
+  "ENG-ARCH-IN42C0701E"
+ ],
+ "note": "Comfort op sets machine_hover_card true then false and checks the reply echoes each value.",
+ "steps": [
+  {
+   "op": "comfort",
+   "machine_hover_card": true,
+   "expect": {
+    "machine_hover_card": true
+   }
+  },
+  {
+   "op": "comfort",
+   "machine_hover_card": false,
+   "expect": {
+    "machine_hover_card": false
+   }
+  },
+  {
+   "op": "comfort",
+   "machine_hover_card": true,
+   "expect": {
+    "machine_hover_card": true
+   }
+  }
+ ]
+}

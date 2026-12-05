@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-inae21bc8f",
+ "parity": [
+  "ENG-ARCH-INAE21BC8F"
+ ],
+ "note": "Peak-reset tune reply reports job_samples, job_recorded and job_stamps_evicted as 0 after the job ring is cleared (headless, no jobs run).",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "streaming_reset_backlog_peak": true
+   },
+   "expect": {
+    "applied": "live",
+    "backlog_peak_reset": true,
+    "job_samples": {
+     "eq": 0
+    },
+    "job_recorded": {
+     "eq": 0
+    },
+    "job_stamps_evicted": {
+     "eq": 0
+    }
+   }
+  }
+ ]
+}

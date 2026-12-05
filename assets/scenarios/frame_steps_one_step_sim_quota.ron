@@ -1,0 +1,24 @@
+// Steps-per-frame replay check with the `fixed_step_sim_quota` world system on, reference
+// run: one step per frame. frame_steps_four_step_sim_quota.ron replays the same edits at
+// four steps per frame and compares its per-tick trace against this run.
+Scenario(
+    name: "frame_steps_one_step_sim_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedStepSimQuota(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Place(offset: (2, 4, 0), block: "Sand"),
+        Place(offset: (2, 5, 0), block: "Sand"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+    ],
+)

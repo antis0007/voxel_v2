@@ -19,6 +19,7 @@ static RULES: std::sync::LazyLock<Rules> = std::sync::LazyLock::new(|| {
 pub(crate) struct State {
     /// World spawn in metres, resolved once per session.
     anchor: Option<Vec3>,
+    radius_m: Option<f32>,
 }
 
 impl State {
@@ -30,7 +31,7 @@ impl State {
         }
         let near = |a: Vec3| {
             let d = p - a;
-            Vec3::new(d.x, 0.0, d.z).length() < rules.radius_m
+            Vec3::new(d.x, 0.0, d.z).length() < self.radius_m.unwrap_or(rules.radius_m)
         };
         self.anchor.is_some_and(near) || respawn.filter(|r| r.is_finite()).is_some_and(near)
     }
@@ -49,10 +50,18 @@ pub(super) fn sweep(adv: &mut Adventure, world: &World) {
     if adv.time >= RULES.grace_s {
         return;
     }
-    if adv.safety.anchor.is_none() {
+    // The Gloaming's first landmark is only 25 m from its arrival clearing.
+    // Keep the gate safe during grace without covering the court.
+    let radius_m = if world.world_type.realm() == Some(engine_voxel::RealmKind::Gloaming) {
+        18.0
+    } else {
+        RULES.radius_m
+    };
+    if adv.safety.anchor.is_none() || adv.safety.radius_m != Some(radius_m) {
         let cfg = world.sample_config();
         let scale = world.voxel_scale.meters();
         adv.safety.anchor = Some(crate::world::suggested_spawn(&cfg).unwrap_or(Vec3::new(0.5, 0.0, 0.5)) * scale);
+        adv.safety.radius_m = Some(radius_m);
     }
     let (state, time, respawn) = (adv.safety.clone(), adv.time, adv.respawn_point);
     adv.enemies.retain(|e| {

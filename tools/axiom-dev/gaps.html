@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Axiom gaps</title>
+<style>
+:root{
+  --bg:#0b0e13;--panel:#11161d;--panel2:#151b23;--raise:#1a212b;--line:#232b36;--line2:#2d3744;
+  --fg:#dfe5ec;--fg2:#aab4c0;--dim:#6f7b89;--acc:#5aa8ff;--ok:#3fca6b;--warn:#e0a83a;--bad:#f2555a;--vio:#b892ff;
+  --r:8px;--mono:ui-monospace,"Cascadia Code",Consolas,monospace;--sans:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans)}
+button{font:inherit;color:var(--fg);background:var(--raise);border:1px solid var(--line2);border-radius:6px;padding:5px 11px;cursor:pointer}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.45;cursor:default;border-color:var(--line2)}
+button.primary{background:#1d4f8f;border-color:#2f7fe0}button.quiet{background:none;border-color:transparent;color:var(--fg2);padding:5px 7px}
+button.quiet:hover{color:var(--fg);border-color:var(--line2)}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;padding:10px 20px;background:rgba(11,14,19,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0;font-weight:600}header .sub{color:var(--dim);font-size:12.5px}
+header .grow{flex:1}
+.pill{font-size:12px;padding:2px 9px;border-radius:99px;border:1px solid var(--line2);color:var(--fg2)}
+.pill.ok{color:var(--ok);border-color:#1f5a34}.pill.bad{color:var(--bad);border-color:#6a2a2d}.pill.run{color:var(--warn);border-color:#6b5320}
+main{max-width:1500px;margin:0 auto;padding:18px 20px 80px}
+.scores{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px;margin-bottom:18px}
+.score{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;cursor:pointer;text-align:left;display:block;width:100%}
+.score.on{border-color:var(--acc)}
+.score .n{display:flex;align-items:baseline;gap:6px}.score .v{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}
+.score .of{color:var(--dim);font-size:12px}.score .d{font-size:12px;margin-left:auto}
+.score .name{font-size:12.5px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meter{height:4px;border-radius:2px;background:var(--line);margin:7px 0 6px;overflow:hidden}.meter i{display:block;height:100%;border-radius:2px}
+.score .c{font-size:11.5px;color:var(--dim)}
+.bar{display:flex;gap:6px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.chip{border-radius:99px;padding:3px 12px;font-size:13px;background:none;color:var(--fg2)}.chip.on{background:var(--raise);color:var(--fg);border-color:var(--acc)}
+.chip b{font-weight:500;color:var(--dim);margin-left:5px}
+.grid{display:grid;align-items:start;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column}
+.card.off{opacity:.55}
+.shot{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#05070a;cursor:zoom-in;border:0;border-bottom:1px solid var(--line)}
+.body{padding:12px 14px 10px;display:flex;flex-direction:column;gap:8px;flex:1}
+.meta{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+.sev{display:inline-flex;gap:2px}.sev i{width:7px;height:7px;border-radius:50%;background:var(--line2)}
+.sev.s5 i:nth-child(-n+5),.sev.s4 i:nth-child(-n+4){background:var(--bad)}.sev.s3 i:nth-child(-n+3){background:var(--warn)}.sev.s2 i:nth-child(-n+2),.sev.s1 i:nth-child(-n+1){background:var(--fg2)}
+.tag{padding:1px 7px;border-radius:4px;background:var(--raise);color:var(--fg2);font-size:11.5px}
+.tag.main{background:#2b2140;color:var(--vio)}.tag.swarm{background:#12301f;color:var(--ok)}
+.sees{font-size:15px;line-height:1.4;font-weight:550}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px}dt{color:var(--dim);white-space:nowrap}dd{margin:0;color:var(--fg2)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px;border-top:1px solid var(--line)}
+.acts .grow{flex:1}
+.perfbar{height:10px;border-radius:5px;background:var(--line);position:relative;margin:4px 0 2px}
+.perfbar i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:linear-gradient(90deg,var(--warn),var(--bad))}
+.perfbar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ok)}
+.bake{border-top:1px solid var(--line);background:var(--panel2);padding:10px 14px 12px}
+.bake h3{margin:0 0 3px;font-size:13px;font-weight:600}.bake .cause{font-size:12.5px;color:var(--fg2);margin-bottom:9px}
+.vars{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:9px}
+.var{border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:var(--panel)}.var.win{border-color:var(--ok)}
+.var img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;cursor:zoom-in}
+.var div{padding:6px 8px;font-size:12px;color:var(--fg2)}.var b{color:var(--fg);font-weight:600;display:block;font-size:12.5px}
+.var .bad{color:var(--bad)}.var .ok{color:var(--ok)}
+.empty{border:1px dashed var(--line2);border-radius:var(--r);padding:36px;text-align:center;color:var(--fg2)}
+.empty code{font-family:var(--mono);background:var(--raise);padding:2px 6px;border-radius:4px}
+.log{font:12px/1.5 var(--mono);color:var(--dim);margin:0 0 14px;max-height:5.6em;overflow:auto;white-space:pre-wrap}
+#box{position:fixed;inset:0;background:rgba(3,5,8,.94);z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+#box.on{display:flex}#box img{max-width:96vw;max-height:84vh;border:1px solid var(--line2)}
+#box .cap{color:var(--fg2);font-size:13px;display:flex;gap:12px;align-items:center}#box kbd{font-family:var(--mono);background:var(--raise);border:1px solid var(--line2);border-radius:4px;padding:0 6px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--raise);border:1px solid var(--line2);border-radius:6px;padding:8px 14px;display:none;z-index:30}
+@media(max-width:520px){.grid{grid-template-columns:1fr}}
+</style>
+<header>
+  <h1>Gaps</h1><span class="sub">Axiom against the best sandbox games, from the rendered frame and the bench</span>
+  <span class="grow"></span>
+  <span id="lane" class="pill"></span><span id="next" class="pill" hidden></span><span id="job" class="pill run" hidden></span>
+  <button id="perf" title="Compare the last bench's stage times with the budgets. No model.">Refresh perf</button>
+  <button id="run" class="primary" title="Capture the fixed scenes with the bench exe and have the critic look at each. A few minutes; uses the GPU.">Look again</button>
+</header>
+<main>
+  <pre id="log" class="log" hidden></pre>
+  <div id="scores" class="scores"></div>
+  <div id="filters" class="bar"></div>
+  <div id="grid" class="grid"></div>
+</main>
+<div id="box"><img alt=""><div class="cap"><span id="boxname"></span><span id="boxhint"></span><button class="quiet" id="boxclose">Close</button></div></div>
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let data = null, filter = localStorage.gapsFilter || "open", dim = "";
+const post = (url, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-gaps": "1", "x-swarm-ctl": "1" }, body: JSON.stringify(body ?? {}) }).then(r => r.json());
+function toast(text) { const t = $("toast"); t.textContent = text; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 3200); }
+const ago = at => { const m = (Date.now() - at) / 60000; return m < 1 ? "just now" : m < 60 ? Math.round(m) + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+const img = rel => "/gaps/img/" + rel.split("/").map(encodeURIComponent).join("/");
+const FILTERS = [["open", "Open", f => f.status === "open" || f.status === "bakeoff"], ["swarm", "Swarm can build", f => (f.status === "open" || f.status === "bakeoff") && f.route === "swarm"],
+  ["main", "Needs you", f => (f.status === "open" || f.status === "bakeoff") && f.route !== "swarm"], ["perf", "Performance", f => f.kind === "perf" && f.status === "open"],
+  ["bake", "Bake-offs", f => !!f.report], ["closed", "Closed", f => !["open", "bakeoff"].includes(f.status)]];
+
+function render() {
+  if (!data) return;
+  const lane = $("lane");
+  lane.textContent = data.lane.blocked ? "no model lane: " + data.lane.blocked : "critic on " + data.lane.name; lane.className = "pill " + (data.lane.blocked ? "bad" : "ok");
+  const next = $("next"), c = data.cadence; next.hidden = !c?.scene;
+  if (c?.scene) { const mins = Math.max(0, Math.round((c.nextAt - Date.now()) / 60000)); next.textContent = c.waiting ? "paused: a game window is open" : `next look: ${c.scene}, ${mins ? "in " + mins + " min" : "now"}, ${c.critic === "google" ? "Google" : "NVIDIA"} critic`; next.title = `One scene every ${c.everyMin} min in rotation over ${c.scenes} scenes; ${c.passesOnExe} look(s) on this build`; }
+  const job = $("job"); job.hidden = !data.job; if (data.job) job.textContent = `${data.job.kind}${data.job.id ? " " + data.job.id : ""} running, ${ago(data.job.since).replace(" ago", "")}`;
+  $("run").disabled = !!data.job || !!data.lane.blocked;
+  const log = $("log"); log.hidden = !data.job && !(data.lines.at(-1)?.at > Date.now() - 120000); log.textContent = data.lines.map(l => l.m).join("\n"); log.scrollTop = 1e6;
+  const open = data.findings.filter(f => f.status === "open" || f.status === "bakeoff");
+  $("scores").innerHTML = data.scores.map(s => {
+    const n = open.filter(f => f.dim === s.id).length, col = s.score === null ? "var(--line2)" : s.score >= 7 ? "var(--ok)" : s.score >= 4.5 ? "var(--warn)" : "var(--bad)";
+    const d = s.score !== null && s.previous !== null ? s.score - s.previous : 0;
+    return `<button class="score${dim === s.id ? " on" : ""}" data-dim="${s.id}" title="${esc(s.why)}"><div class="n"><span class="v">${s.score === null ? "–" : s.score.toFixed(1)}</span><span class="of">/ 10</span>${d ? `<span class="d" style="color:${d > 0 ? "var(--ok)" : "var(--bad)"}">${d > 0 ? "+" : ""}${d.toFixed(1)}</span>` : ""}</div>
+      <div class="meter"><i style="width:${(s.score ?? 0) * 10}%;background:${col}"></i></div><div class="name">${esc(s.name)}</div><div class="c">${s.score === null ? "not judged yet" : n + " open"} · ${s.route === "swarm" ? esc(s.priority) : "needs you"}</div></button>`;
+  }).join("");
+  $("filters").innerHTML = FILTERS.map(([id, name, test]) => `<button class="chip${filter === id ? " on" : ""}" data-f="${id}">${name}<b>${data.findings.filter(test).length}</b></button>`).join("") + (dim ? `<button class="chip on" data-dim="">${esc(data.dims.find(d => d.id === dim)?.name ?? dim)} ×</button>` : "");
+  const test = FILTERS.find(f => f[0] === filter)?.[2] ?? (() => true), list = data.findings.filter(f => test(f) && (!dim || f.dim === dim));
+  $("grid").innerHTML = list.length ? list.map(card).join("") : `<div class="empty" style="grid-column:1/-1">${data.findings.length ? "Nothing under this filter." : "The critic has not looked yet. Press <b>Look again</b>, or run <code>node tools/axiom-dev/critic-cli.mjs run</code>."}</div>`;
+}
+function card(f) {
+  const d = data.dims.find(x => x.id === f.dim), closed = !["open", "bakeoff"].includes(f.status), busy = !!data.job;
+  const perf = f.kind === "perf" ? `<div class="perfbar" title="${f.ms.toFixed(2)} ms against a budget of ${f.budget_ms} ms"><i style="width:100%"></i><u style="left:${Math.max(2, Math.min(98, 100 * f.budget_ms / f.ms))}%"></u></div>` : "";
+  return `<article class="card${closed ? " off" : ""}">
+    ${f.thumb ? `<img class="shot" loading="lazy" src="${img(f.thumb)}" data-full="${img("stills/" + f.thumb.split("/")[1].replace(/-(full|near|far)\.jpg$/, ".png"))}" data-name="${esc(f.scene)}" alt="${esc(f.scene + ", " + f.view + " view")}">` : ""}
+    <div class="body">
+      <div class="meta"><span class="sev s${f.severity}" title="severity ${f.severity} of 5"><i></i><i></i><i></i><i></i><i></i></span><span class="tag">${esc(d?.name ?? "Performance")}</span>
+        <span class="tag ${f.route === "swarm" ? "swarm" : "main"}">${f.route === "swarm" ? "swarm · " + esc(f.priority) : "needs you"}</span>
+        ${f.kind === "look" ? `<span>${esc(f.scene)}, ${esc(f.region)}</span>` : ""}<span>${f.kind === "perf" ? "measured" : f.verified ? "confirmed by a second model" : "unconfirmed"} · seen ${f.seen}× · ${ago(f.last)}</span>${closed ? `<span class="tag">${esc(f.status)}</span>` : ""}</div>
+      <div class="sees">${esc(f.sees)}</div>${perf}
+      <dl><dt>${f.kind === "perf" ? "Budget" : "Top games show"}</dt><dd>${esc(f.bar)}</dd><dt>${f.kind === "perf" ? "Work" : "Likely cause"}</dt><dd>${esc(f.gap)}</dd>${f.note ? `<dt>Note</dt><dd>${esc(f.note)}</dd>` : ""}</dl>
+      <div class="acts">
+        <button data-brief="${f.id}" title="Copy a full work brief for a main-session agent">Copy brief</button>
+        ${f.shaderOnly && !closed ? `<button data-bake="${f.id}" ${busy ? "disabled" : ""} title="Have several agents each build a different shader fix, capture all of them on this camera, and rank them. About 15 minutes; nothing touches the tree.">${f.report ? "Bake again" : "Bake-off"}</button>` : ""}
+        <span class="grow"></span>
+        ${closed ? `<button class="quiet" data-rule="${f.id}" data-s="open">Reopen</button>` : `<button class="quiet" data-rule="${f.id}" data-s="dismissed" title="Not a flaw, or intended. The critic stops raising it.">Not a flaw</button><button class="quiet" data-rule="${f.id}" data-s="fixed">Fixed</button>`}
+      </div>
+    </div>${f.report ? bake(f) : ""}</article>`;
+}
+function bake(f) {
+  const r = f.report, base = `bake/${f.id}/base.png`;
+  if (r.error) return `<div class="bake"><h3>Bake-off stopped</h3><div class="cause">${esc(r.error)}</div></div>`;
+  return `<div class="bake"><h3>Bake-off: ${r.variants.length} technique(s)${r.winner ? `, ${esc(r.winner)} leads` : ", none beat the current picture"}</h3><div class="cause">${esc(r.cause)}</div><div class="vars">
+    <div class="var"><img loading="lazy" src="${img(base)}" data-full="${img(base)}" data-name="before" alt="before"><div><b>Before</b>the tree's shaders at the snapshot</div></div>
+    ${r.variants.map(v => `<div class="var${v.name === r.winner ? " win" : ""}">${v.ok ? `<img loading="lazy" src="${img(`bake/${f.id}/${v.name}.png`)}" data-full="${img(`bake/${f.id}/${v.name}.png`)}" data-base="${img(base)}" data-name="${esc(v.name + ": " + v.approach.name)}" alt="${esc(v.approach.name)}">` : ""}
+      <div title="${esc(v.approach.technique)}"><b>${esc(v.name)} · ${esc(v.approach.name)}</b>${v.ok ? `score ${v.score.toFixed(1)} · ${v.frame_cost_ms >= 0 ? "+" : ""}${v.frame_cost_ms} ms<br>${v.judge?.won ? `judge: ${v.judge.won === "variant" ? "better" : v.judge.won === "base" ? "worse" : "no difference"}${v.judge.why ? ", " + esc(v.judge.why) : ""}` : "not judged"}${v.rules ? `<br><span class="${v.rules.pass ? "ok" : "bad"}">${v.rules.pass ? "picture rules pass" : "breaks: " + ["exposure", "banding", "hue"].filter(k => !v.rules[k]).join(", ")}</span>` : ""}${v.judge?.new_flaws?.length ? `<br><span class="bad">new: ${esc(v.judge.new_flaws.join("; "))}</span>` : ""}
+        <br><button data-adopt="${f.id}" data-v="${v.name}" style="margin-top:6px" title="Copy ${esc(v.files.join(", "))} into crates/app/src/shaders. Refused if the tree changed since the snapshot.">Adopt</button>` : `<span class="bad">${esc(v.error)}</span>`}</div></div>`).join("")}
+  </div></div>`;
+}
+document.addEventListener("click", async e => {
+  const t = e.target.closest("button,img"); if (!t) return;
+  if (t.dataset.f) { filter = localStorage.gapsFilter = t.dataset.f; render(); }
+  else if (t.dataset.dim !== undefined) { dim = dim === t.dataset.dim ? "" : t.dataset.dim; render(); }
+  else if (t.dataset.rule) { const r = await post("/gaps/rule", { id: t.dataset.rule, status: t.dataset.s }); toast(r.ok ? "Marked " + r.finding.status : r.reason); load(); }
+  else if (t.dataset.brief) { const text = await (await fetch("/gaps/brief/" + t.dataset.brief)).text(); try { await navigator.clipboard.writeText(text); toast("Brief copied: paste it into a Claude session"); } catch { prompt("Copy the brief:", text); } }
+  else if (t.dataset.bake) { const r = await post("/gaps/bakeoff", { id: t.dataset.bake }); toast(r.ok ? "Bake-off started. Stills appear here as each variant finishes." : r.reason); load(); }
+  else if (t.dataset.adopt) { if (!confirm(`Copy ${t.dataset.v}'s shaders into the tree?`)) return; const r = await post("/gaps/adopt", { id: t.dataset.adopt, variant: t.dataset.v }); toast(r.ok ? "Adopted: " + r.files.join(", ") : r.reason); load(); }
+  else if (t.id === "run") { const r = await post("/gaps/run"); toast(r.ok ? "Capturing and critiquing. A few minutes." : r.reason); load(); }
+  else if (t.id === "perf") { const r = await post("/gaps/perf"); toast(r.ok ? `${r.over} stage(s) over budget` : r.reason); load(); }
+  else if (t.id === "boxclose") closeBox();
+  else if (t.tagName === "IMG" && t.dataset.full) openBox(t);
+});
+// Lightbox. For a bake-off variant, holding Space (or the mouse button) shows the before picture: a flip shows a change that side-by-side hides.
+let boxBase = "", boxFull = "";
+function openBox(t) { boxFull = t.dataset.full; boxBase = t.dataset.base || ""; $("box").querySelector("img").src = boxFull; $("boxname").textContent = t.dataset.name || ""; $("boxhint").innerHTML = boxBase ? "hold <kbd>Space</kbd> or the mouse button for before" : ""; $("box").classList.add("on"); }
+function closeBox() { $("box").classList.remove("on"); }
+const flip = on => { if (boxBase && $("box").classList.contains("on")) { $("box").querySelector("img").src = on ? boxBase : boxFull; $("boxname").style.color = on ? "var(--warn)" : ""; } };
+$("box").addEventListener("mousedown", e => { if (e.target.tagName === "IMG") { e.preventDefault(); flip(true); } else if (e.target.id === "box") closeBox(); });
+addEventListener("mouseup", () => flip(false));
+addEventListener("keydown", e => { if (!$("box").classList.contains("on")) return; if (e.key === "Escape") closeBox(); if (e.key === " ") { e.preventDefault(); flip(true); } });
+addEventListener("keyup", e => { if (e.key === " ") flip(false); });
+let sig = "";
+async function load() {
+  try { const text = await (await fetch("/gaps.json")).text(); if (text !== sig) { sig = text; data = JSON.parse(text); render(); } } catch { /* supervisor restarting */ }
+}
+load(); setInterval(() => { if (!document.hidden) load(); }, 4000);
+</script>

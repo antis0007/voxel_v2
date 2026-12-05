@@ -90,6 +90,17 @@ thread_local! {
 static PLANS: std::sync::OnceLock<std::sync::Mutex<HashMap<(u32, u32, u8, u8), Arc<Plan>>>> =
     std::sync::OnceLock::new();
 
+/// Drop cached valley plans for `seed` (and this thread's hot plan).
+pub(crate) fn purge(seed: u32) {
+    if let Some(all) = PLANS.get() {
+        all.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != seed);
+    }
+    LOCAL_PLAN.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.as_ref().is_some_and(|(k, _)| k.0 == seed) { *p = None; }
+    });
+}
+
 #[derive(Clone)]
 struct Plan {
     x: Vec<f32>,

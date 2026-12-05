@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in7282a9ad",
+ "parity": [
+  "ENG-ARCH-IN7282A9AD"
+ ],
+ "note": "orbital_mesh_cache saved as keyed pref (default off), applied in apply_globals; probe shows pref default/roundtrip. Compiles; NOT measured: rebuilds/600 off~600 vs on<20, p50/p95 frame ms",
+ "steps": [
+  {
+   "op": "megastructure_probe",
+   "mesh_cache": true,
+   "frames": 600,
+   "expect": {
+    "orbital_mesh_cache": true,
+    "pref_default": false,
+    "pref_keyed_roundtrip": true,
+    "rehearsal.identical": true,
+    "rehearsal.frames": 600
+   }
+  },
+  {
+   "op": "megastructure_probe",
+   "mesh_cache": false,
+   "expect": {
+    "orbital_mesh_cache": false,
+    "pref_keyed_roundtrip": true
+   }
+  }
+ ]
+}

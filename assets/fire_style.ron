@@ -1,0 +1,6 @@
+// Reloaded live every 500 ms; native Fire tuning panel can save these values.
+(height:0.85, width:0.90, fullness:-0.02, curl:0.80,
+flicker_rate:1.0, pixel_m:0.012, root_erosion:0.26, tip_erosion:0.62,
+ember_size:1.0, ember_speed:1.0, brightness:0.94, temperature_response:1.0,
+cold_c:300.0, hot_c:1200.0, fallback_c:900.0, palette_steps:8.0,
+detail_scale:1.0, noise_speed:1.0, detachment:0.85)

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs98f38c20",
+ "parity": [
+  "ENG-ARCH-OBS98F38C20"
+ ],
+ "note": "New read-only op perform_probe {} -> max_voices, steal_policy (env VOXEL_AUDIO_VOICE_STEAL). Compiles; NOT measured. No live voice count.",
+ "steps": [
+  {
+   "op": "perform_probe",
+   "expect": {
+    "steal_policy": false
+   }
+  }
+ ]
+}

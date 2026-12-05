@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-grd544eee43",
+ "parity": [
+  "ENG-ARCH-GRD544EEE43"
+ ],
+ "note": "Parsed --rigid-sleep-stagger once at startup in main() via set_sleep_flood_stagger, removing lazy env::args() read in rigid.rs. Compiles; runtime CLI/probe check not measured here.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "sleep_flood_stagger": false,
+    "sleep_flood_skips": 0
+   }
+  }
+ ]
+}

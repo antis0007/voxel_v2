@@ -56,7 +56,10 @@ impl Model {
                 self.triangle([a, c, d], n, tint, glow);
             }
         }
-        for (r, n) in [(rings[0], Vec3::Z), (*rings.last().unwrap(), Vec3::NEG_Z)] {
+        let (Some(&first), Some(&last)) = (rings.first(), rings.last()) else {
+            return;
+        };
+        for (r, n) in [(first, Vec3::Z), (last, Vec3::NEG_Z)] {
             let center = origin + Vec3::new(0.0, r[1], r[0]);
             for i in 0..8 {
                 self.triangle([center, point(r, i), point(r, i + 1)], n, color, glow);

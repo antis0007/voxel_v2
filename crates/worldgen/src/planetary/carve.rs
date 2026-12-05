@@ -30,7 +30,7 @@ const WAVES_M: [f64; 5] = [22.0, 11.0, 5.5, 2.75, 1.4];
 /// between forks.
 const CELL_WAVES: f64 = 1.25;
 /// Cell of the lattice whose corners hold the drainage gradient, metres.
-pub(super) const LATTICE_M: f64 = WAVES_M[0] * CELL_WAVES;
+pub(crate) const LATTICE_M: f64 = WAVES_M[0] * CELL_WAVES;
 /// Side slope of a gully wall on a fully driven, bare slope, m/m.
 const WALL: f64 = 0.62;
 /// Wall slope ratio of each finer octave.
@@ -53,11 +53,11 @@ thread_local! {
 }
 
 /// World identity and lattice coordinate of one corner.
-pub(super) type CornerKey = (u64, i64, i64, i64);
+pub(crate) type CornerKey = (u64, i64, i64, i64);
 
 /// What the solved surface does at one lattice corner.
 #[derive(Clone, Copy)]
-pub(super) struct Corner {
+pub(crate) struct Corner {
     /// Uphill gradient, tangent, m/m; zero where nothing may be cut.
     pub gradient: DVec3,
     /// Divergence of that gradient, 1/m: positive in a hollow where slopes
@@ -66,11 +66,11 @@ pub(super) struct Corner {
 }
 
 impl Corner {
-    pub(super) const NONE: Self = Self { gradient: DVec3::ZERO, convergence: 0.0 };
+    pub(crate) const NONE: Self = Self { gradient: DVec3::ZERO, convergence: 0.0 };
 }
 
 /// Spacing of the two extra gradient samples that measure convergence, metres.
-pub(super) const CONVERGENCE_STEP_M: f64 = 12.0;
+pub(crate) const CONVERGENCE_STEP_M: f64 = 12.0;
 const CORNER_SLOTS: usize = 2048;
 /// Corners every thread has computed, behind the per-thread table. Twelve
 /// terrain workers building neighbouring chunks share nearly all of their
@@ -88,7 +88,7 @@ pub(super) fn take_open() -> f64 { OPEN.with(|cell| cell.replace(0.0)) }
 
 /// The solved surface at a lattice corner, computed once per world while it
 /// stays cached. A chunk touches a dozen corners for a thousand columns.
-pub(super) fn cached_corner(key: CornerKey, compute: impl FnOnce() -> Corner) -> Corner {
+pub(crate) fn cached_corner(key: CornerKey, compute: impl FnOnce() -> Corner) -> Corner {
     let slot = (key.1.wrapping_mul(0x9E37_79B9).wrapping_add(key.2.wrapping_mul(0x85EB_CA6B))
         .wrapping_add(key.3.wrapping_mul(0xC2B2_AE35)) ^ key.0 as i64).rem_euclid(CORNER_SLOTS as i64) as usize;
     if let Some(hit) = CORNERS.with(|table| {
@@ -116,7 +116,7 @@ pub(super) fn cached_corner(key: CornerKey, compute: impl FnOnce() -> Corner) ->
     corner
 }
 
-pub(super) struct Site {
+pub(crate) struct Site {
     /// Unit radial direction.
     pub up: DVec3,
     /// Resistant bedrock near the surface, 0..1.
@@ -127,7 +127,7 @@ pub(super) struct Site {
     pub open: f64,
 }
 
-pub(super) struct Carved {
+pub(crate) struct Carved {
     /// Height change, metres; mostly negative.
     pub delta_m: f64,
     /// +1 on a rib crest, -1 in a crease, from the two coarsest octaves.
@@ -197,7 +197,7 @@ fn normalised(c: f64, s: f64) -> (f64, f64) {
 
 /// Stripes of `wavelength` varying along one unit vector `across`, as the
 /// cosine and sine of a phasor summed over the surrounding lattice corners.
-pub(super) fn stripes(seed: u32, p: DVec3, across: DVec3, wavelength: f64) -> (f64, f64) {
+pub(crate) fn stripes(seed: u32, p: DVec3, across: DVec3, wavelength: f64) -> (f64, f64) {
     let (f, around) = corners(p, wavelength * CELL_WAVES);
     let (mut c, mut s) = (0.0, 0.0);
     for (at, offset, weight) in around {
@@ -211,9 +211,17 @@ pub(super) fn stripes(seed: u32, p: DVec3, across: DVec3, wavelength: f64) -> (f
     normalised(c, s)
 }
 
+/// Gully depth factor from the fresh resistance of the bed under a column:
+/// 1.5 on the softest bed (0.65), 0.6 on the most resistant (2.6), so
+/// drainage scores soft tilted beds and crosses hard ones shallowly.
+pub(crate) fn bed_depth_factor(resistance: f64) -> f64 {
+    let t = ((resistance - 0.65) / (2.6 - 0.65)).clamp(0.0, 1.0);
+    1.5 - 0.9 * t
+}
+
 /// Cut gullies into a slope at body point `p`. `lattice(x, y, z)` is the
 /// solved surface at lattice corner `(x, y, z) * LATTICE_M`.
-pub(super) fn carve(seed: u32, p: DVec3, footprint: f64, site: &Site, lattice: impl Fn(i64, i64, i64) -> Corner) -> Carved {
+pub(crate) fn carve(seed: u32, p: DVec3, footprint: f64, site: &Site, lattice: impl Fn(i64, i64, i64) -> Corner) -> Carved {
     let mut out = Carved { delta_m: 0.0, rib: 0.0, steer: DVec3::ZERO, strength: 0.0 };
     let resolved = filtered(WAVES_M[0], footprint);
     if site.open <= 0.0 || resolved <= 0.0 { return out; }

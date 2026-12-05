@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in1a59f565",
+ "parity": [
+  "ENG-ARCH-IN1A59F565"
+ ],
+ "note": "compact_chunk_meshes (off by default) now also fits water and coarse far-LOD meshes to exact size, counted in slack_shrinks. Owner: view-64 bytes/chunk + mesh ms A/B NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.slack_reclaimed_bytes": {
+     "ge": 0
+    },
+    "mesh_build_bytes.slack_shrinks": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

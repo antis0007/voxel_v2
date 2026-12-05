@@ -1,0 +1,18 @@
+(rows: [
+    (label: "title-compact", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "title-narrow", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "title-fresh", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "front-settings-audio", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "front-settings-controls", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "front-settings-graphics", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "multiplayer-compact", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "tools-build", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "tools-service", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "tools-compact", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "world-load-compact", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "theme-palettes", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "title-still", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "theme-aurora-compact", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "prism-inventory-still", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+    (label: "prism-inventory-still-later", max_mean_delta: 0.004, max_bad_pixel_frac: 0.01, pixel_tol: 6),
+])

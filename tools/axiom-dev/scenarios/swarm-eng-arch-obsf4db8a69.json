@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obsf4db8a69",
+ "parity": [
+  "ENG-ARCH-OBSF4DB8A69"
+ ],
+ "note": "New read-only op field_probe{row?} replies found,rows_loaded,row,id,cells,cost_mj,period,shape from field_ops.ron via field::cells/cost_mj. Not measured. Foreign error: headless.rs:1370 Factory.tick m",
+ "steps": [
+  {
+   "op": "field_probe",
+   "row": 0,
+   "expect": {
+    "found": true,
+    "rows_loaded": {
+     "gt": 0
+    },
+    "cells": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

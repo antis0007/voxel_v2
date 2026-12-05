@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in62d8c141",
+ "parity": [
+  "ENG-ARCH-IN62D8C141"
+ ],
+ "note": "production_probe after reset reports voided_energy=0 and voided=0; charging is off by default and no op can enable it, so only the field and baseline are proven.",
+ "steps": [
+  {
+   "op": "production_probe",
+   "expect": {
+    "voided_energy": 0,
+    "voided": 0
+   }
+  }
+ ]
+}

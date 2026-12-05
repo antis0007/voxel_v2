@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsc00263df",
+ "parity": [
+  "ENG-ARCH-OBSC00263DF"
+ ],
+ "note": "New read-only op biome_variant_probe{family?} replies variants[{family,id,weight,plants,plant_cover,surface,apron}] from biomes.ron table, not live World chunks; not run.",
+ "steps": [
+  {
+   "op": "biome_variant_probe",
+   "expect": {
+    "variant_count": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,54 @@
+{
+ "id": "swarm-a03-01",
+ "parity": [
+  "A03-01"
+ ],
+ "note": "Places a lone Cable and a lone Pipe, then reads node.names through the ports op. Each should contain 'carries'. Cable should show the power domain.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "kind": "Cable",
+   "position": [
+    0,
+    40,
+    0
+   ]
+  },
+  {
+   "op": "ports",
+   "kind": "Cable",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "node.names": {
+     "has": "carries"
+    }
+   }
+  },
+  {
+   "op": "place_machine",
+   "kind": "Pipe",
+   "position": [
+    10,
+    40,
+    0
+   ]
+  },
+  {
+   "op": "ports",
+   "position": [
+    10,
+    40,
+    0
+   ],
+   "expect": {
+    "node.names": {
+     "has": "carries"
+    }
+   }
+  }
+ ]
+}

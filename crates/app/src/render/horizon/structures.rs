@@ -43,9 +43,10 @@ pub(super) fn append(
             face(mesh, [a.with_y(base), a, b, b.with_y(base)], wall, scale);
             face(mesh, [b, a, roof[8]], cap, scale);
         }
-        let lo = roof.iter().copied().reduce(Vec3::min).unwrap().with_y(base);
-        let hi = roof.iter().copied().reduce(Vec3::max).unwrap();
+        let lo = roof.iter().copied().fold(roof[0], Vec3::min).with_y(base);
+        let hi = roof.iter().copied().fold(roof[0], Vec3::max);
         sources.push(TreeSource {
+            visual: None,
             indices: start..mesh.indices.len(),
             low: (lo / scale).floor().as_ivec3() - glam::IVec3::ONE,
             high: (hi / scale).ceil().as_ivec3() + glam::IVec3::ONE,

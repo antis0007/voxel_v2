@@ -22,7 +22,7 @@ fn groups_preserve_order_duplicates_and_current_resident_authority() {
     picker.cache.insert(Key::at_position(&world,b),Arc::from([BlockId::Dirt]));
     assert_eq!(picker.read_group(&world,&[b,a,b]),Readiness::Ready(vec![BlockId::Dirt,BlockId::Stone,BlockId::Dirt]));
     world.chunks.insert(chunk_coord_from_world_block(a),Arc::new(ChunkData {
-        blocks:Box::new([BlockId::Water;32*32*32]),light:Box::new([0;32*32*32]),
+        blocks:Box::new([BlockId::Water;32*32*32]),light: Default::default(),
         torches:Default::default(),modified_bounds:None,structural_bounds:None}));
     assert_eq!(picker.read_group(&world,&[a,b]),Readiness::Ready(vec![BlockId::Water,BlockId::Dirt]));
     assert_eq!(picker.read_group(&world,&[]),Readiness::Ready(Vec::new()));

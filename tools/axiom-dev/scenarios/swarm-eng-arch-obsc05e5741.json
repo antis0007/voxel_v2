@@ -1,0 +1,35 @@
+{
+ "id": "swarm-eng-arch-obsc05e5741",
+ "parity": [
+  "ENG-ARCH-OBSC05E5741"
+ ],
+ "note": "New read-only op description_probe{word,text,nouns,roll} -> verb,transitivity,function,parsed,landmark,landmark_text,landmark_total. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "description_probe",
+   "word": "grab",
+   "text": "grab the torch",
+   "nouns": [
+    "torch"
+   ],
+   "roll": 0,
+   "expect": {
+    "verb": "take",
+    "parsed.verb": "take",
+    "parsed.noun": "torch"
+   }
+  },
+  {
+   "op": "description_probe",
+   "roll": 0.5,
+   "expect": {
+    "landmark_total": {
+     "gt": 0
+    },
+    "landmark_text": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

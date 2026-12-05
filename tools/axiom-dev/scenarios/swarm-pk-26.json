@@ -1,0 +1,20 @@
+{
+ "id": "swarm-pk-26",
+ "parity": [
+  "PK-26"
+ ],
+ "note": "burrower_probe after reset: strains loaded (>0), no sounds queued, no bodies, ruckus 0. Cannot trigger the settle cue itself without a live burrower.",
+ "steps": [
+  {
+   "op": "burrower_probe",
+   "expect": {
+    "strains": {
+     "gt": 0
+    },
+    "sound_count": 0,
+    "bodies": 0,
+    "ruckus": 0
+   }
+  }
+ ]
+}

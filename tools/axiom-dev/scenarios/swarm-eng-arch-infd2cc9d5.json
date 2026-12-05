@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-infd2cc9d5",
+ "parity": [
+  "ENG-ARCH-INFD2CC9D5"
+ ],
+ "note": "Runs shader_sources_probe and expects no error, so the edited foliage_surface.wgsl still composes. It does not check the new fen crown smoothstep values.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "error": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

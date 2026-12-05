@@ -30,7 +30,7 @@ fn environment_dig_progresses_while_edited_bytes_exceed_budget() {
     let mut chunks = HashSet::new();
     for _ in 0..1_200 {
         sources.poll(&mut w);
-        update(&mut w, &mut sources, player, &mut blocks, &mut chunks, super::super::Budget::UNBOUNDED);
+        update(&mut w, &mut sources, player, None, &mut blocks, &mut chunks, super::super::Budget::UNBOUNDED);
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(w.environment.lag_seconds() <= 1, "environment {} s behind", w.environment.lag_seconds());

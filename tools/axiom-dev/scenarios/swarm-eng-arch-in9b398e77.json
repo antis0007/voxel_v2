@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in9b398e77",
+ "parity": [
+  "ENG-ARCH-IN9B398E77"
+ ],
+ "note": "--pacer-far-shadow-footprint-cull (default off): outer cascades skip >64 m terrain casters <4 texels under backpressure; counters in shadow_stats.far_footprint_cull. GPU ms NOT measured",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "far_footprint_cull.enabled": false,
+    "far_footprint_cull.culled_draws": 0,
+    "far_footprint_cull.boundary_check": true,
+    "far_footprint_cull.beyond_m": 64
+   }
+  }
+ ]
+}

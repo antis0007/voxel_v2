@@ -7,7 +7,7 @@ use std::{
 
 /// A fresh PNG path named by UTC time; a numeric suffix separates shots in the same second.
 pub fn next_path() -> PathBuf {
-    let dir = crate::world::storage::save_directory().join("screenshots");
+    let dir = crate::world::storage::output_directory("screenshots");
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let stem = stamp(secs);
     let mut path = dir.join(format!("{stem}.png"));

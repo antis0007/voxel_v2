@@ -109,40 +109,60 @@ impl Firmware {
 /// in permille of tank capacity; `OPEN` channels are ignored, and a task with
 /// no connected channel fails safe (off).
 pub fn decide(task: Task, prev: bool, levels: &[u16], lower: u16, upper: u16) -> bool {
-    match task {
-        Task::FillBand | Task::StockBand => {
-            let (mut any, mut low, mut full) = (false, false, true);
-            for &l in levels.iter().filter(|&&l| l != OPEN) {
-                any = true;
-                low |= l < lower;
-                full &= l >= upper;
-            }
-            if !any {
-                false
-            } else if low {
-                true
-            } else if full {
-                false
-            } else {
-                prev
-            }
-        }
-        Task::HeatGuard => {
-            let (mut any, mut hot, mut cool) = (false, false, true);
-            for &l in levels.iter().filter(|&&l| l != OPEN) {
-                any = true;
-                hot |= l > upper;
-                cool &= l < lower;
-            }
-            if !any || hot {
-                false
-            } else if cool {
-                true
-            } else {
-                prev
+    let (mut connected, mut any_trip, mut all_reset) = (false, false, true);
+    let heat = task == Task::HeatGuard;
+    for &level in levels.iter().filter(|&&level| level != OPEN) {
+        connected = true;
+        let (trip, reset) = if heat { (level > upper, level < lower) } else { (level < lower, level >= upper) };
+        any_trip |= trip;
+        all_reset &= reset;
+    }
+
+    // Start with the latch and give a trip priority over a reset.
+    let inputs = [connected && all_reset, any_trip];
+    let program = [
+        Instruction::Emit(connected && prev),
+        Instruction::EmitIf { input: 0, value: heat },
+        Instruction::EmitIf { input: 1, value: !heat },
+    ];
+    let mut next = false;
+    run(&program, &inputs, |value| next = value);
+    next
+}
+
+/// Player-program decision: runs the bytecode machine; a fault or no request
+/// fails safe to off.
+pub fn decide_program(prog: &crate::vm::Program, mem: &mut [i16; crate::vm::SLOTS], sense: &[i16]) -> bool {
+    matches!(crate::vm::exec(prog, mem, sense), (crate::vm::Outcome::Halted, Some(crate::vm::Request(true))))
+}
+
+/// Maximum instructions per controller invocation, including disabled writes.
+pub const MAX_INSTRUCTIONS: usize = 8;
+
+/// A straight-line controller instruction. The host supplies input predicates
+/// and interprets output values.
+pub enum Instruction<T> {
+    Emit(T),
+    EmitIf { input: usize, value: T },
+}
+
+/// Emit values in program order. A missing input is false. An oversized
+/// program returns false before emitting anything.
+pub fn run<T: Copy>(program: &[Instruction<T>], inputs: &[bool], mut emit: impl FnMut(T)) -> bool {
+    if program.len() > MAX_INSTRUCTIONS {
+        return false;
+    }
+    for instruction in program {
+        match instruction {
+            Instruction::Emit(value) => emit(*value),
+            Instruction::EmitIf { input, value } => {
+                if inputs.get(*input).copied().unwrap_or(false) {
+                    emit(*value);
+                }
             }
         }
     }
+    true
 }
 
 #[cfg(test)]

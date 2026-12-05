@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-inb39a8ff2",
+ "parity": [
+  "ENG-ARCH-INB39A8FF2"
+ ],
+ "note": "Headless has no water, so the waterwheel event is unobservable. Smoke check only: the factory steps and a Crusher outputs 64 Tin dust with automation on.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Tin dust": 64
+   }
+  }
+ ]
+}

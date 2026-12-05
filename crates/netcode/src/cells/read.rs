@@ -115,3 +115,38 @@ pub fn read_flush(bytes: &[u8]) -> Result<Vec<(IVec3, u32)>, WireError> {
     }
     Ok(got.cells.into_iter().map(|(_, cell, value)| (cell, value)).collect())
 }
+
+#[cfg(test)]
+mod decoder_fuzz_tests {
+    use super::*;
+
+    fn next(s: &mut u64) -> u64 {
+        *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    #[test]
+    fn read_flush_survives_seeded_garbage_and_mutation() {
+        let mut s = 0x5EC1_u64;
+        let mut seed_bytes: Vec<Vec<u8>> = vec![Vec::new()];
+        for _ in 0..800 {
+            let n = next(&mut s) as usize % 128;
+            let g: Vec<u8> = (0..n).map(|_| next(&mut s) as u8).collect();
+            let _ = read_flush(&g);
+            let _ = CellReader::default().read(&g);
+            seed_bytes.push(g);
+        }
+        for g in seed_bytes.iter().filter(|g| !g.is_empty()) {
+            for cut in 0..g.len() {
+                let _ = read_flush(&g[..cut]);
+            }
+            let mut m = g.clone();
+            let i = next(&mut s) as usize % m.len();
+            m[i] = next(&mut s) as u8;
+            let _ = read_flush(&m);
+        }
+    }
+}

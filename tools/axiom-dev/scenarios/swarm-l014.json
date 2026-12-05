@@ -1,0 +1,33 @@
+{
+ "id": "swarm-l014",
+ "parity": [
+  "L014"
+ ],
+ "note": "Seeded portal_frames per site (10% filled, 12 slots); site_probe reports frames_filled and capped_count (<=128). Gate 650 still dormant; compiles, untested in game.",
+ "steps": [
+  {
+   "op": "site_probe",
+   "site": "stronghold",
+   "seed": 7,
+   "cells": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "expect": {
+    "sites.0.portal_frame_filled_pct": 10,
+    "sites.0.capped_count": {
+     "le": 128
+    },
+    "sites.0.frames_filled.0": {
+     "le": 12
+    }
+   }
+  }
+ ]
+}

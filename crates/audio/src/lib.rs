@@ -6,6 +6,9 @@ mod dsp;
 mod fauna;
 mod layers;
 mod music;
+#[cfg(not(windows))]
+mod headless;
+mod mixer;
 #[cfg(windows)]
 mod output;
 mod perform;
@@ -20,7 +23,8 @@ pub use beds::{Bed, BED_COUNT};
 pub use dsp::hash;
 pub use fauna::{Family, Fauna, Placement};
 pub use layers::{ambience_volume, music_volume, set_ambience_volume, set_music_volume};
-pub use music::{compose, Director, Mood, MusicTable, Note, Piece, PieceDef, Timbre};
+pub use music::{compose, Director, Mood, MusicTable, Note, Part, Piece, PieceDef, Timbre};
+pub use perform::render as render_piece;
 pub use steps::{Contact, Surface};
 use glam::Vec3;
 use std::{
@@ -42,6 +46,22 @@ static LONGEST_MIX_US: AtomicU32 = AtomicU32::new(0);
 pub fn underruns() -> u32 {
     UNDERRUNS.load(Ordering::Relaxed)
 }
+static MASTER: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+/// Master gain applied on top of every bus.
+pub fn master_volume() -> f32 {
+    f32::from_bits(MASTER.load(Ordering::Relaxed))
+}
+pub fn set_master_volume(value: f32) {
+    MASTER.store(
+        if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+        .to_bits(),
+        Ordering::Relaxed,
+    );
+}
 pub fn volume() -> f32 {
     f32::from_bits(VOLUME.load(Ordering::Relaxed))
 }
@@ -55,6 +75,26 @@ pub fn set_volume(value: f32) {
         .to_bits(),
         Ordering::Relaxed,
     );
+}
+/// Read-only: (default voice budget, voice-steal env switch on).
+pub fn perform_probe() -> (usize, bool) {
+    perform::probe()
+}
+/// Read-only: music duck depth 0..1.
+pub fn music_duck() -> f32 {
+    layers::music_duck()
+}
+/// Read-only: fixed mixer level (under the soft knee).
+pub fn mixer_level() -> f32 {
+    mixer::mix_level()
+}
+/// Read-only: output sink kind: "device" on Windows, "silent_paced" elsewhere.
+pub fn sink_kind() -> &'static str {
+    if cfg!(windows) {
+        "device"
+    } else {
+        "silent_paced"
+    }
 }
 pub fn status() -> &'static str {
     match STATUS.load(Ordering::Relaxed) {
@@ -106,9 +146,13 @@ pub enum Cue {
     Bleat,
     /// Slime gel rebound: a wet slap under a wobbling rising tone.
     Boing,
+    /// Hedron discharge: a hard-gated electric snap with a short metal ring.
+    Crackle,
+    /// Hedron surge: a rising sub swell, a thin whine and a crackling tail.
+    Surge,
 }
 impl Cue {
-    const COUNT: usize = 32;
+    const COUNT: usize = 34;
 }
 #[derive(Clone, Copy)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -149,6 +193,8 @@ pub(crate) fn reverb_send(cue: Cue) -> f32 {
         // Movement is constant and close to the ear: keep it dry.
         Cue::Dash | Cue::Slide | Cue::AirJump | Cue::Boing => 0.06,
         Cue::Land => 0.12,
+        Cue::Crackle => 0.10,
+        Cue::Surge => 0.30,
         _ => 0.24,
     }
 }
@@ -199,10 +245,7 @@ impl Audio {
                 #[cfg(windows)]
                 output::run(rx, layer_rx, run, enabled);
                 #[cfg(not(windows))]
-                {
-                    let _ = (rx, layer_rx, run, enabled);
-                    STATUS.store(3, Ordering::Relaxed);
-                }
+                headless::run(rx, layer_rx, run, enabled);
             })
             .ok();
         if worker.is_none() {
@@ -266,6 +309,9 @@ impl Audio {
             self.spell_last_ms[family] = now;
             rapid
         });
+        if Self::spell_family(event.cue).is_some() {
+            layers::duck_music();
+        }
         let duck = if rapid || family_rapid { 0.36 } else { 1.0 };
         // Keep spells clear under rapid fire while letting isolated impacts
         // retain enough body to read as meaningful feedback.

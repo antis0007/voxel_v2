@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs9dfcfd15",
+ "parity": [
+  "ENG-ARCH-OBS9DFCFD15"
+ ],
+ "note": "inventory_probe gains item_alias request field and replies recipe_found, output_display_name, output_stats_line, output_codex, output_has_prose. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "inventory_probe",
+   "item_alias": "Revolver",
+   "expect": {
+    "recipe_found": true,
+    "output_display_name": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

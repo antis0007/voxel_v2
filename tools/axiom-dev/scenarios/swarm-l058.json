@@ -1,0 +1,22 @@
+{
+ "id": "swarm-l058",
+ "parity": [
+  "L058"
+ ],
+ "note": "script_probe: script limits load from RON (limits_loaded true, max_installed>0, fuel_per_tick>0) and no scripts are installed after reset.",
+ "steps": [
+  {
+   "op": "script_probe",
+   "expect": {
+    "limits_loaded": true,
+    "max_installed": {
+     "gt": 0
+    },
+    "fuel_per_tick": {
+     "gt": 0
+    },
+    "installed": 0
+   }
+  }
+ ]
+}

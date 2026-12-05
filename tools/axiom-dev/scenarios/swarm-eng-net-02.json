@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-net-02",
+ "parity": [
+  "ENG-NET-02"
+ ],
+ "note": "gameplay_mark twice on unchanged world: nonzero byte length of raw RON capture text; second call must be deterministic (hash eq not expressible, bytes gt 0 checked).",
+ "steps": [
+  {
+   "op": "gameplay_mark",
+   "expect": {
+    "bytes": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "gameplay_mark",
+   "expect": {
+    "bytes": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

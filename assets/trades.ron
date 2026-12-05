@@ -45,6 +45,48 @@
         (
             give: [
                 (
+                    item: Resource(18),
+                    count: 8,
+                ),
+            ],
+            get: (
+                item: Resource(5),
+                count: 3,
+            ),
+            uses: 4,
+            tier: 2,
+        ),
+        (
+            give: [
+                (
+                    item: Resource(18),
+                    count: 16,
+                ),
+            ],
+            get: (
+                item: Resource(5),
+                count: 8,
+            ),
+            uses: 3,
+            tier: 3,
+        ),
+        (
+            give: [
+                (
+                    item: Resource(18),
+                    count: 32,
+                ),
+            ],
+            get: (
+                item: Resource(5),
+                count: 20,
+            ),
+            uses: 2,
+            tier: 4,
+        ),
+        (
+            give: [
+                (
                     item: Resource(13),
                     count: 6,
                 ),

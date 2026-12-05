@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs99e62b8a",
+ "parity": [
+  "ENG-ARCH-OBS99E62B8A"
+ ],
+ "note": "New read-only op bin_network{position} -> lines (access_report), members, stacks, stored_total. Compiles; NOT measured. No withdraw action (A04-05 not covered).",
+ "steps": [
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "members": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

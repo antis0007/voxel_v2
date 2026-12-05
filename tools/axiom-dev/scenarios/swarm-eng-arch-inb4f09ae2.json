@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-inb4f09ae2",
+ "parity": [
+  "ENG-ARCH-INB4F09AE2"
+ ],
+ "note": "Enables ripple reporting and checks water_stats exposes ripple_cells and ripple_empty; the near-priority eviction heap is off by default and has no probe, so this checks only the default path.",
+ "steps": [
+  {
+   "op": "comfort",
+   "report_ripples": true,
+   "expect": {
+    "report_ripples": true
+   }
+  },
+  {
+   "op": "water_stats",
+   "expect": {
+    "ripple_cells": {
+     "ge": 0
+    },
+    "ripple_empty": true
+   }
+  }
+ ]
+}

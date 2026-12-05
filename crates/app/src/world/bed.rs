@@ -107,12 +107,37 @@ mod local_tests {
         cycle.set_day_index(2);
         let mut respawn = None;
         let local = DUSK + 0.08;
-        assert_eq!(sleep(&mut cycle, &mut respawn, Vec3::ZERO, local), Ok(true));
-        let waited = 1.0 - local + DAWN;
-        assert!((cycle.time_of_day() - (0.5 + waited - 1.0)).abs() < 1e-5);
-        assert_eq!(cycle.day_index, 3);
+        let bed = Vec3::new(10.0, 80.0, -6.0);
+        assert_eq!(sleep(&mut cycle, &mut respawn, bed, local), Ok(false));
+        // The 0.42-day local wait reaches calendar 0.92, not the next day.
+        let waited = cycle.time_of_day() - 0.5;
+        assert!((waited - 0.42).abs() < 1e-5);
+        assert!((cycle.time_of_day() - 0.92).abs() < 1e-5);
+        assert!(((local + waited).rem_euclid(1.0) - DAWN).abs() < 1e-5);
+        assert_eq!(cycle.day_index, 2);
+        assert_eq!(respawn, Some(bed));
         // Local noon refuses even when the calendar says midnight.
         let mut midnight = DayNightCycle::new(0.0, 480.0);
         assert_eq!(sleep(&mut midnight, &mut respawn, Vec3::ZERO, 0.5), Err(SleepError::Daytime));
+        assert_eq!(midnight.time_of_day(), 0.0);
+        assert_eq!(midnight.day_index, 0);
+        assert_eq!(respawn, Some(bed));
+    }
+
+    #[test]
+    fn local_dawn_rolls_the_calendar_only_when_the_wait_crosses_midnight() {
+        let mut cycle = DayNightCycle::new(0.8, 480.0);
+        cycle.set_day_index(2);
+        let mut respawn = None;
+        let local = DUSK + 0.08;
+        let bed = Vec3::new(-10.0, 80.0, 6.0);
+        assert_eq!(sleep(&mut cycle, &mut respawn, bed, local), Ok(true));
+        // The same local night now crosses calendar midnight: 0.8 + 0.42 = 1.22.
+        let waited = 1.0 + cycle.time_of_day() - 0.8;
+        assert!((waited - 0.42).abs() < 1e-5);
+        assert!((cycle.time_of_day() - 0.22).abs() < 1e-5);
+        assert!(((local + waited).rem_euclid(1.0) - DAWN).abs() < 1e-5);
+        assert_eq!(cycle.day_index, 3);
+        assert_eq!(respawn, Some(bed));
     }
 }

@@ -9,6 +9,7 @@
 use engine_core::planet_frame::PlanetAxis;
 use glam::DVec3;
 
+use super::belts::{Belt, Profile};
 use super::storms::{self, DAY, Kind, Storm, Tornado};
 use crate::value_noise3;
 
@@ -21,9 +22,10 @@ pub struct CloudSky {
     seed: u32,
     axis: PlanetAxis,
     storms: Vec<Storm>,
+    index: super::index::StormIndex,
     tornadoes: Vec<Tornado>,
     time: f64,
-    itcz: f64,
+    belts: Profile,
 }
 
 fn smooth(a: f64, b: f64, x: f64) -> f64 {
@@ -53,18 +55,22 @@ fn rotate(p: DVec3, axis: DVec3, angle: f64) -> DVec3 {
     p * c + axis.cross(p) * s + axis * axis.dot(p) * (1.0 - c)
 }
 
-/// Zonal drift in radians per model unit: trades, westerlies, polar easterlies.
-fn zonal(lat: f64) -> f64 {
-    let a = lat.abs().to_degrees();
-    0.022 * (gauss(a - 45.0, 14.0) - 0.45 * gauss(a - 12.0, 12.0) - 0.2 * gauss(a - 78.0, 8.0))
+/// Zonal drift in radians per model unit on the shared belt latitudes: trades, westerlies,
+/// polar easterlies. Each belt keeps its own drift strength; the shape is zero where they meet.
+fn zonal(belts: &Profile, lat: f64) -> f64 {
+    let lat_deg = lat.to_degrees();
+    let gain = match belts.belt(lat_deg) { Belt::Trades => 0.45, Belt::Westerlies => 1.0, Belt::Polar => 0.2 };
+    0.022 * gain * belts.zonal(lat_deg)
 }
 
 impl CloudSky {
     pub fn at(seed: u32, axis: PlanetAxis, year_fraction: f64, time: f64) -> Self {
-        let itcz = 0.45 * axis.subsolar_latitude(year_fraction);
-        let storms = storms::active(seed, &axis, time);
-        let tornadoes = storms::tornadoes(seed, &axis, &storms, time, engine_content::climate::storm_dials());
-        Self { seed, axis, storms, tornadoes, time, itcz }
+        let dials = engine_content::climate::storm_dials();
+        let belts = Profile::at(&dials.belts, axis.subsolar_latitude(year_fraction).to_degrees());
+        let storms = storms::active(seed, &axis, &belts, time);
+        let tornadoes = storms::tornadoes(seed, &axis, &storms, time, dials);
+        let index = super::index::StormIndex::build(&storms);
+        Self { seed, axis, storms, index, tornadoes, time, belts }
     }
 
     /// Tornadoes alive at this sky's time.
@@ -89,8 +95,11 @@ impl CloudSky {
     pub fn wind(&self, p: DVec3) -> DVec3 {
         let dials = engine_content::climate::storm_dials();
         let mut v = self.advection(p);
-        for s in self.storms.iter().filter(|s| s.kind == Kind::Tropical) {
-            v += storms::cyclone_wind(s, p, dials);
+        for &k in self.index.near(p) {
+            let s = &self.storms[usize::from(k)];
+            if s.kind == Kind::Tropical {
+                v += storms::cyclone_wind(s, p, dials);
+            }
         }
         for t in &self.tornadoes {
             v += t.wind_ms(p, &self.axis, dials.tornado.reach_cores) * dials.flow_per_ms;
@@ -103,9 +112,24 @@ impl CloudSky {
     /// wind against the hurricane threshold (calm eye, peak at the eyewall), a
     /// frontal low by its comma head, and the parent cell of any tornado.
     pub fn storm_share(&self, p: DVec3) -> f64 {
+        self.storm_share_over(p, self.index.near(p).iter().map(|&k| usize::from(k)))
+    }
+
+    /// Bucket stats (cells, non-empty, longest list, entries).
+    pub fn index_stats(&self) -> (usize, usize, usize, usize) {
+        self.index.stats()
+    }
+
+    /// Debug: storm_share by walking every storm instead of the bucket index, plus the bucket's length at `p`.
+    pub fn storm_share_full_walk(&self, p: DVec3) -> (f64, usize) {
+        (self.storm_share_over(p, 0..self.storms.len()), self.index.near(p).len())
+    }
+
+    fn storm_share_over(&self, p: DVec3, ks: impl Iterator<Item = usize>) -> f64 {
         let dials = engine_content::climate::storm_dials();
         let mut share = 0.0f64;
-        for s in &self.storms {
+        for k in ks {
+            let s = &self.storms[k];
             let Some((x, y)) = s.local(p) else { continue };
             let r_local = (x * x + y * y).sqrt();
             let v = match s.kind {
@@ -134,8 +158,9 @@ impl CloudSky {
     /// renderer can advect a baked field between bakes and land on the next one.
     pub fn advection(&self, p: DVec3) -> DVec3 {
         let north = self.axis.north;
-        let mut v = north.cross(p) * zonal(self.axis.latitude(p));
-        for s in &self.storms {
+        let mut v = north.cross(p) * zonal(&self.belts, self.axis.latitude(p));
+        for &k in self.index.near(p) {
+            let s = &self.storms[k as usize];
             let Some((x, y)) = s.local(p) else { continue };
             let r2 = x * x + y * y;
             if r2 > 16.0 {
@@ -156,7 +181,8 @@ impl CloudSky {
         let mut d = self.background(p, lat);
         let mut storm = 0.0f64;
         let mut clear = 0.0f64;
-        for s in &self.storms {
+        for &k in self.index.near(p) {
+            let s = &self.storms[k as usize];
             let Some((x, y)) = s.local(p) else { continue };
             let r2 = x * x + y * y;
             if r2 > 16.0 {
@@ -167,7 +193,14 @@ impl CloudSky {
                 Kind::Tropical => self.tropical(s, x, y),
                 Kind::High => self.high(s, x, y),
             };
-            let fade = s.strength * (1.0 - smooth(6.0, 16.0, r2));
+            // A mature cyclone owns the cloud column. Its eye and dry
+            // slots must clear underlying synoptic cloud as well.
+            let organised = if s.kind == Kind::Tropical {
+                s.strength.max(smooth(34.0, 65.0, s.max_wind_ms))
+            } else {
+                s.strength
+            };
+            let fade = organised * (1.0 - smooth(6.0, 16.0, r2));
             storm = storm.max(cloud * fade);
             clear = clear.max(dry * fade);
         }
@@ -177,16 +210,22 @@ impl CloudSky {
     }
 
     fn background(&self, p: DVec3, lat: f64) -> f64 {
-        let a = lat.abs().to_degrees();
-        let itcz = gauss((lat - self.itcz).to_degrees(), 6.0);
-        let track = gauss(a - 52.0, 13.0);
-        let subtropic = gauss(a - 24.0, 9.0);
-        let polar = smooth(62.0, 85.0, a);
+        // Bands sit on the shared belts and follow the sun with them: convection on the
+        // equatorial low, clear air just equatorward of the high, storm-track cloud just
+        // equatorward of the storm low, polar cover beyond it.
+        let b = &self.belts;
+        let from_low = b.from_low(lat.to_degrees());
+        let a = from_low.abs();
+        let (high, low) = (b.high_deg - b.equator_low_deg, b.storm_low_deg - b.equator_low_deg);
+        let itcz = gauss(from_low, 6.0);
+        let track = gauss(a - (low - 8.0), 13.0);
+        let subtropic = gauss(a - (high - 6.0), 9.0);
+        let polar = smooth(low + 2.0, low + 25.0, a);
         // Zonal streaks: compress the texture across latitude on the storm tracks.
         let squash = 1.0 + 2.2 * track + 0.8 * subtropic;
         let north = self.axis.north;
         let drift = |phase: f64| {
-            let q = rotate(p, north, -zonal(lat) * phase * DRIFT_PERIOD);
+            let q = rotate(p, north, -zonal(b, lat) * phase * DRIFT_PERIOD);
             q + north * (q.dot(north) * (squash - 1.0))
         };
         // Two flow-map phases half a cycle apart, so the drift never shears without bound.
@@ -286,14 +325,16 @@ impl CloudSky {
         let lean = h(0x51) * std::f64::consts::TAU;
         let rr = r / (1.0 + (0.16 + 0.14 * h(0x52)) * (theta - lean).cos());
         // A young or dying storm has a ragged, filled centre; the eye opens with strength.
-        let open = smooth(0.45, 0.8, s.strength);
-        let eye = 0.085 + 0.07 * (1.0 - s.strength);
+        let open = smooth(0.45, 0.8, s.strength).max(smooth(34.0, 62.0, s.max_wind_ms));
+        let eyewall_radius = (s.rmw / s.radius).clamp(0.14, 0.31);
+        let eye = eyewall_radius * 0.72;
         // The eye is an oval with a scalloped wall, not a drilled hole.
-        let re = r * (1.0 + 0.7 * (fine - 0.5) + 0.3 * (n - 0.5) + 0.14 * (2.0 * (theta - lean)).cos());
+        let re = r * (1.0 + 0.42 * (fine - 0.5) + 0.24 * (n - 0.5) + 0.11 * (2.0 * (theta - lean)).cos());
         let rim = 0.5 + 0.2 * s.strength + 0.5 * (n - 0.5) + 0.16 * (fine - 0.5);
         let overcast = (1.0 - smooth(rim * 0.72, rim * 1.22, rr)) * (0.78 + 0.5 * (fine - 0.5));
-        let eyewall = gauss(re - (eye + 0.06), 0.06) * (0.55 + 0.3 * open) * (0.7 + 0.6 * (fine - 0.5) + 0.3);
-        let hollow = 1.0 - open * (1.0 - smooth(eye * 0.55, eye + 0.05, re));
+        let eyewall = gauss(re - eyewall_radius, 0.065) * (0.60 + 0.50 * open)
+            * (0.92 + 0.32 * (fine - 0.5));
+        let hollow = 1.0 - open * (1.0 - smooth(eye * 0.76, eye + 0.036, re));
         let core = overcast.max(eyewall) * hollow;
 
         // Spiral coordinate: constant along a log-spiral arm.
@@ -303,18 +344,18 @@ impl CloudSky {
         let stray = smooth(0.8, 0.97, 0.5 + 0.5 * (spiral + 1.9).cos()) * smooth(0.9, 1.5, r) * 0.7;
         let band = principal.max(stray);
         let reach = 2.3 + 0.9 * h(0x54);
-        let envelope = smooth(0.25, 0.55, rr) * (-(r - 0.6).max(0.0) / 1.5).exp() * (1.0 - smooth(reach, reach + 0.8, r));
+        let envelope = smooth(0.24, 0.52, rr) * (-(r - 0.6).max(0.0) / 1.8).exp() * (1.0 - smooth(reach, reach + 0.8, r));
         // Bands are lines of cells, denser toward the core, with gaps along the arm.
-        let clumps = smooth(0.34, 0.6, n) * (0.6 + 0.9 * (fine - 0.5));
-        let arms = band * envelope * clumps * 1.25;
+        let clumps = (0.46 + 0.54 * smooth(0.34, 0.63, n)) * (0.85 + 0.45 * (fine - 0.5));
+        let arms = band * envelope * clumps * (1.12 + 0.65 * open);
 
         // Thin outflow shield, wound the other way aloft.
         let streak = Self::storm_noise(s, x, y, -0.9, 5.0);
         let outflow = 0.2 * (-(rr - 0.5).max(0.0) / 0.9).exp() * smooth(0.4, 0.62, streak) * (1.0 - smooth(2.4, 3.2, r));
 
         let cloud = core.max(arms).max(outflow);
-        let clear_eye = open * (1.0 - smooth(eye * 0.5, eye + 0.03, re));
-        let moat = envelope * (1.0 - band) * 0.6;
+        let clear_eye = open * (1.0 - smooth(eye * 0.78, eye + 0.024, re));
+        let moat = envelope * (1.0 - band) * (0.55 + 0.34 * open) * smooth(0.7, 1.05, rr);
         (cloud.clamp(0.0, 1.0), clear_eye.max(moat).max(gauss(r - 2.9, 0.8) * 0.3))
     }
 
@@ -326,5 +367,56 @@ impl CloudSky {
         let n = Self::storm_noise(s, x, y, -1.6, 6.0);
         let edge = gauss(r - 1.5, 0.45) * smooth(-0.6, 0.8, y);
         (edge * smooth(0.38, 0.7, n) * 0.44, dry)
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    fn dir(i: usize, n: usize) -> DVec3 {
+        let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+        let y = 1.0 - 2.0 * (i as f64 + 0.5) / n as f64;
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        DVec3::new(r * (golden * i as f64).cos(), y, r * (golden * i as f64).sin())
+    }
+
+    fn skies() -> Vec<CloudSky> {
+        [(7u32, 40.0), (2_738_958_700, 912.5), (74, 3300.0)]
+            .iter()
+            .map(|&(seed, time)| CloudSky::at(seed, PlanetAxis::EARTHLIKE, 0.3, time))
+            .collect()
+    }
+
+    /// The bucket list may be longer than needed but must never miss a storm that reaches the point:
+    /// every loop in `CloudSky` skips a storm with no `local` coordinates or `r2 > 16`.
+    #[test]
+    fn index_never_misses_a_storm_that_reaches_the_point() {
+        for sky in skies() {
+            for i in 0..20_000 {
+                let p = dir(i, 20_000);
+                let near = sky.index.near(p);
+                for (k, s) in sky.storms.iter().enumerate() {
+                    let Some((x, y)) = s.local(p) else { continue };
+                    if x * x + y * y <= 16.0 {
+                        assert!(near.contains(&(k as u16)), "storm {k} reaches {p:?} but is not in its bucket");
+                    }
+                }
+                assert!(near.windows(2).all(|w| w[0] < w[1]), "bucket must be ascending");
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_storm_share_matches_the_full_walk_within_1e_9() {
+        // The full walk keeps Gaussian tails beyond the template reach and the index
+        // drops them, so exact bits are not the contract (worst measured: 8.5e-10).
+        for sky in skies() {
+            for i in 0..20_000 {
+                let p = dir(i, 20_000);
+                let (fast, full) = (sky.storm_share(p), sky.storm_share_full_walk(p).0);
+                assert!((fast - full).abs() <= 1e-9, "{p:?}: indexed {fast} full {full}");
+            }
+        }
     }
 }

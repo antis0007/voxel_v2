@@ -244,7 +244,7 @@ pub(super) fn draw(root: &mut egui::Ui, owner: &mut EguiUi) -> UiAction {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(format!("Delete all {} saved worlds? This cannot be undone.",entries.len())).color(Color32::from_rgb(230,120,100)));
                             if ui.small_button("Delete Everything").clicked(){result=UiAction::DeleteAllWorlds;owner.browser.confirm_delete_all=false;}
-                            if ui.small_button("Cancel").clicked(){owner.browser.confirm_delete_all=false;}
+                            if ui.small_button(crate::text::tr("ui.common.cancel", "Cancel")).clicked(){owner.browser.confirm_delete_all=false;}
                         });
                     } }
                     if owner.library_loading {ui.label(RichText::new("Loading world…").color(Color32::LIGHT_GREEN));}

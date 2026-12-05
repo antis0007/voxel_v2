@@ -37,7 +37,7 @@ fn leg(m: &mut Model, hip: Vec3, knee: Vec3, foot: Vec3, width: f32) {
 
 pub(super) fn sentry(e: &Enemy, m: &mut Model, time: f32, wind: f32, hit: [f32; 3]) {
     let crouch = wind * 0.12;
-    let bob = (e.phase * 2.0).sin() * 0.03 * e.gait;
+    let bob = (super::enemy_presentation::gait_phase(e) * 2.0).sin() * 0.03 * e.gait;
     let hip_y = 1.10 - crouch + bob;
     for (x, phase) in [(-0.26, 0.0), (0.26, std::f32::consts::PI)] {
         let (swing, lift) = super::enemy_presentation::walk(e, 0.42, 0.18, phase, 1.0 - wind);

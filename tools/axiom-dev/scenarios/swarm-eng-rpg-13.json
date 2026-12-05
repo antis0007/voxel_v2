@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-rpg-13",
+ "parity": [
+  "ENG-RPG-13"
+ ],
+ "note": "goal_giver op: row 0 of goals table loads (found true) and has_giver false since no asset sets a giver; givers count is 0.",
+ "steps": [
+  {
+   "op": "goal_giver",
+   "row": 0,
+   "expect": {
+    "found": true,
+    "has_giver": false,
+    "givers": 0,
+    "rows_loaded": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

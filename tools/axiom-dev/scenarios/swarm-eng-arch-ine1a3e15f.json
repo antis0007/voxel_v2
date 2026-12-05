@@ -1,0 +1,38 @@
+{
+ "id": "swarm-eng-arch-ine1a3e15f",
+ "parity": [
+  "ENG-ARCH-INE1A3E15F"
+ ],
+ "note": "perf mark gains min_frames: short A/B windows not filed; reply adds filed and ab.skipped_short. Compiles only; A/A p95 delta NOT measured; engine-cli ab still missing (tools/ not editable)",
+ "steps": [
+  {
+   "op": "perf",
+   "mark": true,
+   "side": "reset",
+   "expect": {
+    "filed": "none",
+    "ab.skipped_short": 0
+   }
+  },
+  {
+   "op": "perf",
+   "mark": true,
+   "side": "a",
+   "expect": {
+    "filed": "none",
+    "ab.open_side": "a"
+   }
+  },
+  {
+   "op": "perf",
+   "mark": true,
+   "side": "b",
+   "min_frames": 10,
+   "expect": {
+    "filed": "no_window",
+    "ab.skipped_short": 0,
+    "ab.open_side": "b"
+   }
+  }
+ ]
+}

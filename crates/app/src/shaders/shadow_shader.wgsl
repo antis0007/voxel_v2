@@ -12,9 +12,13 @@ struct ShadowGenUniform {
     resident_coverage: ShadowResidentCoverage,
     // Voxel origin in xyz; w is the surface caster ceiling in voxels (0 disables it).
     render_origin: vec4<i32>,
+    // X is the chart face pitch in metres; zero for a planar world.
+    chart: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> gen: ShadowGenUniform;
+@group(0) @binding(1) var shadow_foliage: texture_2d_array<f32>;
+@group(0) @binding(2) var shadow_foliage_sampler: sampler;
 
 struct VsIn {
     @location(0) pos : vec3<f32>,
@@ -50,6 +54,9 @@ struct ShadowVertex {
     @location(0) world_xz: vec2<f32>,
     @location(1) @interpolate(flat) parent: u32,
     @location(2) chart_y: f32,
+    @location(3) foliage_pos: vec3<f32>,
+    @location(4) foliage_density: f32,
+    @location(5) @interpolate(flat) foliage_block: u32,
 };
 
 fn shadow_vertex(in: VsIn, ownership: bool) -> ShadowVertex {
@@ -67,7 +74,22 @@ fn shadow_vertex(in: VsIn, ownership: bool) -> ShadowVertex {
         // Parent masks use absolute columns even when the render origin moves.
         out.world_xz = (vec2<f32>(gen.render_origin.xz) + local.xz) * gen.world_scale;
     }
-    let kind = u32(round(max(in.surface.z, 0.0))) % 64u;
+    let material = u32(round(max(in.surface.z, 0.0)));
+    let kind = material % 64u;
+    if kind == 6u && gen.time >= 0.0 {
+        let absolute = vec3<f32>(gen.render_origin.xyz) + local;
+        let pitch = gen.chart.x;
+        var face_anchor = 0;
+        if pitch > 0.0 {
+            let chart_x = absolute.x * gen.world_scale;
+            let face = clamp(floor((chart_x + pitch * 0.5) / pitch), 0.0, 5.0);
+            face_anchor = i32(round(face * pitch / max(gen.world_scale, 1e-6)));
+        }
+        let origin = gen.render_origin.xyz - vec3<i32>(face_anchor, 0, 0);
+        out.foliage_pos = (vec3<f32>(origin) + local) * gen.world_scale;
+        out.foliage_block = material / 64u;
+        out.foliage_density = foliage_vertex_density(in.surface.y);
+    }
     // Torch flames, embers and sparks are emissive geometry, not solid casters.
     if in.surface.w < 0.0 && in.surface.y <= -1024.0 {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -80,13 +102,15 @@ fn shadow_vertex(in: VsIn, ownership: bool) -> ShadowVertex {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
-    if kind == 43u || kind == 44u {
-        // Smoke and steam do not occlude light; they must not cast cube shadows.
+    if (kind == 42u && in.surface.w >= 2.0) || kind == 43u || kind == 44u {
+        // Resident flames, smoke and steam do not cast opaque shadows.
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
     if kind == 34u {
-        if gen.time < 0.0 {
+        // Sward cards (surface.x < 0) are thin stippled combs standing in close
+        // rows: as casters they would shade the whole floor between them.
+        if gen.time < 0.0 || in.surface.x < -0.5 {
             out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
             return out;
         }
@@ -114,8 +138,21 @@ fn vs_main(in: VsIn) -> ShadowVertex {
 }
 
 @vertex
+fn vs_cutout(in: VsIn) -> ShadowVertex {
+    return shadow_vertex(in, false);
+}
+
+@vertex
 fn vs_opaque(in: VsIn) -> @builtin(position) vec4<f32> {
     return shadow_vertex(in, false).clip;
+}
+
+// Full-screen triangle on the far plane. Under a scissor rect it clears part
+// of a stored cascade before an ownership patch redraws the casters there.
+@vertex
+fn vs_depth_reset(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4<f32>(corner * 2.0 - 1.0, 1.0, 1.0);
 }
 
 fn shadow_resident_owned(world_xz: vec2<f32>) -> bool {
@@ -151,8 +188,27 @@ fn shadow_sparse_resident_owned(column: vec2<i32>) -> bool {
     return false;
 }
 
+fn shadow_leaf_hole(in: ShadowVertex) -> bool {
+    let footprint = max(length(dpdx(in.foliage_pos)), length(dpdy(in.foliage_pos)));
+    let species = foliage_species(in.foliage_block);
+    if species < 0 || species == 4 { return false; }
+    // Derivative normal: the shadow vertex carries none. Zero (degenerate) falls
+    // back to the basis axis inside foliage_crown.
+    let facet_raw = cross(dpdx(in.foliage_pos), dpdy(in.foliage_pos));
+    let facet_len = length(facet_raw);
+    let facet = select(vec3<f32>(0.0), facet_raw / max(facet_len, 1e-20), facet_len > 1e-12);
+    return foliage_crown(shadow_foliage, shadow_foliage_sampler, in.foliage_pos,
+        facet, vec3<f32>(0.0), species, footprint, in.foliage_density).coverage < 0.5;
+}
+
+@fragment
+fn fs_cutout(in: ShadowVertex) {
+    if shadow_leaf_hole(in) { discard; }
+}
+
 @fragment
 fn fs_main(in: ShadowVertex) {
+    if shadow_leaf_hole(in) { discard; }
     // Distant edit meshes can contain the same orbital voxels as child chunks.
     if gen.render_origin.w != 0 && in.chart_y > f32(gen.render_origin.w - gen.render_origin.y) {
         discard;

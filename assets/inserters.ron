@@ -1,0 +1,7 @@
+[
+    (id: "basic", reach: 1, stack: 1, period_steps: 10, filter_slots: 0),
+    (id: "long", reach: 2, stack: 1, period_steps: 10, filter_slots: 0),
+    (id: "fast", reach: 1, stack: 2, period_steps: 3, filter_slots: 1),
+    (id: "filter", reach: 1, stack: 1, period_steps: 10, filter_slots: 4),
+    (id: "stack", reach: 1, stack: 4, period_steps: 10, filter_slots: 0),
+]

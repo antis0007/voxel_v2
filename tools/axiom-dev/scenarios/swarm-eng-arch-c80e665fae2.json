@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-c80e665fae2",
+ "parity": [
+  "ENG-ARCH-C80E665FAE2"
+ ],
+ "note": "no observable effect beyond determinism: replay of factory stepping stays deterministic after condense if-let change",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 200,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

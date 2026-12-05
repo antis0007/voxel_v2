@@ -4,35 +4,75 @@ use super::{BlockId as B, World, mark_chunk_and_neighbors_dirty};
 use super::industry::SPECIES;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
-mod extraction;
+/// Pile moderation from water held in a neighbouring machine: 64+ gives 2, 8+ gives 1.
+pub fn moderator_weight(water: u32) -> u32 {
+    if water >= 64 { 2 } else if water >= 8 { 1 } else { 0 }
+}
+#[allow(dead_code)]
+pub(crate) mod autocraft;
+pub(crate) mod guide;
+#[allow(dead_code)]
+pub(crate) mod transmute;
+pub(crate) mod extraction;
+mod riders;
+#[allow(dead_code)]
+mod crusher_rig;
+pub mod field_emitter;
 mod persistence;
 #[cfg(all(test, feature = "multiplayer"))]
 mod network_tests;
-mod catalog;
-mod chest_io;
+pub mod catalog;
+pub(crate) mod chest_io;
 pub mod industry;
+pub mod isotope;
+pub mod nuclear;
 pub mod blocks;
+pub mod micro_parts;
 pub mod biomatter;
+pub mod sap;
+pub mod emp;
+pub(crate) mod forcefield;
+pub mod ritual;
+#[allow(dead_code)]
+pub(crate) mod turret;
+pub mod petroleum;
 pub mod chips;
 pub mod assembler;
+pub mod drone;
+pub mod turtle;
 pub mod induction;
+pub mod element_ledger;
 pub mod multiblock;
 pub mod bases;
 pub mod overview;
 pub mod fuel_order;
 pub mod stock_order;
 pub mod pile;
+pub mod mixer;
 pub mod power;
+mod power_trace;
+mod thermal;
+pub mod keep_awake;
 pub mod portable;
 pub mod quarry;
+pub mod transmission;
+pub mod vm;
+pub mod signal;
+pub mod residential;
 pub mod placer;
+pub mod deployer;
 mod quick_stack;
 pub mod sides;
 pub mod ports;
+pub mod script;
+#[allow(dead_code)]
+pub mod pulse;
 pub mod stats;
 pub mod recipes;
 mod process_table;
+pub(crate) mod upgrade_table;
 pub mod transit;
+pub mod train;
 mod routes;
 #[cfg(test)]
 mod packing_tests;
@@ -48,7 +88,8 @@ pub(crate) use extraction::tick_world;
 
 // Keep the factory API stable while the catalogue owns machine definitions.
 #[allow(unused_imports)]
-pub use catalog::{Kind, MachineDef, MACHINES};
+pub use catalog::{Kind, MachineDef, MACHINES, gear_rad_protect, gear_vision};
+pub use power::display_status;
 pub use engine_content::factory_resources::RESOURCE_COUNT;
 pub const COKE: usize = 19;
 pub const CREOSOTE: usize = 20;
@@ -56,14 +97,40 @@ pub const ETHANOL: usize = 21;
 pub const GOLD_CONCENTRATE: usize = 22;
 pub const GOLD_INGOT: usize = 23;
 pub const FEATHERS: usize = 24;
+pub const CHARCOAL: usize = 25;
+pub const CORDWOOD: usize = 26;
 pub use persistence::{FACTORY_FORMAT, LEGACY_RESOURCE_COUNT, resources_in_save};
 #[cfg(feature = "multiplayer")]
 use persistence::{read_counts, read_gas_counts};
 #[cfg(feature = "multiplayer")]
-pub(crate) use persistence::read_resources;
+pub(crate) use persistence::{read_resources, write_resources};
 pub use engine_content::fabrication::CAPACITY;
+pub(crate) mod bin;
+pub(crate) mod bin_network;
+pub(crate) mod mana_net;
 const TICK_SECONDS: f32 = 1.0 / engine_content::fabrication::TICKS_PER_SECOND as f32;
-pub const MAX_NODES: usize = 1024;
+
+#[derive(serde::Deserialize)]
+struct FactoryTick {
+    catch_up_steps: u32,
+}
+
+/// Fixed factory steps allowed per frame; loaded once, 1 keeps one step per frame.
+fn catch_up_steps() -> u32 {
+    static STEPS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        match ron::from_str::<FactoryTick>(include_str!("../../../../assets/factory_tick.ron")) {
+            Ok(t) => t.catch_up_steps.clamp(1, 8),
+            Err(error) => {
+                eprintln!("factory_tick.ron unreadable: {error}");
+                1
+            }
+        }
+    });
+    *STEPS
+}
+pub const MAX_MACHINERY: usize = 4096;
+/// Casing and machinery share coordinates, but casings do not add network ports.
+pub const MAX_ASSEMBLIES: usize = 8192;
 pub(crate) const DIRS: [IVec3; 6] = [
     IVec3::X,
     IVec3::NEG_X,
@@ -79,15 +146,30 @@ pub struct Node {
     pub kind: Kind,
     /// Derived from the chip bay's saved production order; not serialized here.
     pub lab_recipe: Option<u8>,
-    #[cfg_attr(feature = "multiplayer", serde(deserialize_with = "read_resources"))]
+    #[cfg_attr(feature = "multiplayer", serde(serialize_with = "write_resources", deserialize_with = "read_resources"))]
     pub input: [u32; RESOURCE_COUNT],
-    #[cfg_attr(feature = "multiplayer", serde(deserialize_with = "read_resources"))]
+    #[cfg_attr(feature = "multiplayer", serde(serialize_with = "write_resources", deserialize_with = "read_resources"))]
     pub output: [u32; RESOURCE_COUNT],
     /// Saved from format 11. Whole blocks use item counts, not resource units.
     pub blocks: blocks::Buffers,
+    /// Whole stackable items held in Bin mode.
+    #[cfg_attr(feature = "multiplayer", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub bin_stock: Option<super::inventory::ItemStack>,
     #[cfg_attr(feature = "multiplayer", serde(default))]
     pub placer: placer::Buffer,
     pub energy: u32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub service_energy: u64,
+    /// Chemical tank in a chemical mode: stored infusion, pigment or slurry.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub chemical: u32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub service_delivered: u32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub service_requested: u32,
+    /// Power bridge totals in units: intake, delivered, loss. Not saved.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub bridge: [u64; 3],
     pub burn: u32,
     pub progress: u32,
     pub recipe: Option<usize>,
@@ -101,11 +183,16 @@ pub struct Node {
     pub activity: f32,
     pub water: u32,      // 512 units per cubic metre at every voxel scale
     pub excavation: u32, // next cell in the drill shaft
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub quarry: quarry::Settings,
     pub(super) work_clock: f32,
     pub draining: bool,
     /// Signed power flow last tick in units (= kW): positive while a
     /// generator produces or a battery charges, negative while drawing.
     pub flow: i32,
+    /// Signed kW across each cable face during the last distribution tick.
+    #[cfg_attr(feature = "multiplayer", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub cable_trace: Option<[i16; 6]>,
     /// Multiblock controllers and bricks: part of a complete shell.
     pub formed: bool,
     /// Controllers: (bricks found, bricks needed) for the best orientation.
@@ -147,17 +234,35 @@ pub struct Node {
     pub gas_vent_species: u8,
     #[cfg_attr(feature = "multiplayer", serde(default))]
     pub separator_water_mg: u32,
+    /// Painted facade block (factory format 27). Appearance only: the
+    /// machine's kind, buffers and behaviour are unchanged.
+    #[cfg_attr(feature = "multiplayer", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub skin: Option<B>,
+    /// Generator ports (MP20-02): bit 0 intake, bit 1 output, bit 2 monitor.
+    /// 0 = legacy, every face works. Not yet saved to disk.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub ports: u8,
 }
 impl Node {
-    fn new(kind: Kind) -> Self {
+    /// True when a generator with configured ports lacks intake or output.
+    pub fn ports_suspended(&self) -> bool {
+        self.ports != 0 && self.ports & 0b011 != 0b011
+    }
+    pub(crate) fn new(kind: Kind) -> Self {
         Self {
             kind,
             lab_recipe: None,
             input: [0; RESOURCE_COUNT],
             output: [0; RESOURCE_COUNT],
             blocks: blocks::Buffers::default(),
+            bin_stock: None,
             placer: placer::Buffer::default(),
             energy: 0,
+            service_energy: 0,
+            chemical: 0,
+            service_delivered: 0,
+            service_requested: 0,
+            bridge: [0; 3],
             burn: 0,
             progress: 0,
             recipe: None,
@@ -170,9 +275,11 @@ impl Node {
             activity: 0.0,
             water: 0,
             excavation: 0,
+            quarry: quarry::Settings::default(),
             work_clock: 0.0,
             draining: false,
             flow: 0,
+            cable_trace: None,
             formed: false,
             structure: (0, 0),
             facing: IVec3::NEG_Z,
@@ -191,8 +298,15 @@ impl Node {
             gas_vent_side: 0,
             gas_vent_species: 0,
             separator_water_mg: 0,
+            skin: None,
+            ports: 0,
         }
     }
+}
+
+/// A block usable as a painted facade: opaque, solid and not itself a machine.
+pub fn paintable(b: B) -> bool {
+    b.is_solid() && b.is_opaque() && Kind::from_block(b).is_none()
 }
 
 /// Fixed-size counts; serde/default implementations also support more than 32 kinds.
@@ -204,14 +318,60 @@ impl std::ops::DerefMut for KindCounts {fn deref_mut(&mut self)->&mut Self::Targ
 #[derive(Default)]
 #[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
 pub struct Factory {
+    /// Running signal display while the `signal_network` system is on (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) signal_display: Option<signal::DisplayRun>,
+    /// Observer watching the machine count while `signal_network` is on (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) pulse_observer: pulse::Observer,
+    /// Observer pulses seen so far (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) pulse_edges: u32,
+    /// Active autocraft job (saved from factory format 30).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) autocraft: Option<autocraft::Job>,
+    /// How the last autocraft job ended (saved from factory format 31).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) autocraft_last: Option<autocraft::Outcome>,
+    /// Output of the last finished bin job: (stored in the bins, did not fit). Not saved.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) autocraft_stored: Option<(u32, u32)>,
+    /// Requests waiting behind the running autocraft job, oldest first. Not saved.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) autocraft_waiting: Vec<autocraft::Waiting>,
+    /// Tree taps beside a living tree, sampled each factory tick (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    sap_trees: Vec<IVec3>,
+    /// Solar-evaporation washers with enough light this tick, sorted (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    sunlit_washers: Vec<IVec3>,
+    /// Assemblers whose cell fails the cleanroom predicate this tick, sorted (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    contaminated: Vec<IVec3>,
+    /// Gas-tank cells for the tank passes of the current fixed step (not saved); see `tank_cells`.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    tank_census: Option<std::sync::Arc<[IVec3]>>,
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     drill_delivery: bool,
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     furnace_ingot: bool,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    waterwheel_turning: bool,
+    /// Goal-event bits this shared factory has produced this session. Sent to
+    /// guests so co-op production credit follows the host's authoritative tick;
+    /// network-only (the binary save layout is unchanged).
+    #[cfg_attr(feature = "multiplayer", serde(default, skip_serializing_if = "is_zero"))]
+    pub(crate) milestones: u32,
     /// Consumed into the persistent workshop record after a real pipe delivery.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     pub(crate) workshop_delivery: bool,
     pub nodes: crate::fast_hash::FastMap<IVec3, Node>,
+    /// Second conduit layer sharing a cell with a primary conduit (not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub riders: crate::fast_hash::FastMap<IVec3, Node>,
+    /// Crude drawn from each reservoir cell (factory format 28 tail). Host-only.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub oil_drawn: std::collections::BTreeMap<(i32, i32), u32>,
     pub kits: KindCounts,
     /// Stable machine groups for dashboards; rebuilt from `nodes`, never saved.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
@@ -221,6 +381,10 @@ pub struct Factory {
     accumulator: f32,
     topology: bool,
     power: Vec<Network>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    wire_terrain: transmission::Terrain,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    wire_preview: std::cell::RefCell<transmission::PreviewCache>,
     items: Vec<Network>,
     fluids: Vec<Network>,
     cursor: usize,
@@ -243,6 +407,43 @@ pub struct Factory {
     /// Drill and pump positions, reused by every fixed step.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     machine_scratch: Vec<IVec3>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    thermal_contacts: thermal::Contacts,
+    /// Who sleeps and which keep-awake bank pays for far machines; rebuilt every step.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub awake: keep_awake::State,
+    /// Blast steel grades by its carbon and heat history (rules gate, set each step).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) steel_grading: bool,
+    /// Vis per chunk column (x, z); spreads slowly to face neighbours. Not saved yet.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub vis_pool: std::collections::BTreeMap<(i32, i32), u32>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) vis_tick: u32,
+    /// Warp-stone registry of the link network (warp_stones system). Not saved yet.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub warps: transmission::WarpTable,
+    /// Energy hatches feed adjacent machines (automation rules gate, set each step).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) energy_hatches: bool,
+    /// Mana fonts fire directed bursts (magic rules gate, set each step).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) mana_bursts: bool,
+    /// Last mana burst result for status readouts: (status, delivered, lost) of the latest tick.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) burst_status: (&'static str, u32, u32),
+    /// Formed induction matrices self-discharge (automation rules gate, set each step).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) matrix_leak: bool,
+    /// Paired energy-crystal links (src, dst, owner, frequency), sorted by (src, dst).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) pylon_links: Vec<(IVec3, IVec3, u64, u32)>,
+    /// Cultivator rendering of creature drops runs (automation rules gate, set each step).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) creature_rendering_off: bool,
+    /// Adjacent piles moderate each other's neutron flux (automation rules gate, set each step).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) pile_geometry: bool,
     /// Tests: route with the uncached reference pass instead.
     #[cfg(test)]
     #[cfg_attr(feature = "multiplayer", serde(skip))]
@@ -259,6 +460,30 @@ pub struct Factory {
     /// Player-designed controllers and their library.
     #[cfg_attr(feature="multiplayer", serde(skip))]
     pub chips: chips::Bay,
+    /// Programmable display state per block (world rule `vm_blocks`; not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) displays: std::collections::BTreeMap<[i32; 3], vm::Display>,
+    /// Installed script programs (world rule `script_computer`; not saved).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(crate) scripts: Vec<script::Running>,
+}
+
+/// Most of one item a single crafting request may ask for.
+pub const AUTOCRAFT_MAX_COUNT: u32 = 64;
+
+/// What a bin controller shows for crafting jobs.
+#[derive(Clone, Default)]
+pub struct AutocraftView {
+    /// Craftable items in assets/autocraft.ron row order (the index is the request id).
+    pub items: Vec<String>,
+    /// Active job: (item, count, step index, step total).
+    pub job: Option<(String, u32, usize, usize)>,
+    /// How the last job ended.
+    pub last: Option<&'static str>,
+    /// Requests waiting behind the job, oldest first: (item, count). The index cancels one.
+    pub waiting: Vec<(String, u32)>,
+    /// A further request can be taken: no job runs, or the waiting list has room.
+    pub queue_open: bool,
 }
 
 #[derive(Clone, Default)]
@@ -266,12 +491,16 @@ pub struct View {
     pub workshop_alerts: Vec<WorkshopAlert>,
     pub air: [f32; SPECIES],
     pub contamination_mg: u64,
+    /// Combined item, fluid and chemical stock (PK-13); filled only with logistics.
+    pub storage: industry::StorageIndex,
     pub wind: [f32; 2],
     pub workshop: Option<super::workshop::Progress>,
     pub orbital_cell: bool,
     pub orbital_delivery: Option<(u32, IVec3)>,
     pub meridian_terminal: Option<IVec3>,
     pub iron_line: Option<&'static str>,
+    pub gate_line: Option<String>,
+    pub primer_line: Option<String>,
     pub fabrication: std::sync::Arc<chips::production::Production>,
     pub fabrication_site: Option<IVec3>,
     pub fabrication_node: Option<Node>,
@@ -282,10 +511,21 @@ pub struct View {
     pub cells_per_metre: i32,
     /// Cable network of the focused machine.
     pub focused_grid: Option<power::NetStats>,
+    pub focused_thermal_pairs: Option<[power::ThermalPair; 2]>,
     /// Faces with a real connection on the focused conduit.
     pub focused_links: u8,
     /// Energy pool (stored, capacity, rate) of a focused storage assembly.
     pub focused_pool: Option<(u32, u32, u32)>,
+    /// Combined bin contents served by a focused bin controller.
+    pub focused_network: Vec<super::inventory::ItemStack>,
+    /// Why a focused bin controller's binding fails, if it does.
+    pub focused_binding_issue: Option<&'static str>,
+    /// Linked access points of a focused bin controller, one line each.
+    pub focused_access: Vec<String>,
+    /// Crafting section of a focused bin controller; None while autocraft is off.
+    pub focused_autocraft: Option<AutocraftView>,
+    /// Assemblers offer the Step Crafter mode (autocraft system on).
+    pub step_crafter: bool,
     /// Factory health: what every assembly is doing, and the main limit.
     pub health: overview::Summary,
     pub outposts: Vec<overview::Outpost>,
@@ -294,6 +534,8 @@ pub struct View {
     /// Production totals and the span (s) they cover: last minute, last hour.
     pub minute: (stats::Sample, f32),
     pub hour: (stats::Sample, f32),
+    /// Machine kind with the most stalled machines on the latest tick, and the count.
+    pub worst_stalled: (&'static str, u32),
     /// Generation and draw per second over the last minute (units).
     pub power_history: Vec<(u64, u64)>,
     pub count: usize,
@@ -370,6 +612,19 @@ pub enum Action {
     SetPlacer(IVec3, bool),
     FlushSediment(IVec3),
     InstallMithril(IVec3),
+    BinSlot(IVec3, bool),
+    ConfigureQuarry(IVec3, quarry::Settings),
+    /// Paint the machine with the offhand block; an empty offhand clears it.
+    Paint(IVec3),
+    /// Bin controller entry click: (controller, combined entry, single).
+    NetworkSlot(IVec3, u16, bool),
+    /// Craft an assets/autocraft.ron row from the bins: (controller, row, count).
+    /// The count is held to 1..=AUTOCRAFT_MAX_COUNT.
+    Autocraft(IVec3, u16, u32),
+    /// Cancel the active crafting job from this bin controller.
+    AutocraftCancel(IVec3),
+    /// Drop one waiting crafting request: (controller, index in the waiting list).
+    AutocraftCancelWaiting(IVec3, u16),
 }
 
 #[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
@@ -378,6 +633,14 @@ struct Network {
     conduits: Vec<IVec3>,
     /// Cable tier (the `upgrade` of every cable in it); 0 for pipes.
     tier: u32,
+    #[cfg_attr(feature = "multiplayer", serde(default, skip_serializing_if = "Vec::is_empty"))]
+    overhead: Vec<(IVec3, IVec3)>,
+    #[cfg_attr(feature = "multiplayer", serde(default, skip_serializing_if = "Vec::is_empty"))]
+    overhead_flow: Vec<u32>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    tower_ports: crate::fast_hash::FastMap<IVec3, Vec<IVec3>>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    trace: Option<power_trace::Trace>,
     /// Built once with the network. Path searches borrow this instead of
     /// allocating a new set for every ingot.
     pipes: HashSet<IVec3>,
@@ -401,13 +664,211 @@ impl Network {
             no_extract: HashSet::new(),
             no_insert: HashSet::new(),
             tier: 0,
+            overhead: Vec::new(),
+            overhead_flow: Vec::new(),
+            tower_ports: Default::default(),
+            trace: None,
         }
     }
 }
 
 /// Fraction of a water-port machine's buffer that is full.
 pub fn tank_level(n: &Node) -> f32 {
-    n.water as f32 / extraction::WATER_CAPACITY as f32
+    n.water as f32 / extraction::water_capacity(n.kind, n.upgrade) as f32
+}
+
+/// Plans and commits an autocraft job against a named stock; the error says why it was refused.
+pub fn request_autocraft(world: &mut World, stock: &mut std::collections::BTreeMap<String, u32>, item: &str, count: u32) -> Result<(), String> {
+    if !world.rules.systems.enabled("autocraft") { return Err("system off".into()); }
+    if world.factory.autocraft.is_some() { return autocraft_wait(world, item, count, None, stock.clone()); }
+    let mut job = autocraft::request(stock, item, count).map_err(|e| e.to_string())?;
+    job.bound = job.plan.steps.first().is_some_and(|s| autocraft_machine_present(world, &s.machine));
+    world.factory.autocraft = Some(job);
+    world.factory.autocraft_stored = None;
+    Ok(())
+}
+
+/// Queues a request behind the running job. It takes no stock until it starts.
+fn autocraft_wait(world: &mut World, item: &str, count: u32, source: Option<IVec3>, stock: std::collections::BTreeMap<String, u32>) -> Result<(), String> {
+    if !autocraft::load().iter().any(|r| r.item == item) {
+        return Err(autocraft::PlanErr::Missing(item.to_string(), count).to_string());
+    }
+    if world.factory.autocraft_waiting.len() >= autocraft::MAX_WAITING { return Err("crafting queue is full".into()); }
+    world.factory.autocraft_waiting.push(autocraft::Waiting { item: item.to_string(), count, source, stock });
+    Ok(())
+}
+
+/// Requests waiting behind the running autocraft job.
+pub fn autocraft_waiting(world: &World) -> usize {
+    world.factory.autocraft_waiting.len()
+}
+
+/// Waiting requests, oldest first: (recipe item, count).
+pub fn autocraft_waiting_list(world: &World) -> Vec<(&str, u32)> {
+    world.factory.autocraft_waiting.iter().map(|w| (w.item.as_str(), w.count)).collect()
+}
+
+/// Drops the waiting request at `index` (it holds no stock, so nothing is returned);
+/// false when there is no such request. The running job is untouched.
+pub fn cancel_autocraft_waiting(world: &mut World, index: usize) -> bool {
+    if index >= world.factory.autocraft_waiting.len() { return false; }
+    world.factory.autocraft_waiting.remove(index);
+    true
+}
+
+/// Starts the oldest waiting request once no job runs. One that can no longer
+/// be planned is dropped and recorded as cancelled.
+fn autocraft_start_waiting(world: &mut World) {
+    if world.factory.autocraft.is_some() || world.factory.autocraft_waiting.is_empty() { return; }
+    let mut next = world.factory.autocraft_waiting.remove(0);
+    let started = match next.source {
+        Some(at) => request_autocraft_from_bins(world, at, &next.item, next.count),
+        None => request_autocraft(world, &mut next.stock, &next.item, next.count),
+    };
+    if started.is_err() {
+        world.factory.autocraft_last = Some(autocraft::Outcome::Cancelled { item: next.item, step: 0, returned: Default::default() });
+    }
+}
+
+/// True when an enabled machine whose kind matches `name` (an assets/autocraft.ron machine) stands in the world.
+fn autocraft_machine_present(world: &World, name: &str) -> bool {
+    let key = name.trim().to_ascii_lowercase().replace(['_', '-', ' '], "");
+    if key == "stepcrafter" {
+        return world.factory.nodes.values()
+            .any(|n| n.kind == Kind::Assembler && n.mode == assembler::STEP_CRAFTER && n.enabled);
+    }
+    let Some(kind) = Kind::ALL.into_iter().find(|k| format!("{k:?}").to_ascii_lowercase() == key) else { return false };
+    world.factory.nodes.values().any(|n| n.kind == kind && n.enabled)
+}
+
+/// Active autocraft job's blocked state: (bound to a machine, fixed steps blocked in a row).
+pub fn autocraft_blocked(world: &World) -> Option<(bool, u32)> {
+    world.factory.autocraft.as_ref().map(|j| (j.bound, j.blocked))
+}
+
+/// Cancels the active autocraft job and records what it gave back; false when none was running.
+pub fn cancel_autocraft(world: &mut World) -> bool {
+    let source = world.factory.autocraft.as_ref().and_then(|j| j.source);
+    let Some(outcome) = autocraft::cancel_job(&mut world.factory.autocraft) else { return false };
+    world.factory.autocraft_last = Some(outcome);
+    autocraft_return(world, source);
+    true
+}
+
+/// Storage item an assets/autocraft.ron name stands for, when a resource shares its key.
+fn autocraft_item(name: &str) -> Option<super::inventory::Item> {
+    let key = autocraft::stock_key(name);
+    let index = engine_content::factory_resources::NAMES.iter().position(|n| autocraft::stock_key(n) == key)?;
+    u8::try_from(index).ok().map(super::inventory::Item::Resource)
+}
+
+/// Crafting section for the bin controller at `at`; None when the system is off or `at` is not a controller.
+pub fn autocraft_view(world: &World, at: IVec3) -> Option<AutocraftView> {
+    if !world.rules.systems.enabled("autocraft") { return None; }
+    let at = anchor(at, step(world));
+    if !world.factory.nodes.get(&at).is_some_and(bin_network::is) { return None; }
+    Some(AutocraftView {
+        items: autocraft::load().iter().map(|r| autocraft::label(&r.item)).collect(),
+        job: autocraft_status(world).map(|(item, count, step, steps, ..)| (autocraft::label(item), count, step, steps)),
+        last: autocraft_last(world).map(|(state, ..)| if state == "done" { "Done" } else { "Cancelled" }),
+        waiting: world.factory.autocraft_waiting.iter().map(|w| (autocraft::label(&w.item), w.count)).collect(),
+        queue_open: world.factory.autocraft.is_none() || world.factory.autocraft_waiting.len() < autocraft::MAX_WAITING,
+    })
+}
+
+/// Bin stock behind the controller at `at`, by assets/autocraft.ron name; None when `at` is not a bin controller.
+pub fn autocraft_bin_stock(world: &World, at: IVec3) -> Option<std::collections::BTreeMap<String, u32>> {
+    let at = anchor(at, step(world));
+    if !world.factory.nodes.get(&at).is_some_and(bin_network::is) { return None; }
+    let totals = bin_network::totals(world, at);
+    let mut stock = std::collections::BTreeMap::new();
+    for name in autocraft::names(&autocraft::load()) {
+        let Some(item) = autocraft_item(&name) else { continue };
+        let count: u32 = totals.iter().filter(|s| s.item == item).fold(0, |a, s| a.saturating_add(s.count));
+        if count > 0 { stock.insert(name, count); }
+    }
+    Some(stock)
+}
+
+/// Plans a job against the bins behind the controller at `at` and withdraws its reservation from them.
+/// A plan that cannot be met takes nothing. A cancel puts the unspent stock back in the same bins.
+pub fn request_autocraft_from_bins(world: &mut World, at: IVec3, item: &str, count: u32) -> Result<(), String> {
+    let at = anchor(at, step(world));
+    let mut stock = autocraft_bin_stock(world, at).ok_or("not a bin controller")?;
+    if world.factory.autocraft.is_some() && world.rules.systems.enabled("autocraft") {
+        return autocraft_wait(world, item, count, Some(at), Default::default());
+    }
+    request_autocraft(world, &mut stock, item, count)?;
+    let reserved = world.factory.autocraft.as_ref().map(|j| j.plan.reserved.clone()).unwrap_or_default();
+    for (name, n) in reserved {
+        if let Some(item) = autocraft_item(&name) { bin_network::take(world, at, item, n); }
+    }
+    if let Some(job) = world.factory.autocraft.as_mut() { job.source = Some(at); }
+    Ok(())
+}
+
+/// Puts a cancelled job's unspent stock back in the bins it came from. What no bin can hold is not stored.
+fn autocraft_return(world: &mut World, source: Option<IVec3>) {
+    let Some(at) = source else { return };
+    let Some(autocraft::Outcome::Cancelled { returned, .. }) = world.factory.autocraft_last.clone() else { return };
+    for (name, n) in returned {
+        if let Some(item) = autocraft_item(&name) { bin_network::give(world, at, item, n); }
+    }
+}
+
+/// Stores a finished bin job's output in the bins its stock came from and records
+/// (stored, did not fit). An output with no storage resource, or no room, is not stored.
+fn autocraft_deposit(world: &mut World, source: Option<IVec3>) {
+    let Some(at) = source else { return };
+    let Some(autocraft::Outcome::Done { item, count }) = world.factory.autocraft_last.clone() else { return };
+    let left = match autocraft_item(&item) {
+        Some(item) => bin_network::give(world, at, item, count),
+        None => count,
+    };
+    world.factory.autocraft_stored = Some((count.saturating_sub(left), left.min(count)));
+}
+
+/// Output of the last finished bin job: (stored in the bins, did not fit).
+pub fn autocraft_stored(world: &World) -> Option<(u32, u32)> {
+    world.factory.autocraft_stored
+}
+
+/// How the last autocraft job ended: (state, item, count made, step reached, stock returned).
+pub fn autocraft_last(world: &World) -> Option<(&'static str, &str, u32, usize, std::collections::BTreeMap<String, u32>)> {
+    Some(match world.factory.autocraft_last.as_ref()? {
+        autocraft::Outcome::Done { item, count } => ("done", item.as_str(), *count, 0, Default::default()),
+        autocraft::Outcome::Cancelled { item, step, returned } => ("cancelled", item.as_str(), 0, *step, returned.clone()),
+    })
+}
+
+/// Active autocraft job: (item, count, step index, step total, steps left in the current step, reserved stock).
+pub fn autocraft_status(world: &World) -> Option<(&str, u32, usize, usize, u32, &std::collections::BTreeMap<String, u32>)> {
+    let job = world.factory.autocraft.as_ref()?;
+    Some((&job.item, job.count, job.step, job.plan.steps.len(), job.left, &job.plan.reserved))
+}
+
+/// Running signal display: (steps run, lit cells, first lit row, cell hash).
+pub fn signal_display_status(world: &World) -> Option<(u64, usize, Option<usize>, u64)> {
+    signal::display_status(&world.factory.signal_display)
+}
+
+/// Every running display program: (id, lit cells, first lit row), plus the input channels.
+pub fn signal_display_rows(world: &World) -> Option<(Vec<(&'static str, usize, Option<usize>)>, [u8; signal::INPUT_CHANNELS])> {
+    signal::display_rows(&world.factory.signal_display)
+}
+
+/// Graph outputs on the power signal scale: (program id, level 0..=15, lamp lit, gauge text).
+pub fn signal_display_outputs(world: &World) -> Option<Vec<(&'static str, u8, bool, String)>> {
+    let outs = signal::display_outputs(&world.factory.signal_display)?;
+    Some(outs.into_iter().map(|(id, level)| {
+        let strength = u32::from(level);
+        (id, level, power::signal_lamp_lit(strength, 1), power::fmt_signal_gauge(strength, u32::from(signal::MAX_LEVEL)))
+    }).collect())
+}
+
+/// Register state per program that has registers: (id, register nodes, registers set).
+pub fn signal_display_registers(world: &World) -> Option<Vec<(&'static str, usize, usize)>> {
+    signal::display_registers(&world.factory.signal_display)
 }
 
 pub fn step(world: &World) -> i32 {
@@ -416,25 +877,155 @@ pub fn step(world: &World) -> i32 {
 
 /// Samples environmental inputs when the factory is ready to use them.
 pub(crate) fn tick_power(world: &mut World, dt: f32) {
-    let size = step(world);
-    let mut passive = HashMap::new();
-    if world.factory.accumulator + dt.clamp(0.0, TICK_SECONDS) >= TICK_SECONDS {
-        for (&p, node) in &world.factory.nodes {
-            if node.enabled && node.kind == Kind::Generator && power::passive_rating(node.mode).is_some() {
-                passive.insert(p, power::sample_passive(world, p, size, node.mode));
-            }
+    use super::adventure::hedrons;
+    hedrons::advance_containment(world);
+    if world.rules.systems.enabled("autocraft") {
+        autocraft_start_waiting(world);
+        let machine = world.factory.autocraft.as_ref().and_then(autocraft::machine_due)
+            .map(|name| autocraft_machine_present(world, name));
+        let source = world.factory.autocraft.as_ref().and_then(|j| j.source);
+        autocraft::tick_job(&mut world.factory.autocraft, &mut world.factory.autocraft_last, machine);
+        if source.is_some() && world.factory.autocraft.is_none() {
+            autocraft_return(world, source);
+            autocraft_deposit(world, source);
         }
     }
-    world.factory.tick_with_power(dt, size, |p| passive.get(&p).copied());
-    if std::mem::take(&mut world.factory.drill_delivery) {
-        world.goals.note_production(super::goals::Event::DrillDelivered);
+    let size = step(world);
+    let mut passive = HashMap::new();
+    let mut tap_activity = None;
+    let mut power_networks = None;
+    if world.factory.accumulator + dt.clamp(0.0, TICK_SECONDS * catch_up_steps() as f32) >= TICK_SECONDS {
+        // The row must exist: an unknown system id reads as on.
+        let signals_on = super::systems::def("signal_network").is_some() && world.rules.systems.enabled("signal_network");
+        // Channels: machines placed, machines switched on (counted only while on).
+        let signal_inputs = if signals_on {
+            let on = world.factory.nodes.iter().filter(|(_, node)| node.enabled).count();
+            let charged = world.factory.nodes.iter().filter(|(_, node)| node.energy > 0).count();
+            [world.factory.nodes.len().min(15) as u8, on.min(15) as u8, charged.min(15) as u8]
+        } else {
+            [0; signal::INPUT_CHANNELS]
+        };
+        // Access channel: the highest reader level of assets/security.ron (0 ready, 1 locked, 2 alarm).
+        let access_level = if signals_on {
+            crate::local_commands::security_table().rules.iter()
+                .map(|rule| engine_net::security::rule_state(rule, &world.access_log).signal()).max().unwrap_or(0)
+        } else {
+            0
+        };
+        if signals_on {
+            let seen = world.factory.nodes.len() as u32;
+            if world.factory.pulse_observer.step(seen) {
+                world.factory.pulse_edges = world.factory.pulse_edges.saturating_add(1);
+            }
+        }
+        signal::tick_display_access(&mut world.factory.signal_display, signals_on, &signal_inputs, access_level);
+        if !world.factory.topology || world.factory.wire_terrain.changed(world) {
+            let mut terrain = transmission::Terrain::default();
+            power_networks = Some(world.factory.power_networks(size, |a, b| terrain.obstruction(world, a, b).is_none()));
+            world.factory.wire_terrain = terrain;
+        }
+        let mut contacts = std::mem::take(&mut world.factory.thermal_contacts);
+        contacts.begin(world);
+        for (&p, node) in &world.factory.nodes {
+            if node.enabled && node.kind == Kind::Generator
+                && node.mode != super::adventure::hedrons::TAP_MODE && power::passive_rating(node.mode).is_some()
+            {
+                passive.insert(p, power::sample_passive(world, p, size, node.mode, &mut contacts));
+            }
+        }
+        contacts.end();
+        world.factory.thermal_contacts = contacts;
+        let mut activity = hedrons::take_tap_activity(world);
+        power::sample_hedron_taps(world, size, &mut passive, &mut activity);
+        if world.rules.systems.enabled("automation") {
+            power::debit_waterwheels(world, size, &passive);
+        }
+        tap_activity = Some(activity);
+        world.factory.sap_trees = sap::sample(world, size);
+        ritual::step(world);
+        let emp_lost = emp::pulse(world);
+        // Energy burned by a pulse is accounted as a loss, not silently vanished.
+        world.factory.stats.leak(emp_lost.min(u64::from(u32::MAX)) as u32);
+        forcefield::tick(world);
+        let mut sunlit = Vec::new();
+        if world.rules.systems.enabled("automation") {
+            for (&p, node) in &world.factory.nodes {
+                if node.enabled && node.kind == Kind::Washer && node.mode == recipes::SOLAR_WASH_MODE
+                    && power::sky_light(world, p, size, 1.0).is_ok_and(|light| light >= recipes::SOLAR_WASH_MIN_LIGHT)
+                {
+                    sunlit.push(p);
+                }
+            }
+        }
+        sunlit.sort_unstable_by_key(|p| p.to_array());
+        world.factory.sunlit_washers = sunlit;
+        let mut dirty = Vec::new();
+        if world.rules.systems.enabled("automation") {
+            for (&p, node) in &world.factory.nodes {
+                if node.kind == Kind::Assembler && !super::industry::cleanroom_ok(world, p) {
+                    dirty.push(p);
+                }
+            }
+        }
+        dirty.sort_unstable_by_key(|p| p.to_array());
+        world.factory.contaminated = dirty;
     }
-    if std::mem::take(&mut world.factory.furnace_ingot) {
-        world.goals.note_production(super::goals::Event::FurnaceIngot);
+    // Essence-binding batches draw on the player's experience while automation is on.
+    let mut xp = if world.rules.systems.enabled("automation") { Some(world.progression.xp) } else { None };
+    world.factory.steel_grading = world.rules.systems.enabled("automation");
+    world.factory.energy_hatches = world.rules.systems.enabled("automation");
+    world.factory.mana_bursts = world.rules.systems.enabled("magic");
+    world.factory.matrix_leak = world.rules.systems.enabled("automation");
+    world.factory.creature_rendering_off = !world.rules.systems.enabled("automation");
+    world.factory.pile_geometry = world.rules.systems.enabled("automation");
+    let fires = world.factory.accumulator + dt.clamp(0.0, TICK_SECONDS * catch_up_steps() as f32) >= TICK_SECONDS;
+    let slept = if fires { keep_awake::suspend(&mut world.factory) } else { Vec::new() };
+    world.factory.tick_with_power(dt, size, power_networks, |p| passive.get(&p).copied(), xp.as_mut());
+    if fires {
+        keep_awake::resume(&mut world.factory, slept);
+        emp::mark(world);
+        forcefield::mark(world);
+        if world.rules.systems.enabled("vm_blocks") {
+            // Snapshot slot 1: the signal network's "machines switched on" level
+            // (0..=15) while that system is on, else 0 as before.
+            let signals_on = super::systems::def("signal_network").is_some() && world.rules.systems.enabled("signal_network");
+            let signal = if signals_on { world.factory.nodes.values().filter(|node| node.enabled).count().min(15) as i32 } else { 0 };
+            vm::tick_displays(&mut world.factory, signal);
+        } else if !world.factory.displays.is_empty() {
+            world.factory.displays.clear();
+        }
+    }
+    ritual::apply_status(world);
+    if let Some(xp) = xp {
+        world.progression.xp = xp;
+    }
+    if let Some(activity) = tap_activity {
+        hedrons::publish_tap_activity(world, activity);
+    }
+    use super::goals::Event;
+    for (made, event) in [
+        (std::mem::take(&mut world.factory.drill_delivery), Event::DrillDelivered),
+        (std::mem::take(&mut world.factory.furnace_ingot), Event::FurnaceIngot),
+        (std::mem::take(&mut world.factory.waterwheel_turning), Event::WaterwheelTurning),
+    ] {
+        if made
+            && (event != Event::WaterwheelTurning
+                || (world.rules.systems.enabled("automation") && crate::dev_switches::is_set("VOXEL_PRIMER_WATERWHEEL")))
+        {
+            world.factory.milestones |= event.bit();
+            world.goals.note_production(event);
+        }
     }
 }
 
+#[cfg(feature = "multiplayer")]
+fn is_zero(bits: &u32) -> bool { *bits == 0 }
+
 impl Factory {
+    pub(super) fn archive_thermal_contacts(&mut self, chunk: IVec3, version: u64, data: &super::ChunkData) {
+        self.thermal_contacts.archive(chunk, version, data);
+    }
+
     pub(super) fn input_reserved(&self, pos: IVec3, resource: usize) -> u32 {
         self.reserved.get(&(pos, resource)).copied().unwrap_or(0)
     }
@@ -468,6 +1059,15 @@ pub(crate) fn at_bench(world: &World, player: Vec3) -> bool {
         .bench
         .is_some_and(|p| near(world, p, player) && world.get(p) == B::Workbench)
 }
+/// Operating status of the machine the player currently has open and in reach.
+pub fn focused_status(world: &World, player: Vec3) -> Option<&'static str> {
+    world
+        .factory
+        .focus
+        .filter(|p| near(world, *p, player))
+        .and_then(|p| world.factory.nodes.get(&p))
+        .map(|n| n.status)
+}
 pub(super) fn fabrication_site(world: &World, player: Vec3) -> Option<IVec3> {
     world.factory.focus.filter(|p| world.factory.nodes.get(p)
         .is_some_and(|n| n.kind == Kind::Fabricator) && near(world, *p, player))
@@ -484,6 +1084,7 @@ pub fn view(world: &World, player: Vec3, production: bool, logistics: bool) -> V
         workshop_alerts: if logistics { workshop_alerts(world, player) } else { Vec::new() },
         air: world.industry.concentration(player.floor().as_ivec3(), world.voxel_scale.meters()),
         contamination_mg: world.factory.focus.map_or(0, |p| world.industry.contamination(p, world.voxel_scale.meters())),
+        storage: if logistics { industry::storage_index(&world.factory) } else { Default::default() },
         wind: world.industry.wind,
         workshop: super::workshop::progress(world),
         orbital_cell: super::orbital::cargo::cell_ready(world),
@@ -493,6 +1094,8 @@ pub fn view(world: &World, player: Vec3, production: bool, logistics: bool) -> V
                 .floor().as_ivec3()
         }),
         iron_line: None,
+        gate_line: None,
+        primer_line: None,
         habitats: super::habitats::view(world, player * world.voxel_scale.meters()),
         kits: world.factory.kits,
         bench: at_bench(world, player),
@@ -504,11 +1107,31 @@ pub fn view(world: &World, player: Vec3, production: bool, logistics: bool) -> V
             .and_then(|p| world.factory.nodes.get(&p).cloned().map(|n| (p, n))),
         cells_per_metre: step(world),
         focused_grid: world.factory.focus.and_then(|p| world.factory.grid(p)),
+        focused_thermal_pairs: world.factory.focus.filter(|p| near(world, *p, player))
+            .filter(|p| world.factory.nodes.get(p).is_some_and(|node| {
+                node.kind == Kind::Generator && node.mode == power::THERMOELECTRIC_MODE
+            }))
+            .map(|p| power::thermal_pairs(p, step(world), |face| world.factory.thermal_contacts.peek(world, face))),
         focused_links: world.factory.focus.filter(|p| near(world, *p, player)).map_or(0, |p| {
             let size = step(world);
             (0..6).fold(0, |mask, side| mask | (u8::from(world.factory.conduit_join(p, side, size)) << side))
         }),
         focused_pool: world.factory.focus.and_then(|p| world.factory.pool_of(p)),
+        focused_network: world.factory.focus.filter(|p| near(world, *p, player))
+            .filter(|p| world.factory.nodes.get(p).is_some_and(bin_network::is))
+            .map_or_else(Vec::new, |p| bin_network::totals(world, p)),
+        focused_binding_issue: world.factory.focus.filter(|p| near(world, *p, player))
+            .filter(|p| world.factory.nodes.get(p).is_some_and(bin_network::is))
+            .and_then(|p| bin_network::binding_issue(world, p)),
+        focused_access: world.factory.focus.filter(|p| near(world, *p, player))
+            .filter(|p| world.factory.nodes.get(p).is_some_and(bin_network::is))
+            .map_or_else(Vec::new, |p| {
+                let skip = usize::from(bin_network::binding_issue(world, p).is_some());
+                bin_network::access_report(world, p).into_iter().skip(skip).collect()
+            }),
+        focused_autocraft: world.factory.focus.filter(|p| near(world, *p, player))
+            .and_then(|p| autocraft_view(world, p)),
+        step_crafter: world.rules.systems.enabled("autocraft"),
         health: if production { overview::summarize(&world.factory) } else { Default::default() },
         outposts: Vec::new(),
         fuel_order: if production { fuel_order::view(world, player) } else { None },
@@ -516,6 +1139,7 @@ pub fn view(world: &World, player: Vec3, production: bool, logistics: bool) -> V
             .and_then(|p| stock_order::view(&world.factory, p)),
         minute: if production { world.factory.stats.window(false) } else { Default::default() },
         hour: if production { world.factory.stats.window(true) } else { Default::default() },
+        worst_stalled: if production { world.factory.stats.worst } else { ("", 0) },
         power_history: if production { world
             .factory
             .stats
@@ -571,10 +1195,90 @@ fn workshop_alerts(world: &World, player: Vec3) -> Vec<WorkshopAlert> {
 }
 
 pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
+    if !super::interaction::actor_can_interact(world) { return None; }
+    // Access: with `machine_use` set in assets/security.ron, a role that rule does not
+    // admit operates no machine panel. Unset (the default), every role does as before.
+    let security = crate::local_commands::security_table();
+    if let Some(rule) = security.use_rule() {
+        let role = world.access_roster.role_of(&engine_net::security::LOCAL_PEER);
+        if !security.may_use(role, &world.access_log) {
+            world.expedition.say(format!("{}: Refused.", rule.label));
+            return None;
+        }
+    }
     match action {
         Action::ToolWorkshop(a) => {
-            if at_bench(world, player) { super::tool_workshop::action(world, a); }
+            if !world.rules.systems.enabled("forging") { world.expedition.say("Tool Forging Disabled"); }
+            else if at_bench(world, player) { super::tool_workshop::action(world, a); }
             else { world.expedition.say("Workbench Required"); }
+        }
+        Action::BinSlot(p, single) => {
+            if near(world, p, player)
+                && let Some(node) = world.factory.nodes.get_mut(&p).filter(|n| bin::is_bin(n))
+            {
+                bin::click(node, &mut world.inventory, single);
+                world.sync_from_inventory();
+            }
+            return None;
+        }
+        Action::NetworkSlot(p, index, single) => {
+            if near(world, p, player)
+                && world.rules.systems.enabled("automation")
+                && world.factory.nodes.get(&p).is_some_and(bin_network::is)
+            {
+                bin_network::click(world, p, index, single);
+                world.sync_from_inventory();
+            }
+            return None;
+        }
+        Action::Autocraft(p, row, count) => {
+            let count = count.clamp(1, AUTOCRAFT_MAX_COUNT);
+            if !near(world, p, player) {
+                world.expedition.say("Move within 7 metres of the machine.");
+            } else if let Some(item) = autocraft::load().get(row as usize).map(|r| r.item.clone()) {
+                let waiting = autocraft_waiting(world);
+                match request_autocraft_from_bins(world, p, &item, count) {
+                    Ok(()) if autocraft_waiting(world) > waiting => world.expedition.say(format!("Crafting Queued: {} · {count}x", autocraft::label(&item))),
+                    Ok(()) => world.expedition.say(format!("Crafting: {} · {count}x", autocraft::label(&item))),
+                    Err(e) => world.expedition.say(format!("Crafting Refused: {}", autocraft::label(&e))),
+                }
+            }
+            return None;
+        }
+        Action::AutocraftCancel(p) => {
+            if near(world, p, player)
+                && world.factory.nodes.get(&p).is_some_and(bin_network::is)
+                && cancel_autocraft(world)
+            {
+                world.expedition.say("Crafting Cancelled");
+            }
+            return None;
+        }
+        Action::AutocraftCancelWaiting(p, index) => {
+            if near(world, p, player)
+                && world.factory.nodes.get(&p).is_some_and(bin_network::is)
+                && cancel_autocraft_waiting(world, index as usize)
+            {
+                world.expedition.say("Crafting Request Removed");
+            }
+            return None;
+        }
+        Action::QuickStack(p) | Action::Load(p)
+            if world.factory.nodes.get(&p).is_some_and(bin_network::is) =>
+        {
+            if !near(world, p, player) {
+                world.expedition.say("Move within 7 metres of the machine.");
+            } else if !world.rules.systems.enabled("automation") {
+                world.expedition.say("Automation Disabled");
+            } else {
+                if matches!(action, Action::QuickStack(_)) {
+                    bin_network::quick_stack(world, p);
+                } else {
+                    bin_network::deposit_held(world, p);
+                }
+                world.sync_from_inventory();
+            }
+            return None;
         }
         Action::ContainerClick(p, item, right, shift) => {
             if !near(world, p, player) || item >= RESOURCE_COUNT { return None; }
@@ -617,7 +1321,7 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                 world
                     .expedition
                     .say("Use a workbench to assemble a weapon.");
-            } else if !matches!(tier, 1 | 2 | 5) {
+            } else if !matches!(tier, 1 | 2 | 5 | 6 | 7 | 8) {
                 world.expedition.say("Unknown weapon recipe.");
             } else if owned {
                 world.expedition.say("You already carry this weapon.");
@@ -771,6 +1475,16 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                     .say("Use F at a workbench, then open E nearby to craft.");
             } else if world.factory.kits[kind as usize] > 4096 - kind.yield_count() {
                 world.expedition.say("Kit inventory is full.");
+            } else if !kind.components().is_empty() {
+                match world.inventory.craft_machine_kit(kind) {
+                    Ok(stack) => {
+                        world.sync_from_inventory();
+                        world.inventory.notify_pickup(stack.item, stack.count);
+                        return Some(kind.block());
+                    }
+                    Err(super::inventory::CraftBlocker::OutputSpace) => world.expedition.say("Inventory Full"),
+                    Err(_) => world.expedition.say("Missing Ingredients"),
+                }
             } else if !world.inventory.can_insert(super::inventory::ItemStack {
                 item: super::inventory::Item::Block(kind.block()),
                 count: kind.yield_count(),
@@ -931,6 +1645,8 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
         | Action::UpgradeMachine(p)
         | Action::SetTarget(p, _)
         | Action::SetQuarryDirection(p, _)
+        | Action::ConfigureQuarry(p, _)
+        | Action::Paint(p)
         | Action::SetPlacer(p, _)
         | Action::FlushSediment(p)
         | Action::PackWaste(p)
@@ -950,7 +1666,28 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         if world.rules.mode.creative_tools() || world.expedition.pay(&crate::world::industry::config::CONFIG.repair_cost) {n.ruptured=false;n.gas_vent=false;n.status="Ready";}
                         else {world.expedition.say("Needs repair materials");}
                     }
-                    Action::PackWaste(_) => { industry::pack_waste(n, &mut world.inventory); }
+                    Action::PackWaste(_) => {
+                        let packed = industry::pack_waste(n, &mut world.inventory);
+                        if world.rules.systems.enabled("radiation_decay") {
+                            crate::world::industry::radiation::pack(&mut world.industry.radiation, p, packed);
+                        }
+                    }
+                    Action::Paint(_) if world.rules.systems.enabled("automation") => {
+                        let sample = match world.inventory.offhand.as_ref().map(|s| s.item) {
+                            Some(super::inventory::Item::Block(b)) if paintable(b) => Some(b),
+                            None => None,
+                            Some(_) => {
+                                world.expedition.say("Invalid Facade Block");
+                                return None;
+                            }
+                        };
+                        n.skin = sample;
+                        super::block_light::relight_bounds(world, p, p);
+                        world.expedition.say(sample.map_or_else(
+                            || "Facade Cleared".to_string(),
+                            |b| format!("Facade: {}", b.display_name()),
+                        ));
+                    }
                     Action::VentGas(_) if industry::port(n.kind) => {
                         n.gas_vent = n.ruptured || !n.gas_vent;
                     }
@@ -969,6 +1706,9 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         || stock_order::read(n.kind, n.mode, n.target).is_some() => {
                         world.expedition.say("Clear Production Order First");
                     }
+                    Action::SetRecipe(_, mode) if n.kind == Kind::Assembler
+                        && mode == assembler::STEP_CRAFTER
+                        && !world.rules.systems.enabled("autocraft") => {}
                     Action::SetRecipe(_, mode)
                         if (n.kind == Kind::Furnace && (9..12).contains(&mode))
                             || (mode as usize) < n.kind.modes().len() =>
@@ -976,6 +1716,32 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         if n.kind == Kind::Generator && n.mode != mode && n.burn > 0 {
                             world.expedition.say("Finish burning the current fuel before switching modes.");
                             return None;
+                        }
+                        if n.kind == Kind::Storage && n.mode != mode
+                            && (bin::is_bin(n) || mode == bin::MODE
+                                || deployer::is(n) || mode == deployer::MODE
+                                || mode == bin_network::MODE)
+                        {
+                            if n.bin_stock.is_some() || n.input.iter().any(|&v| v != 0)
+                                || world.factory.reserved.keys().any(|(dest, _)| *dest == p)
+                                || world.caches.iter().enumerate().any(|(id, cache)| {
+                                    cache.cells == [p] && (cache.slots.iter().any(Option::is_some)
+                                        || world.inventory.container.as_ref().is_some_and(|(open, slots)| {
+                                            *open == id && slots.iter().any(Option::is_some)
+                                        }))
+                                })
+                            {
+                                world.expedition.say("Storage Occupied");
+                                return None;
+                            }
+                            if world.inventory.container.as_ref().is_some_and(|(id, _)| {
+                                world.caches.get(*id).is_some_and(|cache| cache.cells == [p])
+                            }) {
+                                world.inventory.container = None;
+                            }
+                            n.filter = None;
+                            n.target = 0;
+                            n.work_clock = 0.0;
                         }
                         let footprint_changed = n.kind.excavates() && n.mode != mode;
                         if placer::sluice(n) {
@@ -994,6 +1760,11 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                                 .say("Wait for the current batch before changing the recipe.");
                             return None;
                         } else {
+                            if n.kind == Kind::Generator && n.mode != mode
+                                && n.mode == super::adventure::hedrons::TAP_MODE
+                            {
+                                n.target = 0;
+                            }
                             n.mode = mode;
                             n.recipe = None;
                         }
@@ -1047,7 +1818,7 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         return None;
                     }
                     Action::SetFilter(_, filter)
-                        if matches!(n.kind, Kind::Feeder | Kind::Storage | Kind::Pipe)
+                        if matches!(n.kind, Kind::Feeder | Kind::Storage | Kind::Pipe | Kind::MiningDrill | Kind::Quarry)
                             && filter.is_none_or(|i| i < RESOURCE_COUNT) =>
                     {
                         n.filter = filter
@@ -1071,9 +1842,23 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         {
                             n.facing = facing;
                             n.excavation = 0;
+                            n.work_clock = 0.0;
+                            n.enabled = false;
+                        }
+                    }
+                    Action::ConfigureQuarry(_, settings) if n.kind == Kind::Quarry && settings.valid() => {
+                        let old = n.quarry;
+                        n.quarry = settings;
+                        if (old.width, old.length, old.shape) != (settings.width, settings.length, settings.shape) {
+                            n.excavation = 0;
+                            n.work_clock = 0.0;
+                            n.enabled = false;
                         }
                     }
                     Action::SetTarget(_, target) => match n.kind {
+                        Kind::Storage if bin::is_bin(n) && target <= 1 => {
+                            bin::set_eject(n, target == 1);
+                        }
                         _ if target == 0 && stock_order::read(n.kind, n.mode, n.target).is_some() => {
                             n.target = 0;
                             n.enabled = false;
@@ -1125,6 +1910,11 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         Kind::Battery if target <= power::battery_rate(n.upgrade) => {
                             n.target = target;
                         }
+                        Kind::Generator if n.mode == super::adventure::hedrons::TAP_MODE
+                            && target <= super::adventure::hedrons::TAP_RATING =>
+                        {
+                            n.target = target;
+                        }
                         k if k.excavates() && target <= quarry::MAX_DEPTH_M as u32 => {
                             n.target = target;
                         }
@@ -1171,7 +1961,10 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         world.sync_from_inventory();
                         return None;
                     }
-                    Action::UpgradeMachine(_) if n.kind.upgradable() && n.upgrade < 2 => {
+                    Action::UpgradeMachine(_) if n.kind.upgradable()
+                        && if n.kind == Kind::Storage {
+                            bin::is_bin(n) && n.upgrade < bin::MAX_TIER
+                        } else { n.upgrade < 2 } => {
                         if world.expedition.pay(n.kind.upgrade_cost(n.upgrade)) {
                             n.upgrade += 1;
                             if n.kind == Kind::Battery {
@@ -1180,6 +1973,11 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                                     power::battery_tier_name(n.upgrade),
                                     power::fmt_energy(power::battery_capacity(n.upgrade) as f64),
                                     power::fmt_power(power::battery_rate(n.upgrade) as f64)
+                                ));
+                            } else if bin::is_bin(n) {
+                                world.expedition.say(format!(
+                                    "{} · Capacity {}",
+                                    bin::name(n.upgrade), bin::capacity(n.upgrade)
                                 ));
                             } else if n.kind == Kind::GasTank {
                                 world.expedition.say(format!(
@@ -1214,6 +2012,24 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                     Action::Toggle(_) => {
                         n.enabled = !n.enabled;
                         n.draining = false;
+                        if n.kind.tower_tier().is_some() {
+                            world.factory.topology = false;
+                        }
+                    }
+                    Action::Load(_) | Action::Collect(_) if deployer::is(n) => {
+                        let load = matches!(action, Action::Load(_));
+                        if let Some(mut node) = world.factory.nodes.remove(&p) {
+                            if load { deployer::load(world, &mut node) } else { deployer::collect(world, &mut node) }
+                            world.factory.nodes.insert(p, node);
+                        }
+                        return None;
+                    }
+                    Action::Load(_) if bin::is_bin(n) => {
+                        if let Some(slot) = world.inventory.hotbar.get_mut(world.adventure.hand_slot) {
+                            bin::deposit_held(n, slot);
+                        }
+                        world.sync_from_inventory();
+                        return None;
                     }
                     Action::Load(_) => {
                         let mut reserved = [0; RESOURCE_COUNT];
@@ -1237,6 +2053,17 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
                         }
                         blocks::load(&mut world.inventory, n, cell_size, &reserved);
                         world.expedition.say("Loaded matching supplies. Item pipes feed connected machines automatically.");
+                    }
+                    Action::Collect(_) if bin::is_bin(n) => {
+                        if let Some(stack) = n.bin_stock {
+                            let count = stack.count.min(world.inventory.stack_limit(stack.item));
+                            let (moved, _) = world.inventory.try_insert_pack_first(
+                                super::inventory::ItemStack::new(stack.item, count)
+                            );
+                            bin::remove(n, moved);
+                        }
+                        world.sync_from_inventory();
+                        return None;
                     }
                     Action::Collect(_) if n.kind == Kind::Assembler && n.stock > 0 => {
                         if let Some(item) = assembler::stock_item(n) {
@@ -1273,12 +2100,74 @@ pub fn action(world: &mut World, player: Vec3, action: Action) -> Option<B> {
             }
         }
     }
+    if let (Action::QuickStack(start) | Action::Collect(start)) = action
+        && world.rules.systems.enabled("automation")
+    {
+        let collect = matches!(action, Action::Collect(_));
+        // Mass action: continue through every storage touching the chain (bounded).
+        let size = step(world);
+        let mut seen = vec![start];
+        let mut i = 0;
+        while i < seen.len() && seen.len() < 64 {
+            let at = seen[i];
+            i += 1;
+            for d in DIRS {
+                let q = at + d * size;
+                if !seen.contains(&q)
+                    && world.factory.nodes.get(&q).is_some_and(|n| n.kind == Kind::Storage)
+                {
+                    seen.push(q);
+                }
+            }
+        }
+        if seen.len() > 1 {
+            let more = if seen.len() >= 64 { " (limit reached; repeat from the far end)" } else { "" };
+            world.expedition.say(format!("Applied to {} connected storage nodes{more}.", seen.len() - 1));
+        }
+        for &q in seen.iter().skip(1) {
+            let reserved = &world.factory.reserved;
+            if collect {
+                if let Some(n) = world.factory.nodes.get_mut(&q) {
+                    for i in 0..RESOURCE_COUNT {
+                        let held = n.output[i].saturating_sub(reserved.get(&(q, i)).copied().unwrap_or(0));
+                        let amount = super::inventory::resources::collect(
+                            &mut world.inventory, i,
+                            held.min(64_000_000 - world.expedition.resources[i]));
+                        world.expedition.resources[i] += amount;
+                        n.output[i] -= amount;
+                        let amount = super::inventory::resources::collect(
+                            &mut world.inventory, i,
+                            n.input[i].min(64_000_000 - world.expedition.resources[i]));
+                        world.expedition.resources[i] += amount;
+                        n.input[i] -= amount;
+                    }
+                    blocks::collect(&mut world.inventory, n);
+                }
+            } else if let Some(n) = world.factory.nodes.get_mut(&q) {
+                quick_stack::quick_stack_reserved(n, &mut world.inventory, &mut world.expedition.resources,
+                    |i| reserved.get(&(q, i)).copied().unwrap_or(0));
+            }
+        }
+    }
     world.reconcile_legacy_to_inventory();
     world.sync_from_inventory();
     None
 }
 
 /// Returns true for every factory placement request, including a rejected one.
+pub(crate) fn foundation_clear(world: &World, p: IVec3, size: i32, player: &crate::player::Player) -> bool {
+    let cfg = world.sample_config();
+    if p.y < cfg.min_world_y() || p.y + size > cfg.max_world_y() || world.factory.nodes.contains_key(&p) {
+        return false;
+    }
+    let (lo, hi) = super::player_aabb(player.pos, world.voxel_scale, player.scale, player.crouch_t);
+    let a = p.as_vec3();
+    let z = a + Vec3::splat(size as f32);
+    !(lo.cmplt(z) & hi.cmpgt(a)).all() && cells(p, size).into_iter().all(|c| {
+        world.get(c) == B::Air && !super::orbital::cargo::security::protected(world, c)
+    })
+}
+
 pub fn place(
     world: &mut World,
     cell: IVec3,
@@ -1294,7 +2183,29 @@ pub fn place(
     let size = step(world);
     let p = anchor(cell, size);
     if world.factory.nodes.contains_key(&p) {
+        // Shared space: a different conduit kind rides in an occupied conduit cell.
+        if world.rules.systems.enabled("signal_network") && size == 1 {
+            let item = super::inventory::Item::Block(kind.block());
+            if world.inventory.count_item(item) > 0
+                && world.factory.add_rider(p, kind)
+                && !world.inventory.remove_item(item, 1)
+            {
+                world.factory.remove_rider(p);
+            } else {
+                world.sync_from_inventory();
+            }
+        }
         return true;
+    }
+    // Access: with `machine_place` set in assets/security.ron, a role that rule does not
+    // admit places no machine. Unset (the default), every role places as before.
+    let security = crate::local_commands::security_table();
+    if let Some(rule) = security.place_rule() {
+        let role = world.access_roster.role_of(&engine_net::security::LOCAL_PEER);
+        if !security.may_place(role, &world.access_log) {
+            world.expedition.say(format!("{}: Refused.", rule.label));
+            return true;
+        }
     }
     let portable = held.and_then(|i| match i {
         super::inventory::Item::PowerKit(k) if k.kind == kind && world.inventory.count_item(i) > 0 => Some(k),
@@ -1302,10 +2213,19 @@ pub fn place(
     });
     let item = portable.map(super::inventory::Item::PowerKit)
         .unwrap_or(super::inventory::Item::Block(kind.block()));
-    if world.factory.nodes.len() >= MAX_NODES || world.inventory.count_item(item) == 0 {
-        world
-            .expedition
-            .say("No crafted kits available, or the 1024-part factory limit was reached.");
+    let nodes = &world.factory.nodes;
+    if nodes.len() >= MAX_ASSEMBLIES {
+        world.expedition.say(format!("Factory assembly limit reached ({MAX_ASSEMBLIES})."));
+        return true;
+    }
+    if !kind.structural() && nodes.len() >= MAX_MACHINERY
+        && nodes.values().filter(|node| !node.kind.structural()).count() >= MAX_MACHINERY
+    {
+        world.expedition.say(format!("Factory machinery and conduit limit reached ({MAX_MACHINERY})."));
+        return true;
+    }
+    if world.inventory.count_item(item) == 0 {
+        world.expedition.say("No crafted kit available.");
         return true;
     }
     let body = cells(p, size);
@@ -1316,12 +2236,7 @@ pub fn place(
             .say("Assembly exceeds the world's vertical bounds.");
         return true;
     }
-    let (lo, hi) = super::player_aabb(player.pos, world.voxel_scale, player.scale, player.crouch_t);
-    let a = p.as_vec3();
-    let z = a + Vec3::splat(size as f32);
-    if (lo.cmplt(z) & hi.cmpgt(a)).all() || body.iter().any(|&c| {
-        world.get(c) != B::Air || super::orbital::cargo::security::protected(world, c)
-    }) {
+    if !foundation_clear(world, p, size, player) {
         world
             .expedition
             .say("Assembly needs a clear 1 × 1 × 1 metre space outside your body.");
@@ -1342,9 +2257,25 @@ pub fn place(
         return true;
     }
     world.sync_from_inventory();
-    world.factory.nodes.insert(p, portable.map_or_else(|| Node::new(kind), |k| k.node()));
+    let mut node = portable.map_or_else(|| Node::new(kind), |k| k.node());
+    if kind == Kind::Storage {
+        let delta = player.pos - (p.as_vec3() + Vec3::splat(size as f32 * 0.5));
+        node.facing = bin::FACES.into_iter().max_by(|a, b| {
+            a.as_vec3().dot(delta).total_cmp(&b.as_vec3().dot(delta))
+        }).unwrap_or(IVec3::NEG_Z);
+    } else if kind == Kind::Quarry {
+        node.facing = quarry::placement_facing(p, size, player.pos);
+    }
+    world.factory.nodes.insert(p, node);
     world.factory.form_matrices(size);
     world.factory.topology = false;
+    // GAME_DESIGN §6.3: the casing still places in a magic-only world, but the
+    // player learns once, at placement, that its powered work never runs.
+    if (kind.powered() || kind.stores_power())
+        && world.rules.systems.discipline() == super::systems::Discipline::MagicOnly
+    {
+        world.expedition.say("Powered machines do not run in this world.");
+    }
     for c in body {
         blocks.insert(c);
         mark_chunk_and_neighbors_dirty(chunks, c);
@@ -1361,6 +2292,16 @@ pub fn dismantle(
     let size = step(world);
     let p = anchor(cell, size);
     if !world.factory.nodes.contains_key(&p) { return false; }
+    // Access: with `machine_dismantle` set in assets/security.ron, a role that rule does
+    // not admit dismantles no machine. Unset (the default), every role does as before.
+    let security = crate::local_commands::security_table();
+    if let Some(rule) = security.dismantle_rule() {
+        let role = world.access_roster.role_of(&engine_net::security::LOCAL_PEER);
+        if !security.may_dismantle(role, &world.access_log) {
+            world.expedition.say(format!("{}: Refused.", rule.label));
+            return true;
+        }
+    }
     super::containers::flush(world);
     let cache_id = world.caches.iter().position(|c| c.cells == [p]);
     // Publish charge to individual cells before any topology edit. Removing a
@@ -1370,6 +2311,7 @@ pub fn dismantle(
     let Some(node) = world.factory.nodes.remove(&p) else {
         return false;
     };
+    world.factory.prune_riders();
     if node.ruptured || node.exhaust.iter().chain(&node.residue).any(|&v| v > 0) {
         world.factory.nodes.insert(p, node);
         world.expedition.say("Vent gas, pack waste and repair before dismantling.");
@@ -1408,6 +2350,9 @@ pub fn dismantle(
     let mut inventory = world.inventory.clone();
     let item = portable.map(Item::PowerKit).unwrap_or(Item::Block(node.kind.block()));
     let mut fits = inventory.try_insert(ItemStack::new(item, 1)).1 == 0;
+    if let Some(stock) = node.bin_stock {
+        fits &= inventory.try_insert(stock).1 == 0;
+    }
     if let Some(id) = cache_id {
         for stack in world.caches[id].slots.into_iter().flatten() {
             fits &= inventory.try_insert(stack).1 == 0;
@@ -1442,8 +2387,11 @@ pub fn dismantle(
     // Hearth inputs are reserved at batch start, unlike electrical processors.
     if matches!(node.kind, Kind::CokeOven | Kind::BlastFurnace)
         && let Some(process) = node.process() {
-            for (i, n) in process.inputs { refunds[i] += n; }
+        for (i, n) in process.inputs { refunds[i] += n; }
+        if let Some((material, count)) = process.block_cost(size) {
+            fits &= inventory.try_insert(ItemStack::new(material.item(), count)).1 == 0;
         }
+    }
     for (i, amount) in refunds.into_iter().enumerate() {
         let total = amount + inventory.resource_remainders[i];
         if total >= 64 {
@@ -1471,6 +2419,13 @@ pub fn dismantle(
         world.factory.release(dst, item, amount);
     }
     world.inventory = inventory;
+    // The removed machine's facade skin no longer emits light.
+    if let (Some(lo), Some(hi)) = (
+        body.iter().copied().reduce(|a, b| a.min(b)),
+        body.iter().copied().reduce(|a, b| a.max(b)),
+    ) {
+        super::block_light::relight_bounds(world, lo, hi);
+    }
     if let Some(id) = cache_id {
         world.caches[id].slots = [None; super::containers::SLOTS];
         if world.inventory.container.as_ref().is_some_and(|(active, _)| *active == id) { world.inventory.container = None; }
@@ -1515,32 +2470,71 @@ impl Factory {
     #[cfg(test)]
     fn networks(&self, conduit: Kind, size: i32) -> Vec<Network> {
         let starts = self.nodes.iter().filter_map(|(&p, n)| (n.kind == conduit).then_some(p)).collect();
-        self.networks_from(conduit, size, starts)
+        self.networks_from(conduit, size, starts, |_, _| true)
     }
 
-    fn networks_from(&self, conduit: Kind, size: i32, mut starts: Vec<IVec3>) -> Vec<Network> {
+    fn power_networks(&self, size: i32, clear: impl FnMut(IVec3, IVec3) -> bool) -> Vec<Network> {
+        let starts = self.nodes.iter().filter_map(|(&p, n)| {
+            (n.kind == Kind::Cable || (n.enabled && n.kind.tower_tier().is_some())).then_some(p)
+        }).collect();
+        self.networks_from(Kind::Cable, size, starts, clear)
+    }
+
+    fn networks_from(&self, conduit: Kind, size: i32, mut starts: Vec<IVec3>,
+        mut clear_span: impl FnMut(IVec3, IVec3) -> bool,
+    ) -> Vec<Network> {
         let mut visited = HashSet::new();
         let mut nets = Vec::new();
         starts.sort_by_key(|p| (p.x, p.y, p.z));
+        let mut towers = transmission::Towers::new(size, starts.iter().copied().filter_map(|p| {
+            self.nodes[&p].kind.tower_tier().map(|tier| (p, tier))
+        }));
+        let mut tower_ports = towers.assign_ports(self);
         for p in starts {
             if !visited.insert(p) {
                 continue;
             }
             // Cables of different tiers do not join: a transformer bridges them.
-            let tier = if conduit == Kind::Cable { self.nodes[&p].upgrade } else { 0 };
+            let tier = if conduit == Kind::Cable {
+                self.nodes[&p].kind.tower_tier().unwrap_or(self.nodes[&p].upgrade)
+            } else { 0 };
             let mut queue = VecDeque::from([p]);
             let mut ports = HashSet::new();
             let mut conduits = Vec::new();
             let mut closed = HashSet::new();
             let mut no_extract = HashSet::new();
             let mut no_insert = HashSet::new();
+            let mut overhead = Vec::new();
+            let mut coverage = crate::fast_hash::FastMap::default();
             while let Some(p) = queue.pop_front() {
                 conduits.push(p);
+                let tower = self.nodes[&p].kind.tower_tier().is_some();
+                if tower {
+                    if let Some(mut attached) = tower_ports.remove(&p) {
+                        attached.sort_unstable_by_key(|p| p.to_array());
+                        ports.extend(attached.iter().copied());
+                        coverage.insert(p, attached);
+                    }
+                    towers.take_neighbors(p, tier, |q| {
+                        if visited.contains(&q) {
+                            true
+                        } else if clear_span(p, q) {
+                            visited.insert(q);
+                            overhead.push((p, q));
+                            queue.push_back(q);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                }
                 for (side, d) in DIRS.into_iter().enumerate() {
                     let q = p + d * size;
                     if let Some(n) = self.nodes.get(&q) {
-                        if n.kind == conduit {
-                            if conduit == Kind::Cable && n.upgrade != tier {
+                        if n.kind == conduit
+                            || (conduit == Kind::Cable && !tower && n.kind.tower_tier().is_some() && n.enabled)
+                        {
+                            if conduit == Kind::Cable && n.kind.tower_tier().unwrap_or(n.upgrade) != tier {
                                 continue;
                             }
                             if !self.link_open(p, side, size) {
@@ -1550,7 +2544,9 @@ impl Factory {
                             if visited.insert(q) {
                                 queue.push_back(q);
                             }
-                        } else if !n.kind.conduit() && ports::accepts(conduit, n.kind) {
+                        } else if !tower && !n.kind.conduit() && ports::accepts(conduit, n.kind)
+                            && (conduit != Kind::Cable || residential::accepts_tier(n.kind, tier))
+                        {
                             if !self.side_open(p, side) {
                                 closed.insert((p, q));
                                 continue;
@@ -1588,20 +2584,30 @@ impl Factory {
             net.no_extract = no_extract;
             net.no_insert = no_insert;
             net.tier = tier;
+            net.overhead = overhead;
+            net.tower_ports = coverage;
             nets.push(net);
         }
         nets
     }
+    /// Fixture step for the headless runner: same body as the test tick, no world coupling.
+    pub fn fixture_tick(&mut self, dt: f32, size: i32) {
+        let power = (!self.topology).then(|| self.power_networks(size, |_, _| true));
+        self.tick_with_power(dt, size, power, |_| None, None);
+    }
     #[cfg(test)]
     pub fn tick(&mut self, dt: f32, size: i32) {
-        self.tick_with_power(dt, size, |_| None);
+        let power = (!self.topology).then(|| self.power_networks(size, |_, _| true));
+        self.tick_with_power(dt, size, power, |_| None, None);
     }
 
     fn tick_with_power(
         &mut self,
         dt: f32,
         size: i32,
+        power: Option<Vec<Network>>,
         passive: impl Fn(IVec3) -> Option<(u32, &'static str)>,
+        mut xp: Option<&mut u32>,
     ) {
         self.step_controllers((dt * engine_chip::characterize::TICK_HZ as f32).round() as u64);
         for n in self.nodes.values_mut() {
@@ -1618,35 +2624,47 @@ impl Factory {
             }
         }
         self.advance_packets(dt);
-        self.accumulator += dt.clamp(0.0, TICK_SECONDS);
-        if self.accumulator < TICK_SECONDS {
-            return;
+        let steps = catch_up_steps();
+        self.accumulator += dt.clamp(0.0, TICK_SECONDS * steps as f32);
+        let mut power = power;
+        let mut ran = 0;
+        while self.accumulator >= TICK_SECONDS && ran < steps {
+            self.accumulator -= TICK_SECONDS;
+            ran += 1;
+            self.tick_step(power.take(), size, &passive, &mut xp);
         }
-        self.accumulator -= TICK_SECONDS;
+        if steps > 1 && self.accumulator >= TICK_SECONDS {
+            self.accumulator = self.accumulator.min(TICK_SECONDS);
+        }
+    }
+
+    /// One fixed factory step.
+    fn tick_step(
+        &mut self,
+        power: Option<Vec<Network>>,
+        size: i32,
+        passive: &impl Fn(IVec3) -> Option<(u32, &'static str)>,
+        xp: &mut Option<&mut u32>,
+    ) {
+        if let Some(power) = power {
+            self.install_power(power);
+        }
         if !self.topology {
-            let [mut cables, mut pipes, mut fluids] = [Vec::new(), Vec::new(), Vec::new()];
+            let [mut pipes, mut fluids] = [Vec::new(), Vec::new()];
             for (&p, n) in &self.nodes {
                 match n.kind {
-                    Kind::Cable => cables.push(p),
                     Kind::Pipe => pipes.push(p),
                     Kind::FluidPipe => fluids.push(p),
                     _ => {}
                 }
             }
-            self.power = self.networks_from(Kind::Cable, size, cables);
-            self.items = self.networks_from(Kind::Pipe, size, pipes);
-            self.fluids = self.networks_from(Kind::FluidPipe, size, fluids);
+            self.items = self.networks_from(Kind::Pipe, size, pipes, |_, _| true);
+            self.fluids = self.networks_from(Kind::FluidPipe, size, fluids, |_, _| true);
             self.item_net.clear();
             self.routes.clear();
             for (ni, net) in self.items.iter().enumerate() {
                 for c in &net.conduits {
                     self.item_net.insert(*c, ni);
-                }
-            }
-            self.power_net.clear();
-            for (ni, net) in self.power.iter().enumerate() {
-                for c in net.conduits.iter().chain(&net.ports) {
-                    self.power_net.entry(*c).or_insert(ni);
                 }
             }
             self.form_multiblocks(size);
@@ -1660,12 +2678,40 @@ impl Factory {
         let before: Vec<(IVec3, [u32; RESOURCE_COUNT], [u32; RESOURCE_COUNT], u32)> = self
             .nodes
             .iter()
-            .filter(|(_, n)| !matches!(n.kind, Kind::Storage | Kind::Feeder) && !n.kind.conduit())
+            .filter(|(_, n)| !matches!(n.kind, Kind::Storage | Kind::Feeder)
+                && !n.kind.conduit() && !n.kind.structural())
             .map(|(p, n)| (*p, n.input, n.output, n.stock))
             .collect();
+        // Neutron geometry: each face-adjacent pile reflects flux back into a core.
+        let piles: std::collections::HashMap<IVec3, u32> = if self.pile_geometry {
+            self.nodes
+                .iter()
+                .filter(|(_, n)| pile::is_pile(n))
+                .map(|(&p, _)| {
+                    let k = DIRS
+                        .iter()
+                        .filter_map(|d| self.nodes.get(&(p + *d * size)))
+                        .filter(|m| pile::is_pile(m) && m.enabled)
+                        .map(pile::reflector_weight)
+                        .sum::<u32>()
+                        // Water held in any other neighbouring machine moderates too.
+                        + DIRS
+                            .iter()
+                            .filter_map(|d| self.nodes.get(&(p + *d * size)))
+                            .filter(|m| !pile::is_pile(m) && !m.kind.conduit() && m.water >= 8)
+                            // A fuller tank (64+) moderates twice as well.
+                            .map(|m| moderator_weight(m.water))
+                            .sum::<u32>();
+                    (p, k)
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         for (&p, n) in self.nodes.iter_mut() {
             n.status = if n.enabled { "Idle" } else { "Paused" };
             n.flow = 0;
+            n.cable_trace = None;
             if n.kind == Kind::Generator && !pile::is_pile(n) {
                 pile::cool_idle(n);
             }
@@ -1690,6 +2736,20 @@ impl Factory {
                 }
                 continue;
             }
+            if industry::compressor::active(n) {
+                if n.enabled {
+                    if self.chips.allows(p) { industry::compressor::step(n); }
+                    else { n.status = "Controller Hold"; }
+                }
+                continue;
+            }
+            if industry::magmatic::active(n) {
+                if n.enabled {
+                    if self.chips.allows(p) { industry::magmatic::step(n); }
+                    else { n.status = "Controller Hold"; }
+                }
+                continue;
+            }
             if industry::blocked(n) { n.status = "Exhaust blocked"; continue; }
             if n.kind == Kind::GasGenerator { continue; }
             if !n.enabled || !n.kind.generator() {
@@ -1698,10 +2758,11 @@ impl Factory {
                 }
                 continue;
             }
+            if n.ports_suspended() { n.status = "Port missing"; n.flow = 0; continue; }
             let before = n.energy;
             if pile::is_pile(n) {
                 // A controller holding the pile inserts the rods: no fission.
-                let outcome = if self.chips.allows(p) { pile::step(n) } else { pile::hold(n) };
+                let outcome = if self.chips.allows(p) { pile::step_adjacent(n, piles.get(&p).copied().unwrap_or(0)) } else { pile::hold(n) };
                 n.status = outcome.status();
                 n.flow = n.energy.saturating_sub(before) as i32;
                 if outcome == pile::Outcome::Meltdown {
@@ -1761,8 +2822,17 @@ impl Factory {
         let generated = self.nodes.values().filter(|n| n.kind.generator())
             .map(|n| n.flow.max(0) as u32).sum();
         self.stats.power(generated, 0);
-        self.run_multiblocks();
-        self.distribute_power();
+        self.run_multiblocks(size);
+        if self.energy_hatches {
+            self.feed_energy_hatches(size);
+        }
+        self.distribute_power(size);
+        if self.matrix_leak {
+            self.leak_matrices();
+            self.run_pylon_links();
+        }
+        self.settle_service();
+        self.cable_status(size);
         extraction::route_water(self);
         industry::process_water(self);
         self.cursor = self.cursor.wrapping_add(1);
@@ -1803,6 +2873,10 @@ impl Factory {
                     continue;
                 }
             }
+            if n.kind == Kind::Cultivator && n.mode == sap::TAP_MODE {
+                sap::step(n, self.sap_trees.binary_search_by_key(&p.to_array(), |t| t.to_array()).is_ok());
+                continue;
+            }
             if n.kind == Kind::Cultivator && let Some(recipe) = biomatter::recipe(n.mode) {
                 let cost = biomatter::step(n, recipe);
                 self.stats.power(0, cost);
@@ -1810,6 +2884,10 @@ impl Factory {
             }
             if let Some(cost) = placer::process(n, size) {
                 self.stats.power(0, cost);
+                continue;
+            }
+            if n.kind == Kind::Cultivator && n.mode == recipes::RENDER_MODE && self.creature_rendering_off {
+                n.status = "Automation off";
                 continue;
             }
             if n.recipe.is_none() && !(n.kind == Kind::Crusher && n.progress > 0) {
@@ -1835,8 +2913,16 @@ impl Factory {
                 n.status = "Needs input";
                 continue;
             }
+            // Loaded grinding media doubles the byproduct and is spent per batch (parity A03-08).
+            let media = n.recipe.and_then(|r| process_table::media(n.kind, r))
+                .filter(|&(i, count)| n.input[i] >= count);
+            let tiered = xp.is_some() || self.steel_grading; // set only while the automation system is enabled
+            let byproduct = recipe.byproduct.map(|(side, amount)| {
+                let amount = if tiered { upgrade_table::scale_byproduct(amount, n.upgrade) } else { amount };
+                (side, if media.is_some() { amount * 2 } else { amount })
+            });
             if n.output[out] > CAPACITY - yield_n
-                || recipe.byproduct.is_some_and(|(side, amount)| n.output[side] > CAPACITY.saturating_sub(amount))
+                || byproduct.is_some_and(|(side, amount)| n.output[side] > CAPACITY.saturating_sub(amount))
             {
                 n.status = "Output blocked";
                 continue;
@@ -1845,12 +2931,81 @@ impl Factory {
                 n.status = "Needs water";
                 continue;
             }
-            let mut steps = (1 + n.upgrade).min(recipe.ticks - n.progress);
-            if n.kind == Kind::Fabricator {
-                steps = steps.min(n.energy / recipe.power);
+            // Rotating drum turns while a batch runs (automation system only).
+            if tiered && n.kind == Kind::Crusher {
+                let mut rig = crusher_rig::CrusherRig { angle: (n.phase.fract().abs() * 256.0) as u8, damage: 0 };
+                if rig.tick(true, true, true, true) == crusher_rig::RigState::Running {
+                    n.phase = f32::from(rig.angle) / 256.0;
+                }
             }
-            let cost = recipe.power * steps;
-            if steps == 0 || n.energy < cost {
+            if n.kind == Kind::Assembler && self.contaminated.binary_search_by_key(&p.to_array(), |q| q.to_array()).is_ok() {
+                n.status = "Needs clean air";
+                continue;
+            }
+            // Solar evaporation pauses without enough sunlight; progress is kept (parity A13-03).
+            if n.kind == Kind::Washer && n.mode == recipes::SOLAR_WASH_MODE
+                && self.sunlit_washers.binary_search_by_key(&p.to_array(), |q| q.to_array()).is_err()
+            {
+                n.status = "Needs daylight and open sky";
+                continue;
+            }
+            // Fermentation stalls while the vessel is too hot; progress is kept.
+            if n.kind == Kind::Cultivator && n.mode == recipes::FERMENT_MODE
+                && multiblock::temperature(n) > recipes::FERMENT_MAX_C
+            {
+                n.status = "Too hot to ferment";
+                continue;
+            }
+            if let Some(need) = n.recipe.map(|r| process_table::min_tier(n.kind, r)).filter(|&t| t > 0)
+                && (xp.is_some() || self.steel_grading) // set only while the automation system is enabled
+                && !self.power.iter().any(|net| net.tier >= need && net.ports.contains(p))
+            {
+                let have = self.power.iter().filter(|net| net.ports.contains(p)).map(|net| net.tier).max().unwrap_or(0);
+                n.status = match (need, have) {
+                    (1, 0) => "Needs tier 1 cable (has none)",
+                    (2, 0) => "Needs tier 2 cable (has none)",
+                    (2, 1) => "Needs tier 2 cable (has tier 1)",
+                    (3, 0) => "Needs tier 3 cable (has none)",
+                    (3, 1) => "Needs tier 3 cable (has tier 1)",
+                    (3, 2) => "Needs tier 3 cable (has tier 2)",
+                    (1, _) => "Needs tier 1 cable",
+                    (2, _) => "Needs tier 2 cable",
+                    (3, _) => "Needs tier 3 cable",
+                    _ => "Needs a higher cable tier",
+                };
+                continue;
+            }
+            let levels = match (n.kind, n.recipe) {
+                (Kind::Fabricator, Some(r)) => recipes::fabrication_levels(r),
+                _ => 0,
+            };
+            let paid_xp = if levels == 0 {
+                None
+            } else {
+                match xp.as_deref().and_then(|&total| super::stations::spend_levels(total, levels)) {
+                    Some(left) => Some(left),
+                    None => {
+                        n.status = "Needs experience";
+                        continue;
+                    }
+                }
+            };
+            let (target_ticks, step_cap, unit_power) = if tiered && n.kind == Kind::Crusher && n.upgrade > 0 {
+                (
+                    upgrade_table::scale_ticks(recipe.ticks, n.upgrade),
+                    1,
+                    upgrade_table::scale_power(recipe.power, n.upgrade),
+                )
+            } else {
+                (recipe.ticks, 1 + n.upgrade, recipe.power)
+            };
+            let remaining = target_ticks.saturating_sub(n.progress);
+            let mut steps = step_cap.min(remaining);
+            if n.kind == Kind::Fabricator {
+                steps = steps.min(n.energy / unit_power);
+            }
+            let cost = unit_power * steps;
+            if (remaining > 0 && steps == 0) || n.energy < cost {
                 n.status = "Needs cable / power";
                 continue;
             }
@@ -1859,7 +3014,10 @@ impl Factory {
             n.progress += steps;
             industry::produce(n, steps);
             n.status = "Processing";
-            if n.progress >= recipe.ticks {
+            if n.progress >= target_ticks {
+                if let (Some(left), Some(total)) = (paid_xp, xp.as_deref_mut()) {
+                    *total = left;
+                }
                 for (i, amount) in recipe.inputs {
                     // A living culture is a catalyst: fibre and power grow new
                     // biomass while the seed remains in the cultivator.
@@ -1876,8 +3034,11 @@ impl Factory {
                 }
                 n.output[out] += yield_n;
                 self.furnace_ingot |= n.kind == Kind::Furnace && matches!(out, 6..=8);
-                if let Some((side, amount)) = recipe.byproduct {
+                if let Some((side, amount)) = byproduct {
                     n.output[side] += amount;
+                }
+                if let Some((i, count)) = media {
+                    n.input[i] -= count;
                 }
                 n.progress = 0;
                 n.recipe = None;
@@ -1902,6 +3063,20 @@ impl Factory {
             }
         }
         self.by_base.tick(&self.nodes, &mut self.bases, size);
+        {
+            use overview::Health;
+            let (mut s, mut b) = (0u32, 0u32);
+            let mut per_kind: std::collections::BTreeMap<&'static str, u32> = Default::default();
+            for n in self.nodes.values() {
+                match overview::classify(n) {
+                    Health::Starved => { s += 1; *per_kind.entry(n.kind.name()).or_default() += 1; }
+                    Health::Blocked => { b += 1; *per_kind.entry(n.kind.name()).or_default() += 1; }
+                    _ => {}
+                }
+            }
+            self.stats.worst = per_kind.into_iter().max_by_key(|&(_, c)| c).unwrap_or(("", 0));
+            self.stats.stalled(s, b);
+        }
         self.stats.tick();
         if self.items.is_empty() || self.packets.len() >= transit::MAX_PACKETS {
             return;
@@ -1970,6 +3145,25 @@ pub fn ray_box(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, max: f32) -> bool {
 }
 
 impl Factory {
+    /// Cells of every gas-tank machine, in position order so the tank passes do not depend on
+    /// map order. Inside `industry::tick_machines` this is one census shared by all passes;
+    /// any other caller gets a fresh scan. Callers still test kind and mode on each node.
+    pub(crate) fn tank_cells(&self) -> std::sync::Arc<[IVec3]> {
+        if let Some(cells) = &self.tank_census {
+            return cells.clone();
+        }
+        let mut cells: Vec<IVec3> =
+            self.nodes.iter().filter(|(_, n)| n.kind == Kind::GasTank).map(|(p, _)| *p).collect();
+        cells.sort_unstable_by_key(|p| p.to_array());
+        cells.into()
+    }
+    pub(crate) fn begin_tank_pass(&mut self) {
+        self.tank_census = None;
+        self.tank_census = Some(self.tank_cells());
+    }
+    pub(crate) fn end_tank_pass(&mut self) {
+        self.tank_census = None;
+    }
     /// Positions of piles that melted down since the last call.
     pub fn take_meltdowns(&mut self) -> Vec<IVec3> {
         std::mem::take(&mut self.meltdowns)
@@ -1990,6 +3184,34 @@ pub struct Probe {
     /// Installed controller: part, revision and output state.
     pub controller: Option<String>,
     pub lab_work: Option<(&'static str, f32)>,
+    /// Keep-awake: who pays for this far machine, or what this bank keeps.
+    pub awake: Option<String>,
+    /// Programmable display: (lit cells, program runs, faulted, signal level read). Dev reports only.
+    pub display: Option<(u32, u32, bool, i32, [i32; 8])>,
+    /// Inside an up force field that holds beams. Dev reports only.
+    pub contained: bool,
+    /// Inside an up force field that holds liquid. Dev reports only.
+    pub holds_liquid: bool,
+    /// Inside an up force field that holds gas. Dev reports only.
+    pub holds_gas: bool,
+    /// Inside an up force field that holds dropped items. Dev reports only.
+    pub holds_item: bool,
+    /// Inside an up force field that stops the walking player at its edge. Dev reports only.
+    pub holds_player: bool,
+}
+
+/// Look-at line for keep-awake banks and the far machines they pay for.
+fn awake_line(world: &World, pos: IVec3, node: &Node) -> Option<String> {
+    let a = &world.factory.awake;
+    let (used, cap) = a.awake();
+    if node.kind == Kind::Battery && node.mode == keep_awake::MODE {
+        return Some(format!("Keeping {} machines awake · {used} / {cap} in use", a.kept_by(pos)));
+    }
+    if let Some(bank) = a.payer(pos) {
+        let d = (bank - pos).as_vec3() * world.voxel_scale.meters();
+        return Some(format!("Kept awake by a battery {:.0} m away · {used} / {cap} in use", d.length()));
+    }
+    a.is_asleep(pos).then(|| format!("Asleep · {used} / {cap} kept awake"))
 }
 
 pub fn probe(world: &World, cell: IVec3) -> Option<Probe> {
@@ -2012,6 +3234,20 @@ pub fn probe(world: &World, cell: IVec3) -> Option<Probe> {
         pool: world.factory.pool_of(pos),
         controller: world.factory.chips.summary(pos),
         lab_work: world.factory.chips.production.progress((pos.x, pos.y, pos.z)),
+        awake: awake_line(world, pos, node).or_else(|| {
+            if !world.rules.systems.enabled("automation") {
+                return None;
+            }
+            recipes::missing_summary(node, |i| {
+                engine_content::factory_resources::NAMES.get(i).map_or("?", |s| *s).to_string()
+            })
+        }),
+        display: world.factory.displays.get(&pos.to_array()).map(|d| (d.lit(), d.ticks, d.fault.is_some(), d.signal, [d.inputs[0], d.inputs[1], d.neighbours, i32::try_from(d.steps).unwrap_or(i32::MAX), d.stock, d.charged, d.output, d.link])),
+        contained: forcefield::contained(world, pos, forcefield::Filter::Heat),
+        holds_liquid: forcefield::contained(world, pos, forcefield::Filter::Liquid),
+        holds_gas: forcefield::contained(world, pos, forcefield::Filter::Gas),
+        holds_item: forcefield::contained(world, pos, forcefield::Filter::Item),
+        holds_player: forcefield::contained(world, pos, forcefield::Filter::Player),
     })
 }
 
@@ -2053,6 +3289,10 @@ pub fn resource_color(i: usize) -> [f32; 3] {
         15 => [0.55, 0.62, 0.72],
         16 => [1.00, 0.62, 0.30],
         17 => [0.40, 0.95, 1.00],
+        COKE => [0.23, 0.25, 0.28],
+        CREOSOTE => [0.70, 0.34, 0.12],
+        CHARCOAL => [0.22, 0.17, 0.15],
+        CORDWOOD => [0.56, 0.33, 0.20],
         _ => [0.90, 0.90, 0.90],
     }
 }

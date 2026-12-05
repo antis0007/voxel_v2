@@ -33,14 +33,20 @@ pub(super) struct ShellField {
     sky: CloudSky,
 }
 impl ShellField {
+    pub fn time(&self) -> f64 { self.time }
+
+    pub fn storm_share_at(&self, dir: DVec3) -> f32 { self.sky.storm_share(dir) as f32 }
+
     /// Body-space angular flow; the same systems move both density and fine detail.
     pub fn flow_at(&self, dir: DVec3) -> [u8; 3] {
         self.sky.advection(dir).to_array().map(|v| (128.0 + v.clamp(-0.16, 0.16) * (127.0 / 0.16)).round() as u8)
     }
     pub fn cover_at(&self, dir: DVec3, hint: &mut usize) -> f32 {
-        let circulation = self.cover.as_ref()
-            .map_or(0.0, |cover| cover.sample(dir, hint) - cover.mean());
-        (self.sky.density(dir) + circulation * 0.25).clamp(0.0,1.0)
+        super::shell::synoptic_cover(self.sky.density(dir), self.circulation_at(dir, hint))
+    }
+
+    fn circulation_at(&self, dir: DVec3, hint: &mut usize) -> f32 {
+        self.cover.as_ref().map_or(0.0, |cover| cover.sample(dir, hint) - cover.mean())
     }
 }
 
@@ -122,14 +128,14 @@ impl ShellWeather {
             thread_local! { static HINT: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) }; }
             HINT.with(|hint| {
                 let mut h = hint.get();
-                let new = published.cover_at(dir, &mut h[0]);
+                let new = published.circulation_at(dir, &mut h[0]);
+                let t = (born.elapsed().as_secs_f32() / fade_s).min(1.0);
+                let s = t * t * (3.0 - 2.0 * t);
                 let cover = match &previous {
                     Some(old) => {
-                        let t = (born.elapsed().as_secs_f32() / fade_s).min(1.0);
-                        let s = t * t * (3.0 - 2.0 * t);
-                        old.cover_at(dir, &mut h[1]) * (1.0 - s) + new * s
+                        old.circulation_at(dir, &mut h[1]) * (1.0 - s) + new * s
                     }
-                    None => new,
+                    None => new * s,
                 };
                 hint.set(h);
                 cover

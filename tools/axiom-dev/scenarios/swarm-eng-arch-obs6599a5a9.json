@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs6599a5a9",
+ "parity": [
+  "ENG-ARCH-OBS6599A5A9"
+ ],
+ "note": "travel_inspect {villager} now also replies has_trades_done (bool). Compiles; NOT measured. Covers L005.",
+ "steps": [
+  {
+   "op": "travel_inspect",
+   "villager": 1,
+   "expect": {
+    "has_trades_done": false
+   }
+  }
+ ]
+}

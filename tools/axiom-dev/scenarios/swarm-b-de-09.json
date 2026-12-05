@@ -1,0 +1,52 @@
+{
+ "id": "swarm-b-de-09",
+ "parity": [
+  "B-DE-09"
+ ],
+ "note": "chaos_island_open sequence: research_met gates reveal_lead; with it step advances, then arena_lit gates step 1.",
+ "steps": [
+  {
+   "op": "sequence",
+   "id": "chaos_island_open",
+   "progress": 0,
+   "research_met": false,
+   "expect": {
+    "steps": 4,
+    "step_action": "reveal_lead",
+    "step_condition": "research_met",
+    "advanced": false,
+    "progress": 0
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "chaos_island_open",
+   "progress": 0,
+   "research_met": true,
+   "expect": {
+    "advanced": true,
+    "progress": 1
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "chaos_island_open",
+   "progress": 1,
+   "arena_lit": false,
+   "expect": {
+    "step_action": "light_arena",
+    "advanced": false
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "chaos_island_open",
+   "progress": 1,
+   "arena_lit": true,
+   "expect": {
+    "advanced": true,
+    "progress": 2
+   }
+  }
+ ]
+}

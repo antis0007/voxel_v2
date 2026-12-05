@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in5471b62e",
+ "parity": [
+  "ENG-ARCH-IN5471B62E"
+ ],
+ "note": "Comfort op replies with defaults after reset; the new recoil prefs are not exposed by any op, so this only checks the comfort reply still works and flags are sane.",
+ "steps": [
+  {
+   "op": "comfort",
+   "expect": {
+    "safe_palette": false,
+    "zoom_toggle": false
+   }
+  }
+ ]
+}

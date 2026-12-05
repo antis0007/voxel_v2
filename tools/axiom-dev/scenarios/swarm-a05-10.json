@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a05-10",
+ "parity": [
+  "A05-10"
+ ],
+ "note": "Switches the 'space' system on, so it fails if the system isn't registered. Asserts the reply source is assets/systems.ron. It doesn't check the 24kW relay power output.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "space": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

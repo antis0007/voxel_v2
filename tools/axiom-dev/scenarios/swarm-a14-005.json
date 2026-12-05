@@ -1,0 +1,26 @@
+{
+ "id": "swarm-a14-005",
+ "parity": [
+  "A14-005"
+ ],
+ "note": "Tank at upgrade 2 with water set to 100000 clamps to 32768, which checks water_capacity scaling. Level 3 (8x) is unreachable because set.upgrade is capped at 2 in engine.rs.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Tank",
+   "set": {
+    "upgrade": 2,
+    "water": 100000
+   },
+   "ticks": 1,
+   "expect": {
+    "end.water": 32768
+   }
+  }
+ ]
+}

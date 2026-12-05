@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-grd063bb14b",
+ "parity": [
+  "ENG-ARCH-GRD063BB14B"
+ ],
+ "note": "Wired thermal_idle_stagger pref (default false) into Preferences::apply_globals/keyed_fields and water_probe toggle; owner to verify preferences.keys reload & guardrail; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "thermal_idle_stagger": false,
+    "thermal_idle_stagger_pref_roundtrip": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_idle_stagger": true,
+   "expect": {
+    "thermal_idle_stagger": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_idle_stagger": false,
+   "expect": {
+    "thermal_idle_stagger": false
+   }
+  }
+ ]
+}

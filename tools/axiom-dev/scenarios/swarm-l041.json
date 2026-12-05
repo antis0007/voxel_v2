@@ -1,0 +1,42 @@
+{
+ "id": "swarm-l041",
+ "parity": [
+  "L041"
+ ],
+ "note": "Places a GasGenerator in steam-turbine mode at upgrade 2 and checks turbine_probe reports kind GasGenerator, mode 1 and 3 layouts. It cannot set upgrade 3, since set_machine clamps to 2.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "kind": "GasGenerator",
+   "position": [
+    0,
+    40,
+    0
+   ]
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "mode": 1,
+   "upgrade": 2
+  },
+  {
+   "op": "turbine_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": true,
+    "kind": "GasGenerator",
+    "mode": 1,
+    "layouts": 3
+   }
+  }
+ ]
+}

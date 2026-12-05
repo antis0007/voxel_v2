@@ -1,0 +1,22 @@
+{
+ "id": "swarm-b-bm-08",
+ "parity": [
+  "B-BM-08"
+ ],
+ "note": "Simulates a tier-1 wand holding Mend (spell 1) and expects first cast block mana 30, read from the sigil_mend sequence.",
+ "steps": [
+  {
+   "op": "wand",
+   "build": {
+    "tier": 1,
+    "mode": 0,
+    "slots": [
+     1
+    ]
+   },
+   "expect": {
+    "blocks.0.mana": 30
+   }
+  }
+ ]
+}

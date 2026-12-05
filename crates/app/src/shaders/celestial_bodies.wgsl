@@ -20,9 +20,10 @@ struct CelDisc {
     sin_r: f32,
 }
 
-// Projects `dir` onto the disc of a body at `centre` with angular radius cos `cos_r`.
+// Projects `dir` onto the disc of a body at `centre`; `sin_r` = radius / distance,
+// the sine of its angular radius (a cosine rounds to 1 in f32 for small discs).
 // The basis follows `up` so a surface stays fixed while the camera turns.
-fn cel_disc(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, up: vec3<f32>) -> CelDisc {
+fn cel_disc(dir: vec3<f32>, centre: vec3<f32>, sin_r: f32, up: vec3<f32>) -> CelDisc {
     var d: CelDisc;
     d.c = normalize(centre);
     var up_t = up - d.c * dot(up, d.c);
@@ -31,7 +32,7 @@ fn cel_disc(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, up: vec3<f32>) -> Cel
     }
     d.v = normalize(up_t);
     d.u = cross(d.v, d.c);
-    d.sin_r = sqrt(max(1.0 - cos_r * cos_r, 1e-10));
+    d.sin_r = max(sin_r, 1e-7);
     d.q = vec2<f32>(dot(dir, d.u), dot(dir, d.v)) / d.sin_r;
     let r = length(d.q);
     let aa = max(fwidth(r), 0.002);
@@ -43,6 +44,26 @@ fn cel_disc(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, up: vec3<f32>) -> Cel
 fn cel_snap(q: vec2<f32>, texels: f32) -> vec2<f32> {
     let half = texels * 0.5;
     return (floor(q * half) + 0.5) / half;
+}
+
+// The texel grid while a texel spans a few pixels (the sprite look from home);
+// eased out as the body grows on screen, so a near body shades smoothly instead
+// of in blocks. `q_px` is one pixel in disc units (fwidth of the disc coordinate).
+fn cel_texel_q(q: vec2<f32>, texels: f32, q_px: f32) -> vec2<f32> {
+    let texel_px = 2.0 / (texels * max(q_px, 1e-6));
+    return mix(cel_snap(q, texels), q, smoothstep(4.0, 8.0, texel_px));
+}
+
+// Drawn sine radius: a body under a pixel keeps a pixel's footprint and dims by
+// the area it lacks (`cel_point_dim`), so it fades as a point of light instead of
+// popping out or holding a fixed size. `px` is one pixel in radians.
+fn cel_point_radius(sin_r: f32, px: f32) -> f32 {
+    return max(sin_r, 0.6 * px);
+}
+
+fn cel_point_dim(sin_r: f32, px: f32) -> f32 {
+    let k = sin_r / cel_point_radius(sin_r, px);
+    return k * k;
 }
 
 // Body-local point on the visible hemisphere for disc coordinate `q`.
@@ -87,11 +108,15 @@ fn cel_moon_surface(p: vec3<f32>) -> vec2<f32> {
 
 // The moon as a lit sphere: rgb is radiance, a is coverage of the sky behind.
 // `earthshine` is the planet's light on the night side (0 on a flat world).
-fn cel_moon(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, sun: vec3<f32>,
+// `sin_r` 0 hides it (its ground mesh is drawn instead).
+fn cel_moon(dir: vec3<f32>, centre: vec3<f32>, sin_r: f32, sun: vec3<f32>,
             tint: vec3<f32>, earthshine: f32) -> vec4<f32> {
-    let disc = cel_disc(dir, centre, cos_r, vec3<f32>(0.0, 1.0, 0.0));
-    if disc.cover <= 0.0 { return vec4<f32>(0.0); }
-    let qs = cel_snap(disc.q, CEL_MOON_TEXELS);
+    let px = max(length(fwidth(dir)), 1e-7);
+    let disc = cel_disc(dir, centre, cel_point_radius(sin_r, px), vec3<f32>(0.0, 1.0, 0.0));
+    let q_px = length(fwidth(disc.q));
+    if sin_r <= 0.0 || disc.cover <= 0.0 { return vec4<f32>(0.0); }
+    let dim = cel_point_dim(sin_r, px);
+    let qs = cel_texel_q(disc.q, CEL_MOON_TEXELS, q_px);
     let p = cel_sphere(qs);
     let surface = cel_moon_surface(p);
     // Relief: compare with the texel one step toward the sun along the disc.
@@ -113,7 +138,7 @@ fn cel_moon(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, sun: vec3<f32>,
     let mineral = mix(vec3<f32>(0.92, 0.96, 1.06), vec3<f32>(1.04, 1.0, 0.94), smoothstep(0.14, 0.28, surface.y));
     let albedo = surface.y / 0.25 * mineral;
     let night = earthshine * mu * vec3<f32>(0.55, 0.70, 1.0);
-    return vec4<f32>(tint * albedo * (lit + night) * disc.cover, disc.cover);
+    return vec4<f32>(tint * albedo * (lit + night) * disc.cover * dim, disc.cover * dim);
 }
 
 // Filtered radial profile, with the pixel footprint measured in giant radii.
@@ -132,9 +157,10 @@ fn cel_ring_density(rho: f32, footprint: f32) -> f32 {
 }
 
 // A banded gas giant with an icy ring. `pole` is its spin axis.
-fn cel_giant(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, sun: vec3<f32>,
+fn cel_giant(dir: vec3<f32>, centre: vec3<f32>, sin_r: f32, sun: vec3<f32>,
              pole: vec3<f32>, t: f32) -> vec4<f32> {
-    let disc = cel_disc(dir, centre, cos_r, pole);
+    let disc = cel_disc(dir, centre, sin_r, pole);
+    let q_px = length(fwidth(disc.q));
     let ray_dx = dpdx(dir);
     let ray_dy = dpdy(dir);
     let ring_span = 2.85 * disc.sin_r;
@@ -150,7 +176,7 @@ fn cel_giant(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, sun: vec3<f32>,
     var color = vec3<f32>(0.0);
     var cover = 0.0;
     if disc.cover > 0.0 {
-        let qs = cel_snap(disc.q, CEL_GIANT_TEXELS);
+        let qs = cel_texel_q(disc.q, CEL_GIANT_TEXELS, q_px);
         let ps = cel_sphere(qs);
         // True latitude about the spin axis, so bands curve when the pole leans toward the eye.
         let surface = normalize(disc.u * ps.x + disc.v * ps.y - disc.c * ps.z);
@@ -229,15 +255,18 @@ fn cel_giant(dir: vec3<f32>, centre: vec3<f32>, cos_r: f32, sun: vec3<f32>,
 }
 
 // The sun seen from above the air: limb-darkened disc, corona streamers and glare.
-fn cel_sun_vacuum(dir: vec3<f32>, sun: vec3<f32>, cos_r: f32, vacuum: f32) -> vec3<f32> {
+// `sin_r` is the sine of its angular radius; far away it fades as a point (`cel_point_radius`).
+fn cel_sun_vacuum(dir: vec3<f32>, sun: vec3<f32>, sin_r: f32, vacuum: f32) -> vec3<f32> {
     let cos_angle = clamp(dot(dir, sun), -1.0, 1.0);
-    let theta = sqrt(max(2.0 * (1.0 - cos_angle), 0.0));
-    let radius = sqrt(max(2.0 * (1.0 - cos_r), 1e-10));
+    // Chord to the centre: exact near the disc, where 1 - cos rounds away in f32.
+    let theta = length(dir - sun);
+    let px = max(length(fwidth(dir)), 1e-7);
+    let radius = asin(min(cel_point_radius(sin_r, px), 1.0));
     let aa = max(fwidth(theta), radius * 0.03);
     let disk = 1.0 - smoothstep(radius - aa, radius + aa, theta);
     let x = min(theta / radius, 1.0);
     let mu = sqrt(max(1.0 - x * x, 0.0));
-    let core = vec3<f32>(8.0, 7.6, 6.5) * (0.4 + 0.6 * mu) * disk;
+    let core = vec3<f32>(8.0, 7.6, 6.5) * (0.4 + 0.6 * mu) * disk * cel_point_dim(sin_r, px);
     if theta > radius * 9.0 { return core; }
     // Streamers: angular noise around the disc, longer at the poles of the field.
     var side = dir - sun * cos_angle;

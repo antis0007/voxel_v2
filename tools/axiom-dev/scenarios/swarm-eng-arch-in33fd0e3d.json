@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in33fd0e3d",
+ "parity": [
+  "ENG-ARCH-IN33FD0E3D"
+ ],
+ "note": "Fluid quota A/B probe reply adds cells_cap_held, drain_cap_held, drain_rotated. Owner: grouped tick time on/off, steady_same, drain_peak_on>0; NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "probe_fluid_quota": 8,
+   "expect": {
+    "fluid_quota_ab.cells_cap_held": true,
+    "fluid_quota_ab.drain_cap_held": true,
+    "fluid_quota_ab.drain_live_kept": true,
+    "fluid_quota_ab.repeat_same": true,
+    "fluid_quota_ab.drain_peak_on": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

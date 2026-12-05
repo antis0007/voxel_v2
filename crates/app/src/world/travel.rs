@@ -23,6 +23,8 @@ pub const ROD: Item = Item::Tool(10);
 pub const DAY_TICKS: u64 = 480 * 120;
 pub const MAX_BOATS: usize = 256;
 pub(crate) const MAX_GUARDS: usize = 8;
+/// Guards intercept hostiles within this distance of their post.
+pub(crate) const GUARD_RADIUS_M: f32 = 10.0;
 const REACH_METRES: f32 = 4.0;
 const PLACE_METRES: f32 = 6.0;
 
@@ -43,8 +45,12 @@ pub struct Boat {
 pub struct State {
     /// Day number the stock below belongs to.
     pub day: u64,
+    /// Half-day number of the last trade restock; session only.
+    pub half: u64,
     /// Uses spent today per (villager, trade row).
     pub used: BTreeMap<(u32, u16), u16>,
+    /// Trades completed per villager; drives the five trade tiers; session only.
+    pub trades_done: BTreeMap<u32, u32>,
     /// Villagers gone for the rest of the given day.
     pub away: BTreeMap<u32, u64>,
     pub boats: BTreeMap<u32, Boat>,
@@ -65,37 +71,51 @@ pub struct State {
 }
 
 pub(crate) fn toggle_guard_post(world: &mut World, id: u32) {
-    if world.travel.guard_posts.remove(&id).is_some() {
-        vehicle::set_guard_rank(world, id, 0);
-        world.expedition.say("Guard released");
-        return;
-    }
-    if super::farming::jobs::assigned(world, id) {
-        world.expedition.say("Release the resident from their current duty first");
-        return;
-    }
-    if world.travel.guard_posts.len() >= MAX_GUARDS {
-        world.expedition.say("Guard roster full");
+    if release_guard(world, id) {
         return;
     }
     let Some(post) = vehicle::villager_feet(world, id) else {
+        world.expedition.say("Resident Not Loaded");
         return;
     };
-    let following = world.travel.following == Some(id);
-    if !following
-        && !world.inventory.remove_item(Item::Food(super::inventory::FoodKind::Trailcake), 1)
-    {
-        world.expedition.say("Requires 1 Trailcake");
-        return;
+    if let Err(reason) = post_guard(world, id, post) {
+        world.expedition.say(reason);
     }
-    if following {
+}
+
+pub(crate) fn release_guard(world: &mut World, id: u32) -> bool {
+    if world.travel.guard_posts.remove(&id).is_none() {
+        return false;
+    }
+    vehicle::set_guard_rank(world, id, 0);
+    world.expedition.say("Guard Released");
+    true
+}
+
+/// Stations a resident at `post` (feet, metres), or moves an existing guard's post.
+/// Settler duty and companion travel end first; the order itself costs nothing.
+pub(crate) fn post_guard(world: &mut World, id: u32, post: Vec3) -> Result<(), &'static str> {
+    if !vehicle::post_space(world, post) {
+        return Err("Post Blocked");
+    }
+    let moving = world.travel.guard_posts.contains_key(&id);
+    if !moving && world.travel.guard_posts.len() >= MAX_GUARDS {
+        return Err("Guard Roster Full");
+    }
+    if super::farming::jobs::assigned(world, id) {
+        super::farming::jobs::assign(world, id);
+        if super::farming::jobs::assigned(world, id) {
+            return Err("Delivery Active");
+        }
+    }
+    if world.travel.following == Some(id) {
         world.travel.following = None;
         world.travel.follow_owner = None;
     }
     world.travel.guard_posts.insert(id, post);
     vehicle::set_guard_rank(world, id, 2);
-    world.sync_from_inventory();
-    world.expedition.say("Guard posted");
+    world.expedition.say(if moving { "Post Moved" } else { "Guard Posted" });
+    Ok(())
 }
 
 /// What a use action did.
@@ -108,6 +128,21 @@ pub enum Use {
 
 pub fn day(world: &World) -> u64 {
     world.farming.clock / DAY_TICKS
+}
+
+/// Fixed half-day number (two trade restocks per day), from the sim clock.
+pub fn half_day(world: &World) -> u64 {
+    world.farming.clock / (DAY_TICKS / 2)
+}
+
+/// Restock trades at each half-day boundary and absences at each day boundary.
+pub fn restock_world(world: &mut World) {
+    let (d, h) = (day(world), half_day(world));
+    world.travel.restock(d);
+    if world.travel.half != h {
+        world.travel.half = h;
+        world.travel.used.retain(|&(_, row), _| row == u16::MAX);
+    }
 }
 
 impl State {
@@ -130,6 +165,12 @@ impl State {
             self.used.clear();
             self.away.retain(|_, d| *d == day);
         }
+    }
+
+    /// Trade tier 0..=4 from completed trades (thresholds 0, 2, 5, 9, 14).
+    pub fn tier(&self, villager: u32) -> u8 {
+        let n = self.trades_done.get(&villager).copied().unwrap_or(0);
+        [2u32, 5, 9, 14].iter().filter(|&&t| n >= t).count() as u8
     }
 
     pub fn uses_left(&self, villager: u32, row: usize, trade: &trades::Trade) -> u16 {
@@ -165,6 +206,7 @@ pub enum ResidentAction {
     Donate(Item),
     Service,
     Accompany,
+    Hitch(u8),
 }
 
 pub fn resident_action(world: &mut World, villager: u32, eye: Vec3, action: ResidentAction, actor: Option<u32>) {
@@ -191,6 +233,10 @@ pub fn resident_action(world: &mut World, villager: u32, eye: Vec3, action: Resi
         }
         ResidentAction::Service => services::perform(world, villager, eye),
         ResidentAction::Accompany => services::accompany_for(world, villager, eye, actor),
+        ResidentAction::Hitch(code) if villager == super::farming::freight::SELLER => {
+            super::farming::freight::hitch(world, code, eye)
+        }
+        ResidentAction::Hitch(_) => Err("Trade Unavailable"),
     };
     if let Err(reason) = result {
         world.expedition.say(reason);
@@ -199,8 +245,11 @@ pub fn resident_action(world: &mut World, villager: u32, eye: Vec3, action: Resi
 
 /// Swaps the row's inputs for its output and updates the stock that owns it.
 pub fn trade(world: &mut World, villager: u32, row: usize) -> Result<(), Refusal> {
-    world.travel.restock(day(world));
+    restock_world(world);
     let t = trades::page_for(world, villager).get(row).ok_or(Refusal::Unknown)?;
+    if t.tier > world.travel.tier(villager) {
+        return Err(Refusal::Unknown);
+    }
     let quote = trades::quote(world, villager, row, t).ok_or(Refusal::Unknown)?;
     if quote.issue.is_some() {
         return Err(Refusal::Workplace);
@@ -223,6 +272,7 @@ pub fn trade(world: &mut World, villager: u32, row: usize) -> Result<(), Refusal
         world.inventory.dropped.push(DroppedStack { pos, stack: ItemStack::new(t.get.item, left) });
     }
     trades::settle(world, villager, row, t, quote.stock);
+    *world.travel.trades_done.entry(villager).or_insert(0) += 1;
     world.sync_from_inventory();
     Ok(())
 }
@@ -287,6 +337,10 @@ pub fn interact(world: &mut World, eye_m: Vec3, forward: Vec3, slot: usize) -> U
         panning::use_pan(world, eye_m, forward);
         return Use::Taken;
     }
+    if held == Some(crate::world::chisel::CHISEL) && crate::world::chisel::shapes_enabled() {
+        crate::world::chisel::use_held(world, eye_m, forward, false, slot);
+        return Use::Taken;
+    }
     let target = vehicle::target(world, eye_m, forward, REACH_METRES);
     let object = interact_target(world, target);
     if !matches!(object, Use::None) { return object; }
@@ -311,7 +365,7 @@ pub fn interact(world: &mut World, eye_m: Vec3, forward: Vec3, slot: usize) -> U
 pub fn step(world: &mut World, player: &mut Player, input: &Input, steer: bool, dt: f32) -> bool {
     let scale = world.voxel_scale.meters();
     let feet = player.pos * scale;
-    world.travel.restock(day(world));
+    restock_world(world);
     vehicle::service(world, feet);
     fishing::tick(world, feet);
     steer_rider(world, player, input, steer, dt)

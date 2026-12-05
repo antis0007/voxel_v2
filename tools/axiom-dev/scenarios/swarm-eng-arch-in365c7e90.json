@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in365c7e90",
+ "parity": [
+  "ENG-ARCH-IN365C7E90"
+ ],
+ "note": "--tilted-tear-faults (default off) shifts fold phase 18-48m across oblique faults 180-320m apart, 6-12m zones; tear_faults_ab probe. Owner must measure riser/bed variety; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 736,
+   "x": 4850,
+   "z": 4350,
+   "tear_faults_ab": true,
+   "expect": {
+    "tear_faults_ab.applies": true,
+    "tear_faults_ab.delta.identical": false
+   }
+  }
+ ]
+}

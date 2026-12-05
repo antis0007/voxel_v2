@@ -1,0 +1,47 @@
+{
+ "id": "swarm-b-de-04",
+ "parity": [
+  "B-DE-04"
+ ],
+ "note": "Assembler set to Steel cladding at upgrade 0 reports 'Needs drive upgrade 1'; at upgrade 1 with no energy it passes tier admission and reports 'Needs power: no energy stored' or an input need.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Assembler",
+   "set": {
+    "pattern": "Steel cladding",
+    "upgrade": 0,
+    "energy": 0
+   },
+   "ticks": 5,
+   "expect": {
+    "end.status": "Needs drive upgrade 1"
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Assembler",
+   "set": {
+    "pattern": "Steel cladding",
+    "upgrade": 1,
+    "energy": 0
+   },
+   "ticks": 5,
+   "expect": {
+    "end.status": {
+     "ne": "Needs drive upgrade 1"
+    }
+   }
+  }
+ ]
+}

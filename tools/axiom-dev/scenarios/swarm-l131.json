@@ -1,0 +1,37 @@
+{
+ "id": "swarm-l131",
+ "parity": [
+  "L131"
+ ],
+ "note": "Places a chest, sneak-uses it via chest_probe, and checks the lift (sneak_used, carried_here). Shove and Slowness need the player's feet position, so they are not asserted.",
+ "steps": [
+  {
+   "op": "fill",
+   "min": [
+    0,
+    40,
+    0
+   ],
+   "max": [
+    0,
+    40,
+    0
+   ],
+   "block": "Chest"
+  },
+  {
+   "op": "chest_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "sneak_use": true,
+   "expect": {
+    "sneak_used": true,
+    "carried_here": true,
+    "tier": 0
+   }
+  }
+ ]
+}

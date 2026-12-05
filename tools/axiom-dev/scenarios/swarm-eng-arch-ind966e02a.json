@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-ind966e02a",
+ "parity": [
+  "ENG-ARCH-IND966E02A"
+ ],
+ "note": "rigid_probe far_substep_cap_ab adds near_hash (state of bodies within 64 m per window) + near_state verdict. Gain/near fidelity NOT measured here; owner runs off/on far-body A/B.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "far_substep_cap": false,
+   "reset_counters": true,
+   "expect": {
+    "far_substep_cap_ab.near_state": "need_off_and_on_windows",
+    "far_substep_cap_ab.near_hash.current": "cbf29ce484222325"
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "far_substep_cap": true,
+   "expect": {
+    "far_substep_cap.enabled": true,
+    "far_substep_cap_ab.near_hash.current": "cbf29ce484222325"
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "far_substep_cap": false,
+   "expect": {
+    "far_substep_cap.enabled": false
+   }
+  }
+ ]
+}

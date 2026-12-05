@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-obs4a8200b7",
+ "parity": [
+  "ENG-ARCH-OBS4A8200B7"
+ ],
+ "note": "climate_field {x,y?,z} reply gains day_index; compiles, not run. Cannot observe planet_lab layers (offline binary).",
+ "steps": [
+  {
+   "op": "climate_field",
+   "x": 0,
+   "y": 64,
+   "z": 0,
+   "expect": {
+    "day_index": {
+     "ge": 0
+    },
+    "has_season": {
+     "has": "x"
+    }
+   }
+  }
+ ]
+}

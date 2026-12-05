@@ -1,0 +1,48 @@
+{
+ "id": "swarm-l141",
+ "parity": [
+  "L141"
+ ],
+ "note": "frame_rules op: deny tags, 3 face splits, camouflage allowed for solid plain, denied for liquid tag/non-solid, face_slot per split.",
+ "steps": [
+  {
+   "op": "frame_rules",
+   "solid": true,
+   "tags": [
+    "stone"
+   ],
+   "split": "Sides",
+   "face": 3,
+   "expect": {
+    "deny_count": 3,
+    "face_count": 3,
+    "can_camouflage": true,
+    "face_slot": 0
+   }
+  },
+  {
+   "op": "frame_rules",
+   "solid": true,
+   "tags": [
+    "machine"
+   ],
+   "split": "Sides",
+   "face": 4,
+   "expect": {
+    "can_camouflage": false,
+    "face_slot": 1
+   }
+  },
+  {
+   "op": "frame_rules",
+   "solid": false,
+   "tags": [],
+   "split": "TopBottom",
+   "face": 2,
+   "expect": {
+    "can_camouflage": false,
+    "face_slot": 1
+   }
+  }
+ ]
+}

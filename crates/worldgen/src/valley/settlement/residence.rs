@@ -1,10 +1,13 @@
 //! Grid-aligned homes with complete shells and a shared stair/landing opening.
 use super::*;
+use crate::village_detail::{self, RoomUse};
+use glam::Vec2;
 
 pub(super) const GENERATOR: u32 = 77;
 #[derive(Clone)]
 pub(in crate::valley) struct Prepared {
     parcels: Vec<Parcel>,
+    detailed: bool,
 }
 #[derive(Clone)]
 struct Parcel {
@@ -65,7 +68,7 @@ impl Prepared {
                 }
             })
             .collect();
-        Self { parcels }
+        Self { parcels, detailed: village_detail::enabled(cfg) }
     }
 
     pub(in crate::valley) fn sample(&self, m: Vec3, street_floor: f32, v: f32) -> Option<B> {
@@ -80,7 +83,7 @@ impl Prepared {
                 let block = if p.role == 2 {
                     facade::sample(x, q.y, z, v, p.ax.x.abs() > 0.5)
                 } else {
-                    house(p, x, q.y, z, v)
+                    house(p, x, q.y, z, v, self.detailed)
                 };
                 if block.is_some() {
                     return block;
@@ -110,7 +113,7 @@ impl Prepared {
     }
 }
 
-fn house(p: &Parcel, x: f32, y: f32, z: f32, v: f32) -> Option<B> {
+fn house(p: &Parcel, x: f32, y: f32, z: f32, v: f32, detailed: bool) -> Option<B> {
     let (hw, hd, t) = (p.hw, p.hd, v.max(0.25));
     let eave = v.max(0.65);
     if x.abs() >= hw + eave || z.abs() >= hd + eave {
@@ -125,6 +128,9 @@ fn house(p: &Parcel, x: f32, y: f32, z: f32, v: f32) -> Option<B> {
         return Some(B::RoofTiles);
     }
     if !inside {
+        if detailed && z < -hd && let Some(block) = village_detail::planter(x, y - v, v) {
+            return Some(block);
+        }
         // Leave forecourts to the graded connector and shared street sampler.
         return if y >= plate - eave * 0.65 - v {
             Some(B::Air)
@@ -158,10 +164,13 @@ fn house(p: &Parcel, x: f32, y: f32, z: f32, v: f32) -> Option<B> {
             && y < floor + 2.0
             && y < plate - t;
         if window {
-            return Some(B::Air);
+            return Some(if detailed { B::WindowGlass } else { B::Air });
         }
         return Some(
-            if corner || y >= plate - t || two && (4.0..4.0 + v).contains(&y) {
+            if corner || y >= plate - t || two && (4.0..4.0 + v).contains(&y)
+                || detailed && (along.abs() - span * 0.55).abs() < v.max(0.65) + v
+                    && (floor + 0.75..floor + 1.0).contains(&y)
+            {
                 B::Log
             } else {
                 B::Limestone
@@ -198,6 +207,21 @@ fn house(p: &Parcel, x: f32, y: f32, z: f32, v: f32) -> Option<B> {
         });
     }
     // Furnish wall bays; leave the central entrance, doors and stairs clear.
+    if detailed {
+        let use_ = match (floor > v, p.role) {
+            (true, _) => RoomUse::Bedroom,
+            (_, 1 | 3) => RoomUse::Pantry,
+            _ => RoomUse::Hearth,
+        };
+        // The rear staircase shortens the room. Measure furnishings from the
+        // clear edge of the flight so they stay usable on both storeys.
+        let front = -hd + t;
+        let back = if two { stair_z - t } else { hd - t };
+        let center = (front + back) * 0.5;
+        let half = Vec2::new(hw - t, (back - front) * 0.5);
+        return village_detail::room(Vec3::new(x, y - floor, z - center), half, v, use_, p.ax.as_ivec3())
+            .or(Some(B::Air));
+    }
     if y >= floor && y < floor + v.max(0.6) {
         if x < left + 1.0 && z > -hd + t && z < -hd + t + 1.0 {
             return Some(if floor > v { B::Bed } else { B::Workbench });

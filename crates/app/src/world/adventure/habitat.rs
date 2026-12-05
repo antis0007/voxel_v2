@@ -13,6 +13,8 @@ pub enum Realm {
     Nether,
     /// Manyfold and Hall shells, where a biome sample means nothing.
     Shell,
+    Gloaming,
+    Highfold,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -110,6 +112,8 @@ impl Context {
         let realm = match world.world_type {
             WorldType::Nether => Realm::Nether,
             WorldType::Manyfold | WorldType::Hall => Realm::Shell,
+            WorldType::Realm(engine_voxel::RealmKind::Gloaming) => Realm::Gloaming,
+            WorldType::Realm(engine_voxel::RealmKind::Highfold) => Realm::Highfold,
             // The Lightless is all cave: underground spawns, every one in the dark.
             WorldType::Realm(kind) if !kind.has_sky() => Realm::Underground,
             _ if roofed && (world.terrain_height_at(cell.x, cell.z) - cell.y) as f32
@@ -117,6 +121,10 @@ impl Context {
             _ => Realm::Surface,
         };
         let biome = match realm {
+            Realm::Gloaming | Realm::Highfold => {
+                let cfg = world.sample_config();
+                engine_worldgen::pocket_biome(&cfg, cfg.world_x(cell.x), cfg.world_z(cell.z))
+            }
             Realm::Surface | Realm::Underground => {
                 Some(engine_worldgen::landscape::sample(&world.sample_config(), cell.x, cell.z).biome)
             }
@@ -155,13 +163,6 @@ pub fn pick(ctx: &Context, roll: u32, keep: impl Fn(u32) -> bool) -> Option<u32>
     pick_rows(roll, ROWS.iter().filter(|(kind, h)| present(*kind) && keep(*kind) && h.admits(ctx)))
 }
 
-/// `pick` with the biome ignored: realm and time still hold. Grazer patches
-/// use it when their biome lists no grazer, so a grass bank in an odd biome
-/// still has animals.
-pub fn pick_any_biome(ctx: &Context, roll: u32, keep: impl Fn(u32) -> bool) -> Option<u32> {
-    pick_rows(roll, ROWS.iter().filter(|(kind, h)| present(*kind) && keep(*kind) && h.admits_realm_and_time(ctx)))
-}
-
 /// A generated kind whose bestiary row was removed keeps its spawn rows
 /// harmless until the panel or an agent cleans them up.
 fn present(kind: u32) -> bool {
@@ -182,6 +183,23 @@ fn pick_rows<'a>(roll: u32, rows: impl Iterator<Item = &'a (u32, Habitat)> + Clo
         roll -= weight;
     }
     None
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+pub struct Mutation {
+    pub chance: u16,
+    pub health_pct: u16,
+    pub damage_pct: u16,
+}
+
+static MUTATIONS: std::sync::LazyLock<Vec<(u32, Mutation)>> = std::sync::LazyLock::new(|| {
+    ron::from_str(include_str!("../../../../../assets/mutations.ron")).unwrap_or_default()
+});
+
+/// Mutation for `kind` given a seeded `roll`; None for ineligible parents or a miss.
+pub fn mutation(kind: u32, roll: u32) -> Option<Mutation> {
+    let (_, m) = MUTATIONS.iter().find(|(k, _)| *k == kind)?;
+    (roll % 1000 < u32::from(m.chance)).then_some(*m)
 }
 
 /// Kinds with at least one row.

@@ -257,15 +257,24 @@ fn land(adv: &mut Adventure, world: &mut World, at: Vec3, stone: &Stone, feet: V
 
 impl Adventure {
     /// Draws held and flying chunks as their own voxels.
-    pub(crate) fn draw_hurled(&self, m: &mut Model, voxel_m: f32) {
+    pub(crate) fn draw_hurled(&self, m: &mut Model, voxel_m: f32, viewer: glam::Vec3, step_alpha: f32) {
         let s = voxel_m;
+        // Render-only distance cull; simulation is untouched.
+        let far = |p: glam::Vec3| p.distance(viewer) > crate::world::habitats::DRAW_M;
         for held in &self.hurled.held {
             let Some(e) = self.enemies.iter().find(|e| (e.site, e.slot) == held.key) else { continue };
             let Some(at) = super::field_foes::heave_hold(e) else { continue };
+            if far(at) { continue; }
+            let mark = m.mark();
             draw_chunk(m, at, Quat::from_rotation_y(e.yaw), &held.cells, s);
+            e.blend_drawn(&mut m.vertices[mark..], step_alpha, voxel_m);
         }
+        let lag = crate::simulation::STEP_SECONDS * (1.0 - step_alpha.clamp(0.0, 1.0));
         for stone in &self.hurled.stones {
-            draw_chunk(m, stone.pos, Quat::from_axis_angle(stone.axis, stone.angle), &stone.cells, s);
+            if far(stone.pos) { continue; }
+            let shift = -stone.vel * lag;
+            let drawn_pos = if shift.is_finite() { stone.pos + shift } else { stone.pos };
+            draw_chunk(m, drawn_pos, Quat::from_axis_angle(stone.axis, stone.angle - stone.spin * lag), &stone.cells, s);
         }
     }
 }

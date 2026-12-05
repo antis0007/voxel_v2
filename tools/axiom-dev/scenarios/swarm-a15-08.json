@@ -1,0 +1,16 @@
+{
+ "id": "swarm-a15-08",
+ "parity": [
+  "A15-08"
+ ],
+ "note": "After reset, bases_probe reports zero bases with a subworld, so the new Base.subworld field defaults to None. The header types themselves are not observable.",
+ "steps": [
+  {
+   "op": "bases_probe",
+   "expect": {
+    "subworld_count": 0,
+    "found": false
+   }
+  }
+ ]
+}

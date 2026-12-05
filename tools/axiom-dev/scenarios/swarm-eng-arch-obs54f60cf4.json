@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs54f60cf4",
+ "parity": [
+  "ENG-ARCH-OBS54F60CF4"
+ ],
+ "note": "advancement_probe also replies met_locked_reward_xp_total (XP of locked-but-met advancements). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "advancement_probe",
+   "expect": {
+    "met_locked_reward_xp_total": 0
+   }
+  }
+ ]
+}

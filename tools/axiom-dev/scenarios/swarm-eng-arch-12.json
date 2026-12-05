@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-12",
+ "parity": [
+  "ENG-ARCH-12"
+ ],
+ "note": "switches op filtered to VOXEL_REVIEW/WATER names replies count 0 headless, showing the migrated reads see no env switch set and the op reads the shared dev_switches map.",
+ "steps": [
+  {
+   "op": "switches",
+   "names": [
+    "VOXEL_REVIEW",
+    "VOXEL_WATER_REVIEW"
+   ],
+   "expect": {
+    "count": 0
+   }
+  }
+ ]
+}

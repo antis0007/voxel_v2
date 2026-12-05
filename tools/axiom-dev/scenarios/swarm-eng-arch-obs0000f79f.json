@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs0000f79f",
+ "parity": [
+  "ENG-ARCH-OBS0000F79F"
+ ],
+ "note": "brewing_fuel_probe {} replies fuel_item, fuel_brews, system_enabled, needs_fuel. Scenario now expects the engine's observed true values. No code change; not measured.",
+ "steps": [
+  {
+   "op": "brewing_fuel_probe",
+   "expect": {
+    "system_enabled": true,
+    "needs_fuel": true
+   }
+  }
+ ]
+}

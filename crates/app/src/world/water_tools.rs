@@ -4,18 +4,78 @@ use crate::player::Player;
 use glam::IVec3;
 use std::{collections::{HashSet, VecDeque}, time::{Duration, Instant}};
 
+mod stream;
+pub(crate) use stream::{Stream, available as stream_reservoir, step_stream};
+
 pub const CAPACITY_UL: u32 = 1_000_000_000;
 /// Payload bit marking a bucket full of lava; volumes use the low 30 bits.
 pub const LAVA_FLAG: u32 = 1 << 31;
 pub const LAVA_BUCKET: u32 = LAVA_FLAG | CAPACITY_UL;
 pub const ACID_BUCKET: u32 = (1 << 30) | CAPACITY_UL;
 pub const FUEL_CELL: u32 = (1 << 31) | (1 << 30);
+/// Suit oxygen tank: bits 31, 30 and 29; the low byte holds seconds of air left
+/// and bits 8..16 the seconds of exhaled gas its scrubber cartridge holds.
+/// Air plus exhaled gas is 1..=`SUIT_AIR_S`, so a spent tank (no air, some
+/// exhaled gas) stays a tank until an oxygen tank scrubs it.
+pub const SUIT_TANK: u32 = (1 << 31) | (1 << 30) | (1 << 29);
+pub const SUIT_AIR_S: u32 = 60;
+/// Oxygen one second of suit breathing uses; a full tank holds `SUIT_AIR_S` of it.
+pub const SUIT_O2_MG_PER_S: u32 = 16;
+
+pub const fn suit_air(amount: u32) -> Option<u32> {
+    let s = amount & 0xFF;
+    let c = (amount >> 8) & 0xFF;
+    if amount & !0xFFFF == SUIT_TANK && s + c >= 1 && s + c <= SUIT_AIR_S { Some(s) } else { None }
+}
+
+/// Seconds of exhaled gas held in a suit tank's cartridge (0 for other items).
+pub const fn suit_exhaled(amount: u32) -> u32 {
+    if suit_air(amount).is_some() { (amount >> 8) & 0xFF } else { 0 }
+}
+
+/// Suit tank payload for `air` seconds left and `exhaled` seconds held;
+/// an empty, clean tank is a plain bucket.
+pub const fn suit_payload(air: u32, exhaled: u32) -> u32 {
+    if air + exhaled == 0 { 0 } else { SUIT_TANK | (exhaled << 8) | air }
+}
+
+/// Soul vial: bits 31 and 29 mark it; the low 20 bits hold creature kind + 1 (0 = empty).
+/// No volume, lava or acid payload can carry this pattern in its high bits.
+pub const SOUL_VIAL: u32 = (1 << 31) | (1 << 29);
+const SOUL_MASK: u32 = (1 << 20) - 1;
+
+pub const fn is_soul_vial(amount: u32) -> bool {
+    amount & !SOUL_MASK == SOUL_VIAL
+}
+/// The captured creature kind, if this is a filled vial.
+pub const fn soul_kind(amount: u32) -> Option<u32> {
+    if is_soul_vial(amount) && amount & SOUL_MASK != 0 { Some((amount & SOUL_MASK) - 1) } else { None }
+}
+pub const fn soul_payload(kind: Option<u32>) -> Option<u32> {
+    match kind {
+        None => Some(SOUL_VIAL),
+        Some(k) if k < SOUL_MASK => Some(SOUL_VIAL | (k + 1)),
+        Some(_) => None,
+    }
+}
 
 pub const fn valid_bucket_payload(amount: u32) -> bool {
-    amount <= CAPACITY_UL || matches!(amount, LAVA_BUCKET | ACID_BUCKET | FUEL_CELL)
+    amount <= CAPACITY_UL || is_soul_vial(amount) || suit_air(amount).is_some()
+        || matches!(amount, LAVA_BUCKET | ACID_BUCKET | FUEL_CELL)
 }
 
 pub fn bucket_contents(amount: u32) -> String {
+    if is_soul_vial(amount) {
+        return match soul_kind(amount) {
+            Some(kind) => format!("Captured: {}", super::adventure::wildlife::creature_name(kind)),
+            None => "Empty".into(),
+        };
+    }
+    if let Some(s) = suit_air(amount) {
+        let c = suit_exhaled(amount);
+        return if c > 0 { format!("Oxygen · {s} s of air · {c} s exhaled gas held") }
+            else { format!("Oxygen · {s} s of air") };
+    }
     match amount {
         LAVA_BUCKET => "Lava · 1 block".into(),
         ACID_BUCKET => "Sulfuric acid · 1 block".into(),
@@ -47,7 +107,8 @@ pub fn use_bucket(world: &mut World, player: &Player, slot: usize, pour: bool,
     blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) -> bool {
     let Some(stack) = world.inventory.hotbar.get(slot).copied().flatten() else { return false };
     let Item::Bucket(mut amount) = stack.item else { return false };
-    if world.adventure.is_dead() || stack.count != 1 || amount == FUEL_CELL { return true; }
+    if is_soul_vial(amount) { return false; }
+    if world.adventure.is_dead() || stack.count != 1 || amount == FUEL_CELL || suit_air(amount).is_some() { return true; }
     let Some((hit, before)) = target(world, player) else { return true };
     if use_full_cell_liquid(world, hit, before, slot, amount, pour, blocks, chunks) { return true; }
     let water = world.get(hit) == BlockId::Water;
@@ -57,7 +118,9 @@ pub fn use_bucket(world: &mut World, player: &Player, slot: usize, pour: bool,
     match effects::exchange_water_ul(world, cell, &mut amount, CAPACITY_UL, direction) {
         Ok(receipt) => {
             receipt.publish(world, blocks, chunks);
-            world.inventory.hotbar[slot].as_mut().unwrap().item = Item::Bucket(amount);
+            if let Some(s) = world.inventory.hotbar.get_mut(slot).and_then(|s| s.as_mut()) {
+                s.item = Item::Bucket(amount);
+            }
             world.sync_from_inventory();
         }
         Err(effects::Failure::NoChange) => world.expedition.say(if scoop { "Bucket Full" } else if amount == 0 { "Bucket Empty" } else { "Destination Full" }),
@@ -84,7 +147,7 @@ fn use_full_cell_liquid(world: &mut World, hit: IVec3, before: IVec3, slot: usiz
         && let Ok(receipt) = effects::replace(world, cell, expected, put)
     {
         receipt.publish(world, blocks, chunks);
-        if let Some(s) = world.inventory.hotbar[slot].as_mut() { s.item = Item::Bucket(next); }
+        if let Some(s) = world.inventory.hotbar.get_mut(slot).and_then(|s| s.as_mut()) { s.item = Item::Bucket(next); }
         world.sync_from_inventory();
     } else {
         world.expedition.say("Transfer Blocked");

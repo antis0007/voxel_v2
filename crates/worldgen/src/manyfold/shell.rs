@@ -278,6 +278,25 @@ pub(crate) fn sample(cfg: &WorldSampleConfig, cell: IVec3) -> Sample {
 pub fn block(cfg: &WorldSampleConfig, cell: IVec3) -> BlockId {
     let sample = sample(cfg, cell);
     if let Some(block) = super::maze::dress(cfg.generator_version, cfg.seed, &sample) {
+        if cfg.generator_version == engine_voxel::ROMANTIC_REALMS_GENERATOR
+            && matches!(block, BlockId::WhitePlaster | BlockId::Limestone | BlockId::WeatheredBricks
+                | BlockId::StoneBricks | BlockId::DressedStone | BlockId::CarvedStone | BlockId::LimePlaster) {
+            // Architectural orders follow local gravity around the shell.
+            // Doorways, lamps, plants and the navigable maze remain in charge.
+            let up = -sample.above;
+            let course = up.rem_euclid(6.0);
+            let along = sample.z.rem_euclid(12.0);
+            if matches!(sample.class, Class::Crust) {
+                return if along < 1.5 { BlockId::CarvedStone } else { BlockId::InlaidMarble };
+            }
+            if block == BlockId::LimePlaster {
+                return if sample.z.rem_euclid(4.0)<0.65 { BlockId::CarvedSandstone } else { block };
+            }
+            return if course < 0.7 { BlockId::Basalt }
+                else if course > 4.9 { BlockId::GildedRelief }
+                else if along < 1.5 { BlockId::CarvedSandstone }
+                else { BlockId::Limestone };
+        }
         return block;
     }
     if cfg.generator_version >= super::maze::FIELD {

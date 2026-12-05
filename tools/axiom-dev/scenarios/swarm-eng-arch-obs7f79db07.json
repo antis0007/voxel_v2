@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-obs7f79db07",
+ "parity": [
+  "ENG-ARCH-OBS7F79DB07"
+ ],
+ "note": "low_spec_preset_probe gains restore field: undoes apply_quota/apply_ground_detail after reading; replies restore, restored. Compiles only; scenario not run.",
+ "steps": [
+  {
+   "op": "low_spec_preset_probe",
+   "apply_quota": true,
+   "apply_ground_detail": true,
+   "near_ground_detail_m": 0,
+   "restore": true,
+   "expect": {
+    "caps_in_force": true,
+    "restored": true,
+    "live_ground_detail": "Off"
+   }
+  },
+  {
+   "op": "low_spec_preset_probe",
+   "expect": {
+    "caps_in_force": false,
+    "live_weak_sim_quota": false
+   }
+  }
+ ]
+}

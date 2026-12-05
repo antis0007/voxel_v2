@@ -6,6 +6,7 @@ mod globe;
 mod globe_gpu;
 mod geology;
 mod groups;
+mod ledger;
 mod panel;
 pub(crate) mod regional;
 pub mod planet_map;
@@ -84,6 +85,8 @@ pub struct WorldLoadReport {
     pub seed: u32,
     pub stages: Vec<StageRow>,
     pub map: GlobeMap,
+    /// Whole-planet solve fields, kept after the survey replaces them on the globe.
+    pub atlas: Option<Arc<engine_worldgen::planetary::SolveAtlas>>,
     pub drift: Vec<Arc<engine_worldgen::planetary::DriftFrame>>,
     /// Planet world: solve snapshots cover one face and the rest wait for the survey.
     pub planet: bool,
@@ -147,6 +150,19 @@ impl WorldLoadReport {
         }
     }
 
+}
+
+fn continue_id() -> Id {
+    Id::new("world_loader_continue")
+}
+
+/// Whether the viewer clicked the ready prompt since the last call.
+pub fn take_continue(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| {
+        let clicked = d.get_temp::<bool>(continue_id()).is_some();
+        d.remove::<bool>(continue_id());
+        clicked
+    })
 }
 
 pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
@@ -223,7 +239,7 @@ pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
     } else { None };
     // Keep the retained endpoint before requesting its successor.
     let history_from = if !compact && radius > 8.0 {
-        history.and_then(|frame| geology::surface(report.world_key, frame.from))
+        history.and_then(|frame| geology::surface(report.world_key, frame.from, carry.is_none()))
     } else { None };
     let spawn = report.spawn_dir();
     // The loading globe is a terrain map. Show the survey without synthetic cloud cover.
@@ -233,22 +249,24 @@ pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
     let aim = if historical_world { None } else { spawn };
     let pose = globe::pose(aim, whole && !historical_world, seconds, still || historical_world, 0.0, report.pose);
     let pose = globe::follow(ctx, report.world_key, pose, now, still || report.pose.is_some());
-    // Sub-texel grain is fixed to the sphere; under drifting crust it shimmers.
+    // Sub-texel grain is pinned to the crust when plates are carried; under a
+    // plain crossfade it would be fixed to the sphere and shimmer.
     let mut pose = pose;
-    if history.is_some() {
+    if history.is_some() && carry.is_none() {
         pose.detail = 0.0;
     }
     // Captures hold their fixed pose; a live screen lets the viewer turn the globe.
-    let (pose, orbiting) = if report.pose.is_none() && !compact && radius > 8.0 {
+    // `shown` is the wheel-zoomed radius; the layout keeps `radius`.
+    let (pose, orbiting, shown) = if report.pose.is_none() && !compact && radius > 8.0 {
         globe::orbit(ctx, "loader", report.world_key, centre, radius, now, still, pose)
     } else {
-        (pose, false)
+        (pose, false, radius)
     };
     // Never stretch a one-face diagnostic onto a whole planet.
     let surface = if compact || radius <= 8.0 {
         None
     } else if let Some(frame) = history {
-        geology::surface(report.world_key, frame.to)
+        geology::surface(report.world_key, frame.to, carry.is_none())
     } else if whole {
         solved
     } else if !report.planet {
@@ -256,8 +274,48 @@ pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
     } else {
         None
     };
+    // The ledger reads the source the globe draws; a history epoch reads its own frame.
+    let terrain = surface.clone();
+    let atlas = report.atlas.as_deref().or(match &report.map {
+        GlobeMap::PlanetSolve(a) => Some(&**a),
+        _ => None,
+    });
+    let source = if let Some(frame) = history {
+        Some(ledger::Source::Frame(frame.to))
+    } else if let Some(a) = atlas {
+        Some(ledger::Source::Atlas(a))
+    } else if let GlobeMap::Solved(planet) = &report.map {
+        Some(ledger::Source::Solved(planet))
+    } else {
+        // A solve preview's relief is normalised, not metres.
+        let metres = !matches!(report.map, GlobeMap::Solve(_));
+        terrain.as_deref().map(|texels| ledger::Source::Surface { texels, metres, whole })
+    }.filter(|_| wide && !compact);
+    let figures = source.map(|s| ledger::summary(ctx, s, report.drift.last().map(|f| &**f)));
+    let layer = ledger::layer(ctx, report.world_key);
+    let layers = source.filter(|_| history.is_none()).map_or(&[][..], ledger::Source::layers);
+    let surface = match (source, &figures, &terrain) {
+        (Some(src), Some(f), Some(t)) if layers.contains(&layer) =>
+            ledger::layer_surface(t, src, layer, f.peak_m).or(surface),
+        _ => surface,
+    };
+    // Captures place the probe; a live screen reads under the pointer.
+    let probe = ctx.data(|d| d.get_temp::<[f32; 2]>(Id::new("world_loader_probe")));
+    let under = probe.map(|[x, y]| vec2(x, y))
+        .or_else(|| ctx.input(|i| i.pointer.hover_pos()).map(|q| (q - centre) / shown.max(1.0)))
+        .filter(|v| v.length_sq() < 1.0)
+        .map(|v| pose.rotation.transpose() * Vec3::new(v.x, -v.y, (1.0 - v.length_sq()).sqrt()));
+    let view = source.zip(figures).map(|(src, figures)| ledger::View {
+        ledger: figures,
+        start: spawn.filter(|_| history.is_none()).map(|at| src.site(Some(at))),
+        cursor: src.site(under),
+        layers,
+        layer: if layers.contains(&layer) { layer } else { ledger::Layer::Terrain },
+        world: report.world_key,
+    // Details add the stage table under the planet figures; they never replace them.
+    }).filter(|v| panel_height + v.height() + 32.0 <= r.height());
     if !compact {
-        globe_gpu::paint_backdrop(&p, r, centre, radius, pose.sun, seconds, still);
+        globe_gpu::paint_backdrop(&p, r, centre, shown, pose.sun, seconds, still);
     }
     if let Some(s) = surface {
         // Do not crossfade a completed sphere with a one-face solve preview.
@@ -273,15 +331,18 @@ pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
         let scan = [progress, if still || report.ready || report.pose.is_some() { 0.0 } else { 1.0 }];
         if let (Some(frame), Some(from)) = (history, history_from)
         {
-            globe_gpu::paint_history(&p, centre, radius, from, s, frame.blend, carry, pose, seconds, scan);
+            globe_gpu::paint_history(&p, centre, shown, from, s, frame.blend, carry, pose, seconds, scan);
         } else {
-            globe_gpu::paint(&p, centre, radius, s, pose, seconds, fade, scan);
+            globe_gpu::paint(&p, centre, shown, s, pose, seconds, fade, scan);
         }
         if let Some(frame) = history {
-            geology::events(&p, centre, radius, frame, &pose);
+            geology::events(&p, centre, shown, frame, &pose);
             geology::caption(&p, r, centre, radius, frame, theme, seconds, still);
         } else if let Some(at) = spawn {
-            globe::marker(&p, centre, radius, &pose, at, theme.accent);
+            globe::marker(&p, centre, shown, &pose, at, theme.accent);
+        }
+        if let (Some(_), Some(at)) = (probe, under) {
+            globe::marker(&p, centre, shown, &pose, at, theme.text());
         }
     } else if !compact && radius > 8.0 {
         // Keep the same footprint until the first real survey image arrives.
@@ -303,7 +364,7 @@ pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
         Rect::from_center_size(r.center(), vec2(w, panel_height.min((r.height() - 32.0).max(1.0))))
     } else if wide {
         let w = (r.width() * 0.43).min(650.0);
-        let h = panel_height.min(r.height() - 32.0);
+        let h = (panel_height + view.as_ref().map_or(0.0, ledger::View::height)).min(r.height() - 32.0);
         Rect::from_min_size(pos2(r.right() - w - r.width() * 0.05, r.center().y - h * 0.5), vec2(w, h))
     } else {
         let top = centre.y + radius + 16.0;
@@ -324,6 +385,7 @@ pub fn draw(ctx: &egui::Context, report: &WorldLoadReport) {
         can_show_detail,
         seconds,
         still,
+        ledger: view.as_ref(),
     }, theme);
     if orbiting {
         // Follow the hand at display rate, not the 30 Hz idle cadence.

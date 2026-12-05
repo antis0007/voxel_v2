@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs15802c68",
+ "parity": [
+  "ENG-ARCH-OBS15802C68"
+ ],
+ "note": "New read-only op station_probe {ticks?} replies enabled,loaded,modules,joints,lowest_pressure,leak,divider from station_modules.ron. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "station_probe",
+   "expect": {
+    "loaded": true
+   }
+  }
+ ]
+}

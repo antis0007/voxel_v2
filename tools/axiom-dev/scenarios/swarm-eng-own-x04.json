@@ -1,0 +1,49 @@
+{
+ "id": "swarm-eng-own-x04",
+ "parity": [
+  "ENG-OWN-X04"
+ ],
+ "note": "X04: failure ledger keeps per-form conserved totals (inspect world.failure_ledger.by_form.<form>); behaviour and file layout same. Compile only; conservation, step time, saves NOT measured.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "energy": 20000
+  },
+  {
+   "op": "step_factory",
+   "ticks": 5
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.failure_ledger.conserved": true,
+    "world.failure_ledger.by_form.electric.failures": {
+     "ge": 1
+    },
+    "world.failure_ledger.by_form.electric.lost_total": {
+     "ge": 400
+    },
+    "world.failure_ledger.by_form.electric.conserved": true,
+    "world.failure_ledger.by_form.kinetic.failures": 0,
+    "world.failure_ledger.by_form.heat.failures": 0
+   }
+  }
+ ]
+}

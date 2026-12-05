@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in48882d53",
+ "parity": [
+  "ENG-ARCH-IN48882D53"
+ ],
+ "note": "terrain_cost_split horizon_cull adds hidden_index_share (hidden/(hidden+drawn) indices). Owner must A/B full_ms_avg vs 29.5 at view 64 with --terrain-horizon-cull; NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "horizon_cull.cpu_far_min_m": 64,
+    "horizon_cull.baseline_full_ms": 29.5,
+    "horizon_cull.hidden_index_share": null
+   }
+  }
+ ]
+}

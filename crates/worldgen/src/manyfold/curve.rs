@@ -22,7 +22,7 @@ pub struct ShellCurve {
 
 /// `None` for the flat maze and every world that is not the swelling shell.
 pub fn shell_curve(version: u32) -> Option<ShellCurve> {
-    if version < shell::VERSION || super::flat_maze(version) {
+    if version < shell::VERSION || super::flat_maze(version) || super::belfry::enabled(version) {
         return None;
     }
     let (center, t) = shell::wave_terms(version);

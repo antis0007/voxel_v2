@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-incf5b9a35",
+ "parity": [
+  "ENG-ARCH-INCF5B9A35"
+ ],
+ "note": "Prewarm pool records per-worker jobs/busy ms and imbalance (max/mean) in startup report. Default off. Owner must A/B --prewarm-threads=1 vs 4 on 4-core; NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "prewarm_pipelines": false,
+    "prewarm_worker_imbalance": null,
+    "prewarm_misses": 0
+   }
+  }
+ ]
+}

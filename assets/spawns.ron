@@ -2,7 +2,7 @@
 // weight: share among rows that match one spawn context. biomes: variant names
 // from engine_worldgen::landscape::Biome; empty = every biome. realms: Surface,
 // Underground (roofed, more than 6 m under the terrain), Nether, Shell (Manyfold,
-// Hall). time: Any | Night | Day. Rows are walked in file order for the roll, so
+// Hall), Gloaming, Highfold. time: Any | Night | Day. Rows are walked in file order for the roll, so
 // append new rows at the end. `cargo test spawns_ron` checks the format.
 [
     // Hostiles that rose by night before the table existed.
@@ -86,4 +86,64 @@
     (66, (weight: 1, biomes: ["Taiga", "Forest", "Alpine", "CloudForest"], realms: [Surface])),
     (65, (weight: 1, biomes: ["Rainforest", "CycadMarsh", "Coast", "LastShore"], realms: [Surface])),
     (67, (weight: 1, biomes: ["Rainforest", "CycadMarsh", "Coast", "LastShore"], realms: [Surface])),
+    // Gloaming: canopy hunters, spore colonies and drowned shrine haunts.
+    (55, (weight: 3, biomes: ["RedwoodGrove", "FungalGrove"], realms: [Gloaming])),
+    (22, (weight: 3, biomes: ["RedwoodGrove"], realms: [Gloaming])),
+    (66, (weight: 1, biomes: ["RedwoodGrove"], realms: [Gloaming])),
+    (1, (weight: 4, biomes: ["FungalGrove"], realms: [Gloaming])),
+    (18, (weight: 2, biomes: ["FungalGrove", "OvergrownGardens"], realms: [Gloaming])),
+    (24, (weight: 4, biomes: ["Marsh"], realms: [Gloaming])),
+    (23, (weight: 2, biomes: ["Marsh", "OvergrownGardens"], realms: [Gloaming])),
+    (25, (weight: 4, biomes: ["Marsh", "OvergrownGardens"], realms: [Gloaming])),
+    // Highfold: flyers over the meadows, ambushes in the groves, cliff patrols.
+    (4, (weight: 3, biomes: ["Meadow", "CloudForest"], realms: [Highfold])),
+    (60, (weight: 2, biomes: ["Meadow", "Alpine"], realms: [Highfold])),
+    (63, (weight: 4, biomes: ["Meadow", "CloudForest"], realms: [Highfold])),
+    (64, (weight: 3, biomes: ["CloudForest"], realms: [Highfold])),
+    (62, (weight: 3, biomes: ["Alpine"], realms: [Highfold])),
+    (58, (weight: 2, biomes: ["Alpine"], realms: [Highfold])),
+    (17, (weight: 3, biomes: ["Meadow", "Alpine"], realms: [Highfold])),
+    (51, (weight: 3, biomes: ["CloudForest"], realms: [Highfold])),
+    // Resident wildlife follows the local habitat.
+    (17, (weight: 4, biomes: ["Desert", "KarstUpland", "LostPlateau", "VolcanicField"], realms: [Surface])),
+    (50, (weight: 4, biomes: ["Rainforest", "OvergrownGardens", "LostPlateau"], realms: [Surface])),
+    (52, (weight: 4, biomes: ["Rainforest", "LastShore", "OvergrownGardens"], realms: [Surface])),
+    (42, (weight: 4, biomes: ["FungalGrove"], realms: [Surface])),
+    (42, (weight: 4, realms: [Nether])),
+    (51, (weight: 4, biomes: ["RedwoodGrove"], realms: [Gloaming])),
+    (42, (weight: 4, biomes: ["FungalGrove", "Marsh"], realms: [Gloaming])),
+    (52, (weight: 3, biomes: ["Marsh", "OvergrownGardens"], realms: [Gloaming])),
+    (16, (weight: 4, biomes: ["Meadow"], realms: [Highfold])),
+    // Themed caves: the cave under each landscape keeps its own dwellers.
+    (1, (weight: 4, biomes: ["FungalGrove", "Marsh", "Fen"], realms: [Underground])),
+    (12, (weight: 4, biomes: ["VolcanicField", "Badlands", "Desert"], realms: [Underground])),
+    (28, (weight: 4, biomes: ["KarstUpland", "LostPlateau"], realms: [Underground])),
+    (58, (weight: 3, biomes: ["Tundra", "Alpine", "Taiga"], realms: [Underground])),
+    (23, (weight: 3, biomes: ["Coast", "LastShore", "Marsh"], realms: [Underground])),
+    (55, (weight: 3, biomes: ["RedwoodGrove", "Rainforest", "CloudForest"], realms: [Underground])),
+    // Nether volcanic ground draws extra fire dwellers (stand-in for an ashen biome).
+    (12, (weight: 3, biomes: ["VolcanicField"], realms: [Nether])),
+    (57, (weight: 3, biomes: ["VolcanicField", "Badlands"], realms: [Nether])),
+    (42, (weight: 3, biomes: ["VolcanicField", "Badlands"], realms: [Nether])),
+    (25, (weight: 2, biomes: ["Badlands", "Desert"], realms: [Nether])),
+    (21, (weight: 2, biomes: ["VolcanicField", "Badlands"], realms: [Nether], time: Night)),
+    (42, (weight: 2, biomes: ["Desert", "Badlands"], realms: [Nether], time: Night)),
+    (25, (weight: 2, biomes: ["VolcanicField"], realms: [Nether], time: Night)),
+    (57, (weight: 2, biomes: ["Desert", "KarstUpland"], realms: [Nether], time: Night)),
+    (12, (weight: 2, biomes: ["Desert", "KarstUpland"], realms: [Nether], time: Night)),
+    (21, (weight: 1, biomes: ["Desert", "KarstUpland"], realms: [Nether], time: Night)),
+    // Rare cave guardians per theme (stand-ins until dedicated bosses exist).
+    (60, (weight: 1, biomes: ["FungalGrove", "Marsh", "Fen", "KarstUpland", "LostPlateau"], realms: [Underground], time: Night)),
+    // Cold-cave and dry-cave guardians.
+    (60, (weight: 1, biomes: ["Tundra", "Alpine", "Taiga", "VolcanicField", "Badlands", "Desert"], realms: [Underground], time: Night)),
+    // Wet and forest cave guardians.
+    (60, (weight: 1, biomes: ["Coast", "LastShore", "RedwoodGrove", "Rainforest", "CloudForest"], realms: [Underground], time: Night)),
+    // Themed cave day creatures for cold and wet caves.
+    (58, (weight: 2, biomes: ["Tundra", "Alpine", "Taiga", "Coast", "LastShore"], realms: [Underground], time: Day)),
+    // Themed cave day creatures for fungal, wet and karst caves.
+    (1, (weight: 2, biomes: ["FungalGrove", "Marsh", "Fen"], realms: [Underground], time: Day)),
+    (28, (weight: 2, biomes: ["KarstUpland", "LostPlateau"], realms: [Underground], time: Day)),
+    // Enormous bosses: rare, one habitat each.
+    (1100, (weight: 1, biomes: ["Savanna", "Badlands", "Meadow"], realms: [Surface], time: Night)),
+    (1101, (weight: 1, biomes: ["Tundra", "Alpine", "Taiga"], realms: [Surface], time: Night)),
 ]

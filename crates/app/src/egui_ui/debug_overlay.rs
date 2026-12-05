@@ -3,7 +3,7 @@ use egui::{Align, Color32, FontId, Rect, vec2};
 use engine_core::{CHUNK_SIZE, floor_div};
 use glam::{IVec3, Vec3};
 
-use crate::perf::PerfSnapshot;
+use crate::perf::{CpuFrameStats, PerfSnapshot};
 
 const FONT: f32 = 12.0;
 const STRIP: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 150);
@@ -85,8 +85,10 @@ fn left_lines(r: &Readout) -> Vec<(String, Color32)> {
             block.z - chunk.z * CHUNK_SIZE), TEXT),
         (format!("Facing {}  {:.1}°", facing(r.yaw), r.yaw.to_degrees().rem_euclid(360.0)), TEXT),
         (format!("Biome {}  {:.0} m  Danger {}", r.biome, r.elevation_m, r.danger), TEXT),
+        z_level_line(r.elevation_m),
         (format!("{}  voxel {}", r.time_label, r.scale_label), TEXT),
         (format!("Cave-culled {}", r.cave_culled), TEXT),
+        freight_ledger_line(crate::world::orbital::dynamics::last_ledger_residual()),
     ];
     if r.environment_lag > 1 {
         out.push((format!("Environment {} s behind", r.environment_lag), BAD));
@@ -103,6 +105,82 @@ fn left_lines(r: &Readout) -> Vec<(String, Color32)> {
     out
 }
 
+/// Read-only freight momentum ledger check; red when the residual is non-zero.
+fn freight_ledger_line(residual: i64) -> (String, Color32) {
+    (format!("Freight ledger residual: {residual}"), if residual == 0 { TEXT } else { BAD })
+}
+
+#[derive(serde::Deserialize)]
+struct ZBand {
+    top_z: i32,
+    name: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ZLevels {
+    level_m: f32,
+    bands: Vec<ZBand>,
+}
+
+/// The z-level table from assets/z_levels.ron, or `None` when it fails to parse.
+fn z_levels() -> Option<&'static ZLevels> {
+    static TABLE: std::sync::OnceLock<Option<ZLevels>> = std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| match ron::from_str(include_str!("../../../../assets/z_levels.ron")) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("[z_levels] assets/z_levels.ron: {e}");
+                None
+            }
+        })
+        .as_ref()
+}
+
+/// Z-level counted from sea level (z = 0) and its depth band name.
+fn z_level(elevation_m: f32) -> (i32, &'static str) {
+    let Some(t) = z_levels() else {
+        return ((elevation_m - engine_voxel::WATER_LEVEL_METERS).floor() as i32, "");
+    };
+    let z = ((elevation_m - engine_voxel::WATER_LEVEL_METERS) / t.level_m.max(0.01)).floor() as i32;
+    let band = t.bands.iter().rev().find(|b| z <= b.top_z).map_or("", |b| b.name.as_str());
+    (z, band)
+}
+
+fn z_level_line(elevation_m: f32) -> (String, Color32) {
+    let (z, band) = z_level(elevation_m);
+    (if band.is_empty() { format!("Z-level {z}") } else { format!("Z-level {z}  {band}") }, TEXT)
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum FrameLimit {
+    Cpu,
+    Gpu,
+    Wait,
+}
+
+/// Names the largest of CPU work, GPU passes and other wait (ms).
+fn classify(cpu_ms: f32, gpu_ms: f32, wait_ms: f32) -> FrameLimit {
+    if gpu_ms >= cpu_ms && gpu_ms >= wait_ms {
+        FrameLimit::Gpu
+    } else if cpu_ms >= wait_ms {
+        FrameLimit::Cpu
+    } else {
+        FrameLimit::Wait
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+
+    #[test]
+    fn picks_largest() {
+        assert_eq!(classify(5.0, 92.0, 0.0), FrameLimit::Gpu);
+        assert_eq!(classify(20.0, 5.0, 1.0), FrameLimit::Cpu);
+        assert_eq!(classify(2.0, 5.0, 30.0), FrameLimit::Wait);
+    }
+}
+
 fn right_lines(p: &PerfSnapshot) -> Vec<(String, Color32)> {
     let mut out = Vec::new();
     if !p.adapter_summary.is_empty() {
@@ -112,8 +190,14 @@ fn right_lines(p: &PerfSnapshot) -> Vec<(String, Color32)> {
     let cpu = p.cpu_avg.total_ms;
     if p.render_avg.gpu_timestamps_supported {
         let gpu = p.render_avg.gpu_pass_total_ms;
-        let bound = if gpu > p.frame_ms_avg * 0.75 { "GPU-bound" } else { "CPU-bound" };
-        out.push((format!("CPU {cpu:.1} ms  GPU {gpu:.1} ms  {bound}"), TEXT));
+        let cpu_work = (cpu - p.render_avg.surface_acquire_ms).max(0.0);
+        let wait = (p.frame_ms_avg - cpu_work - gpu).max(0.0);
+        let bound = match classify(cpu_work, gpu, wait) {
+            FrameLimit::Cpu => "CPU-bound",
+            FrameLimit::Gpu => "GPU-bound",
+            FrameLimit::Wait => "waiting (vsync, pacer or driver)",
+        };
+        out.push((format!("CPU {cpu_work:.1}  GPU {gpu:.1}  wait {wait:.1} ms  {bound}"), TEXT));
         out.push((
             format!(
                 "terrain {:.1}  cloud {:.1}  shadow {:.1}  sky {:.1}",
@@ -129,7 +213,7 @@ fn right_lines(p: &PerfSnapshot) -> Vec<(String, Color32)> {
     }
     out.push((
         format!(
-            "sim {:.1}  stream {:.1}  horizon {:.1}  wait {:.1}",
+            "sim {:.1}  stream {:.1}  horizon {:.1}  present wait {:.1}",
             p.cpu_avg.gameplay_ms,
             p.cpu_avg.streaming_ms,
             p.cpu_avg.horizon_ms,
@@ -137,7 +221,42 @@ fn right_lines(p: &PerfSnapshot) -> Vec<(String, Color32)> {
         ),
         TEXT,
     ));
-    let c = &p.counters_latest;
+    let work = &p.cpu_latest.simulation_work;
+    if work.cellular_ticks_sampled > 0 {
+        out.push((format!(
+            "Cellular frame  {} steps  {} chunk visits",
+            work.cellular_ticks_sampled, work.cellular_chunk_visits,
+        ), TEXT));
+        out.push((format!(
+            "Cellular updates  {} total  {} peak/step",
+            work.cellular_updates, work.cellular_peak_tick_updates,
+        ), TEXT));
+    }
+    if let Some(sample) = p.history.iter().rev().find(|sample| {
+        sample.cpu.simulation_work.fixed_steps_deferred_by_budget > 0
+    }) {
+        let ms = sample.cpu.total_ms;
+        let deferred = sample.cpu.simulation_work.fixed_steps_deferred_by_budget;
+        let (label, color) = if ms > 16.7 { ("Hitch", BAD) } else { ("Frame", WARN) };
+        out.push((format!("Last 8 ms fixed-step budget hit  {deferred} deferred"), color));
+        out.push((format!("{label}  {ms:.1} ms CPU"), color));
+    }
+    if let Some((ms, stage, stage_ms)) = worst_frame(p) {
+        let color = if ms > 16.7 { BAD } else { TEXT };
+        out.push((format!("Slowest recent frame  {ms:.1} ms  most in {stage} {stage_ms:.1} ms"), color));
+    }
+    if let Some(text) = mean_stage_report(p) {
+        out.push((text, TEXT));
+    }
+    if let Some(text) = hitch_tally(p) {
+        out.push((text, WARN));
+    }
+    let peak_cell = p.history.iter().map(|s| s.cpu.simulation_work.cellular_peak_tick_updates).max().unwrap_or(0);
+    let deferred: usize = p.history.iter().map(|s| s.cpu.simulation_work.fixed_steps_deferred_by_budget).sum();
+    if peak_cell > 0 || deferred > 0 {
+        out.push((format!("Sim in history  cellular peak {peak_cell} updates per tick  {deferred} steps deferred"), TEXT));
+    }
+    let c =&p.counters_latest;
     out.push((
         format!(
             "{} tris  {} draws",
@@ -162,7 +281,83 @@ fn right_lines(p: &PerfSnapshot) -> Vec<(String, Color32)> {
         ),
         TEXT,
     ));
+    // Read-only readout for the "Megastructure far detail" switch; hidden
+    // while the switch is off so the default overlay is unchanged.
+    if crate::world::orbital::megastructures::far_detail() {
+        out.push((format!("Megastructure vertices {}  far detail on",
+            thousands(crate::world::orbital::megastructures::vertices_emitted())), TEXT));
+    }
     out
+}
+
+/// Every timed CPU stage plus the left-over "unowned" (total minus the rest).
+pub(crate) fn stages(c: &CpuFrameStats) -> [(&'static str, f32); 16] {
+    let named = [
+        ("sim", c.gameplay_ms), ("stream", c.streaming_ms), ("snapshot", c.snapshot_ms),
+        ("horizon", c.horizon_ms), ("globe", c.globe_ms), ("culling", c.culling_ms),
+        ("torch", c.torch_ms), ("weather", c.weather_ms), ("uniforms", c.uniform_ms),
+        ("UI", c.ui_ms), ("render", c.render_ms), ("input", c.input_ms),
+        ("pre-sim", c.pre_sim_ms), ("pre-render", c.pre_render_ms), ("outside-frame", c.outside_redraw_ms),
+    ];
+    let sum: f32 = named.iter().map(|s| s.1).sum();
+    let mut out = [("unowned", (c.total_ms - sum).max(0.0)); 16];
+    out[..15].copy_from_slice(&named);
+    out
+}
+
+/// Mean ms per CPU budget over the recent frame history, top three stages.
+fn mean_stage_report(p: &PerfSnapshot) -> Option<String> {
+    let n = p.history.len();
+    if n == 0 {
+        return None;
+    }
+    let mut sums = [("", 0.0f32); 16];
+    for s in p.history.iter() {
+        let v = stages(&s.cpu);
+        for (slot, x) in sums.iter_mut().zip(v) {
+            slot.0 = x.0;
+            slot.1 += x.1;
+        }
+    }
+    sums.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if sums[0].1 <= 0.0 {
+        return None;
+    }
+    let parts: Vec<String> = sums.iter().take(3).map(|(k, v)| format!("{k} {:.1}", v / n as f32)).collect();
+    Some(format!("Mean ms over {n} frames  {}", parts.join("  ")))
+}
+
+/// Counts hitch frames (over 33.4 ms) in the history and names the budget
+/// that dominated most of them.
+fn hitch_tally(p: &PerfSnapshot) -> Option<String> {
+    let names = stages(&CpuFrameStats::default()).map(|s| s.0);
+    let mut wins = [0u32; 16];
+    let mut hitches = 0u32;
+    for s in p.history.iter().filter(|s| s.cpu.total_ms > 33.4) {
+        let v = stages(&s.cpu).map(|s| s.1);
+        let mut best = 0;
+        for i in 1..16 {
+            if v[i] > v[best] {
+                best = i;
+            }
+        }
+        wins[best] += 1;
+        hitches += 1;
+    }
+    if hitches == 0 {
+        return None;
+    }
+    let top = (0..16).max_by_key(|&i| wins[i])?;
+    let worst = p.history.iter().map(|s| s.cpu.total_ms).fold(0.0f32, f32::max);
+    Some(format!("Hitches {hitches} of {}  mostly {} ({})  worst {worst:.1} ms", p.history.len(), names[top], wins[top]))
+}
+
+/// Samples the frame history and names the CPU budget the worst frame spent most on.
+fn worst_frame(p: &PerfSnapshot) -> Option<(f32, &'static str, f32)> {
+    let worst = p.history.iter().max_by(|a, b| a.cpu.total_ms.total_cmp(&b.cpu.total_ms))?;
+    let c = &worst.cpu;
+    let (stage, ms) = stages(c).into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (c.total_ms > 0.0).then_some((c.total_ms, stage, ms))
 }
 
 /// Paints one strip with its top edge at `at`, growing away from `align`.
@@ -267,6 +462,29 @@ mod tests {
         assert_eq!(facing(std::f32::consts::FRAC_PI_2), "E");
         assert_eq!(facing(std::f32::consts::PI), "S");
         assert_eq!(facing(-std::f32::consts::FRAC_PI_2), "W");
+    }
+
+    #[test]
+    fn headless_f3_attributes_budget_hitch_and_deferred_steps_retry() {
+        use crate::perf::PerfSample;
+        use crate::simulation::{SimulationClock, STEP_SECONDS};
+
+        let mut clock = SimulationClock::default();
+        let steps = clock.advance(STEP_SECONDS * 4.25, true);
+        assert_eq!(steps, 4);
+        assert_eq!(clock.defer_over_budget(steps, 0, true), 0);
+        assert_eq!(clock.defer_over_budget(steps, 1, false), 0);
+        let mut hitch = PerfSample::default();
+        hitch.cpu.total_ms = 21.0;
+        hitch.cpu.simulation_work.fixed_steps_deferred_by_budget = clock.defer_over_budget(steps, 1, true);
+        let mut perf = PerfSnapshot { history: vec![PerfSample::default(), hitch, PerfSample::default()], ..Default::default() };
+        let lines = right_lines(&perf);
+        assert!(lines.contains(&("Last 8 ms fixed-step budget hit  3 deferred".into(), BAD)));
+        assert!(lines.contains(&("Hitch  21.0 ms CPU".into(), BAD)));
+        assert_eq!(clock.advance(0.0, true), 3);
+        assert_eq!(clock.advance(0.0, true), 0);
+        perf.history = vec![PerfSample::default()];
+        assert!(!right_lines(&perf).iter().any(|(line, _)| line.contains("deferred") || line.starts_with("Hitch ")));
     }
 
     #[test]

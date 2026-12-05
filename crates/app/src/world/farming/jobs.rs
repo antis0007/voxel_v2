@@ -14,6 +14,7 @@ pub(crate) mod crew;
 pub(crate) mod communities;
 pub(crate) mod activity;
 mod reservations;
+mod zones;
 mod supply;
 mod level_walk;
 mod residency;
@@ -23,6 +24,7 @@ mod drop_scan;
 mod market;
 pub(crate) mod quarter;
 pub(crate) mod review;
+pub(crate) mod district;
 use construction::Order;
 pub(crate) use construction::queue_blueprint;
 pub(crate) use quarter::frontier::{enable_housing_growth, check_housing_growth_funding, check_housing_growth_sites};
@@ -74,6 +76,8 @@ pub(crate) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mission: Option<communities::transit::Mission>,
     stockpile: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "zones::ZoneLayer::is_empty")]
+    zones: zones::ZoneLayer,
     mine: Vec<([i32; 3], u16)>,
     carry: Option<ItemStack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -399,7 +403,17 @@ pub(crate) fn designate(world: &mut World, p: IVec3) -> bool {
     let b = world.get(p);
     let jobs = &mut world.farming.jobs;
     let key = p.to_array();
-    let message = if b.chest_tier().is_some() {
+    let message = if b.chest_tier().is_some() && jobs.zones.erase(p) {
+        // Third click on a painted chest: drop the zone and the mark.
+        jobs.stockpile = None;
+        "Stockpile zone cleared"
+    } else if b.chest_tier().is_some() && jobs.stockpile == Some(key) && jobs.carry.is_none() {
+        // Second click on the marked chest: paint a small zone around it.
+        match jobs.zones.paint(p - IVec3::new(2, 0, 2), p + IVec3::new(2, 1, 2)) {
+            Ok(_) => "Stockpile zone painted",
+            Err(e) => e,
+        }
+    } else if b.chest_tier().is_some() {
         jobs.stockpile = (jobs.stockpile != Some(key) || jobs.carry.is_some()).then_some(key);
         if jobs.stockpile.is_some() {
             "Stockpile marked"
@@ -761,6 +775,8 @@ fn path_in_range(world: &World, feet: Vec3, task: Task, limit: usize, range: f32
 pub(crate) fn service(world: &mut World, player: Vec3) {
     let phase = world.farming.clock % PULSE;
     if !enabled(world) { return; }
+    district::set_enabled(world.rules.systems.enabled("district_tier"));
+    district::service(player.floor().as_ivec3().to_array());
     activity::rebuild(world);
     activity::wake_disrupted(world);
     navigation::service(world);
@@ -769,6 +785,7 @@ pub(crate) fn service(world: &mut World, player: Vec3) {
         communities::service(world, player);
         return;
     }
+    if phase == 0 && !world.rules.systems.enabled("magic") { crew::dismiss_spirits(world); }
     if phase == 0 {
         let mut jobs = std::mem::take(&mut world.farming.jobs);
         jobs.mine.retain(|&(p, expected)| {
@@ -895,7 +912,8 @@ fn work(world: &mut World, feet: Vec3, player: Vec3, j: &mut State) {
     let broad=(world.farming.clock/PULSE+u64::from(j.worker.unwrap_or(0))).is_multiple_of(7);
     let path_range = if colony { work_range(j) + 28.0 } else {RANGE};
     let path_limit = if colony&&!broad {768} else if j.quarter.is_some() { 4096 } else { 1100 };
-    let Some(pile) = j.stockpile.map(IVec3::from) else {
+    let zone_pile = if j.carry.is_some() { let name = j.carry.as_ref().map(|c| format!("{:?}", c.item)); j.zones.pick_chest(world, name.as_deref()) } else { None };
+    let Some(pile) = zone_pile.or(j.stockpile.map(IVec3::from)) else {
         j.status = "Mark a stockpile chest";
         return;
     };

@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-own-x03",
+ "parity": [
+  "ENG-OWN-X03"
+ ],
+ "note": "X03 beam ring: closed loop of table-named machines pays energy for capped beam laps (beam: block, omitted=off, shipped off). Compile only, NOT measured in game. Left: RTG kind, beam save/use.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.radiation.beam_rings": 0,
+    "world.radiation.beam_laps_peak": 0,
+    "world.radiation.beam_period": 0
+   }
+  }
+ ]
+}

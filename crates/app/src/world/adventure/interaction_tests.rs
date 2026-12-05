@@ -9,7 +9,7 @@ fn scene() -> (World, Player, IVec3) {
     w.chunks.insert(IVec3::ZERO, Arc::new(ChunkData {
         modified_bounds: None, structural_bounds: None,
         blocks: Box::new([BlockId::Air; 32 * 32 * 32]),
-        light: Box::new([0; 32 * 32 * 32]), torches: HashSet::new(),
+        light: Default::default(), torches: HashSet::new(),
     }));
     let mut p = Player::new();
     p.pos = Vec3::new(8.5, 8.0, 12.5);

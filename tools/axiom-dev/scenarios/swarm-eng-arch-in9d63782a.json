@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in9d63782a",
+ "parity": [
+  "ENG-ARCH-IN9D63782A"
+ ],
+ "note": "Globe ground/shell/cover-handoff pipelines now timed via time_pipeline (only with --render-telemetry). Owner must measure total_ms/eager/lazy + globe labels; NOT measured here",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "pipelines"
+   ],
+   "expect": {
+    "pipelines.enabled": false,
+    "pipelines.cap": 128
+   }
+  }
+ ]
+}

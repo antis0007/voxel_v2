@@ -4,6 +4,7 @@
 [
     (
         id: 0,
+        element: Some(Lightning),
         name: "Spark",
         tag: "PROJECTILE",
         color: (0.9, 0.72, 0.42),
@@ -21,6 +22,7 @@
     ),
     (
         id: 1,
+        element: Some(Light),
         name: "Mend",
         tag: "UTILITY",
         color: (0.62, 0.74, 0.38),
@@ -38,6 +40,7 @@
     ),
     (
         id: 2,
+        element: Some(Ice),
         name: "Frost lance",
         tag: "PROJECTILE",
         color: (0.55, 0.74, 0.82),
@@ -72,6 +75,7 @@
     ),
     (
         id: 4,
+        element: Some(Arcane),
         name: "Mirror ward",
         tag: "UTILITY",
         color: (0.55, 0.74, 0.82),
@@ -89,6 +93,7 @@
     ),
     (
         id: 5,
+        element: Some(Nature),
         name: "Spore bloom",
         tag: "PROJECTILE",
         color: (0.42, 0.58, 0.32),
@@ -106,6 +111,7 @@
     ),
     (
         id: 6,
+        element: Some(Arcane),
         name: "Rift well",
         tag: "STATIC FIELD",
         color: (0.52, 0.36, 0.52),
@@ -123,6 +129,7 @@
     ),
     (
         id: 7,
+        element: Some(Air),
         name: "Echo step",
         tag: "UTILITY",
         color: (0.55, 0.74, 0.82),
@@ -174,6 +181,7 @@
     ),
     (
         id: 10,
+        element: Some(Dark),
         name: "Black hole",
         tag: "STATIC FIELD",
         color: (0.32, 0.2, 0.34),
@@ -191,6 +199,7 @@
     ),
     (
         id: 11,
+        element: Some(Arcane),
         name: "Plasma cross",
         tag: "FIELD",
         color: (0.55, 0.74, 0.82),
@@ -208,6 +217,7 @@
     ),
     (
         id: 12,
+        element: Some(Fire),
         name: "Magma glob",
         tag: "PROJECTILE",
         color: (0.86, 0.46, 0.24),
@@ -225,6 +235,7 @@
     ),
     (
         id: 13,
+        element: Some(Ice),
         name: "Cryo nova",
         tag: "PROJECTILE",
         color: (0.55, 0.74, 0.82),
@@ -242,6 +253,7 @@
     ),
     (
         id: 14,
+        element: Some(Lightning),
         name: "Thunder charge",
         tag: "PROJECTILE",
         color: (0.55, 0.74, 0.82),
@@ -259,6 +271,7 @@
     ),
     (
         id: 15,
+        element: Some(Earth),
         name: "Touch of gold",
         tag: "PROJECTILE",
         color: (0.9, 0.72, 0.42),
@@ -412,6 +425,7 @@
     ),
     (
         id: 24,
+        element: Some(Earth),
         name: "Timberfall",
         tag: "UTILITY",
         color: (0.42, 0.58, 0.32),
@@ -429,6 +443,7 @@
     ),
     (
         id: 25,
+        element: Some(Air),
         name: "Gale",
         tag: "UTILITY",
         color: (0.55, 0.74, 0.82),
@@ -446,6 +461,7 @@
     ),
     (
         id: 26,
+        element: Some(Fire),
         name: "Volatile edge",
         tag: "MODIFIER",
         color: (0.86, 0.46, 0.24),
@@ -463,6 +479,7 @@
     ),
     (
         id: 27,
+        element: Some(Dark),
         name: "Siphon",
         tag: "MODIFIER",
         color: (0.86, 0.42, 0.36),
@@ -480,6 +497,7 @@
     ),
     (
         id: 28,
+        element: Some(Fire),
         name: "Ember seed",
         tag: "PROJECTILE",
         color: (0.86, 0.46, 0.24),
@@ -497,6 +515,7 @@
     ),
     (
         id: 29,
+        element: Some(Fire),
         name: "Meteor",
         tag: "PROJECTILE",
         color: (0.95, 0.4, 0.12),
@@ -514,6 +533,7 @@
     ),
     (
         id: 30,
+        element: Some(Arcane),
         name: "Time snag",
         tag: "UTILITY",
         color: (0.74, 0.82, 0.86),
@@ -599,6 +619,7 @@
     ),
     (
         id: 35,
+        element: Some(Earth),
         name: "Growth",
         tag: "EFFECT",
         color: (0.62, 0.74, 0.38),
@@ -769,6 +790,7 @@
     ),
     (
         id: 45,
+        element: Some(Dark),
         name: "Blood siphon",
         tag: "MODIFIER",
         color: (0.86, 0.42, 0.36),
@@ -956,6 +978,7 @@
     ),
     (
         id: 56,
+        element: Some(Fire),
         name: "Ignite",
         tag: "ELEMENT",
         color: (0.86, 0.46, 0.24),
@@ -973,6 +996,7 @@
     ),
     (
         id: 57,
+        element: Some(Lightning),
         name: "Static charge",
         tag: "ELEMENT",
         color: (0.74, 0.82, 0.86),
@@ -990,6 +1014,7 @@
     ),
     (
         id: 58,
+        element: Some(Poison),
         name: "Venom coat",
         tag: "ELEMENT",
         color: (0.62, 0.74, 0.38),
@@ -1007,6 +1032,7 @@
     ),
     (
         id: 59,
+        element: Some(Water),
         name: "Drench",
         tag: "ELEMENT",
         color: (0.28, 0.48, 0.55),
@@ -1024,6 +1050,7 @@
     ),
     (
         id: 60,
+        element: Some(Ice),
         name: "Cold snap",
         tag: "ELEMENT",
         color: (0.55, 0.74, 0.82),
@@ -1041,6 +1068,7 @@
     ),
     (
         id: 61,
+        element: Some(Lightning),
         name: "Chain arc",
         tag: "MODIFIER",
         color: (0.55, 0.74, 0.82),
@@ -1245,6 +1273,7 @@
     ),
     (
         id: 73,
+        element: Some(Water),
         name: "Flood bolt",
         tag: "PROJECTILE",
         color: (0.28, 0.48, 0.55),
@@ -1262,6 +1291,7 @@
     ),
     (
         id: 74,
+        element: Some(Poison),
         name: "Venom nova",
         tag: "PROJECTILE",
         color: (0.45, 0.85, 0.3),
@@ -1279,6 +1309,7 @@
     ),
     (
         id: 75,
+        element: Some(Ice),
         name: "Ice wall",
         tag: "UTILITY",
         color: (0.65, 0.9, 1.0),
@@ -1381,6 +1412,7 @@
     ),
     (
         id: 81,
+        element: Some(Ice),
         name: "Freezing shard",
         tag: "PROJECTILE",
         color: (0.7, 0.88, 0.98),
@@ -1398,6 +1430,7 @@
     ),
     (
         id: 82,
+        element: Some(Poison),
         name: "Acid glob",
         tag: "PROJECTILE",
         color: (0.55, 0.85, 0.22),
@@ -1415,6 +1448,7 @@
     ),
     (
         id: 83,
+        element: Some(Lightning),
         name: "Lightning arc",
         tag: "PROJECTILE",
         color: (0.78, 0.86, 1.0),
@@ -1500,6 +1534,7 @@
     ),
     (
         id: 88,
+        element: Some(Water),
         name: "Soaked strike",
         tag: "MODIFIER",
         color: (0.35, 0.62, 0.92),
@@ -1619,6 +1654,7 @@
     ),
     (
         id: 95,
+        element: Some(Water),
         name: "Water transfer",
         tag: "UTILITY",
         color: (0.3, 0.75, 0.85),
@@ -1670,6 +1706,7 @@
     ),
     (
         id: 98,
+        element: Some(Lightning),
         name: "Storm Surge",
         tag: "PROJECTILE",
         color: (0.51, 0.79, 1.0),
@@ -1718,5 +1755,95 @@
         class: Other,
         unlock: FirstWand,
         palette: Effects,
+    ),
+    (
+        id: 101,
+        name: "Heavy shot",
+        tag: "MODIFIER",
+        color: (0.62, 0.58, 0.52),
+        cost: 4.0,
+        cooldown: 0.0,
+        cast_delay: 0.0,
+        recharge: 0.0,
+        spread: 0.0,
+        damage: 0.0,
+        speed: 24.0,
+        audio: (Spark, 0.62),
+        class: Modifier,
+        unlock: FirstWand,
+        palette: ShotMods,
+        ops: [DamageAdd(0.3, 3.0), SpeedMul(0.9, 0.65, 1.6)],
+    ),
+    (
+        id: 102,
+        name: "Long shot",
+        tag: "MODIFIER",
+        color: (0.5, 0.62, 0.7),
+        cost: 4.0,
+        cooldown: 0.0,
+        cast_delay: 0.0,
+        recharge: 0.0,
+        spread: 0.0,
+        damage: 0.0,
+        speed: 24.0,
+        audio: (Spark, 0.62),
+        class: Modifier,
+        unlock: FirstWand,
+        palette: ShotMods,
+        ops: [SpeedMul(1.3, 0.65, 2.0), LifeMul(1.5, 4.0), Gravity(0.0, 0.0)],
+    ),
+    (
+        id: 103,
+        name: "Ricochet shot",
+        tag: "MODIFIER",
+        color: (0.7, 0.6, 0.5),
+        cost: 5.0,
+        cooldown: 0.0,
+        cast_delay: 0.0,
+        recharge: 0.0,
+        spread: 0.0,
+        damage: 0.0,
+        speed: 24.0,
+        audio: (Spark, 0.62),
+        class: Modifier,
+        unlock: FirstWand,
+        palette: ShotMods,
+        ops: [Bounces(2, 6), DamageMul(0.9, 0.3, 4.0)],
+    ),
+    (
+        id: 104,
+        name: "Piercing shot",
+        tag: "MODIFIER",
+        color: (0.6, 0.66, 0.74),
+        cost: 5.0,
+        cooldown: 0.0,
+        cast_delay: 0.0,
+        recharge: 0.0,
+        spread: 0.0,
+        damage: 0.0,
+        speed: 24.0,
+        audio: (Spark, 0.62),
+        class: Modifier,
+        unlock: FirstWand,
+        palette: ShotMods,
+        ops: [Pierce(1, 3), DamageMul(0.85, 0.3, 4.0)],
+    ),
+    (
+        id: 105,
+        name: "Seeking shot",
+        tag: "MODIFIER",
+        color: (0.5, 0.74, 0.6),
+        cost: 6.0,
+        cooldown: 0.0,
+        cast_delay: 0.0,
+        recharge: 0.0,
+        spread: 0.0,
+        damage: 0.0,
+        speed: 24.0,
+        audio: (Spark, 0.62),
+        class: Modifier,
+        unlock: FirstWand,
+        palette: ShotMods,
+        ops: [Flag(Homing), SpeedMul(0.9, 0.3, 4.0)],
     ),
 ]

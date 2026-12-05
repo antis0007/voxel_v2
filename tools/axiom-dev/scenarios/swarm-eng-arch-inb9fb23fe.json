@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inb9fb23fe",
+ "parity": [
+  "ENG-ARCH-INB9FB23FE"
+ ],
+ "note": "Startup report adds lazy_indirect_* deferred/built/first-use ms keys for --lazy-indirect-pipelines (default off). Owner must measure compile ms+first-frame hitch; NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_indirect_pipelines": false,
+    "lazy_indirect_deferred": 0,
+    "lazy_indirect_built": 0
+   }
+  }
+ ]
+}

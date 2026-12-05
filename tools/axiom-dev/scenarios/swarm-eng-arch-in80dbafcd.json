@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in80dbafcd",
+ "parity": [
+  "ENG-ARCH-IN80DBAFCD"
+ ],
+ "note": "Preferences.granular_cell_quota (default 0=unlimited) applied via set_granular_cell_quota; compiles; not measured; not persisted.",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "quota": 2000,
+   "expect": {
+    "granular_cell_quota": 2000
+   }
+  }
+ ]
+}

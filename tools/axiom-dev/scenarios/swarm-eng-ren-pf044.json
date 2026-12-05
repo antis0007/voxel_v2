@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-ren-pf044",
+ "parity": [
+  "ENG-REN-PF044"
+ ],
+ "note": "switches op reports lean.horizon_merge as a bool and lean.live_horizon_merge. This checks the gate is observable. It does not prove the CPU gain.",
+ "steps": [
+  {
+   "op": "switches",
+   "expect": {
+    "lean.horizon_merge": {
+     "ne": null
+    },
+    "lean.live_horizon_merge": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

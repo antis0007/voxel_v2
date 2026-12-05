@@ -1,0 +1,85 @@
+{
+ "id": "swarm-b-ae2-08",
+ "parity": [
+  "B-AE2-08"
+ ],
+ "note": "link_probe: a 3-cycle of route edges reports recursive true; an acyclic chain reports recursive false.",
+ "steps": [
+  {
+   "op": "link_probe",
+   "edges": [
+    [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      1,
+      0,
+      0
+     ]
+    ],
+    [
+     [
+      1,
+      0,
+      0
+     ],
+     [
+      2,
+      0,
+      0
+     ]
+    ],
+    [
+     [
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "recursive": true
+   }
+  },
+  {
+   "op": "link_probe",
+   "edges": [
+    [
+     [
+      0,
+      0,
+      0
+     ],
+     [
+      1,
+      0,
+      0
+     ]
+    ],
+    [
+     [
+      1,
+      0,
+      0
+     ],
+     [
+      2,
+      0,
+      0
+     ]
+    ]
+   ],
+   "expect": {
+    "recursive": false
+   }
+  }
+ ]
+}

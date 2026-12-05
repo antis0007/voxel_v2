@@ -78,6 +78,18 @@ fn vs_main(model: VertexInput) -> VertexOutput {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Material damage bypasses the selection sparkle.
     if in.color.a < 0.0 { return vec4<f32>(in.color.rgb, 1.0); }
+    // Construction survey. World-aligned metre marks and a restrained blue
+    // or amber glow keep adjacent coverage volumes readable against terrain.
+    if in.color.a > 2.0 {
+        let position = in.world_m;
+        let phase = dot(position, vec3<f32>(1.0, 0.72, 0.90));
+        let dash = smoothstep(0.07, 0.18, fract(phase * 2.0 + 0.1));
+        let mark = 1.0 - smoothstep(0.02, 0.12, abs(fract(phase * 0.5) - 0.5));
+        let distance = length(position - camera.camera_pos.xyz);
+        let fade = 1.0 - smoothstep(32.0, 62.0, distance);
+        let alpha = (in.color.a - 2.0) * fade * (0.22 + 0.62 * dash);
+        return vec4<f32>(in.color.rgb * (0.86 + mark * 0.75), alpha);
+    }
     let lattice = floor(in.world_m * OVERLAY_CELLS_PER_M);
     let grain = overlay_hash(vec2<i32>(lattice.xz + lattice.y));
 

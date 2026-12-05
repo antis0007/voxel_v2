@@ -180,6 +180,7 @@ pub fn measure(build: &Build) -> Result<Measure, String> {
 /// `MAX_BLOCKS` is reached, then derives sustained cost and output.
 pub fn simulate(build: &Build) -> Result<Value, String> {
     let loadout = build.loadout()?;
+    wands::DRAW_BUDGET_HIT.store(false, std::sync::atomic::Ordering::Relaxed);
     let rare = build.rare.unwrap_or(u32::MAX);
     let stats = wand_items::stats_for(build.tier, &loadout, build.rank);
     let usable = |s: u32| wands::fits_instrument(s, loadout.mode) && spell_defs::spell_available(s, build.tier, rare);
@@ -211,9 +212,11 @@ pub fn simulate(build: &Build) -> Result<Value, String> {
             "cast_delay": stats.cast_delay, "recharge": stats.recharge_time, "mana_max": stats.mana_max,
             "mana_charge": stats.mana_charge_speed, "capacity": stats.capacity, "spread_deg": stats.spread_deg, "always_cast": stats.always_cast},
         "slots": slots, "blocks": blocks, "draft": spell_defs::SPELLS_OVERRIDE.get().is_some(),
-        "summary": {"cycle_s": m.cycle_s, "wrapped": m.wrapped, "casts": m.casts, "bolts": m.bolts, "mana_per_cycle": m.mana,
+        "summary": {"budget_hit": wands::DRAW_BUDGET_HIT.load(std::sync::atomic::Ordering::Relaxed),
+            "draw_budget": wands::WAND_DRAW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
+            "cycle_s": m.cycle_s, "wrapped": m.wrapped, "casts": m.casts, "bolts": m.bolts, "mana_per_cycle": m.mana,
             "mana_per_s": m.mana_rate(), "damage_per_cycle": m.damage, "dps": m.dps(), "damage_per_mana": m.dpm(),
-            "sustainable": drain <= 0.0, "seconds_to_empty": (drain > 0.0).then(|| m.mana_max / drain),
+            "sustainable": drain <= 0.0, "seconds_to_empty": crate::egui_ui::wands::mana_sustain(m.mana_max, drain),
             "dps_30s": m.window_dps(30.0), "health_per_cycle": m.health, "health_per_s": m.health_rate(),
             "loops": !m.wrapped && m.casts >= MAX_BLOCKS},
         "scope": "Direct-hit damage estimate from the native evaluator. Blood price and Reckless are charged in health as in the game; status, crits, chains, splash and shuffle order are not modelled.",
@@ -375,8 +378,13 @@ pub fn equip(world: &mut crate::world::World, build: &Build) -> Result<Value, St
     let slot = world.inventory.hotbar.iter().position(Option::is_none).ok_or("Clear one hotbar slot first")?;
     let item = world.adventure.mint_wand(WandRecord { tier: build.tier, loadout }).ok_or("Wand bank is full")?;
     world.inventory.hotbar[slot] = Some(ItemStack::new(item, 1));
+    // Same predicate as the cast entry (adventure/wands.rs cast_wand_inner):
+    // a science-only world refuses every cast of this build.
+    let discipline = world.rules.systems.discipline();
+    let refused = discipline == crate::world::systems::Discipline::ScienceOnly;
     Ok(json!({"applied": "live", "scope": "session world", "hotbar_slot": slot + 1,
-        "note": "Select that hotbar slot to cast the build"}))
+        "discipline": discipline.id(), "cast_refused": refused,
+        "note": if refused { "Magic is off in this world" } else { "Select that hotbar slot to cast the build" }}))
 }
 
 #[derive(serde::Deserialize)]

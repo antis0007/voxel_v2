@@ -1,0 +1,12 @@
+// Ritual pedestals: Storage nodes in this mode standing within `reach_m` of the circle centre.
+// Each pedestal multiplies the circle radius by `radius_per_pedestal`, up to `max_pedestals`.
+(
+    pedestal_mode: 9,
+    reach_m: 6.0,
+    max_pedestals: 4,
+    radius_per_pedestal: 1.15,
+    // Storage in this mode at the centre amplifies the pedestal bonus.
+    altar_mode: 10,
+    altar_reach_m: 1.5,
+    altar_multiplier: 1.25,
+)

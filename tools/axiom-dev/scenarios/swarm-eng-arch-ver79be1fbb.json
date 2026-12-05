@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ver79be1fbb",
+ "parity": [
+  "ENG-ARCH-VER79BE1FBB"
+ ],
+ "note": "Replay op on the converted scenario's world: checks factory stepping is deterministic and restores. The ChunkMemory ceiling can't be observed headless, since no chunks stream.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 60,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

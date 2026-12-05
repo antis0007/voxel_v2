@@ -4,8 +4,6 @@ use glam::Vec2;
 
 pub mod clips;
 
-const HIT_STOP_SECONDS: f32 = 0.05;
-
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spring {
@@ -47,13 +45,10 @@ pub struct State {
     idle: f32,
     interaction_time: f32,
     #[serde(skip)]
-    mine_clock: f32,
-    /// Break progress (worked, needed) seconds; the tool arc locks to it so the cell breaks on a strike.
+    mine_queued: bool,
+    /// Cumulative chop contacts, also used by audio when several ticks run in one frame.
     #[serde(skip)]
-    pub mine_timing: Option<(f32, f32)>,
-    /// Seconds the drawn swing trails the simulated one: hit-stop pauses the clip, then it catches up.
-    #[serde(skip)]
-    pub swing_lag: f32,
+    pub mine_contacts: u32,
     /// One-shot clip on the held item and its time in clip seconds.
     #[serde(skip)]
     pub clip: Option<(clips::Name, f32)>,
@@ -63,9 +58,16 @@ pub struct State {
     #[serde(skip)]
     breath: f32,
     #[serde(skip)]
+    move_blend: f32,
+    #[serde(skip)]
+    move_phase: f32,
+    #[serde(skip)]
+    move_sprint: bool,
+    #[serde(skip)]
     equip_time: f32,
     #[serde(skip)]
     held_seen: Option<crate::world::inventory::Item>,
+    /// Contact pause in clip seconds, held for this stroke's recovery.
     #[serde(skip)]
     hit_stop: f32,
     #[serde(skip)]
@@ -73,6 +75,11 @@ pub struct State {
     sky_clock: f32,
     sky_target: f32,
     initialized: bool,
+    /// Rapid-fire tip heat, 0..1; only builds when the comfort switch is on.
+    #[serde(skip)]
+    pub heat: f32,
+    #[serde(skip)]
+    cast_seen: bool,
 }
 
 impl Default for State {
@@ -80,7 +87,7 @@ impl Default for State {
         Self { sway: Spring::default(), aim: 0.0, inspect: 0.0, interact: 0.0,
             equip: 0.0, gait: 0.0, speed: 0.0, hit: 0.0, fidget: 0.0, mine: 0.0, sky: 1.0,
             tier: 0, seed: 0, previous_angles: Vec2::ZERO, previous_health: 100.0,
-            idle: 0.0, interaction_time: 0.0, mine_clock: 0.0, mine_timing: None, swing_lag: 0.0, clip: None, fingers: Fingers::CLOSED, breath: 0.0, equip_time: 0.0, held_seen: None, hit_stop: 0.0, landed_seen: 0, sky_clock: 0.0, sky_target: 1.0, initialized: false }
+            idle: 0.0, interaction_time: 0.0, mine_queued: false, mine_contacts: 0, clip: None, fingers: Fingers::CLOSED, breath: 0.0, move_blend: 0.0, move_phase: 0.0, move_sprint: false, equip_time: 0.0, held_seen: None, hit_stop: 0.0, landed_seen: 0, sky_clock: 0.0, sky_target: 1.0, initialized: false, heat: 0.0, cast_seen: false }
     }
 }
 
@@ -90,16 +97,31 @@ impl State {
             && self.previous_angles.is_finite()
             && [self.aim, self.inspect, self.interact, self.equip, self.gait, self.speed,
                 self.hit, self.fidget, self.mine, self.sky, self.previous_health, self.idle,
-                self.interaction_time, self.mine_clock, self.sky_clock, self.sky_target]
+                self.interaction_time, self.sky_clock, self.sky_target, self.heat]
                 .into_iter().all(f32::is_finite)
     }
 }
 
 impl State {
+    /// Authored walk/sprint loop scaled by the move blend; None when a clip plays or standing.
+    pub fn move_pose(&self) -> Option<clips::Pose> {
+        let w = self.move_blend.clamp(0.0, 1.0);
+        if self.clip.is_some() || !(w > 0.0) { return None; }
+        let m = clips::move_clip(self.move_sprint)?.sample(self.move_phase);
+        Some(clips::Pose { offset: m.offset * w, rotation: glam::Quat::IDENTITY.slerp(m.rotation, w), strike: 0.0 })
+    }
+
     /// Held-item pose: idle breathing under the active clip, or a benchmark review clip.
-    pub fn pose(&self) -> clips::Pose {
-        let idle = clips::Name::Idle.clip().sample(self.breath);
-        clips::review().or(self.clip).map_or(idle, |(name, t)| idle.then(name.clip().sample(t)))
+    pub fn pose(&self, style: clips::MeleeStyle) -> clips::Pose {
+        let mut idle = clips::Name::Idle.clip().sample(self.breath);
+        if self.move_blend > 0.0 && self.clip.is_none() {
+            if let Some(clip) = clips::move_clip(self.move_sprint) {
+                let m = clip.sample(self.move_phase);
+                let w = self.move_blend.clamp(0.0, 1.0);
+                idle = idle.then(clips::Pose { offset: m.offset * w, rotation: glam::Quat::IDENTITY.slerp(m.rotation, w), strike: 0.0 });
+            }
+        }
+        clips::review().or(self.clip).map_or(idle, |(name, t)| idle.then(name.presentation(t, style)))
     }
 }
 
@@ -122,9 +144,13 @@ pub fn tick(player: &mut super::Player, world: &crate::world::World,
     let held = crate::mesh::models::held_item::held(world, player);
     let sway_rate = crate::mesh::models::held_item::sway_rate(held);
     let adv = &world.adventure;
-    let grip_item = if adv.swing() > 0.0 { crate::mesh::models::held_item::swung(world, held) } else { held };
+    let swing = adv.swing();
+    let grip_item = if swing > 0.0 { crate::mesh::models::held_item::swung(world, held) } else { held };
     let grip_target = fingers::review_override()
-        .unwrap_or_else(|| fingers::preset(crate::mesh::models::held_item::grip(grip_item)));
+        .unwrap_or_else(|| {
+            if swing > 0.0 && grip_item.is_none() { Fingers::CLOSED }
+            else { fingers::preset(crate::mesh::models::held_item::grip(grip_item)) }
+        });
     let state = &mut player.viewmodel;
     if !state.initialized {
         state.previous_angles = angles;
@@ -147,9 +173,13 @@ pub fn tick(player: &mut super::Player, world: &crate::world::World,
         + if inertia.is_finite() { inertia } else { Vec2::ZERO };
     state.sway.step(target * crate::comfort::camera_motion(), sway_rate, dt);
     approach(&mut state.speed, speed.min(14.0), 10.0, dt);
+    let sway_on = crate::comfort::moving_item_sway() && speed > 0.5;
+    state.move_sprint = input.sprint;
+    state.move_blend = if sway_on { (state.move_blend + dt / 0.15).min(1.0) } else { (state.move_blend - dt / 0.15).max(0.0) };
+    if sway_on { state.move_phase += dt; }
     state.fingers.approach(grip_target, fingers::PRESETS.ease_rate, dt);
     state.gait = (state.gait + speed * dt * 1.8).rem_euclid(std::f32::consts::TAU);
-    let wand_held = adv.wand > 0 && adv.swing() <= 0.0;
+    let wand_held = adv.wand > 0 && swing <= 0.0;
     if adv.wand > 0 {
         if state.seed != adv.loadout.seed && state.tier != 0 { state.equip = 0.0; }
         state.tier = adv.wand;
@@ -163,32 +193,72 @@ pub fn tick(player: &mut super::Player, world: &crate::world::World,
     if input.interact { state.interaction_time = use_clip.duration; }
     state.interaction_time = (state.interaction_time - dt).max(0.0);
     approach(&mut state.interact, u8::from(state.interaction_time > 0.0) as f32, 14.0, dt);
-    let chop = clips::Name::Chop.clip();
-    if (input.break_block || input.break_pressed) && adv.swing() <= 0.0 && !adv.casting() {
-        state.mine_clock = match state.mine_timing {
-            Some((elapsed, needed)) => crate::world::mining::stroke_phase(elapsed, needed),
-            None => (state.mine_clock + dt / chop.duration).rem_euclid(1.0),
-        };
-        state.mine = state.mine_clock * chop.duration;
+    let casting_now = adv.casting();
+    if crate::comfort::rapid_fire_heat() {
+        if casting_now && !state.cast_seen { state.heat = (state.heat + 0.25).min(1.0); }
+        state.heat = (state.heat - dt / 1.5).max(0.0);
     } else {
-        state.mine_clock = 0.0;
-        // A released stroke plays out instead of snapping back to rest.
-        state.mine = if state.mine > 0.0 && state.mine + dt < chop.duration { state.mine + dt } else { 0.0 };
+        state.heat = 0.0;
     }
-    // Hit-stop: the drawn blade holds at contact for a beat, then catches up with the swing.
-    if adv.melee_landed != state.landed_seen {
-        state.landed_seen = adv.melee_landed;
-        state.hit_stop = HIT_STOP_SECONDS;
+    state.cast_seen = casting_now;
+    let chop = clips::Name::Chop.clip();
+    if swing > 0.0 || adv.casting() {
+        state.mine = 0.0;
+        state.mine_queued = false;
+    } else {
+        state.mine_queued |= input.break_pressed;
+        let previous = state.mine;
+        let repeat = input.break_block || state.mine_queued;
+        let next = previous + dt;
+        state.mine = if previous == 0.0 && repeat {
+            state.mine_queued = false;
+            next
+        } else if previous > 0.0 && next <= chop.duration {
+            next
+        } else if previous > 0.0 && repeat {
+            state.mine_queued = false;
+            next - chop.duration
+        } else {
+            0.0
+        };
+        if let Some(contact) = chop.impact
+            && (previous < contact && next >= contact && (previous > 0.0 || repeat)
+                || next >= chop.duration && state.mine >= contact)
+        {
+            state.mine_contacts = state.mine_contacts.wrapping_add(1);
+        }
     }
-    if state.hit_stop > 0.0 { state.hit_stop -= dt; state.swing_lag += dt; }
-    else { state.swing_lag *= (-14.0 * dt).exp(); }
-    if adv.swing() <= 0.0 { state.swing_lag = 0.0; }
+    let landed = adv.melee_landed != state.landed_seen;
+    state.landed_seen = adv.melee_landed;
     state.breath = (state.breath + dt).rem_euclid(clips::Name::Idle.clip().duration);
     let equip_clip = clips::Name::Equip.clip();
-    state.clip = if adv.swing() > 0.0 {
-        let stroke = clips::Name::stroke(adv.backswing(), adv.finisher());
-        let elapsed = ((1.0 - adv.swing()) * adv.swing_duration() - state.swing_lag).max(0.0);
-        Some((stroke, elapsed * stroke.clip().duration / adv.swing_duration()))
+    state.clip = if swing > 0.0 {
+        let stroke = clips::Name::stroke(adv.backswing(), adv.finisher(), adv.heavy_swing());
+        if state.clip.is_none_or(|(previous, _)| previous != stroke) {
+            state.hit_stop = 0.0;
+        }
+        let clip = stroke.clip();
+        let mut time = (1.0 - swing) * clip.duration;
+        if let Some(impact) = clip.impact {
+            let recovery = clip.duration - impact;
+            if landed {
+                let pause = match stroke {
+                    clips::Name::HeavySlam => 0.085,
+                    clips::Name::HeavyForehand | clips::Name::HeavyBackhand => 0.065,
+                    _ => 0.05,
+                };
+                state.hit_stop = (pause * clip.duration / adv.swing_duration()).min(recovery * 0.5);
+            }
+            if state.hit_stop > 0.0 {
+                // Hold the authored contact pose, then fit recovery into the remaining cooldown.
+                let progress = ((time - impact - state.hit_stop) / (recovery - state.hit_stop))
+                    .clamp(0.0, 1.0);
+                // Blend out of the freeze before returning to the authored recovery speed.
+                let release = (progress / 0.18).min(1.0);
+                time = impact + recovery * progress * release * (2.0 - release);
+            }
+        }
+        Some((stroke, time))
     } else if state.mine > 0.0 {
         Some((clips::Name::Chop, state.mine))
     } else if state.interaction_time > 0.0 {

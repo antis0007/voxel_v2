@@ -245,7 +245,7 @@ impl SteamHost {
                 let Some(packet)=self.control.get_mut().get_mut(&id).and_then(|q|q.pop_front()) else {break};
                 let (status,_)=self.socket.get_connection_real_time_status(conn,0)?;
                 if status.pending_bytes_reliable().saturating_add(status.bytes_sent_unacked_reliable())>MAX_SEND_QUEUE/2 {
-                    self.control.get_mut().get_mut(&id).unwrap().push_front(packet);
+                    if let Some(q)=self.control.get_mut().get_mut(&id) {q.push_front(packet);}
                     break;
                 }
                 if let Err(error)=send(&self.socket,conn,&packet) {failed.push((conn,error.to_string()));break;}

@@ -12,7 +12,7 @@ pub(super) fn cenote(w:&World,p:&mut Player,view:&str) {
         let mut feet=home+Vec3::new(3.0,2.0,6.0);
         let mut target=home+Vec3::new(-3.0,0.8,0.0);
         if view=="cenote-entry" {
-            let mouth=engine_worldgen::karst::entrance(&cfg,x,z).unwrap();
+            let Some(mouth)=engine_worldgen::karst::entrance(&cfg,x,z) else {continue;};
             feet=mouth+Vec3::new(3.0,3.0,3.0);
             target=mouth-Vec3::Y*5.0;
         }

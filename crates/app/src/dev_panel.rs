@@ -17,6 +17,10 @@ pub struct Bridge {
 }
 
 impl Bridge {
+    pub fn walk_input(&self, world: &World, player: &Player) -> Option<bool> {
+        self.engine.borrow_mut().walk_input(world, player)
+    }
+
     pub fn open() -> Option<Self> {
         if !std::env::args().any(|arg| arg == "--axiom-dev-stdin") {
             return None;
@@ -78,6 +82,13 @@ impl Bridge {
         };
         if command == "/convoy-status" {
             reply(id, &crate::world::farming::planet_freight::dev_status(world));
+            return action;
+        }
+        if command == "/freight-ledger" {
+            // Read-only: hook_delta + orbital_stock + in_transit - imported; 0 means conserved.
+            let residual = world.orbital.dynamics.ledger_residual();
+            let state = if residual == 0 { "balanced" } else { "MISMATCH" };
+            reply(id, &format!("Freight ledger residual: {residual} ({state})"));
             return action;
         }
         if command == "/ambience-status" {

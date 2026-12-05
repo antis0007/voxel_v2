@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-inc7c8fb64",
+ "parity": [
+  "ENG-ARCH-INC7C8FB64"
+ ],
+ "note": "Settings checkbox 'Thin Far Horizon When Slow' toggles the saved adaptive_horizon_budget pref (default off). Owner must A/B iGPU GPU ms + clipped batches; NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "ring_budget.horizon_adaptive.preference": false,
+    "ring_budget.horizon_adaptive.enabled": false,
+    "ring_budget.horizon_adaptive.curve_scale_40ms": 0.25,
+    "ring_budget.horizon_adaptive.kept_per_1000_at_40ms": 250,
+    "ring_budget.horizon_adaptive.clipped_last": 0
+   }
+  }
+ ]
+}

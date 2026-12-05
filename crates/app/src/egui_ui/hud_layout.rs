@@ -114,6 +114,9 @@ fn load_nudges() -> HashMap<String, (f32, f32)> {
 }
 
 fn save_nudges(nudges: &HashMap<String, (f32, f32)>) {
+    if crate::world::storage::read_only() {
+        return;
+    }
     let written = ron::to_string(nudges).map_err(|e| e.to_string()).and_then(|text| {
         std::fs::create_dir_all(crate::world::storage::save_directory())
             .and_then(|()| std::fs::write(nudge_path(), text))

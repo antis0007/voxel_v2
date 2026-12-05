@@ -1,0 +1,25 @@
+// Steps-per-frame replay check with the `fixed_sand_quota` world system on: the same
+// edits as frame_steps_one_sand_quota.ron, but four steps per frame share one live
+// budget. With the system on, sand is capped per 120 Hz tick and the frame budget has
+// no wall deadline, so TraceMatches should report no diverging tick.
+Scenario(
+    name: "frame_steps_four_sand_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedSandQuota(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (2, 4, 0), block: "Sand"),
+        Place(offset: (2, 5, 0), block: "Sand"),
+        Place(offset: (2, 6, 0), block: "Sand"),
+        Place(offset: (3, 6, 1), block: "Sand"),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_sand_quota.ron")),
+    ],
+)

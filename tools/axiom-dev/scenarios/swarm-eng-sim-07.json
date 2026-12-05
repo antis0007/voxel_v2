@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-sim-07",
+ "parity": [
+  "ENG-SIM-07"
+ ],
+ "note": "kernel_pool_state reports the persistent pool is on by default (VOXEL_SIM_POOL unset) with at least 1 worker thread.",
+ "steps": [
+  {
+   "op": "kernel_pool_state",
+   "expect": {
+    "pool_on": true,
+    "threads": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

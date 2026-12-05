@@ -2,24 +2,53 @@
 // SI units: scattering and absorption are per metre, heights in metres.
 // `active` names the preset used at startup. `earthlike` equals the values the
 // shader used before this file existed, so selecting it changes no pixels.
-// planet_radius_m is fixed at 6_360_000 until sky_shader.wgsl and
-// atmosphere_shared.wgsl read it from the uniform; the validator enforces that.
+// `planet` names the preset used on the spherical planet. Its radius is the planet's own
+// (engine_core cube_sphere atlas RADIUS_M) and its coefficients equal the CEL_* constants in
+// planet_air_shared.wgsl, so the sky from the ground and the limb from orbit are one air.
 (
     active: "earthlike",
+    planet: Some("home_planet"),
+    // Skyhook distance haze: colours lift toward the horizon sky between
+    // start_m and full_m, up to `max`. Off keeps today's vertices.
+    structure_haze: (enabled: false, start_m: 20000.0, full_m: 120000.0, max: 0.7),
     presets: [
         (
             name: "earthlike",
             planet_radius_m: 6360000.0,
             atmosphere_height_m: 60000.0,
-            rayleigh_scattering: (5.8e-6, 13.5e-6, 33.1e-6),
+            // Coefficients are for the display's red, green and blue bands, centred
+            // near 610, 545 and 450 nm, not for single lines at 680/550/440 nm.
+            // Rayleigh: 13.5e-6 at 550 nm scaled by wavelength^-4. Ozone: the
+            // Chappuis band peaks near 600 nm, inside the red band, so red is
+            // absorbed slightly more than green. With the 680 nm values twilight
+            // kept too much red and lost green: pink and purple where a real sky
+            // goes yellow, then blue.
+            rayleigh_scattering: (8.9e-6, 14.0e-6, 30.1e-6),
             rayleigh_scale_height_m: 8000.0,
             mie_scattering: (3.0e-6, 3.0e-6, 3.0e-6),
             mie_absorption: (0.0, 0.0, 0.0),
             mie_scale_height_m: 1200.0,
             mie_g: 0.76,
-            ozone_absorption: (0.650e-6, 1.881e-6, 0.085e-6),
+            ozone_absorption: (2.49e-6, 1.81e-6, 0.20e-6),
             ozone_center_m: 25000.0,
             ozone_width_m: 15000.0,
+        ),
+        // The home planet is 1/300 of Earth's size, so its air is 3 km deep. Scale
+        // heights are 1/20 of earthlike and Rayleigh and ozone 20 times earthlike,
+        // which keeps the optical depth straight up equal to Earth's.
+        (
+            name: "home_planet",
+            planet_radius_m: 30558.0,
+            atmosphere_height_m: 3000.0,
+            rayleigh_scattering: (178.0e-6, 280.0e-6, 602.0e-6),
+            rayleigh_scale_height_m: 400.0,
+            mie_scattering: (30.0e-6, 30.0e-6, 30.0e-6),
+            mie_absorption: (0.0, 0.0, 0.0),
+            mie_scale_height_m: 120.0,
+            mie_g: 0.76,
+            ozone_absorption: (49.8e-6, 36.2e-6, 4.0e-6),
+            ozone_center_m: 1250.0,
+            ozone_width_m: 750.0,
         ),
         // Amber-violet sky: a flatter Rayleigh spectrum (heavier gas, less blue
         // bias), dense forward-scattering haze that absorbs blue so low sun goes

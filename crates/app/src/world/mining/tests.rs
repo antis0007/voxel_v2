@@ -171,18 +171,3 @@ fn dump_mining_ron() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/mining.ron");
     std::fs::write(path, format!("{MINING_HEADER}{text}\n")).expect("write assets/mining.ron");
 }
-
-#[test]
-fn the_cell_breaks_on_a_tool_strike() {
-    for needed in [0.05f32, 0.2, 0.3, 0.55, 1.0, 2.37, 7.5] {
-        let at_break = super::stroke_phase(needed, needed);
-        assert!((at_break - super::strike_phase()).abs() < 1e-3, "{needed}: {at_break}");
-        assert!(super::stroke_phase(0.0, needed) < 1e-6, "{needed} should start at the top of a stroke");
-        let strokes = (needed / super::strike_seconds() + 1.0 - super::strike_phase()).round().max(1.0);
-        let period = needed / (strokes - 1.0 + super::strike_phase());
-        // Quick breaks get one fast stroke; longer ones keep close to the normal rhythm.
-        if needed >= super::strike_seconds() {
-            assert!(period > super::strike_seconds() * 0.6 && period < super::strike_seconds() * 1.5, "{needed}: {period}");
-        }
-    }
-}

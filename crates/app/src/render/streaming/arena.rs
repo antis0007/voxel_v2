@@ -2,7 +2,7 @@
 //! A mesh owns an `ArenaLease`; dropping the lease returns its ranges through a
 //! channel that the arena drains once per frame, after the previous submit, so a
 //! freed range is never rewritten while an unsubmitted draw still reads it.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -94,6 +94,7 @@ impl MeshArena {
         if mesh.indices.is_empty() {
             return Ok(None);
         }
+        crate::mesh::packed_quad::record_upload(mesh);
         let vertex_bytes = std::mem::size_of_val(mesh.vertices.as_slice()) as u64;
         let index_bytes = std::mem::size_of_val(mesh.indices.as_slice()) as u64;
         self.alloc(device, vertex_bytes, index_bytes).map(Some).ok_or(())
@@ -179,6 +180,40 @@ impl MeshArena {
     pub(super) fn used_bytes(&self) -> u64 {
         self.pages.iter().map(|p| p.vertex_alloc.used() + p.index_alloc.used()).sum()
     }
+
+    /// Read-only fill and fragmentation over every page's vertex and index
+    /// allocator. Uses existing bookkeeping; never allocates GPU memory.
+    pub(super) fn fill_stats(&self) -> ArenaFill {
+        let mut fill = ArenaFill { capacity_bytes: self.capacity_bytes(), ..ArenaFill::default() };
+        for alloc in self.pages.iter().flat_map(|p| [&p.vertex_alloc, &p.index_alloc]) {
+            fill.live_bytes += alloc.used();
+            fill.free_bytes += alloc.capacity().saturating_sub(alloc.used());
+            fill.free_runs += alloc.free_runs();
+            fill.largest_free_bytes = fill.largest_free_bytes.max(alloc.largest_free());
+        }
+        fill
+    }
+}
+
+/// Mesh arena fill readout for the `streaming` inspect section.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ArenaFill {
+    pub capacity_bytes: u64,
+    pub live_bytes: u64,
+    pub free_bytes: u64,
+    pub free_runs: u64,
+    pub largest_free_bytes: u64,
+}
+
+impl ArenaFill {
+    /// 1 - largest free run / total free bytes; 0 when nothing is free.
+    pub fn fragmentation(&self) -> f64 {
+        if self.free_bytes == 0 {
+            0.0
+        } else {
+            (1.0 - self.largest_free_bytes as f64 / self.free_bytes as f64).clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// First-fit sub-allocator over one buffer. Sizes round up to `align`, so every
@@ -192,14 +227,39 @@ pub(super) struct RangeAllocator {
     largest_free_bound: u64,
     /// Free ranges, offset -> length; neighbours are always coalesced.
     free: BTreeMap<u64, u64>,
+    /// Free offsets binned by floor(log2(length)); lowest offset first per bin.
+    bins: Vec<BTreeSet<u64>>,
 }
 
 impl RangeAllocator {
     pub(super) fn new(capacity: u64, align: u64) -> Self {
         let align = align.max(1);
         let capacity = capacity / align * align;
-        let free = if capacity > 0 { BTreeMap::from([(0, capacity)]) } else { BTreeMap::new() };
-        Self { capacity, align, used: 0, largest_free_bound: capacity, free }
+        let mut a = Self {
+            capacity,
+            align,
+            used: 0,
+            largest_free_bound: capacity,
+            free: BTreeMap::new(),
+            bins: (0..64).map(|_| BTreeSet::new()).collect(),
+        };
+        if capacity > 0 {
+            a.put_free(0, capacity);
+        }
+        a
+    }
+
+    fn put_free(&mut self, offset: u64, len: u64) {
+        self.free.insert(offset, len);
+        self.bins[len.ilog2() as usize].insert(offset);
+    }
+
+    fn take_free(&mut self, offset: u64) -> u64 {
+        let len = self.free.remove(&offset).unwrap_or(0);
+        if len > 0 {
+            self.bins[len.ilog2() as usize].remove(&offset);
+        }
+        len
     }
 
     fn round(&self, size: u64) -> u64 {
@@ -215,17 +275,31 @@ impl RangeAllocator {
             return None;
         }
         let size = self.round(size);
-        let mut largest = 0;
-        let Some((&offset, &len)) = self.free.iter().find(|(_, len)| {
-            largest = largest.max(**len);
-            **len >= size
-        }) else {
-            self.largest_free_bound = largest;
+        let class = size.ilog2() as usize;
+        let fit = |o: &u64| self.free.get(o).filter(|l| **l >= size).map(|l| (*l, *o));
+        // Bounded: only the first 64 offsets of the exact class are examined.
+        let mut found = self.bins[class].iter().take(64).filter_map(fit).min().map(|(_, o)| o);
+        if found.is_none() {
+            // Smallest of the first 32 offsets in the nearest larger bin (bounded scan).
+            found = self.bins[class + 1..].iter().find(|b| !b.is_empty()).and_then(|b| {
+                b.iter()
+                    .take(32)
+                    .filter_map(|o| self.free.get(o).map(|l| (*l, *o)))
+                    .min()
+                    .map(|(_, o)| o)
+            });
+        }
+        if found.is_none() {
+            // Exhaustive same-class scan keeps a bounded miss from reporting a full arena.
+            found = self.bins[class].iter().filter_map(fit).min().map(|(_, o)| o);
+        }
+        let Some(offset) = found else {
+            self.largest_free_bound = self.largest_free();
             return None;
         };
-        self.free.remove(&offset);
+        let len = self.take_free(offset);
         if len > size {
-            self.free.insert(offset + size, len - size);
+            self.put_free(offset + size, len - size);
         }
         self.used += size;
         Some(offset)
@@ -238,29 +312,37 @@ impl RangeAllocator {
         if let Some((&prev, &prev_len)) = self.free.range(..offset).next_back()
             && prev + prev_len == offset
         {
-            self.free.remove(&prev);
+            self.take_free(prev);
             start = prev;
             len += prev_len;
         }
-        if let Some(next_len) = self.free.remove(&(offset + size)) {
-            len += next_len;
+        if self.free.contains_key(&(offset + size)) {
+            len += self.take_free(offset + size);
         }
-        self.free.insert(start, len);
+        self.put_free(start, len);
         self.used -= size;
         self.largest_free_bound = self.largest_free_bound.max(len);
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Number of coalesced free ranges.
+    pub(super) fn free_runs(&self) -> u64 {
+        self.free.len() as u64
+    }
+
     pub(super) fn used(&self) -> u64 {
         self.used
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Exact largest free range: only the highest non-empty size class is scanned.
     pub(super) fn largest_free(&self) -> u64 {
-        self.free.values().copied().max().unwrap_or(0)
+        self.bins
+            .iter()
+            .rev()
+            .find(|b| !b.is_empty())
+            .and_then(|b| b.iter().filter_map(|o| self.free.get(o)).max().copied())
+            .unwrap_or(0)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn capacity(&self) -> u64 {
         self.capacity
     }

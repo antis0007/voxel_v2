@@ -3,8 +3,9 @@ struct AtmosphereRuntime {
     // y: renderer debug surface
     // z/w: current output surface dimensions
     mode_debug_surface : vec4<u32>,
-    // x: max transmittance LUT altitude in meters
+    // x: max transmittance LUT altitude in meters (height of the solved air)
     // y: reciprocal altitude scale
+    // z: radius of the solved planet in meters
     transmittance_params  : vec4<f32>,
 };
 
@@ -30,6 +31,16 @@ const SKY_PROBE_ANTISOLAR_HORIZON  : u32 = 4u;
 const SKY_PROBE_LOW_SOLAR          : u32 = 5u;
 const SKY_PROBE_OPPOSITE_SUN       : u32 = 6u;
 @group(2) @binding(6) var<uniform> sky_probe : SkyProbe;
+
+// Radius the transport tables were solved on (assets/atmosphere.ron).
+fn atmosphere_planet_radius() -> f32 {
+    return atmosphere_runtime.transmittance_params.z;
+}
+
+// How far the horizon dips below level at `altitude_m`, in radians for small dips.
+fn atmosphere_horizon_dip(altitude_m: f32) -> f32 {
+    return sqrt(2.0 * max(altitude_m, 0.0) / atmosphere_planet_radius());
+}
 
 fn sky_probe_term(index: u32) -> vec3<f32> {
     return sky_probe.terms[index].xyz;
@@ -130,6 +141,17 @@ fn sample_atmosphere_transmittance_lut(sun_height: f32, altitude_m: f32) -> vec3
     );
 }
 
+// Solar irradiance the sky table is solved for. Must equal SKY_SUN_IRRADIANCE in
+// atmosphere_lut_generation.wgsl (a separate shader module, so it cannot be shared).
+const ATMOSPHERE_SUN_IRRADIANCE: f32 = 8.0;
+
+// Twilight camera adaptation, stored in the sky-view table's alpha by
+// generate_sky_view_lut. Anything lit by the sun directly (the disc, clouds)
+// multiplies by this so it brightens by the same factor as the dome.
+fn atmosphere_adaptation_gain() -> f32 {
+    return max(textureLoad(atmosphere_sky_view_lut, vec2<i32>(0, 0), 0).a, 1.0);
+}
+
 fn sample_atmosphere_sky_view_lut_at_uv(uv: vec2<f32>) -> vec3<f32> {
     return sample_atmosphere_texture_bilinear(atmosphere_sky_view_lut, uv).rgb;
 }
@@ -186,7 +208,8 @@ fn sample_atmosphere_aerial_perspective(view_dir: vec3<f32>, distance_m: f32, ma
     let azimuth = atan2(view_dir.x, view_dir.z);
     
     let u = fract(azimuth / ATMOSPHERE_TAU + 0.5 + 1.0);
-    let v = view_dir.y * 0.5 + 0.5;
+    // Signed-quadratic elevation mapping concentrates rows at the horizon.
+    let v = 0.5 + 0.5 * sign(view_dir.y) * sqrt(clamp(abs(view_dir.y), 0.0, 1.0));
     // Clouds extend beyond the terrain draw distance. The cubic depth mapping
     // spends more slices on near/mid terrain, where fog gradients are steep;
     // a square-root mapping put the first useful slice tens of metres away and

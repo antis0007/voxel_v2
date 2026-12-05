@@ -30,7 +30,7 @@ impl Cache {
         }
         let data = load()?;
         let bytes = std::mem::size_of_val(&data.chunk.blocks[..])
-            + std::mem::size_of_val(&data.chunk.light[..])
+            + data.chunk.light.allocated_bytes()
             + data.chunk.torches.capacity() * 32 + data.water.capacity() * 32;
         if bytes > MAX_BYTES { return Some(data); }
         self.entries.retain(|e| e.coord != coord);

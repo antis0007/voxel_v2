@@ -1,0 +1,20 @@
+{
+ "id": "swarm-a14-047",
+ "parity": [
+  "A14-047"
+ ],
+ "note": "overview op: gate_routes lists the first gate with 3 routes (physical/technical/magical classes) and gate_route_text is non-null.",
+ "steps": [
+  {
+   "op": "overview",
+   "expect": {
+    "gate_routes.0.gate": "Freight hall shutter",
+    "gate_routes.0.routes.0.class": "technical",
+    "gate_routes.0.routes.2.class": "magical",
+    "gate_route_text": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

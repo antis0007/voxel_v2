@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in2a0d2ecd",
+ "parity": [
+  "ENG-ARCH-IN2A0D2ECD"
+ ],
+ "note": "Planet terrain probe with seed+generator 736 and unconformity_cap_ab: expects applies true, switch_on false (default off), contact_share present.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 16,
+   "unconformity_cap_ab": true,
+   "expect": {
+    "unconformity_cap_ab.switch_on": false,
+    "unconformity_cap_ab.applies": true,
+    "unconformity_cap_ab.contact_share": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

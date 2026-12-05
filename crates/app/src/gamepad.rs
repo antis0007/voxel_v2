@@ -10,6 +10,36 @@ use glam::Vec2;
 use state::{PadEvent, PadState};
 use std::time::Instant;
 
+/// Menu navigation intents a pad edge can stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavKey { Up, Down, Left, Right, Activate, Back, TabNext, TabPrev }
+
+pub fn nav_event(b: PadButton) -> Option<NavKey> {
+    Some(match b {
+        PadButton::DPadUp => NavKey::Up,
+        PadButton::DPadDown => NavKey::Down,
+        PadButton::DPadLeft => NavKey::Left,
+        PadButton::DPadRight => NavKey::Right,
+        PadButton::South => NavKey::Activate,
+        PadButton::East => NavKey::Back,
+        PadButton::RightBumper => NavKey::TabNext,
+        PadButton::LeftBumper => NavKey::TabPrev,
+        _ => return None,
+    })
+}
+
+/// Feeds `press` (pressed in order) then one stick sample into a fresh pad state.
+/// Returns the binding edges and the shaped look stick; no device involved.
+pub fn probe(press: &[PadButton], left: Vec2, right: Vec2) -> (Vec<(PadButton, bool)>, Vec2) {
+    let mut state = PadState::default();
+    let mut out = Vec::new();
+    for &b in press {
+        state.feed(PadEvent::Button(b, true), &mut out);
+    }
+    state.feed(PadEvent::Sticks { left, right }, &mut out);
+    (out, state.look())
+}
+
 /// Full-deflection turn rate at the default mouse sensitivity, radians per second.
 const LOOK_RATE: f32 = 3.0;
 const DEFAULT_MOUSE_SENSITIVITY: f32 = 0.0025;

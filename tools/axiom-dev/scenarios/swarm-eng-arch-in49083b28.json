@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in49083b28",
+ "parity": [
+  "ENG-ARCH-IN49083B28"
+ ],
+ "note": "emote_state reports hand_pose.enabled false by default (after reset), proving the saved toggle's default-off state.",
+ "steps": [
+  {
+   "op": "emote_state",
+   "expect": {
+    "hand_pose.enabled": false
+   }
+  }
+ ]
+}

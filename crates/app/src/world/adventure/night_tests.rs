@@ -176,6 +176,7 @@ fn simulate(level: Difficulty, nights: u32) -> (IVec3, usize, usize) {
         set_time(&mut w, MIDNIGHT + night as f32 * 1e-3);
         for _ in 0..600 {
             super::super::tick(&mut w, &mut player, crate::simulation::STEP_SECONDS, false, false, false);
+            w.adventure.wait_for_encounter_placement();
             let a = &w.adventure;
             at_site = at_site.max(a.enemies.iter().filter(|e| e.site == site).count());
             hostiles = hostiles.max(a.enemies.iter().filter(|e| hostile(e)).count());

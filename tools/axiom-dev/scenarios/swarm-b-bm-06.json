@@ -1,0 +1,71 @@
+{
+ "id": "swarm-b-bm-06",
+ "parity": [
+  "B-BM-06"
+ ],
+ "note": "chip_action_probe: two inputs (mana 3, fabricator room 4) fire in id order and sum to level 7; threshold 4 fires only the room input; sum clamps at 15.",
+ "steps": [
+  {
+   "op": "chip_action_probe",
+   "inputs": [
+    [
+     2,
+     4
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "threshold": 1,
+   "expect": {
+    "level": 7,
+    "fired": {
+     "eq": [
+      1,
+      2
+     ]
+    }
+   }
+  },
+  {
+   "op": "chip_action_probe",
+   "inputs": [
+    [
+     2,
+     4
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "threshold": 4,
+   "expect": {
+    "level": 7,
+    "fired": {
+     "eq": [
+      2
+     ]
+    }
+   }
+  },
+  {
+   "op": "chip_action_probe",
+   "inputs": [
+    [
+     1,
+     12
+    ],
+    [
+     2,
+     9
+    ]
+   ],
+   "threshold": 1,
+   "expect": {
+    "level": 15
+   }
+  }
+ ]
+}

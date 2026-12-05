@@ -20,11 +20,9 @@ pub fn pack(cards: &[u32]) -> Option<u64> {
     if cards.is_empty() || cards.len() > MAX_CARDS || cards.iter().any(|&card| card as u64 >= NO_CARD) {
         return None;
     }
-    let mut word = u64::MAX;
-    for (index, &card) in cards.iter().enumerate() {
-        let shift = index * 8;
-        word = (word & !(NO_CARD << shift)) | ((card as u64) << shift);
-    }
+    let word = cards.iter().zip((0..MAX_CARDS).map(|slot| slot * 8)).fold(u64::MAX, |word, (&card, shift)| {
+        (word & !(NO_CARD << shift)) | ((card as u64) << shift)
+    });
     Some(word)
 }
 

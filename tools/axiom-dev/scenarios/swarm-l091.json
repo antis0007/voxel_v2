@@ -1,0 +1,35 @@
+{
+ "id": "swarm-l091",
+ "parity": [
+  "L091"
+ ],
+ "note": "perks op: set xp 100, buy perk0 (30xp) ok, mask 1, drain 10; buying perk2 fails for low xp; buying perk0 again fails",
+ "steps": [
+  {
+   "op": "perks",
+   "xp": 100,
+   "buy": 0,
+   "expect": {
+    "bought": true,
+    "mask": 1,
+    "total_drain_pct": 10
+   }
+  },
+  {
+   "op": "perks",
+   "buy": 2,
+   "expect": {
+    "bought": false,
+    "mask": 1
+   }
+  },
+  {
+   "op": "perks",
+   "buy": 0,
+   "expect": {
+    "bought": false,
+    "mask": 1
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-l10",
+ "parity": [
+  "ENG-ARCH-L10"
+ ],
+ "note": "observe replies benchmark_profile; headless default run without --benchmark-profile=integrated must report 'default'.",
+ "steps": [
+  {
+   "op": "observe",
+   "expect": {
+    "benchmark_profile": "default"
+   }
+  }
+ ]
+}

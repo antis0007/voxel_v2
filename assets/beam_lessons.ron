@@ -1,0 +1,3 @@
+[
+    (id: "beam_escape_basic", label_key: "lesson.beam_escape", beam_kind: "particle_beam", containment_block: "containment_wall", escape_ticks_max: 40, heat_per_tick_j: 1200, dose_per_tick_usv: 3, readout_unit: "uSv"),
+]

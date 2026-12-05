@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-inbabc5ecb",
+ "parity": [
+  "ENG-ARCH-INBABC5ECB"
+ ],
+ "note": "chunk_memory sets the ground-detail distance LOD switch, then checks the enabled flag and that the distance_lod_ab A/B reports chunks and full bytes. Paths use the mesh_build_bytes prefix.",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "ground_detail_distance_lod": true,
+   "distance_lod_ab_radius": 2,
+   "expect": {
+    "mesh_build_bytes.ground_detail_distance_lod.enabled": true,
+    "mesh_build_bytes.distance_lod_ab.chunks": {
+     "gt": 0
+    },
+    "mesh_build_bytes.distance_lod_ab.full_bytes": {
+     "gt": 0
+    },
+    "mesh_build_bytes.distance_lod_ab.thinned_saved_bytes": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

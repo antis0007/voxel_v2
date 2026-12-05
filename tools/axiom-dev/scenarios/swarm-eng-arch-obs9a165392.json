@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs9a165392",
+ "parity": [
+  "ENG-ARCH-OBS9A165392"
+ ],
+ "note": "switches op reply gains max_value_len (longest captured VOXEL_* value). Compiles; not run; not measured by me.",
+ "steps": [
+  {
+   "op": "switches",
+   "names": [
+    "VOXEL_LEAN_SHADING"
+   ],
+   "expect": {
+    "requested": 1,
+    "max_value_len": {
+     "ge": 0
+    },
+    "total_set": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

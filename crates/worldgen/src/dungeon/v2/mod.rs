@@ -25,16 +25,18 @@ mod gallery;
 mod index;
 mod job;
 mod kit;
+pub mod climb;
 mod landmark;
 mod maze;
 mod outline;
 mod passage;
 mod plan;
+pub mod purpose;
 pub mod quest;
 mod ruin;
 mod siting;
 pub mod sprawl;
-mod starry;
+pub(super) mod starry;
 mod treasure;
 #[cfg(test)]
 mod tests;
@@ -201,10 +203,36 @@ pub struct Corr {
     pub pointed: bool,
     /// Loose fill across the passage (a sealed or caved-in door).
     pub plug: Option<B>,
+    /// Generator 699: a bronze climb halfway along (`climb`). A passage that
+    /// rises a level has no ramp and steps at the bronze; a level passage
+    /// keeps its floor and carries a bronze barrier.
+    pub climb: bool,
 }
 
 impl Corr {
+    /// On a climb passage: metres past the near bronze face. A step's face
+    /// stands halfway along, facing the lower end; a barrier is centred there.
+    pub fn past_cliff(&self, x: f32, z: f32) -> Option<f32> {
+        let shape = climb::shape(self)?;
+        let c = if self.along_x { x } else { z };
+        let d = c - (self.a0 + self.a1) * 0.5;
+        let toward_upper = (self.fb >= self.fa) == (self.a1 >= self.a0);
+        Some(if toward_upper { d } else { -d } + if shape.step { 0.0 } else { climb::TOP * 0.5 })
+    }
+    /// The climb's own space: shafts, bronze and the headroom over a crest.
+    fn in_tower(&self, m: Vec3, pad: f32) -> bool {
+        climb::shape(self).is_some_and(|s| {
+            self.past_cliff(m.x, m.z).is_some_and(|d| d >= -climb::SHAFT - pad && d < s.end + pad)
+                && m.y >= s.lo - 1.0 - pad
+                && m.y < s.roof + 1.0 + pad
+        })
+    }
     pub fn floor_at(&self, x: f32, z: f32) -> f32 {
+        if let Some(d) = self.past_cliff(x, z)
+            && (self.fb - self.fa).abs() >= climb::MIN_RISE
+        {
+            return if d >= 0.0 { self.hi() } else { self.lo() };
+        }
         let c = if self.along_x { x } else { z };
         let span = self.a1 - self.a0;
         let t = if span.abs() < 1e-3 { 0.0 } else { ((c - self.a0) / span).clamp(0.0, 1.0) };
@@ -218,17 +246,18 @@ impl Corr {
     }
     fn inside(&self, m: Vec3) -> bool {
         m.x >= self.x0 && m.x < self.x1 && m.z >= self.z0 && m.z < self.z1
-            && m.y >= self.lo() - 1.0 && m.y < self.hi() + self.h + 1.0
+            // A barrier's headroom stands above the passage's own band.
+            && (self.climb || (m.y >= self.lo() - 1.0 && m.y < self.hi() + self.h + 1.0))
             && {
                 let f = self.floor_at(m.x, m.z);
-                m.y >= f - 1.0 && m.y < f + self.h + 1.0
+                (m.y >= f - 1.0 && m.y < f + self.h + 1.0) || self.in_tower(m, 0.0)
             }
     }
     fn in_shell(&self, m: Vec3) -> bool {
         let pad = 1.0;
         m.x >= self.x0 - pad && m.x < self.x1 + pad && m.z >= self.z0 - pad && m.z < self.z1 + pad && {
             let f = self.floor_at(m.x, m.z);
-            m.y >= f - 1.0 - pad && m.y < f + self.h + 1.0 + pad
+            (m.y >= f - 1.0 - pad && m.y < f + self.h + 1.0 + pad) || self.in_tower(m, pad)
         }
     }
 }
@@ -271,6 +300,7 @@ pub struct Complex {
     pub min: Vec3,
     pub max: Vec3,
     pub index: Index,
+    pub(super) astral_link: std::cell::OnceCell<Option<super::AstralLink>>,
 }
 
 impl Complex {
@@ -367,7 +397,7 @@ impl Complex {
         let mut best = 0.0f32;
         for r in self.rooms.iter().filter(|r| r.kind == Kind::Orrery) {
             let fy = p.y - r.floor;
-            if fy < -0.5 || fy > r.top() {
+            if fy < -r.sub() - 0.5 || fy > r.top() {
                 continue;
             }
             let inset = (p.x - r.x0).min(r.x1 - p.x).min(p.z - r.z0).min(r.z1 - p.z);
@@ -375,6 +405,12 @@ impl Complex {
             best = best.max(t * t * (3.0 - 2.0 * t));
         }
         best
+    }
+
+    pub fn shrine_at(&self, p: Vec3) -> bool {
+        self.rooms.iter().any(|r| r.kind == Kind::Shrine && r.inside(p)
+            && (r.floor..r.floor + r.top()).contains(&p.y)
+            && outline::depth(r, p.x - r.x0, p.z - r.z0) > 0.0)
     }
 }
 /// Extra side-room chests change generated blocks and require a new world.

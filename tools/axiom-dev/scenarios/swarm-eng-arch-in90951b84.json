@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in90951b84",
+ "parity": [
+  "ENG-ARCH-IN90951B84"
+ ],
+ "note": "Opt-in cloud step tier: per-tier mean cloud/frame GPU ms in telemetry per_tier. Default identical. View-64 cloud/frame GPU ms per tier NOT measured; owner must A/B.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "pipelines"
+   ],
+   "expect": {
+    "pipelines.cloud_step_tier.enabled": false,
+    "pipelines.cloud_step_tier.tier": 0,
+    "pipelines.cloud_step_tier.per_tier.0.frames": 0
+   }
+  }
+ ]
+}

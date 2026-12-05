@@ -1,0 +1,8 @@
+# Stub written by the swarm health gate: src/ existed without a manifest.
+# Replace with the real manifest.
+[package]
+name = "engine_factory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

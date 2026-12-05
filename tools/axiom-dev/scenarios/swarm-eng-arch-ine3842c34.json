@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-ine3842c34",
+ "parity": [
+  "ENG-ARCH-INE3842C34"
+ ],
+ "note": "Planet terrain probe with an explicit seed (no Planet world needed) runs pop_up_wedge_ab and expects applies true and a changed high_digest.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "radius_m": 512,
+   "step_m": 16,
+   "pop_up_wedge_ab": true,
+   "expect": {
+    "pop_up_wedge_ab.applies": true,
+    "pop_up_wedge_ab.delta.high_digest_changed": true,
+    "pop_up_wedge_ab.delta.identical": false
+   }
+  }
+ ]
+}

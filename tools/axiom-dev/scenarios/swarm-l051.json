@@ -1,0 +1,24 @@
+{
+ "id": "swarm-l051",
+ "parity": [
+  "L051"
+ ],
+ "note": "bin_network on an empty spot reports stored_total 0 and the '0 items stored in total' line.",
+ "steps": [
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "stored_total": 0,
+    "members": 0,
+    "lines": {
+     "has": "0 items stored in total"
+    }
+   }
+  }
+ ]
+}

@@ -37,6 +37,7 @@ pub(super) struct Segment {
     pub rb: f32,
     pub y_min: f32,
     pub y_max: f32,
+    pub twig: bool,
 }
 
 /// One foliage mass: an ellipsoid stretched along `axis` (the twig that
@@ -67,6 +68,13 @@ struct Vine {
     top: IVec3,
     bottom_y: i32,
     block: BlockId,
+    /// Gate 703 curtain: columns `first..first + 8` along `across` that hang,
+    /// one bit each, with the cells each column's hem stops short. A plain
+    /// vine is the single column at offset 0 (`first` 0, `columns` 1).
+    across: IVec3,
+    first: i8,
+    columns: u8,
+    hems: [u8; 8],
 }
 
 #[derive(Clone, Copy)]
@@ -105,6 +113,12 @@ pub(super) struct Structure {
     pub relief: Option<Relief>,
     pub sag_seed: u32,
     pub detailed_lobes: bool,
+    pub faceted_lobes: bool,
+    pub palm_fronds: bool,
+    pub palm_blades: bool,
+    pub leafless: bool,
+    /// Gate 716: three coconut clusters hung under the crownshaft (metres, radius).
+    pub coconuts: Option<([Vec3; 3], f32)>,
     pub buttresses: [Option<Buttress>; 5],
     vines: [Option<Vine>; 6],
     vine_draw: Option<grow::Draw>,
@@ -114,6 +128,35 @@ pub(super) enum Hit {
     Wood,
     Leaf,
     Air,
+}
+
+/// One interval of a palm midrib in world metres.
+#[derive(Clone, Copy)]
+pub struct PalmSegment {
+    pub start: Vec3,
+    pub end: Vec3,
+    pub width: f32,
+    pub index: usize,
+}
+
+pub(crate) fn palm_segments(cfg: &WorldSampleConfig, t: &TreeProfile) -> Vec<PalmSegment> {
+    if t.form != super::TreeForm::RainforestPalm
+        || cfg.generator_version < engine_voxel::PALM_SPECIES_GENERATOR {
+        return Vec::new();
+    }
+    let origin = (IVec3::new(t.anchor_x, t.ground_y, t.anchor_z).as_vec3() + 0.5)
+        * cfg.voxel_meters();
+    with(cfg, t, |s, _| {
+        s.groups[1..s.group_count].iter().flat_map(|g| {
+            s.clusters[g.clusters.0 as usize..g.clusters.1 as usize].iter().enumerate()
+                .map(|(index, l)| PalmSegment {
+                    start: origin + l.c - l.axis * l.r.x,
+                    end: origin + l.c + l.axis * l.r.x,
+                    width: l.r.z,
+                    index,
+                })
+        }).collect()
+    })
 }
 
 /// One crown mass for the far proxy: an axis-aligned ellipsoid in metres
@@ -145,6 +188,11 @@ impl Structure {
             relief: None,
             sag_seed: 0,
             detailed_lobes: false,
+            faceted_lobes: false,
+            palm_fronds: false,
+            palm_blades: false,
+            leafless: false,
+            coconuts: None,
             buttresses: [None; 5],
             vines: [None; 6],
             vine_draw: None,
@@ -159,10 +207,20 @@ impl Structure {
         &self.clusters[..self.cluster_count]
     }
 
+    fn cluster_extent(&self, l: &Cluster) -> Vec3 {
+        if self.palm_fronds {
+            l.axis.abs() * l.r.x + l.side.abs() * l.r.z + Vec3::splat(l.r.y)
+        } else {
+            Vec3::splat(l.r.max_element() * LEAF_REACH + self.outset())
+        }
+    }
+
     /// Outermost leaf, metres from the anchor axis.
     pub fn reach(&self) -> f32 {
-        let out = self.outset();
-        let leaves = self.clusters().iter().map(|l| l.c.xz().length() + l.r.max_element() * LEAF_REACH + out);
+        let leaves = self.clusters().iter().map(|l| {
+            let extent = self.cluster_extent(l);
+            l.c.xz().length() + if self.palm_fronds { extent.xz().length() } else { extent.x }
+        });
         let wood = self.segments[..self.segment_count]
             .iter()
             .map(|s| (s.a.xz().length() + s.ra).max(s.b.xz().length() + s.rb));
@@ -172,8 +230,16 @@ impl Structure {
 
     /// Highest leaf, metres above the anchor's ground voxel.
     pub fn top(&self) -> f32 {
-        let out = self.outset();
-        self.clusters().iter().map(|l| l.c.y + l.r.max_element() * LEAF_REACH + out).fold(0.0, f32::max)
+        if self.leafless {
+            return self.wood_top();
+        }
+        self.clusters().iter().map(|l| l.c.y + self.cluster_extent(l).y).fold(0.0, f32::max)
+    }
+
+    fn wood_top(&self) -> f32 {
+        self.segments[..self.segment_count].iter().map(|s| {
+            (s.a.y + s.ra).max(s.b.y + s.rb)
+        }).fold(0.0, f32::max)
     }
 
     /// Squared normalised distance from `q` to this cluster and its smallest
@@ -181,6 +247,29 @@ impl Structure {
     /// undersides share one curve.
     fn field(&self, l: &Cluster, q: Vec3, scale: f32, best: f32, sag: &mut Option<f32>) -> (f32, f32) {
         let d = q - l.c;
+        if self.palm_fronds {
+            // Consecutive pieces share a spine endpoint. Cover every voxel the
+            // spine crosses, including all cells incident to an edge or corner.
+            let along = d.dot(l.axis);
+            if self.palm_blades {
+                // Cover the connected ribbon, including every cell its edge
+                // crosses. From any covered cell, steps toward the nearest
+                // point on the ribbon only reduce the distance to it.
+                let beyond = (along.abs() - l.r.x).max(0.0);
+                let across = (d.dot(l.side).abs() - l.r.z).max(0.0);
+                let up = d.dot(l.up);
+                let distance = beyond * beyond + across * across + up * up;
+                return (if distance <= 0.75 * scale * scale { 0.0 } else { f32::MAX }, scale);
+            }
+            let offset = d - l.axis * along.clamp(-l.r.x, l.r.x);
+            if offset.length_squared() <= 0.75 * scale * scale {
+                return (0.0, scale);
+            }
+            let across = offset.dot(l.side) / l.r.z;
+            let vertical = offset.dot(l.up) / l.r.y;
+            let beyond = (along.abs() - l.r.x).max(0.0) / l.r.y;
+            return (across * across + vertical * vertical + beyond * beyond, l.r.y);
+        }
         // Coarse grids widen small masses to a voxel, as the wood floor does,
         // so a twig's leaves never vanish into one empty cell.
         let r = l.r.max(Vec3::splat(scale * MIN_LEAF_VOXELS));
@@ -199,7 +288,9 @@ impl Structure {
             });
             ry *= (0.50 + 0.50 * l.density) * (0.70 + 0.45 * n);
         }
-        let f = along + (u / ry).powi(2) + across;
+        let f = if self.faceted_lobes {
+            foliage::faceted_field(Vec3::new(a / r.x, u / ry, s / r.z))
+        } else { along + (u / ry).powi(2) + across };
         (f, r.x.min(ry).min(r.z))
     }
 
@@ -226,7 +317,12 @@ impl Structure {
                         let k = (1.0 - q.y / self.flare_h).max(0.0);
                         r += s.ra * self.flare * k * k;
                     }
-                    if d <= r.max(floor) {
+                    let hit = if s.twig {
+                        d <= r || (d * d <= 0.7501 * scale * scale && twig_crosses_cell(q, scale, s))
+                    } else {
+                        d <= r.max(floor)
+                    };
+                    if hit {
                         return Hit::Wood;
                     }
                 }
@@ -260,7 +356,9 @@ impl Structure {
             }
             let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
             for l in clusters {
-                let r = if self.detailed_lobes {
+                let r = if self.palm_fronds {
+                    self.cluster_extent(l)
+                } else if self.detailed_lobes {
                     let along = l.axis * l.r.x;
                     let up = l.side.cross(l.axis) * l.r.y;
                     let across = l.side * l.r.z;
@@ -280,10 +378,40 @@ impl Structure {
 
     fn vine(&self, local: IVec3) -> BlockId {
         self.vines.iter().flatten().find(|vine| {
-            local.x == vine.top.x && local.z == vine.top.z
-                && (vine.bottom_y..=vine.top.y).contains(&local.y)
+            let d = local - vine.top;
+            let along = d.x * vine.across.x + d.z * vine.across.z;
+            // The cell lies on the curtain's line: no offset off the `across` axis.
+            if d.x != along * vine.across.x || d.z != along * vine.across.z {
+                return false;
+            }
+            let column = along - vine.first as i32;
+            (0..8).contains(&column)
+                && vine.columns >> column & 1 == 1
+                && (vine.bottom_y + vine.hems[column as usize] as i32..=vine.top.y).contains(&local.y)
         }).map_or(BlockId::Air, |vine| vine.block)
     }
+}
+
+/// Intersect a thin twig with the closed voxel box. Edge- and corner-touching
+/// cells keep the tip face-connected when its radius is smaller than a voxel.
+fn twig_crosses_cell(q: Vec3, scale: f32, segment: &Segment) -> bool {
+    let half = scale * 0.5 + 1e-6;
+    let start = segment.a - q;
+    let delta = segment.b - segment.a;
+    let (mut enter, mut exit) = (0.0f32, 1.0f32);
+    for axis in 0..3 {
+        let d = delta[axis];
+        if d.abs() < 1e-6 {
+            if start[axis].abs() > half { return false; }
+            continue;
+        }
+        let a = (-half - start[axis]) / d;
+        let b = (half - start[axis]) / d;
+        enter = enter.max(a.min(b));
+        exit = exit.min(a.max(b));
+        if enter > exit { return false; }
+    }
+    true
 }
 
 type CacheKey = (WorldSampleConfig, i32, i32, i32, i32, i32, i32, i32, super::TreeForm);
@@ -306,7 +434,12 @@ fn with<R>(cfg: &WorldSampleConfig, t: &TreeProfile, f: impl FnOnce(&mut Structu
         if !matches!(entry, Some((k, _, _)) if *k == key) {
             let structure = Box::new(grow::build(cfg, t));
             let scale = cfg.voxel_meters();
-            let bounds = (structure.reach() + scale, structure.top() + 0.5 * scale);
+            let top_padding = if structure.palm_fronds { scale } else { 0.5 * scale };
+            let mut top = structure.top() + top_padding;
+            if cfg.generator_version >= engine_voxel::FINE_TREE_BRANCHES_GENERATOR {
+                top = top.max(structure.wood_top() + scale);
+            }
+            let bounds = (structure.reach() + scale, top);
             *entry = Some((key, structure, bounds));
         }
         let (_, structure, bounds) = entry.as_mut().unwrap();
@@ -319,11 +452,40 @@ pub(super) fn bounds(cfg: &WorldSampleConfig, t: &TreeProfile) -> (f32, f32) {
     with(cfg, t, |_, bounds| bounds)
 }
 
+/// Width of the authored bole; roots use a separate random stream.
+pub(super) fn root_radius(cfg: &WorldSampleConfig, tree: &TreeProfile) -> Option<f32> {
+    if !applies(cfg, tree) { return None; }
+    with(cfg, tree, |structure, _| {
+        structure.segments[..structure.segment_count].first().map(|segment| segment.ra)
+    })
+}
+
 /// Crown masses for the far proxy, metres relative to the ground voxel.
-pub(crate) fn visual(cfg: &WorldSampleConfig, t: &TreeProfile) -> ((f32, f32), [Lobe; MAX_GROUPS], usize) {
+pub(crate) fn visual(cfg: &WorldSampleConfig, t: &TreeProfile) -> ((f32, f32), [Lobe; MAX_GROUPS], usize, bool) {
     with(cfg, t, |s, bounds| {
         let (lobes, count) = s.lobes();
-        (bounds, lobes, count)
+        (bounds, lobes, count, s.leafless)
+    })
+}
+
+pub(crate) fn branches(cfg: &WorldSampleConfig, t: &TreeProfile, bare_only: bool) -> Vec<crate::TreeBranch> {
+    if !applies(cfg, t) || t.form == super::TreeForm::RainforestPalm { return Vec::new(); }
+    with(cfg, t, |s, _| {
+        if bare_only && !s.leafless { return Vec::new(); }
+        s.segments[..s.segment_count].iter().map(|s| crate::TreeBranch {
+            start: s.a, end: s.b, start_radius: s.ra, end_radius: s.rb,
+        }).collect()
+    })
+}
+
+pub(crate) fn leaf_clusters(cfg: &WorldSampleConfig, t: &TreeProfile) -> Vec<crate::TreeLeafCluster> {
+    if !applies(cfg, t) || t.form == super::TreeForm::RainforestPalm { return Vec::new(); }
+    let scale = cfg.voxel_meters();
+    with(cfg, t, |s, _| {
+        s.clusters().iter().map(|cluster| crate::TreeLeafCluster {
+            centre: cluster.c, axis: cluster.axis, side: cluster.side, up: cluster.up,
+            radii: cluster.r.max(Vec3::splat(scale * MIN_LEAF_VOXELS)),
+        }).collect()
     })
 }
 
@@ -338,11 +500,15 @@ pub(super) fn block(cfg: &WorldSampleConfig, t: &TreeProfile, p: IVec3) -> Block
         if q.y > top || q.xz().length_squared() > reach * reach {
             return BlockId::Air;
         }
-        let edge = if s.relief.is_none() { super::skeleton::edge(cfg, p, 137_121) } else { 0.5 };
+        let edge = if s.relief.is_none() && !s.palm_fronds { super::skeleton::edge(cfg, p, 137_121) } else { 0.5 };
         match s.sample(q, scale, edge) {
             Hit::Wood => BlockId::Log,
+            Hit::Leaf if s.palm_fronds => BlockId::PalmLeaves,
             Hit::Leaf if t.conifer => BlockId::PineLeaves,
             Hit::Leaf => BlockId::Leaves,
+            Hit::Air if s.coconuts.is_some_and(|(c, r)| c.iter().any(|c| c.distance_squared(q) <= r * r)) => {
+                BlockId::Coconut
+            }
             Hit::Air => {
                 if let Some(mut draw) = s.vine_draw.take() {
                     grow::hang_vines(s, cfg, t, &mut draw);

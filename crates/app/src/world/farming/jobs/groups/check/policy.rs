@@ -4,7 +4,7 @@ use anyhow::{Context,Result,ensure};
 pub(super) fn formed(goal:Goal) -> Result<State> {
     let mut s=State {enabled:true,..State::default()};
     for id in 0..4 {s.person(1,id);}
-    for p in s.people.values_mut() {p.belonging=90;p.autonomy=30;}
+    for id in 0..4 {if let Some(p)=s.people.get_mut(&id){p.belonging=90;p.autonomy=30;}}
     s.contact(0,1,0);s.contact(0,1,PERIOD);
     s.decide(0,PERIOD,Some(goal),false);
     ensure!(s.circles.is_empty() && s.offers.len() == 1,"Proposal assigned membership without recipient");
@@ -54,7 +54,10 @@ pub(super) fn run() -> Result<()> {
 
 fn edge_cases(goal:Goal,other:Goal) -> Result<()> {
     let mut s=State::default();for id in 0..3 {s.person(1,id);}
-    for p in s.people.values_mut() {p.belonging=90;p.autonomy=30;}
+    for id in 0..3 {
+        let p=s.people.get_mut(&id).context("Missing edge-case person")?;
+        p.belonging=90;p.autonomy=30;
+    }
     s.people.get_mut(&1).context("Missing refuser")?.belonging=0;
     s.people.get_mut(&1).context("Missing refuser")?.autonomy=100;
     for turn in 0..5 {s.contact(0,1,turn*PERIOD);}
@@ -69,7 +72,11 @@ fn edge_cases(goal:Goal,other:Goal) -> Result<()> {
     s.decide(1,2*STALE+1,Some(other),true);
     ensure!(s.goal(1) == Some(other),"Member did not independently renew project consent");
     let mut abandoned=formed(goal)?;
-    for p in abandoned.people.values_mut() {p.accepted_goal=None;p.autonomy=10;}
+    let mut ids:Vec<_>=abandoned.people.keys().copied().collect();ids.sort_unstable();
+    for id in ids {
+        let p=abandoned.people.get_mut(&id).context("Missing abandoned person")?;
+        p.accepted_goal=None;p.autonomy=10;
+    }
     abandoned.decide(0,2*STALE,Some(other),false);
     abandoned.decide(1,2*STALE+1,Some(other),false);
     ensure!(abandoned.circles.is_empty() && abandoned.valid(),"Expired goal stranded unconsenting members");

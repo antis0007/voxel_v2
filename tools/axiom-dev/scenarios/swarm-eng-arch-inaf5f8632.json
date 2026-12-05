@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inaf5f8632",
+ "parity": [
+  "ENG-ARCH-INAF5F8632"
+ ],
+ "note": "Cull reuse report adds mean{reused_us,dispatched_us,saved_us}: mean record µs per path, est. CPU saved. Flag-gated, default unchanged. NOT measured: view-64 stage time; check red in peer frame_pacer.r",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.gpu_cull_reuse.flag": false,
+    "culling.gpu_cull_reuse.mean.saved_us": {
+     "eq": null
+    }
+   }
+  }
+ ]
+}

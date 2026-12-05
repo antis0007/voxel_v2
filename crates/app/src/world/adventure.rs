@@ -4,28 +4,36 @@ use crate::audio::{Cue, Event as Sound};
 use crate::{mesh::models::Model, player::Player};
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
-mod bestiary;
+pub(crate) mod bestiary;
 pub use bestiary::drop_sources;
 mod robots;
 pub(crate) mod guard;
+mod behaviour;
 pub(crate) mod wildlife;
 mod enemy_presentation;
+pub(crate) use enemy_presentation::with_drawn_alpha;
+mod burning;
+pub mod claw_family;
 mod enemy_review;
 pub use enemy_review::camera as enemy_review_camera;
 pub use enemy_review::install as install_enemy_review;
 pub use enemy_review::arm as arm_enemy_review;
 pub use enemy_review::{input as enemy_review_input, casting as enemy_review_casting, automated as enemy_review_automated, manual as enemy_review_manual};
 pub use enemy_review::checkpoint as enemy_review_checkpoint;
-mod bosses;
+pub mod bosses;
 mod action;
 #[cfg(feature = "multiplayer")]
 mod network_combat;
 mod matron;
 mod conductors;
 mod thunderhen;
-mod habitat;
+pub(crate) mod habitat;
 mod fauna;
 mod monsters;
+mod marine;
+pub(crate) use marine::export_art as export_marine_art;
+#[allow(dead_code)]
+mod boss_states;
 mod engine;
 pub use engine::review::{install as install_ossuary_review, observe as observe_ossuary_review, input as ossuary_review_input, casting as ossuary_review_cast, automatic as ossuary_review_automatic, checkpoint as ossuary_review_checkpoint};
 mod glassweaver;
@@ -46,6 +54,8 @@ pub use spell_defs::{
     spell_kind_tag, spell_name, spell_recharge_delta, spell_spread_delta,
 };
 pub(crate) mod growth;
+#[allow(dead_code)]
+pub(crate) mod benthic;
 pub(crate) mod hunger;
 pub mod difficulty;
 pub mod death;
@@ -56,6 +66,7 @@ pub use quest::{QuestEntry, QuestId};
 mod rare_magic;
 pub mod reliquaries;
 mod rewards;
+pub(crate) use rewards::{dimension_can_enter, dimension_gates};
 pub mod resonance;
 pub(crate) mod spells;
 mod snapline;
@@ -88,6 +99,7 @@ pub mod affinity;
 pub mod buffs;
 mod night;
 mod burrowers;
+pub(crate) mod shark;
 mod hurled;
 mod spawn_safety;
 mod field_foes;
@@ -128,6 +140,9 @@ pub fn sword_recipe(tier: u32) -> &'static [(usize, u32)] {
     match tier {
         1 => &[(6, 128), (4, 64)],
         5 => &[(15, 192), (16, 64), (17, 64)],
+        6 => &[(15, 128), (23, 64), (17, 64), (19, 128)],
+        7 => &[(15, 128), (6, 64), (16, 64), (5, 128)],
+        8 => &[(15, 64), (4, 128), (18, 128), (13, 64)],
         _ => &[(15, 128), (16, 64)],
     }
 }
@@ -138,6 +153,9 @@ pub fn sword_name(tier: u32) -> &'static str {
         3 => "Cinderbrand",
         4 => "Winterglass",
         5 => "Kinetic maul",
+        6 => "Inferno Blade",
+        7 => "Stormglass Sabre",
+        8 => "Venomthorn",
         _ => "Unarmed",
     }
 }
@@ -196,90 +214,92 @@ fn zone_archetype(cfg: engine_worldgen::WorldSampleConfig, pos: Vec3) -> Option<
         .map(|z| z.layer.archetype)
 }
 pub fn enemy_name(kind: u32) -> &'static str {
+    if let Some(profile) = marine::profile(kind) { return profile.name; }
     if let Some(name) = bestiary::name(kind) {
         return name;
     }
+    if let Some(name) = bestiary::legacy(kind).and_then(|l| l.name.as_deref()) {
+        return name;
+    }
     match kind {
-        2 => "Arcane Wisp",
-        3 => "Burrow Beetle",
         6..=8 | tollkeeper::KIND | hall_warden::FURNACE | hall_warden::ASTRONOMER => bosses::name(kind),
-        9 => "Gravelback Colossus",
         _ => "Sanctum Guardian",
     }
 }
-fn is_boss(kind: u32) -> bool {
+pub(crate) fn is_boss(kind: u32) -> bool {
     matches!(kind, 6..=8 | tollkeeper::KIND | matron::KIND | thunderhen::KIND | hall_warden::FURNACE | hall_warden::ASTRONOMER)
+        || bestiary::species(kind).is_some_and(|s| s.boss)
 }
-fn enemy_health(kind: u32) -> f32 {
+/// Phase (0..=2) of the nearest living boss within `range_m`, from its health
+/// fraction, so music follows the same authoritative state the fight uses.
+/// Read-only list of live bosses: (kind, health, max health, phase), capped at 8.
+pub fn live_bosses(enemies: &[Enemy]) -> Vec<(u32, f32, f32, u8)> {
+    enemies.iter()
+        .filter(|e| e.health > 0.0 && is_boss(e.kind))
+        .take(8)
+        .map(|e| {
+            let max = enemy_health(e.kind).max(1.0);
+            (e.kind, e.health, max, engine_content::adventure_defs::boss_phase(e.health / max))
+        })
+        .collect()
+}
+pub fn boss_music_phase(enemies: &[Enemy], eye: Vec3, range_m: f32) -> Option<u8> {
+    enemies.iter()
+        .filter(|e| e.health > 0.0 && is_boss(e.kind) && e.pos.distance_squared(eye) < range_m * range_m)
+        .min_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)))
+        .map(|e| {
+            let frac = e.health / enemy_health(e.kind).max(1.0);
+            engine_content::adventure_defs::boss_phase(frac)
+        })
+}
+/// Kinds still authored in code (no bestiary row yet); named so no function matches bare numbers.
+const DEFAULT_ENEMY_HEALTH: f32 = 35.0;
+pub(crate) fn enemy_health(kind: u32) -> f32 {
+    if let Some(profile) = marine::profile(kind) { return profile.health; }
     if let Some(species) = bestiary::species(kind) {
         return species.health;
     }
-    match kind {
-        3 => 54.0,
-        9 => 210.0,
-        6..=8 | tollkeeper::KIND => bosses::health(kind),
-        _ => 35.0,
+    match bestiary::legacy(kind) {
+        Some(row) => row.health.unwrap_or_else(|| bosses::health(kind)),
+        None if kind == tollkeeper::KIND => bosses::health(kind),
+        None => DEFAULT_ENEMY_HEALTH,
     }
 }
 fn tall(kind: u32) -> bool {
-    bestiary::species(kind).map_or(matches!(kind, 9 | 6..=8 | tollkeeper::KIND), |s| s.tall)
+    bestiary::species(kind).map_or(
+        bestiary::legacy(kind).map_or(kind == tollkeeper::KIND, |l| l.tall),
+        |s| s.tall,
+    )
 }
 fn flying(kind: u32) -> bool {
-    bestiary::species(kind).map_or(matches!(kind, 2), |s| s.flying)
+    bestiary::species(kind).map_or_else(|| bestiary::legacy(kind).is_some_and(|l| l.flying), |s| s.flying)
 }
 fn brawler(kind: u32) -> bool {
-    bestiary::species(kind).map_or(matches!(kind, 3 | 9), |s| s.brawler)
+    bestiary::species(kind).map_or_else(|| bestiary::legacy(kind).is_some_and(|l| l.brawler), |s| s.brawler)
 }
 /// Drops the component of `v` along local up.
 // On the Manyfold shell up is radial, so world XZ flattening loses the player.
-fn along_floor(up: Vec3, v: Vec3) -> Vec3 {
-    if up.dot(Vec3::Y) > 0.999 {
-        Vec3::new(v.x, 0.0, v.z)
-    } else {
-        v - up * v.dot(up)
-    }
-}
-/// World-space heading for a yaw measured in the local up frame.
-fn yaw_forward(up: Vec3, yaw: f32) -> Vec3 {
-    let local = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
-    if up.dot(Vec3::Y) > 0.999 {
-        local
-    } else {
-        Quat::from_rotation_arc(Vec3::Y, up) * local
-    }
-}
-/// Yaw in the local up frame that faces world direction `v`.
-fn local_yaw(up: Vec3, v: Vec3) -> f32 {
-    let flat = if up.dot(Vec3::Y) > 0.999 { v } else { Quat::from_rotation_arc(up, Vec3::Y) * v };
-    (-flat.x).atan2(-flat.z)
-}
-pub fn mastery(clears: usize) -> u32 {
-    if clears >= 7 {
-        3
-    } else if clears >= 3 {
-        2
-    } else if clears >= 1 {
-        1
-    } else {
-        0
-    }
-}
-pub fn rank_name(rank: u32) -> &'static str {
-    match rank {
-        0 => "Wayfarer",
-        1 => "Delver",
-        2 => "Runekeeper",
-        _ => "Arcanist",
-    }
-}
+use engine_content::adventure_defs::{along_floor, local_yaw, yaw_forward};
+pub use engine_content::adventure_defs::{mastery, rank_name};
 #[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
 pub struct Enemy {
     /// Source identity owns recurrence; these actors never enter site-clear records.
     pub(crate) habitat: Option<u32>,
+    /// Stable actor id for side tables (0 until assigned by the spawner).
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub id: u32,
     pub site: IVec3,
     pub slot: u32,
     pub kind: u32,
     pub pos: Vec3,
+    /// `pos` when the latest fixed step began. Presentation only: the drawn
+    /// body blends from here to `pos` on the camera's timeline (`blend_drawn`).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    drawn_from: Vec3,
+    /// `phase` when the latest fixed step began; the drawn gait blends from
+    /// here with the same alpha as `drawn_from` so planted feet hold still.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    drawn_phase_from: f32,
     pub home: Vec3,
     #[cfg(feature = "multiplayer")]
     #[serde(skip)]
@@ -350,6 +370,8 @@ pub struct Enemy {
     hen: thunderhen::State,
     engine: engine::State,
     glass: glassweaver::State,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    marine: marine::State,
     /// Grazer youth: 1 at birth, 0 when grown; the model scales with it.
     pub(crate) youth: f32,
     /// Segment chain of a burrower (kinds in `assets/burrowers.ron`); empty otherwise.
@@ -370,7 +392,7 @@ impl Enemy {
 #[path = "adventure/model_material_tests.rs"]
 mod model_material_tests;
 impl Enemy {
-    pub(super) fn hostile(&self) -> bool {
+    pub(crate) fn hostile(&self) -> bool {
         (!wildlife::passive(self.kind) || wildlife::fights_back(self.kind))
             && (self.provoked || !bestiary::species(self.kind).is_some_and(|s| s.neutral))
     }
@@ -383,9 +405,12 @@ impl Enemy {
         Self {
             site,
             habitat: None,
+            id: 0,
             slot,
             kind,
             pos,
+            drawn_from: pos,
+            drawn_phase_from: 0.0,
             home: pos,
             health: vault_fight::base_health(site, slot, kind) * (1.0 + menace as f32 * 0.4),
             slow: 0.0,
@@ -436,6 +461,7 @@ impl Enemy {
             hen: thunderhen::State::default(),
             engine: engine::State::default(),
             glass: glassweaver::State::default(),
+            marine: marine::State::default(),
             youth: 0.0,
             burrow: burrowers::Body::default(),
         }
@@ -466,17 +492,48 @@ impl Enemy {
     }
 
     /// Damage lands on the shield first, then health.
-    fn hurt(&mut self, amount: f32) {
+    pub(crate) fn hurt(&mut self, amount: f32) {
         if amount > 0.0 { self.provoked = true; }
         if amount > 0.0 { self.flash = self.flash.max(0.16); }
-        if self.kind==matron::KIND {matron::hurt(self,amount);}
+        let behaviour = behaviour::behaviour(self.kind);
+        if let Some(b) = behaviour { b.on_hurt(self, amount); }
         let amount = amount * if self.encounter.exposed > 0.0 { 1.25 } else { 1.0 };
-        if self.kind == tollkeeper::KIND { tollkeeper::pressure(self, amount); }
-        let amount = amount * if self.kind == 8 { hart::damage_taken(self) } else { 1.0 };
+        if let Some(b) = behaviour { b.on_pressure(self, amount); }
+        let amount = amount * behaviour.map_or(1.0, |b| b.damage_taken(self));
+        let amount = amount
+            * bestiary::species(self.kind).and_then(|s| s.resist).map_or(1.0, |r| r.clamp(0.0, 4.0));
         let absorbed = amount.min(self.shield).max(0.0);
         self.shield -= absorbed;
         self.health -= amount - absorbed;
         self.check_guard_break();
+    }
+    /// A hit of one damage kind; the species' per-kind multiplier applies, then the usual hurt.
+    pub(crate) fn element_mul(&self, element: status::Element) -> f32 {
+        let slot = match element {
+            status::Element::Fire => 0,
+            status::Element::Frost => 1,
+            status::Element::Shock => 2,
+            status::Element::Toxic => 3,
+            status::Element::Wet => usize::MAX,
+        };
+        bestiary::species(self.kind)
+            .and_then(|s| s.element_resist)
+            .and_then(|r| r.get(slot).copied())
+            .map_or(1.0, |r| r.clamp(0.0, 4.0))
+    }
+    pub(crate) fn hurt_element(&mut self, amount: f32, element: status::Element) {
+        let slot = match element {
+            status::Element::Fire => 0,
+            status::Element::Frost => 1,
+            status::Element::Shock => 2,
+            status::Element::Toxic => 3,
+            status::Element::Wet => usize::MAX,
+        };
+        let mul = bestiary::species(self.kind)
+            .and_then(|s| s.element_resist)
+            .and_then(|r| r.get(slot).copied())
+            .map_or(1.0, |r| r.clamp(0.0, 4.0));
+        self.hurt(amount * mul);
     }
     fn windup(&self) -> f32 {
         if vault_fight::lead(self) {
@@ -492,6 +549,7 @@ impl Enemy {
         }
     }
     pub(crate) fn center(&self) -> Vec3 {
+        if marine::profile(self.kind).is_some() { return self.pos; }
         let height = if self.kind == 8 {
             1.65
         } else if self.kind == thunderhen::KIND {
@@ -510,9 +568,48 @@ impl Enemy {
         let up = if self.up.length_squared() > 0.5 { self.up } else { Vec3::Y };
         self.pos + up * height
     }
+    /// Moves this body's vertices from its newest step position to `alpha` of
+    /// the way from where that step began (`simulation::fixed::drawn_alpha`).
+    /// Without it bodies hop at 120 Hz while the camera glides, which reads as
+    /// judder at any display rate that is not a multiple of the step rate.
+    /// Facing is left alone: `motion` already springs the drawn yaw.
+    pub(crate) fn blend_drawn(&self, vertices: &mut [crate::mesh::Vertex3], alpha: f32, scale: f32) {
+        let travel = self.drawn_from - self.pos;
+        // A jump the step cannot explain (teleport, respawn) is drawn at once.
+        let reach = enemy_presentation::motion::SNAP_MPS * crate::simulation::STEP_SECONDS + 0.5;
+        if alpha >= 1.0 || !travel.is_finite() || travel.length_squared() > reach * reach {
+            return;
+        }
+        let shift = travel * (1.0 - alpha.clamp(0.0, 1.0)) / scale.max(1e-4);
+        for vertex in vertices {
+            vertex.pos = (Vec3::from_array(vertex.pos) + shift).to_array();
+        }
+    }
+    /// Gait phase on the same timeline as `blend_drawn`: the phase is blended
+    /// with the same alpha and snap rule, so a planted foot keeps its world
+    /// position between steps. `alpha >= 1` returns the newest step's phase.
+    pub(crate) fn drawn_phase(&self, alpha: f32) -> f32 {
+        let travel = self.drawn_from - self.pos;
+        let reach = enemy_presentation::motion::SNAP_MPS * crate::simulation::STEP_SECONDS + 0.5;
+        let lag = self.phase - self.drawn_phase_from;
+        if alpha >= 1.0 || !travel.is_finite() || travel.length_squared() > reach * reach
+            || !lag.is_finite() || lag.abs() > reach
+        {
+            return self.phase;
+        }
+        self.phase - lag * (1.0 - alpha.clamp(0.0, 1.0))
+    }
     pub fn model(&self, m: &mut Model, time: f32, world: &World) {
+        let time = enemy_review::pose_time(time);
         perception::marker(self, m, time);
-        if wildlife::passive(self.kind) { wildlife::draw(self, m, time, world); return; }
+        burning::draw(self, m, time);
+        if marine::profile(self.kind).is_some() { marine::model(self, m); return; }
+        if wildlife::passive(self.kind) {
+            let mark = m.mark();
+            wildlife::draw(self, m, time, world);
+            enemy_presentation::motion::pose_body(self, m, mark);
+            return;
+        }
         if burrowers::is_kind(self.kind) { burrowers::model(self, m, time); return; }
         if field_foes::is_kind(self.kind) { field_foes::model(self, m, time); return; }
         if encounters::disguise(self, m, time) { return; }
@@ -791,6 +888,8 @@ pub struct View {
     pub wand_bank: Vec<wand_items::WandRecord>,
     pub tool_bank: Vec<engine_tools::ToolAssembly>,
     pub active_wand: Option<u16>,
+    /// Tool Forging world system is on; gates Self-repair and storm draw.
+    pub forging: bool,
     pub cast_total: f32,
     pub cast_delay_total: f32,
     pub recharge_total: f32,
@@ -815,6 +914,7 @@ pub struct View {
     pub ward: f32,
     pub ward_hits: u32,
     pub hunger: f32,
+    pub thirst: f32,
     pub rations: u32,
     pub weapons: u32,
     pub weapon: u32,
@@ -839,6 +939,9 @@ pub struct View {
     pub location: Option<&'static str>,
     /// Mana poisoning glow, 0..1.
     pub mana_poison: f32,
+    pub hedron_exposure: f32,
+    pub hedron_poisoning: f32,
+    pub mana_recovery: f32,
     /// Absorption health left on top of health.
     pub absorption: f32,
     pub rare_spells: u32,
@@ -869,6 +972,16 @@ pub struct Adventure {
     /// Hotbar slot in the player's hand, set by the frame loop before `tick`.
     pub hand_slot: usize,
     pub last_cast: u32,
+    /// Mana cost of the last evaluated deck cast, rounded; drives viewmodel recoil only.
+    /// Not saved and not replicated.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub last_cast_cost: u32,
+    /// Monotonic fixed-step counter (120 Hz); runtime-only, not saved or replicated.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub step_tick: u64,
+    /// Fixed-step tick when a cast was last refused for lack of mana; runtime-only (not saved, not replicated).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub failed_cast_tick: Option<u64>,
     /// Aiming selection only; water remains in world storage across saves.
     water_source: Option<IVec3>,
     cast_total: f32,
@@ -896,6 +1009,9 @@ pub struct Adventure {
     /// Shared, replicated chamber phase; never mounted as a personal timer.
     #[cfg_attr(feature = "multiplayer", serde(default))]
     pub manyfold_phase: f32,
+    /// Demonstrated-event counts and unlocked guidebook pages (runtime only).
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub guidebook: super::guidebook::GuidebookState,
     /// Modifier of the site the player stands in; re-derived each step, not saved.
     #[cfg_attr(feature = "multiplayer", serde(skip, default="network_site_modifier"))]
     pub(super) site_modifier: engine_worldgen::sites::modifiers::SiteModifier,
@@ -908,6 +1024,10 @@ pub struct Adventure {
     /// 1 while mana poisoning bites, fading to 0 after; drives the heart glow.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     mana_poison: f32,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub(super) hedron_exposure: f32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    hedron_poisoning: f32,
     /// Absorption health soaked before health; progression caps it each step.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     pub absorption: f32,
@@ -927,6 +1047,8 @@ pub struct Adventure {
     pub tool_debris: Vec<crate::tool_effects::Burst>,
     pub blasts: Vec<crate::tool_effects::Blast>,
     pub splashes: Vec<crate::tool_effects::Splash>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    next_waterfall_spray: f32,
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     viscous_contact: Option<super::BlockId>,
     pub remains: Vec<Remains>,
@@ -951,6 +1073,21 @@ pub struct Adventure {
     /// Session choice, not saved: a save-format field needs its own version bump.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     pub hunger_mode: hunger::HungerMode,
+    /// 0..100 hydration; not saved, restarts full. Drains with time and sprinting.
+    pub thirst: f32,
+    /// Benthic ambush state; not saved.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub benthic: benthic::BenthicState,
+    /// Summed health of ambusher enemies last tick; drops count as damage that breaks the grip.
+    pub benthic_hp: f32,
+    #[serde(skip, default)]
+    shark_ctl: shark::Shark,
+    krill: marine::Krill,
+    /// Arena boss fight state (rule `arena_boss`); not saved yet.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub arena_boss: Option<engine_content::arena_boss::ArenaBossState>,
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub arena_tick: u64,
     /// Saved with the world from save version 40. Changed through `set_difficulty`.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     pub difficulty: difficulty::Difficulty,
@@ -1088,6 +1225,9 @@ impl Default for Adventure {
             active_wand: None,
             hand_slot: 0,
             last_cast: 0,
+            last_cast_cost: 0,
+            step_tick: 0,
+            failed_cast_tick: None,
             water_source: None,
             cast_total: 0.28,
             cast_delay_total: 0.28,
@@ -1103,10 +1243,13 @@ impl Default for Adventure {
             shield_raised: false,
             time: 0.0,
             manyfold_phase: 0.0,
+            guidebook: Default::default(),
             site_modifier: engine_worldgen::sites::modifiers::SiteModifier::None,
             affinity: 1.0,
             location: Default::default(),
             mana_poison: 0.0,
+            hedron_exposure: 0.0,
+            hedron_poisoning: 0.0,
             absorption: 0.0,
             resist_level: 0,
             pending_effects: Vec::new(),
@@ -1118,6 +1261,7 @@ impl Default for Adventure {
             tool_debris: Vec::new(),
             blasts: Vec::new(),
             splashes: Vec::new(),
+            next_waterfall_spray: 0.0,
             viscous_contact: None,
             remains: Vec::new(),
             arcs: Vec::new(),
@@ -1130,6 +1274,13 @@ impl Default for Adventure {
             ward_hits: 0,
             hunger: 100.0,
             hunger_mode: hunger::HungerMode::default(),
+            thirst: 100.0,
+            benthic: benthic::BenthicState::default(),
+            benthic_hp: 0.0,
+            shark_ctl: shark::Shark::default(),
+            krill: marine::Krill::default(),
+            arena_boss: None,
+            arena_tick: 0,
             difficulty: difficulty::Difficulty::default(),
             night: night::State::default(),
             burrowers: burrowers::State::default(),
@@ -1216,19 +1367,40 @@ fn free(world: &World, pos: Vec3, kind: u32) -> bool {
     !collides_world(world, min, max)
 }
 
+/// Falling-body crush: damages every living enemy whose bounds overlap the
+/// voxel-space box. Returns how many were hit.
+pub(crate) fn crush_enemies(enemies: &mut [Enemy], min: Vec3, max: Vec3, scale: f32, damage: f32) -> usize {
+    let mut hit = 0;
+    let center = (min + max) * 0.5 * scale;
+    for e in enemies.iter_mut().filter(|e| e.health > 0.0) {
+        let (lo, hi) = body_bounds(e.pos, e.kind, scale);
+        if lo.cmplt(max).all() && hi.cmpgt(min).all() {
+            // Bigger bodies absorb part of the blow (sqrt of height, floor 1 m).
+            let mass_resist = ((hi.y - lo.y) * scale).max(1.0).sqrt();
+            e.hurt(damage / mass_resist);
+            // Shove the creature sideways out from under the body.
+            let away = Vec3::new(e.pos.x - center.x, 0.0, e.pos.z - center.z).normalize_or_zero();
+            // Taller (heavier) creatures resist the shove.
+            let resist = (hi.y - lo.y).max(1.0);
+            e.knock += away * ((damage * 0.4).min(6.0) / resist);
+            hit += 1;
+        }
+    }
+    hit
+}
 fn body_bounds(pos: Vec3, kind: u32, scale: f32) -> (Vec3, Vec3) {
-    let (h, width) = if kind==matron::KIND {
-        (2.5,1.1)
+    if let Some(profile) = marine::profile(kind) {
+        let extent = Vec3::splat(profile.length * 0.35);
+        return ((pos - extent) / scale, (pos + extent) / scale);
+    }
+    let (h, width) = if let Some(size) = behaviour::behaviour(kind).and_then(|b| b.body_size()) {
+        size
     } else if kind == thunderhen::KIND {
         (3.4, 1.3)
-    } else if kind == engine::KIND {
-        (1.9, 0.95)
-    } else if kind == 8 {
-        (2.9, 1.0)
+    } else if let Some(row) = bestiary::legacy(kind).filter(|l| l.tall) {
+        (row.body_height, row.body_half_width)
     } else if is_boss(kind) {
         (2.6, 0.52)
-    } else if kind == 9 {
-        (2.1, 0.64)
     } else if let Some(species) = bestiary::species(kind) {
         (species.body_height, species.body_width * 0.5)
     } else if tall(kind) {
@@ -1264,7 +1436,11 @@ impl Adventure {
         (self.stroke().duration / self.blade.speed).max(0.16)
     }
     fn stroke(&self) -> &'static crate::player::viewmodel::clips::Clip {
-        crate::player::viewmodel::clips::Name::stroke(self.backswing(), self.finisher()).clip()
+        crate::player::viewmodel::clips::Name::stroke(self.backswing(), self.finisher(), self.heavy_swing()).clip()
+    }
+    /// Hammer-class melee: an assembled hammer head or the kinetic maul.
+    pub fn heavy_swing(&self) -> bool {
+        self.blade.heavy || self.weapon == 5
     }
     /// Recomputes `blade` from the hotbar hand: an assembled tool, else the legacy forge fields.
     pub(super) fn refresh_blade(&mut self, world:&World) {
@@ -1295,11 +1471,25 @@ impl Adventure {
         self.terrain_blasts.push_back((at, radius));
         true
     }
-    pub(super) fn melee_base(&self, world:&World)->f32 {
-        if let Some(super::inventory::Item::Assembled{id,..})=world.inventory.hotbar.get(self.hand_slot).copied().flatten().map(|s|s.item) {
-            return self.tool_bank.get(id as usize).map_or(1.0,super::tool_workshop::attack_damage);
-        }
-        super::inventory::weapon_damage(self.weapon)
+    fn melee_base_and_jagged(&self, world: &World) -> (f32, f32) {
+        let (base, jagged) = if let Some(super::inventory::Item::Assembled { id, .. }) =
+            world.inventory.hotbar.get(self.hand_slot).copied().flatten().map(|s| s.item)
+        {
+            self.tool_bank.get(id as usize).map_or((1.0, 0.0), |tool| {
+                (super::tool_workshop::attack_damage(tool), blade::jagged(tool))
+            })
+        } else {
+            (super::inventory::weapon_damage(self.weapon), 0.0)
+        };
+        // Heavy strokes are slower, so each hit carries the damage the lost tempo would have dealt.
+        let base = if self.heavy_swing() { base * crate::player::viewmodel::clips::heavy_damage_scale() } else { base };
+        (base, jagged)
+    }
+    /// The hand holds an assembled dagger: its killing blows cut mob chunks.
+    fn holding_dagger(&self, world: &World) -> bool {
+        matches!(world.inventory.hotbar.get(self.hand_slot).copied().flatten().map(|s| s.item),
+            Some(super::inventory::Item::Assembled { schema, .. })
+                if engine_tools::PARTS.schemas.get(schema as usize).is_some_and(|d| d.id == "dagger"))
     }
     /// Seconds from swing start to contact, at the stroke clip's impact marker.
     pub fn swing_impact_time(&self) -> f32 {
@@ -1313,6 +1503,20 @@ impl Adventure {
 
     pub fn casting(&self) -> bool {
         self.cast_pose > 0.0
+    }
+    /// Seconds left in a 0.25 s recoil after a refused cast; 0 at rest.
+    pub fn failed_cast_recoil(&self) -> f32 { (self.mana_flash-0.20).clamp(0.0,0.25) }
+    /// A cast refused by a world rule: the same recoil and mana-bar flash as
+    /// running dry, with no mana spent and nothing spawned.
+    pub fn refuse_cast(&mut self) {
+        self.cast_cd = self.cast_cd.max(0.12);
+        self.mana_flash = 0.45;
+    }
+    /// True once the cast cooldown has run out.
+    /// Seconds left before the next cast.
+    pub fn cast_cooldown(&self) -> f32 { self.cast_cd }
+    pub fn cast_ready(&self) -> bool {
+        self.cast_cd <= 0.0
     }
     pub fn cast_motion(&self) -> f32 {
         self.cast_pose / 0.4
@@ -1359,6 +1563,7 @@ impl Adventure {
             ward: self.ward,
             ward_hits: self.ward_hits,
             hunger: self.hunger,
+            thirst: self.thirst,
             rations: self.rations,
             weapons: self.weapons,
             weapon: self.weapon,
@@ -1374,12 +1579,16 @@ impl Adventure {
             heart_restored: self.heart_restored(),
             workshop_returned: super::workshop::returned(self),
             workshop_available: false,
+            forging: false,
             workshop_cleared: super::workshop::cleared(self),
             route: self.route.clone(),
             site_modifier: modifiers::hud(self.site_modifier),
             affinity: self.affinity,
             location: self.location.reading().map(|s| s.place.name),
-            mana_poison: self.mana_poison,
+            mana_poison: self.mana_poison.max(self.hedron_poisoning),
+            hedron_exposure: self.hedron_exposure,
+            hedron_poisoning: self.hedron_poisoning,
+            mana_recovery: self.recovery_multiplier(),
             absorption: self.absorption,
             quest: None,
             relic_focus: self.relic_focus,
@@ -1392,10 +1601,10 @@ impl Adventure {
         }
     }
     pub fn owns_weapon(&self, tier: u32) -> bool {
-        (1..=5).contains(&tier) && self.weapons & (1 << (tier - 1)) != 0
+        (1..=u32::from(super::inventory::LAST_WEAPON)).contains(&tier) && self.weapons & (1 << (tier - 1)) != 0
     }
     pub fn add_weapon(&mut self, tier: u32) -> bool {
-        if !(1..=5).contains(&tier) || self.owns_weapon(tier) {
+        if !(1..=u32::from(super::inventory::LAST_WEAPON)).contains(&tier) || self.owns_weapon(tier) {
             return false;
         }
         self.weapons |= 1 << (tier - 1);
@@ -1510,6 +1719,7 @@ impl Adventure {
         if dt <= 0.0 {
             return false;
         }
+        self.step_tick = self.step_tick.saturating_add(1);
         let mut update_trace = crate::gameplay_trace::Trace::new();
         let alive = self.death.is_none();
         self.update_recall(world, alive, cast);
@@ -1539,7 +1749,58 @@ impl Adventure {
         for (item, amount) in world.factory.take_refunds() {
             world.expedition.add(item, amount);
         }
+        if world.rules.systems.enabled("guidebook") {
+            let pages = super::guidebook::pages();
+            if world.factory.nodes.values().any(|n| n.status == "Output blocked") {
+                self.guidebook.events.entry("machine_output_blocked".to_string()).or_insert(1);
+            }
+            if world.factory.nodes.values().any(|n| n.status == "Exhaust blocked") {
+                self.guidebook.events.entry("machine_exhaust_blocked".to_string()).or_insert(1);
+            }
+            if world.factory.nodes.values().any(|n| n.status == "No recipe") {
+                self.guidebook.events.entry("machine_no_recipe".to_string()).or_insert(1);
+            }
+            if world.factory.nodes.values().any(|n| n.status == "No power") {
+                self.guidebook.events.entry("machine_no_power".to_string()).or_insert(1);
+            }
+            if world.factory.nodes.values().any(|n| n.kind == super::factory::Kind::Cultivator && n.mode == super::factory::fuel_order::MODE && n.target == 1) {
+                self.guidebook.events.entry("fuel_run_done".to_string()).or_insert(1);
+            }
+            if world.inventory.crafted > 0 {
+                let e = self.guidebook.events.entry("crafted_any".to_string()).or_insert(0);
+                *e = (*e).max(world.inventory.crafted);
+            }
+            self.guidebook.evaluate(pages);
+            if super::guidebook::notice_enabled() {
+                let before = self.guidebook.announced.clone();
+                let fresh: Vec<String> = super::guidebook::newly_unlocked(&self.guidebook, &before)
+                    .into_iter().map(|p| p.title.clone()).collect();
+                let ids: Vec<String> = super::guidebook::newly_unlocked(&self.guidebook, &before)
+                    .into_iter().map(|p| p.id.clone()).collect();
+                for title in fresh.iter().take(3) {
+                    world.expedition.say(format!("New guide page: {title}"));
+                }
+                self.guidebook.announced.extend(ids);
+            } else {
+                // Notices off: mark pages seen so enabling later does not replay old ones.
+                let before = self.guidebook.announced.clone();
+                let ids: Vec<String> = super::guidebook::newly_unlocked(&self.guidebook, &before)
+                    .into_iter().map(|p| p.id.clone()).collect();
+                self.guidebook.announced.extend(ids);
+            }
+        }
         for cell in world.factory.take_meltdowns() {
+            if world.rules.systems.enabled("automation") {
+                // Radioactive fallout: the cell's metre deposit stays contaminated,
+                // which blocks intake there until cleaned (see extraction intake).
+                let size = (1.0 / world.voxel_scale.meters()).round().max(1.0) as i32;
+                let o = cell.div_euclid(glam::IVec3::splat(size)) * size;
+                let key = (o.x, o.y, o.z);
+                let ind = &mut world.industry;
+                if ind.deposits.contains_key(&key) || ind.deposits.len() < crate::world::industry::MAX_DEPOSITS {
+                    ind.deposits.entry(key).or_default()[0] += 1000;
+                }
+            }
             let half = crate::world::factory::step(world) as f32 * 0.5;
             let at = (cell.as_vec3() + Vec3::splat(half)) * scale;
             let eye_m = player.eye(world.voxel_scale) * scale;
@@ -1572,6 +1833,64 @@ impl Adventure {
         self.strike_delay = (self.strike_delay - dt).max(0.0);
         let previous_second = self.time as u32;
         self.time = (self.time + dt) % 10000.0;
+        let automation = world.rules.systems.enabled("automation");
+        let contraptions = automation && world.rules.systems.enabled("contraptions");
+        if contraptions && world.bodies.bodies.is_empty() {
+            let mut seeded = std::mem::take(&mut world.bodies);
+            seeded.seed_demo("contraption", vec![[0, 0, 0], [1, 0, 0]],
+                vec![super::body::Joint { a: 0, b: 1, kind: super::body::JointKind::Slide, limit: 500 }],
+                |p| world.solid(glam::IVec3::from_array(p)));
+            world.bodies = seeded;
+        }
+        if world.rules.systems.enabled("space") && !world.bodies.bodies.iter().any(|b| b.kind == "rover") {
+            if let Some(id) = world.bodies.spawn("rover", [4, 0, 0], vec![[0, 0, 0]], Vec::new()) {
+                world.bodies.drive_one(id, Some(super::body::LEGACY_DEST));
+            }
+        }
+        let dragon = world.rules.systems.enabled("magic");
+        if dragon && !world.bodies.bodies.iter().any(|b| b.kind == "dragon") {
+            if let Some(id) = world.bodies.spawn("dragon", [-4, 0, 0], vec![[0, 0, 0]], Vec::new()) {
+                world.bodies.drive_one(id, Some(super::body::LEGACY_DEST));
+            }
+        }
+        if contraptions || dragon || world.rules.systems.enabled("space") {
+            let mut bodies = std::mem::take(&mut world.bodies);
+            bodies.step(true, |p| world.solid(glam::IVec3::from_array(p)));
+            world.bodies = bodies;
+        }
+        if dragon && previous_second != self.time as u32 {
+            // Breath burns one unit of fuel and oxygen per second (stores not yet modelled).
+            let at = world.bodies.bodies.iter().find(|b| b.kind == "dragon").map(|b| b.origin);
+            if let Some(o) = at {
+                let p = glam::IVec3::from_array(o);
+                // Oxygen is the real air around the dragon: one unit per open neighbouring cell.
+                let open: Vec<glam::IVec3> = [glam::IVec3::ZERO, glam::IVec3::X, glam::IVec3::NEG_X,
+                    glam::IVec3::Y, glam::IVec3::Z, glam::IVec3::NEG_Z]
+                    .iter().map(|d| p + *d)
+                    .filter(|c| world.get(*c) == crate::world::BlockId::Air).collect();
+                let (mut fuel, mut oxy) = (open.len() as i32, open.len() as i32);
+                let burned = super::body::fire_breath("dragon", &mut fuel, &mut oxy, open.len() as i32);
+                for c in open.into_iter().take(burned.max(0) as usize) {
+                    world.set(c, crate::world::BlockId::Fire);
+                }
+            }
+        }
+        if previous_second != self.time as u32 && automation {
+            // Fallout decays slowly: 1 unit per second from each contaminated cell.
+            // Cleanup: cells submerged in water wash out 25x faster.
+            let wet: Vec<(i32, i32, i32)> = world
+                .industry
+                .deposits
+                .keys()
+                .filter(|k| world.get(glam::IVec3::new(k.0, k.1, k.2)) == crate::world::BlockId::Water)
+                .copied()
+                .collect();
+            for (k, d) in world.industry.deposits.iter_mut() {
+                d[0] = d[0].saturating_sub(if wet.contains(k) { 25 } else { 1 });
+            }
+            // Fully decayed cells leave the sparse field so intake reopens and the cap frees.
+            world.industry.deposits.retain(|_, d| d.iter().any(|v| *v != 0));
+        }
         if alive && !self.creative && previous_second != self.time as u32 && world.sample_config().hell_ecology() {
             use engine_worldgen::nether::{Biome, biome};
             let feet = player.pos * scale;
@@ -1616,24 +1935,140 @@ impl Adventure {
         let eye_m = player.precise_eye(world.voxel_scale) * f64::from(scale);
         update_trace.mark("adventure-state");
         let shielded = super::ambience::shielded(world, player, eye_m);
-        self.location.update(world, eye_m.as_vec3(), shielded);
+        // `adventure::tick` runs once per 120 Hz fixed step.
+        self.location.update(world, eye_m.as_vec3(), shielded, 1);
         self.affinity_step(self.location.density(world.seed, player.pos * scale), dt);
+        let feet = player.pos * scale;
+        self.hedron_exposure_step(hedrons::exposure(world, eye_m.as_vec3()), dt);
         // One maintained spell per caster, and maintaining it pauses recovery, whether it
         // is a channel (Aegis, Plasma) or a sustained circle.
+        let mut direct_draw = None;
         if self.concentration.is_none() && !self.circles.sustaining() {
-            self.mana = (self.mana + dt * super::ambience::mana_recovery(self.affinity) * ((8.0 + rank as f32 * 1.5) * wand_items::charge_scale(&self.loadout)
-                + self.resonance.stacks(4) * 1.5 + hedrons::supply(world, player.pos * scale, None))).min(self.max_mana());
+            let recovery = self.recovery_multiplier();
+            let natural = (8.0 + rank as f32 * 1.5) * wand_items::charge_scale(&self.loadout)
+                + self.resonance.stacks(4) * 1.5;
+            if self.mana + dt * recovery * natural < mana_cap && recovery > 0.0 {
+                direct_draw = Some(feet);
+            }
+            let supply = direct_draw.map_or(0.0, |at| {
+                hedrons::shared_supply(world, at, None, self.circles.draw_point(feet))
+            });
+            self.mana = (self.mana + dt * recovery * (natural + supply)).min(mana_cap);
         }
         // Hunger drains slowly; adequate food restores health only when safe.
         update_trace.mark("adventure-ambience");
         world.inventory.tick(dt);
-        let armor_reduction = world.inventory.armor_reduction();
+        let armor_reduction = world.inventory.armor_reduction_with_assemblies(&self.tool_bank);
         let shield = self.shield_gear(world);
         let raised = std::mem::take(&mut self.shield_raised);
         self.shield_guard.tick(shield.as_ref(), raised, dt);
         let sprinting = player.sprinting && player.vel.length_squared() > 0.25;
         let drain = hunger::drain_per_second(self.hunger_mode, sprinting, self.creative || player.flying);
         self.hunger = (self.hunger - world.progression.absorb_drain(dt * drain)).max(0.0);
+        if world.rules.systems.enabled("benthic_ambush") && !self.creative {
+            if let Some(def) = engine_content::benthic_ambush().into_iter().next() {
+                let dist = self.enemies.iter().filter(|e| e.kind as u32 == def.kind as u32 && e.health > 0.0)
+                    .map(|e| (e.pos - player.pos).length()).fold(f32::MAX, |a: f32, b: f32| a.min(b));
+                let hp: f32 = self.enemies.iter().filter(|e| e.kind as u32 == def.kind as u32 && e.health > 0.0)
+                    .map(|e| e.health).sum();
+                let hurt = if self.benthic_hp > 0.0 { (self.benthic_hp - hp).max(0.0) } else { 0.0 };
+                self.benthic_hp = hp;
+                let (next, slow) = benthic::step(&def, self.benthic, dist, hurt);
+                self.benthic = next;
+                if slow > 0 {
+                    player.vel *= 1.0 - slow as f32 / 100.0;
+                }
+            }
+        }
+        if world.rules.systems.enabled("marine_families") && !self.creative {
+            // Nearest living enemy acts as the shark body; the player is prey.
+            let body = self.enemies.iter().filter(|e| e.health > 0.0)
+                .min_by(|a, b| (a.pos - player.pos).length_squared().total_cmp(&(b.pos - player.pos).length_squared()))
+                .map(|e| e.pos);
+            if let (Some(pos), Some(t)) = (body, shark::tuning()) {
+                let prey = [shark::Prey { pos: player.pos.to_array(), bleeding: self.health < 50.0 }];
+                let before = self.shark_ctl.phase;
+                let old_bite = self.shark_ctl.step(&t, pos.to_array(), &prey);
+                let dir = (player.pos - pos).normalize_or_zero();
+                if world.rules.systems.enabled("shark_bites") {
+                    let speed = shark::phase_speed(&t, self.shark_ctl.phase);
+                    let moved = pos + dir * speed * dt;
+                    if let Some(e) = self.enemies.iter_mut().filter(|e| e.health > 0.0 && e.pos == pos).next() {
+                        e.pos = moved;
+                    }
+                    if shark::bite_hits(&t, before, self.shark_ctl.phase, pos.to_array(), player.pos.to_array()) {
+                        self.damage(t.bite_damage, dir);
+                    }
+                } else if old_bite {
+                    self.damage(t.bite_damage, dir);
+                }
+            }
+        }
+        // DS-05 crab pins / leech latches: the marine_families owner switch plus the
+        // stalker_gaze switch the mission asked for; off clears every hold.
+        let contact_on = world.rules.systems.enabled("marine_families")
+            && world.rules.systems.enabled("stalker_gaze") && !self.creative && self.death.is_none();
+        let contact = marine::contacts(&mut self.enemies, world, player.pos * scale, eye_m.as_vec3(),
+            player.vel.length() * scale, contact_on, dt);
+        if contact.pinned { player.vel *= 0.2; }
+        if contact.drain > 0.0 { self.damage(contact.drain, Vec3::ZERO); }
+        let krill_on = world.rules.systems.enabled("marine_families");
+        let whales: Vec<glam::Vec3> = if krill_on {
+            self.enemies.iter()
+                .filter(|e| e.health > 0.0 && marine::profile(e.kind).is_some_and(|p| p.name == "Whale"))
+                .map(|e| e.pos)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.krill.step(world, krill_on, eye_m.as_vec3(), &whales, dt);
+        let swarm_step = self.krill.natural_step();
+        let swarms_on = marine::natural_swarms_enabled() && !self.creative;
+        if swarms_on { marine::natural_swarms_cull(&mut self.enemies, eye_m.as_vec3()); }
+        let live_swarms = if swarms_on { marine::natural_swarms_live(&self.enemies) } else { 0 };
+        self.enemies.extend(marine::natural_swarm_bodies(world, swarms_on, swarm_step, eye_m.as_vec3(), live_swarms));
+        if swarms_on && live_swarms > 0 { marine::natural_school_cohesion(world, &mut self.enemies, dt); }
+        if world.rules.systems.enabled("arena_boss") {
+            if let Some(def) = engine_content::arena_boss::ARENA_BOSSES.first() {
+                let st = self.arena_boss.get_or_insert_with(|| engine_content::arena_boss::ArenaBossState::new(def, 0));
+                self.arena_tick += 1;
+                engine_content::arena_boss::respawn(st, def);
+                let out = engine_content::arena_boss::step(st, def, self.arena_tick, 0);
+                if out.killed {
+                    world.progression.xp = world.progression.xp.saturating_add(out.xp);
+                }
+            }
+        }
+        if world.rules.systems.enabled("thirst") && !self.creative && !player.flying {
+            let mut rate = if sprinting { 0.12 } else { 0.03 };
+            // Hot surroundings (nearby heated cells) dry the body faster.
+            let cell = glam::IVec3::new(player.pos.x.floor() as i32, player.pos.y.floor() as i32, player.pos.z.floor() as i32);
+            if crate::fire_style::temperature_at(world, cell) > 45.0 {
+                rate *= 2.0;
+            }
+            // Desert climate dries the body 1.5x (biome link).
+            {
+                use engine_worldgen::landscape::Biome;
+                match engine_worldgen::landscape::sample(&world.sample_config(), cell.x, cell.z).biome {
+                    Biome::Desert => rate *= 1.5,
+                    Biome::Badlands | Biome::Savanna => rate *= 1.25,
+                    Biome::Tundra => rate *= 0.75,
+                    _ => {}
+                }
+            }
+            let was = self.thirst;
+            self.thirst = (self.thirst - dt * rate).max(0.0);
+            if player.underwater {
+                self.thirst = (self.thirst + dt * 4.0).min(100.0);
+            }
+            let was = was;
+            if was > 20.0 && self.thirst <= 20.0 {
+                world.expedition.say("Thirsty — drink a potion or water to recover.");
+            }
+            if self.thirst <= 0.0 && self.health > 10.0 && self.hurt <= 0.0 && self.hunger > 0.0 {
+                self.health = (self.health - dt * 0.2).max(10.0);
+            }
+        }
         if alive && self.health > 0.0 && self.hunger >= 75.0 && self.health < self.max_health() && self.hurt <= 0.0 {
             self.health = (self.health + dt * 0.36 * super::ambience::health_recovery(self.affinity)).min(self.max_health());
         } else if self.hunger <= 0.0 && !self.creative && !player.flying {
@@ -1665,7 +2100,7 @@ impl Adventure {
         let was_concentrating = self.concentration.is_some();
         self.sustain_concentration(world, eye, forward, dt, antimagic);
         self.rune_sight = world.inventory.rune_sight();
-        self.tick_circles(world, player.pos * world.voxel_scale.meters(), dt);
+        self.tick_circles(world, player.pos * world.voxel_scale.meters(), dt, direct_draw);
         self.tick_rune_cast();
         hedrons::notice(world, player.pos * world.voxel_scale.meters());
         if cast && !was_concentrating && self.cast_cd <= 0.0 && !antimagic {
@@ -1691,6 +2126,17 @@ impl Adventure {
                 self.splash(surface, strength);
                 world.disturb_water_surface(surface, strength);
             }
+        if player.swimming && (self.time * 5.0).floor() != ((self.time - dt) * 5.0).floor() {
+            let travel = player.vel.with_y(0.0) * scale;
+            let speed = travel.length();
+            if speed > 0.8 {
+                let shoulder = feet + Vec3::Y * 1.05 - travel / speed * 0.42;
+                if let Some(surface) = world.water_surface_at(shoulder)
+                    && (surface.y - shoulder.y).abs() < 0.45 {
+                    world.disturb_water_surface(surface, (speed * 0.045).min(0.28));
+                }
+            }
+        }
         let liquid = world.get(player.pos.floor().as_ivec3());
         update_trace.mark("adventure-contact");
         if let Some(spray) = spells::Spray::viscous_liquid(liquid) {
@@ -1726,7 +2172,15 @@ impl Adventure {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, e)| {
-                    let target = if e.kind == engine::KIND { engine::melee_point(e, eye, forward) } else if burrowers::is_kind(e.kind) { burrowers::melee_point(e, eye, forward) } else { e.center() };
+                    let target = if e.kind == engine::KIND {
+                        engine::melee_point(e, eye, forward)
+                    } else if burrowers::is_kind(e.kind) {
+                        burrowers::melee_point(e, eye, forward)
+                    } else if field_foes::is_tree_rotor(e.kind) {
+                        field_foes::tree_melee_point(e, eye, forward)
+                    } else {
+                        e.center()
+                    };
                     let to_enemy = target - eye;
                     let aim_distance = to_enemy.dot(forward);
                     let off_aim = (to_enemy - forward * aim_distance).length();
@@ -1767,44 +2221,60 @@ impl Adventure {
                 if strike_now {
                     let finisher = self.combo == 3;
                     self.hit = 0.18;
-                    let base = self.melee_base(world);
+                    let (base, jagged) = self.melee_base_and_jagged(world);
+                    let was_alive = self.enemies[i].health > 0.0;
                     let e = &mut self.enemies[i];
                     let shatter = e.slow > 0.0;
                     let shield = (e.kind == 5
                         && e.guard
                         && !shatter
                         && forward.dot(Vec3::new(-e.yaw.sin(), 0.0, -e.yaw.cos())) < -0.3)
-                        || (!shatter && (tollkeeper::guarded(e, forward) || engine::guarded(e, forward)));
+                        || (!shatter && behaviour::behaviour(e.kind).is_some_and(|b| b.guarded(e, forward)));
                     let damage = (if finisher { base * 1.7 } else { base }
                         + rank as f32 * 3.0
                         + if shatter { 18.0 } else { 0.0 }
-                        + self.blade.hit_damage)
+                        + (self.blade.hit_damage + jagged))
                         * self.blade.damage
                         * (1.0 + self.resonance.stacks(0) * 0.08)
                         * world.progression.effects.melee_factor();
                     // Sneak attack: an enemy that never noticed you takes double.
                     let sneak = perception::unaware(e);
-                    e.health -= damage * if e.encounter.exposed > 0.0 { 1.25 } else { 1.0 }
-                        * if sneak { 2.0 } else { 1.0 }
-                        * if shield { 0.35 } else if e.kind == 8 { hart::damage_taken(e) } else { 1.0 };
+                    // Innate elemental blades apply one shared reaction per hit.
+                    let edge = match self.weapon {
+                        6 => Some(status::Element::Fire),
+                        7 => Some(status::Element::Shock),
+                        8 => Some(status::Element::Toxic),
+                        _ => self.blade.edge,
+                    };
+                    let reaction = edge.map(|element| e.status.apply(element, e.affixes));
+                    if let Some(reaction) = reaction { e.slow = e.slow.max(reaction.chill); }
+                    let elemental = if self.weapon >= 6 { reaction.map_or(1.0, |r| r.damage_mul) } else { 1.0 };
+                    let reaction_stagger = reaction.map_or(0.0, |r| r.stagger);
+                    let hit_damage = damage * elemental * edge.map_or(1.0, |el| e.element_mul(el)) * if sneak { 2.0 } else { 1.0 }
+                        * if shield { 0.35 } else { behaviour::behaviour(e.kind).map_or(1.0, |b| b.damage_taken(e)) };
+                    let hit_damage = if world.rules.systems.enabled("marine_families") {
+                        let flat = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+                        hit_damage * bestiary::species(e.kind).and_then(|s| s.family).map_or(1.0, |f| {
+                            claw_family::armor_factor([-e.yaw.sin(), -e.yaw.cos()], [flat.x, flat.z], &f)
+                        })
+                    } else { hit_damage };
+                    let tree_rotor = field_foes::is_tree_rotor(e.kind);
+                    if tree_rotor {
+                        e.hurt(hit_damage);
+                    } else {
+                        e.health -= hit_damage * if e.encounter.exposed > 0.0 { 1.25 } else { 1.0 };
+                    }
                     perception::struck(e, feet);
-                    if e.kind == tollkeeper::KIND { tollkeeper::pressure(e, damage); }
+                    if let Some(b) = behaviour::behaviour(e.kind) { b.on_pressure(e, damage); }
                     if e.kind == engine::KIND {
                         let point = engine::melee_point(e, eye, forward);
                         engine::component_hit(e, point, damage, self.weapon == 4);
-                    }
-                    if let Some(element) = self.blade.edge {
-                        let affixes = e.affixes;
-                        let reaction = e.status.apply(element, affixes);
-                        // Frost reactions return their chill separately; without
-                        // this the Rime edge would apply wetness but never slow.
-                        e.slow = e.slow.max(reaction.chill);
                     }
                     if self.weapon == 4 && !shatter {
                         e.slow = 2.5;
                     }
                     if self.weapon == 3 && finisher {
-                        e.health -= 12.0;
+                        if tree_rotor { e.hurt(12.0); } else { e.health -= 12.0; }
                         self.mana = (self.mana + 8.0).min(mana_cap);
                     }
                     e.flash = 0.16;
@@ -1815,9 +2285,10 @@ impl Adventure {
                     if self.blade.hit_mana > 0.0 {
                         self.mana = (self.mana + self.blade.hit_mana).min(mana_cap);
                     }
-                    if !handled {
+                    if !handled && !tree_rotor {
                         e.stagger = if finisher || shatter { 0.55 } else { 0.20 }
                             + if finisher { self.blade.finisher_stagger } else { 0.0 };
+                        e.stagger = e.stagger.max(reaction_stagger);
                         if !is_boss(e.kind) || shatter && e.poise <= 0.0 {
                             e.tell = 0.0;
                             if is_boss(e.kind) { e.poise = 3.0; }
@@ -1831,6 +2302,17 @@ impl Adventure {
                         e.slow = 0.0;
                     }
                     let p = self.enemies[i].center();
+                    if was_alive && self.enemies[i].health <= 0.0 && world.rules.systems.enabled("magic")
+                        && self.holding_dagger(world)
+                    {
+                        let (kind, slot) = (self.enemies[i].kind, self.enemies[i].slot);
+                        if let Some((item, count)) = bestiary::dagger_chunk(kind, world.seed, slot) {
+                            if world.inventory.dropped.len() < 1024 {
+                                world.inventory.dropped.push(super::inventory::DroppedStack {
+                                    pos: p, stack: super::inventory::ItemStack::new(item, count) });
+                            }
+                        }
+                    }
                     self.melee_landed = self.melee_landed.wrapping_add(1);
                     self.noises.push(perception::Noise { pos: p, radius: perception::MELEE_M });
                     if sneak {
@@ -1857,8 +2339,12 @@ impl Adventure {
                                 c[1] as f32 / 255.0,
                                 c[2] as f32 / 255.0,
                             ]
-                        } else if self.weapon == 3 {
+                        } else if matches!(self.weapon, 3 | 6) {
                             [1.0, 0.32, 0.045]
+                        } else if self.weapon == 7 {
+                            status::Element::Shock.color()
+                        } else if self.weapon == 8 {
+                            status::Element::Toxic.color()
                         } else if self.weapon == 4 {
                             spell_color(2)
                         } else if self.weapon == 5 {
@@ -2092,6 +2578,50 @@ impl Adventure {
                     e.flash = e.flash.max(0.06);
                 }
             }
+            if e.status.any() || !e.affixes.is_empty() {
+                // Bounded, frame-rate-independent motes also cover passive fauna.
+                let burning = e.status.burn > 0.0;
+                let rate = if burning { 6.0 } else { 1.6 };
+                let tick = (self.time * rate) as u32;
+                let prev = ((self.time - dt).max(0.0) * rate) as u32;
+                if tick != prev && self.particles.len() < 240 {
+                    let (color, rise) = if e.status.burn > 0.0 {
+                        (status::Element::Fire.color(), 0.55)
+                    } else if e.status.poison > 0.0 {
+                        (status::Element::Toxic.color(), 0.28)
+                    } else if e.status.shock > 0.0 {
+                        (status::Element::Shock.color(), 0.12)
+                    } else if e.status.wet > 0.0 {
+                        (status::Element::Wet.color(), -0.15)
+                    } else if let Some(a) = e.affixes.first() {
+                        (a.color(), 0.22)
+                    } else {
+                        (PALETTE_AMBER, 0.15)
+                    };
+                    let a = e.slot as f32 * 1.7 + tick as f32 * 0.9;
+                    self.particles.push(spells::VoxelParticle {
+                        seed: e.slot.wrapping_mul(2654435761) ^ tick as u32,
+                        pos: e.center()
+                            + Vec3::new(a.cos() * 0.28, 0.05, a.sin() * 0.28),
+                        vel: Vec3::new(0.0, rise, 0.0),
+                        color,
+                        size: if burning { 0.052 } else { 0.026 },
+                        glow: 1.05,
+                        alpha: 0.42,
+                        gravity: 0.4,
+                        life: 0.9,
+                        total: 0.9,
+                        family: if burning { magic_fx::Family::Ember } else { magic_fx::Family::Plain },
+                    });
+                }
+            }
+            if marine::profile(e.kind).is_some() {
+                let (hit, direction) = marine::tick(e, world, eye, dt, visible_to_mobs, &mut self.krill, &mut self.sounds);
+                incoming += hit;
+                incoming_direction += direction;
+                if hit > 0.0 { incoming_source = Some((e.kind, (e.health / e.max_health()).clamp(0.0, 1.0))); }
+                continue;
+            }
             if burrowers::is_kind(e.kind) {
                 let (bite, direction) = burrowers::tick(e, world, feet, eye, dt, self.time, visible_to_mobs, ruckus, &mut burrow_fx);
                 incoming += bite;
@@ -2135,42 +2665,6 @@ impl Adventure {
                 continue;
             }
             if encounters::ambush(e, world, feet, eye, forward, &senses, dt, &mut self.sounds) { continue; }
-            if e.status.any() || !e.affixes.is_empty() {
-                // One mote when the half-second changes. The old gate was true
-                // for every frame inside a 24 Hz bin, so statuses strobed.
-                let tick = (self.time * 1.6) as u32;
-                let prev = ((self.time - dt).max(0.0) * 1.6) as u32;
-                if tick != prev && self.particles.len() < 240 {
-                    let (color, rise) = if e.status.burn > 0.0 {
-                        (status::Element::Fire.color(), 0.55)
-                    } else if e.status.poison > 0.0 {
-                        (status::Element::Toxic.color(), 0.28)
-                    } else if e.status.shock > 0.0 {
-                        (status::Element::Shock.color(), 0.12)
-                    } else if e.status.wet > 0.0 {
-                        (status::Element::Wet.color(), -0.15)
-                    } else if let Some(a) = e.affixes.first() {
-                        (a.color(), 0.22)
-                    } else {
-                        (PALETTE_AMBER, 0.15)
-                    };
-                    let a = e.slot as f32 * 1.7 + tick as f32 * 0.9;
-                    self.particles.push(spells::VoxelParticle {
-                        seed: e.slot.wrapping_mul(2654435761) ^ tick as u32,
-                        pos: e.center()
-                            + Vec3::new(a.cos() * 0.28, 0.05, a.sin() * 0.28),
-                        vel: Vec3::new(0.0, rise, 0.0),
-                        color,
-                        size: 0.026,
-                        glow: 1.05,
-                        alpha: 0.42,
-                        gravity: 0.4,
-                        life: 0.9,
-                        total: 0.9,
-                        family: magic_fx::Family::Plain,
-                    });
-                }
-            }
             e.stagger = (e.stagger - dt).max(0.0);
             if e.stagger > 0.0 && !is_boss(e.kind) {
                 if !vault_fight::handles_hit(e, true) {
@@ -2391,6 +2885,11 @@ impl Adventure {
                         * (distance / if e.kind == 1 { 16.0 } else { 11.0 }).clamp(0.0, 0.65)
                 };
                 e.tell = e.windup();
+                if world.rules.systems.enabled("marine_families") {
+                    if let Some(claw_family::Family::Claw { tell_s, .. }) = bestiary::species(e.kind).and_then(|s| s.family) {
+                        e.tell = tell_s;
+                    }
+                }
                 sound(&mut self.sounds, Cue::Warning, Some(e.center()), 0.55);
                 let intercept = feet + if e.encounter.mechanic() == encounters::Mechanic::Interceptor {
                     (e.encounter.motion*0.35).clamp_length_max(1.8)
@@ -2909,8 +3408,7 @@ impl Adventure {
                                 s.id == owner && emitter_can_target(e, owner, s.reserve)
                             })
                         })
-                        && if e.kind == engine::KIND { engine::hit(e, shot.pos, if shot.mods.orbit { 0.24 } else { 0.0 }) }
-                        else if e.kind == 8 { hart::hit(e, shot.pos, if shot.mods.orbit { 0.24 } else { 0.0 }) }
+                        && if let Some(hit) = behaviour::behaviour(e.kind).and_then(|b| b.projectile_hit(e, shot.pos, if shot.mods.orbit { 0.24 } else { 0.0 })) { hit }
                         else if burrowers::is_kind(e.kind) { burrowers::hit(e, shot.pos, if shot.mods.orbit { 0.24 } else { 0.0 }) }
                         else if field_foes::is_kind(e.kind) { field_foes::hit(e, shot.pos, if shot.mods.orbit { 0.24 } else { 0.0 }) } else { (e.center() - shot.pos).length()
                             < if tall(e.kind) { 0.8 } else { 0.58 }
@@ -2930,7 +3428,7 @@ impl Adventure {
                             0.0,
                             -e.yaw.cos(),
                         )) < -0.3)
-                        || (!shatter && !shot.mods.bore && (tollkeeper::guarded(e, shot.velocity) || engine::guarded(e, shot.velocity)));
+                        || (!shatter && !shot.mods.bore && behaviour::behaviour(e.kind).is_some_and(|b| b.guarded(e, shot.velocity)));
                     sound(
                         &mut self.sounds,
                         if shield {
@@ -2977,6 +3475,12 @@ impl Adventure {
                         }
                         reaction_fx = Some((e.center(), element, reaction.name));
                     }
+                    if world.rules.systems.enabled("marine_families") {
+                        let dir = Vec3::new(shot.velocity.x, 0.0, shot.velocity.z).normalize_or_zero();
+                        if let Some(f) = bestiary::species(e.kind).and_then(|s| s.family) {
+                            dealt *= claw_family::armor_factor([-e.yaw.sin(), -e.yaw.cos()], [dir.x, dir.z], &f);
+                        }
+                    }
                     e.hurt(dealt);
                     if e.kind == engine::KIND {
                         engine::component_hit(e, shot.pos, dealt, matches!(shot.spell, 2 | 13));
@@ -2992,7 +3496,9 @@ impl Adventure {
                         self.health = (self.health + dealt * wands::card_rules::BLOOD_SIPHON_FRACTION).min(100.0 + rank as f32 * 20.0);
                     }
                     e.flash = 0.16;
-                    if !vault_fight::handles_hit(e, shatter || matches!(shot.spell, 2 | 13) || element_stagger >= 0.4) {
+                    if !vault_fight::handles_hit(e, shatter || matches!(shot.spell, 2 | 13) || element_stagger >= 0.4)
+                        && !field_foes::is_tree_rotor(e.kind)
+                    {
                         e.stagger = (if shatter { 0.65_f32 } else { 0.24 }).max(element_stagger);
                         e.knock = shot.velocity.normalize_or_zero()
                             * if matches!(shot.spell, 3 | 14) || shot.mods.bore { 5.0 } else { 2.8 };
@@ -3330,7 +3836,9 @@ impl Adventure {
         let mut finds: Vec<(u32, Vec3, bool)> = Vec::new();
         let mut cleared_sites = Vec::new();
         let mut wand_drops = Vec::new();
+        let mut gear_drops = Vec::new();
         super::orbital::cargo::remember(world, &self.enemies);
+        let grazer_looting = night::looting_ranks(self, world);
         for e in &mut self.enemies {
             if e.health > 0.0 {
                 continue;
@@ -3339,7 +3847,7 @@ impl Adventure {
                 sound(&mut self.sounds, Cue::Defeat, Some(e.center()), 0.7);
                 continue;
             }
-            if wildlife::passive(e.kind) { wildlife::fall(&mut self.wildlife, world, e); continue; }
+            if wildlife::passive(e.kind) { wildlife::fall_looting(&mut self.wildlife, world, e, grazer_looting); continue; }
             if let Some(id) = e.habitat {
                 if settle_habitat_death(world,e,id) {
                     sound(&mut self.sounds, Cue::Defeat, Some(e.center()), 0.7);
@@ -3348,18 +3856,14 @@ impl Adventure {
             }
             let mask = self.records.entry(e.site).or_default();
             if *mask & (1 << e.slot) == 0 {
-                if e.kind == engine::KIND {
-                    engine::release_hardware(e);
-                    engine::release_cargo(e, world);
-                    self.engines.remove(&e.site);
-                    if !e.engine.cargo.is_empty() { self.engines.insert(e.site,engine::snapshot(e)); }
-                }
-                if e.kind == tollkeeper::KIND {
-                    tollkeeper::release_stock(e, world);
-                    self.tollkeepers.remove(&e.site);
+                if let Some(b) = behaviour::behaviour(e.kind) { b.on_slain(e, world); }
+                if let Some(b) = behaviour::behaviour(e.kind) {
+                    b.on_record(e, &mut behaviour::FarStash { engines: &mut self.engines, tollkeepers: &mut self.tollkeepers });
                 }
                 *mask |= 1 << e.slot;
                 rewards::hell_camp_drop(world, e);
+                rewards::warden_heart_drop(world, e);
+                rewards::warden_opens_gate(world, e);
                 world.progression.pending_xp += super::progression::xp::for_kill(e.menace, is_boss(e.kind));
                 world.stats.add(super::stats::Stat::Kills, 1);
                 resonance_kills.push(e.center());
@@ -3395,6 +3899,9 @@ impl Adventure {
                 if let Some(drop) = wand_items::drop_roll(e.site, e.slot, e.kind, e.menace, is_boss(e.kind), rank) {
                     wand_drops.push((drop, e.center()));
                 }
+                if let Some(drop) = wand_items::drop_roll(e.site, e.slot, e.kind ^ 0x6a09, e.menace, is_boss(e.kind), rank) {
+                    gear_drops.push((drop, e.center()));
+                }
                 if e.kind == 5 && self.weapons & 2 == 0 {
                     self.weapons |= 2;
                     world
@@ -3409,6 +3916,19 @@ impl Adventure {
                 if let Some(recipe) = e.encounter.recipe {
                     for &(item, amount) in encounters::RECIPES[recipe].loot {
                         world.expedition.add(item, amount);
+                    }
+                    // Optional pool row `100 + recipe` in assets/chest_loot.ron; none by default.
+                    let key = 100 + recipe as u32;
+                    let seed = (e.site.x as u32) ^ (e.site.z as u32).rotate_left(16) ^ (e.site.y as u32).rotate_left(8);
+                    if let Some((item, amount)) = bestiary::chest_roll(key, seed, e.slot as u32) {
+                        world.inventory.dropped.push(super::inventory::DroppedStack { pos: e.center(), stack: super::inventory::ItemStack::new(item, amount) });
+                    }
+                }
+                // Optional per-species pool row `200 + kind` in assets/chest_loot.ron; none by default.
+                {
+                    let seed = (e.site.x as u32) ^ (e.site.z as u32).rotate_left(16) ^ (e.site.y as u32).rotate_left(8);
+                    if let Some((item, amount)) = bestiary::chest_roll(200 + e.kind, seed, (e.slot as u32) ^ 0x5bd1) {
+                        world.inventory.dropped.push(super::inventory::DroppedStack { pos: e.center(), stack: super::inventory::ItemStack::new(item, amount) });
                     }
                 }
                 if is_boss(e.kind) {
@@ -3426,6 +3946,9 @@ impl Adventure {
                 world.inventory.dropped.push(super::inventory::DroppedStack { pos: at, stack: super::inventory::ItemStack::new(item, 1) });
                 world.expedition.say(match tier { 3 => "A masterwork wand clatters to the ground.", 2 => "A fine wand clatters to the ground.", _ => "A wand clatters to the ground." });
             }
+        }
+        for ((seed, tier), at) in gear_drops {
+            super::tool_workshop::drop_loot_gear(&mut self.tool_bank, world, seed, tier, at);
         }
         for (salt, at, guaranteed) in finds {
             self.discover_spell(world, salt, at, guaranteed);
@@ -3458,7 +3981,9 @@ impl Adventure {
         for e in &self.enemies {
             wildlife::vehicle::remember_driver(world, e);
             if e.kind == engine::KIND && e.health > 0.0 && ((e.pos-feet).length() >= 90.0 || e.pos.y <= -256.0) {
-                self.engines.insert(e.site, engine::snapshot(e));
+                if let Some(b) = behaviour::behaviour(e.kind) {
+                    b.on_far(e, &mut behaviour::FarStash { engines: &mut self.engines, tollkeepers: &mut self.tollkeepers });
+                }
             }
             if let Some(id) = e.habitat {
                 // A volatile chain reaction may kill after the main death pass.
@@ -3474,7 +3999,9 @@ impl Adventure {
                 }
             }
             if e.kind == tollkeeper::KIND && e.health > 0.0 && ((e.pos-feet).length()>=90.0 || e.pos.y<=-256.0) {
-                self.tollkeepers.insert(e.site, tollkeeper::snapshot(e));
+                if let Some(b) = behaviour::behaviour(e.kind) {
+                    b.on_far(e, &mut behaviour::FarStash { engines: &mut self.engines, tollkeepers: &mut self.tollkeepers });
+                }
             }
         }
         super::orbital::cargo::remember(world, &self.enemies);
@@ -3658,6 +4185,15 @@ impl Adventure {
         has_survival_equipment: bool,
         has_wand_loadout: bool,
     ) -> anyhow::Result<Self> {
+        Self::decode_for_world(read, has_survival_equipment, has_wand_loadout, false)
+    }
+
+    pub(super) fn decode_for_world(
+        read: &mut impl FnMut() -> anyhow::Result<u32>,
+        has_survival_equipment: bool,
+        has_wand_loadout: bool,
+        nether: bool,
+    ) -> anyhow::Result<Self> {
         use anyhow::ensure;
         let mut a = Self::default();
         a.health = f32::from_bits(read()?);
@@ -3686,7 +4222,7 @@ impl Adventure {
             let p = IVec3::new(read()? as i32, read()? as i32, read()? as i32);
             let mask = read()?;
             ensure!(
-                p.x.unsigned_abs() < 100000
+                (p.x.unsigned_abs() < 100000 || (nether && engine_worldgen::nether::is_camp_encounter_id(p)))
                     && p.y.unsigned_abs() < 100000
                     && (0..=5).contains(&p.z)
                     && mask
@@ -3715,8 +4251,8 @@ impl Adventure {
                 a.hunger.is_finite()
                     && (0.0..=100.0).contains(&a.hunger)
                     && a.rations <= 65535
-                    && a.weapons <= 31
-                    && a.weapon <= 5
+                    && a.weapons < (1 << super::inventory::LAST_WEAPON)
+                    && a.weapon <= u32::from(super::inventory::LAST_WEAPON)
                     && (a.weapon == 0 || a.owns_weapon(a.weapon)),
                 "Invalid survival inventory"
             );
@@ -3790,6 +4326,10 @@ pub fn tick(
     #[cfg(not(feature = "multiplayer"))]
     let standalone = true;
     if standalone { world.adventure.creative = world.rules.mode.creative_tools(); }
+    // Before any early return: a body that does not move this step must not
+    // keep blending from where the previous step began.
+    for enemy in &mut world.adventure.enemies { enemy.drawn_from = enemy.pos; enemy.drawn_phase_from = enemy.phase; }
+    if let Some(c) = world.adventure.companion.as_mut() { c.drawn_from = c.pos; }
     if super::habitats::review::paused() {return false;}
     let mut trace = crate::gameplay_trace::Trace::new();
     let feet = player.pos * world.voxel_scale.meters();
@@ -3801,6 +4341,7 @@ pub fn tick(
         super::habitats::tick(world, feet, dt.clamp(0.0, 0.1));
         wildlife::vehicle::capture_driver_damage(world);
         super::farming::tick(world, engine_core::Budget::UNBOUNDED);
+        super::taint::tick(world, player.pos.floor().as_ivec3());
         wildlife::vehicle::sync_driver(world, feet);
         super::farming::jobs::service(world, feet);
         super::farming::flowers::service(world, feet);
@@ -3904,6 +4445,54 @@ impl Adventure {
     pub(crate) fn restore_farm_mastery(&mut self, flags: u32) {
         self.farm_mastery = flags.count_ones() as usize;
     }
+
+    /// One mob grinder beat at `centre` (metres). Calm creatures within `lure` come to look;
+    /// living ones within `kill` take `damage`. Deaths settle in the normal kill pass, so drops
+    /// come from each creature's own matter and spawning keeps its caps. Guardians, keep
+    /// residents and cargo robots are never ground. Returns the bodies struck.
+    pub(crate) fn grind(&mut self, centre: Vec3, lure: f32, kill: f32, damage: f32) -> u32 {
+        let mut struck = 0;
+        for e in &mut self.enemies {
+            if e.health <= 0.0 || is_boss(e.kind) || e.habitat.is_some()
+                || e.kind == super::orbital::cargo::ROBOT {
+                continue;
+            }
+            let d2 = e.pos.distance_squared(centre);
+            if d2 <= kill * kill {
+                e.hurt(damage);
+                struck += 1;
+            } else if d2 <= lure * lure && !e.provoked {
+                e.investigate = Some(centre);
+            }
+        }
+        struck
+    }
+
+    /// Slides the calm creatures `grind` would lure that stand in one of `cells` up to `step`
+    /// metres towards `centre`, level with the ground, stopping `keep` metres short. A creature
+    /// only moves into another of `cells`. Positions only; returns how many moved.
+    pub(crate) fn draw_in(&mut self, centre: Vec3, keep: f32, step: f32, scale: f32,
+                          cells: &std::collections::HashSet<glam::IVec3>) -> u32 {
+        let mut moved = 0;
+        for e in &mut self.enemies {
+            if e.health <= 0.0 || is_boss(e.kind) || e.habitat.is_some() || e.provoked
+                || e.kind == super::orbital::cargo::ROBOT {
+                continue;
+            }
+            let gap = Vec3::new(centre.x - e.pos.x, 0.0, centre.z - e.pos.z);
+            let far = gap.length();
+            if !far.is_finite() || far <= keep {
+                continue;
+            }
+            let next = e.pos + gap * (step.min(far - keep) / far);
+            let (from, to) = ((e.pos / scale).floor().as_ivec3(), (next / scale).floor().as_ivec3());
+            if next != e.pos && cells.contains(&from) && cells.contains(&to) {
+                e.pos = next;
+                moved += 1;
+            }
+        }
+        moved
+    }
 }
 
 fn emitter_can_target(enemy: &Enemy, owner: u32, defense: bool) -> bool {
@@ -3949,6 +4538,15 @@ impl Adventure {
     fn harvest_beacons(&mut self, world: &mut World) {
         use super::habitats::{BEACON_RANGE, Beacon, HARVEST_DAMAGE, HARVEST_MANA};
 
+        // Grid of habitat-owned enemies (cell = beacon range) so each source
+        // inspects 27 cells instead of every enemy. Positions do not change here.
+        let cell = |v: Vec3| (v / BEACON_RANGE).floor().as_ivec3();
+        let mut grid: HashMap<IVec3, Vec<usize>> = HashMap::new();
+        for (i, e) in self.enemies.iter().enumerate() {
+            if e.habitat.is_some() && e.health > 0.0 && !wildlife::passive(e.kind) {
+                grid.entry(cell(e.center())).or_default().push(i);
+            }
+        }
         for index in 0..world.habitats.sources.len() {
             let source = &world.habitats.sources[index];
             if !source.receiver || source.beacon != Beacon::Harvest || source.emit_ticks != 0 {
@@ -3957,7 +4555,12 @@ impl Adventure {
             let limit = (source.usable_mana() / HARVEST_MANA).min(4) as usize;
             let Some(p) = source.pos.filter(|_| limit > 0) else { continue; };
             let origin = p + Vec3::new(-0.7, 1.1, 0.0);
-            let mut targets: Vec<_> = self.enemies.iter().enumerate()
+            let base = cell(origin);
+            let mut near: Vec<usize> = Vec::new();
+            for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+                if let Some(list) = grid.get(&(base + IVec3::new(dx, dy, dz))) { near.extend(list); }
+            }}}
+            let mut targets: Vec<_> = near.into_iter().map(|i| (i, &self.enemies[i]))
                 .filter(|(_, e)| e.health > 0.0 && !wildlife::passive(e.kind))
                 .filter_map(|(i, e)| {
                     let owner = e.habitat?;
@@ -3988,6 +4591,12 @@ impl Adventure {
     }
 
     fn habitat_emitters(&mut self, world: &mut World) {
+        // Per-call grid (cell = emitter range 6 m) so each emitter checks 27 cells.
+        let cell = |v: Vec3| (v / 6.0).floor().as_ivec3();
+        let mut grid: HashMap<IVec3, Vec<usize>> = HashMap::new();
+        for (i, e) in self.enemies.iter().enumerate() {
+            if e.health > 0.0 { grid.entry(cell(e.pos)).or_default().push(i); }
+        }
         for index in 0..world.habitats.sources.len() {
             let source = &world.habitats.sources[index];
             if !source.emitter || !source.receiver || source.emit_ticks > 0 || self.projectiles.len() >= 96 { continue; }
@@ -3997,7 +4606,12 @@ impl Adventure {
             if source.usable_mana() < cost {
                 continue;
             }
-            let Some(target) = self.enemies.iter()
+            let base = cell(p);
+            let mut near: Vec<usize> = Vec::new();
+            for dx in -1..=1 { for dy in -1..=1 { for dz in -1..=1 {
+                if let Some(list) = grid.get(&(base + IVec3::new(dx, dy, dz))) { near.extend(list); }
+            }}}
+            let Some(target) = near.into_iter().map(|i| &self.enemies[i])
                 .filter(|e| e.health > 0.0 && emitter_can_target(e, source.id, source.reserve))
                 .filter(|e| e.pos.distance_squared(p) < 6.0 * 6.0)
                 .filter(|e| trace::solid(world, origin, e.center()).is_none())
@@ -4194,9 +4808,15 @@ impl Adventure {
                 enemy_presentation::apply_replica_pose(enemy, shown);
             }
             enemy_presentation::advance_replica_pose(enemy, dt);
+            // Replicas already move every rendered frame; draw them where they are.
+            enemy.drawn_from = enemy.pos;
+            enemy.drawn_phase_from = enemy.phase;
         }
-        if let (Some(cap), Some(target)) = (&mut self.companion, self.companion_replica_target) {
-            cap.pos = cap.pos.lerp(target, blend);
+        if let Some(cap) = &mut self.companion {
+            if let Some(target) = self.companion_replica_target {
+                cap.pos = cap.pos.lerp(target, blend);
+            }
+            cap.drawn_from = cap.pos;
         }
         self.manyfold_phase = (self.manyfold_phase + dt).rem_euclid(9.0);
         self.time = (self.time + dt) % 10000.0;

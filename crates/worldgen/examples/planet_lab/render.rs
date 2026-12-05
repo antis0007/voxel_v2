@@ -3,6 +3,7 @@
 //! water), not the game's renderer; trees and props are not drawn.
 use crate::field::{self, Cell, Clipmap, Grid, SEA};
 use engine_core::cube_sphere::atlas;
+use engine_worldgen::planet_climate::Climate;
 use engine_worldgen::{WorldSampleConfig, planetary};
 use glam::{DVec3, Vec3};
 
@@ -97,14 +98,106 @@ fn shade(clip: &Clipmap, level: usize, u: f64, v: f64, x: f64, z: f64, view: Vec
     }
 }
 
-pub enum Layer { Shaded, Cover, Slope, Height, Detail }
+/// Climate quantity drawn by the temperature and wetness layers.
+#[derive(Clone, Copy)]
+pub enum Metric { Annual, Cold, Warm, Range, Wet }
+
+impl Metric {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "temp-annual" => Self::Annual, "temp-cold" => Self::Cold, "temp-warm" => Self::Warm,
+            "temp-range" => Self::Range, "wet" => Self::Wet,
+            _ => return None,
+        })
+    }
+}
+
+/// Mean of the warmest part of the year, mirroring the coldest part about the annual mean.
+pub fn warm_c(c: Climate) -> f64 { 2.0 * c.annual_c - c.winter_c }
+
+/// Fixed -40..40 C ramp: blue through pale green to red.
+pub fn temp_ramp(c: f32) -> Vec3 {
+    let t = ((c + 40.0) / 80.0).clamp(0.0, 1.0);
+    let (a, b, k) = if t < 0.5 {
+        (Vec3::new(0.1, 0.1, 1.0), Vec3::new(0.6, 0.9, 0.6), t * 2.0)
+    } else {
+        (Vec3::new(0.6, 0.9, 0.6), Vec3::new(1.0, 0.1, 0.0), t * 2.0 - 1.0)
+    };
+    a.lerp(b, k)
+}
+
+/// Data colours are chosen as display colours. The image writer applies a filmic curve and the
+/// sRGB curve (at the default exposure), so undo both here or every data layer washes out and
+/// stops matching its printed legend.
+pub fn display(srgb: Vec3) -> Vec3 {
+    let one = |s: f32| {
+        let s = s.clamp(0.0, 0.999);
+        let t = if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) };
+        let (a, b, c) = (2.51 - 2.43 * t, 0.03 - 0.59 * t, -0.14 * t);
+        (-b + (b * b - 4.0 * a * c).max(0.0).sqrt()) / (2.0 * a)
+    };
+    Vec3::new(one(srgb.x), one(srgb.y), one(srgb.z))
+}
+
+/// Smooth fill with thin dark lines every 5 C (temperature layers only).
+fn climate_colour(m: Metric, c: Climate) -> Vec3 {
+    let value = match m {
+        Metric::Annual => c.annual_c,
+        Metric::Cold => c.winter_c,
+        Metric::Warm => warm_c(c),
+        Metric::Range => warm_c(c) - c.winter_c,
+        Metric::Wet => return display(Vec3::new(0.75, 0.55, 0.25).lerp(Vec3::new(0.1, 0.3, 0.9), c.wet.clamp(0.0, 1.0) as f32)),
+    };
+    // The range (0 to 60 C) is stretched over the whole ramp; lines stay at true 5 C steps.
+    let shown = if matches!(m, Metric::Range) { value * (80.0 / 60.0) - 40.0 } else { value };
+    let off = (value / 5.0 - (value / 5.0).round()).abs() * 5.0;
+    // The freezing line is drawn heavier than the other 5 C lines.
+    let freezing = !matches!(m, Metric::Range) && value.abs() < 0.45;
+    let line = if freezing { 0.3 } else if off < 0.08 { 0.55 } else { 1.0 };
+    display(temp_ramp(shown as f32) * line)
+}
+
+pub enum Layer { Shaded, Cover, Slope, Height, Detail, Climate(Metric), Soil, Texture, Moisture }
+
+const WATER_FLAT: Vec3 = Vec3::new(0.05, 0.16, 0.32);
+
+/// Hue wheel by order index (golden-ratio step), so no order names live here.
+fn order_colour(index: usize) -> Vec3 {
+    let h = (index as f32 * 0.618_034).fract() * 6.0;
+    let f = h.fract();
+    let (r, g, b) = match h as u32 { 0 => (1.0, f, 0.0), 1 => (1.0 - f, 1.0, 0.0), 2 => (0.0, 1.0, f),
+        3 => (0.0, 1.0 - f, 1.0), 4 => (f, 0.0, 1.0), _ => (1.0, 0.0, 1.0 - f) };
+    Vec3::new(r, g, b) * 0.8 + Vec3::splat(0.1)
+}
+
+fn soil_colour(c: &Cell, layer: &Layer) -> Vec3 {
+    match (c.soil, layer) {
+        (None, _) => WATER_FLAT,
+        (Some((i, _, _)), Layer::Soil) => display(order_colour(i)),
+        (Some((_, _, t)), _) => display(Vec3::new(t[0], t[1], t[2])),
+    }
+}
+
+/// JSON legend of the soil orders present: index, name, colour.
+pub fn soil_legend(cells: &[Cell]) -> String {
+    let mut seen: Vec<(usize, &'static str)> = Vec::new();
+    for c in cells { if let Some((i, n, _)) = c.soil { if !seen.iter().any(|s| s.0 == i) { seen.push((i, n)); } } }
+    seen.sort();
+    let rows: Vec<String> = seen.iter().map(|&(i, n)| {
+        let c = order_colour(i);
+        format!("{{\"index\":{i},\"order\":\"{n}\",\"rgb\":[{:.2},{:.2},{:.2}]}}", c.x, c.y, c.z)
+    }).collect();
+    format!("{{\"soil_legend\":[{}]}}", rows.join(","))
+}
 
 impl Layer {
     pub fn parse(name: &str) -> anyhow::Result<Self> {
+        if let Some(m) = Metric::parse(name) { return Ok(Self::Climate(m)); }
         Ok(match name {
+            "soil" => Self::Soil, "texture" => Self::Texture, "moisture" => Self::Moisture,
             "shaded" => Self::Shaded, "cover" => Self::Cover, "slope" => Self::Slope,
             "height" => Self::Height, "detail" => Self::Detail,
-            other => anyhow::bail!("unknown layer {other}: shaded|cover|slope|height|detail"),
+            other => anyhow::bail!("unknown layer {other}: shaded|cover|slope|height|detail|temp-annual|temp-cold|temp-warm|temp-range|wet"),
         })
     }
 }
@@ -123,6 +216,7 @@ fn hypsometric(h: f32) -> Vec3 {
 /// Top-down window, north (+z) up, one grid cell per pixel.
 pub fn patch(grid: Grid, layer: &Layer, light: &Light) -> Vec<[f32; 3]> {
     let n = grid.n;
+    if matches!(layer, Layer::Soil) { println!("{}", soil_legend(&grid.cells)); }
     let clip = Clipmap { levels: vec![grid] };
     let grid = &clip.levels[0];
     // Box blur of the top for the detail layer: what survives is fine relief.
@@ -148,6 +242,9 @@ pub fn patch(grid: Grid, layer: &Layer, light: &Light) -> Vec<[f32; 3]> {
             let colour = match layer {
                 Layer::Shaded => shade(&clip, 0, u, v, grid.x0 + u * grid.spacing, grid.z0 + v * grid.spacing, Vec3::Y, light),
                 Layer::Cover => cell.albedo * 2.2,
+                Layer::Climate(m) => climate_colour(*m, cell.climate),
+                Layer::Soil | Layer::Texture => soil_colour(cell, layer),
+                Layer::Moisture => display(Vec3::new(0.75, 0.55, 0.25).lerp(Vec3::new(0.1, 0.3, 0.9), cell.moisture.clamp(0.0, 1.0))),
                 Layer::Slope => Vec3::splat((grid.slope(i, j) / 1.2).clamp(0.0, 1.0).sqrt() * 1.4),
                 Layer::Height if cell.wet() => hypsometric(cell.top.min(SEA - 0.01)) * 1.3,
                 Layer::Height => {
@@ -238,11 +335,13 @@ pub fn view(cfg: &WorldSampleConfig, cam: &Camera, width: usize, height: usize, 
     }).collect())
 }
 
-pub enum GlobeLayer { Shaded, Height, Tectonics, Flow, Sediment, Climate }
+pub enum GlobeLayer { Shaded, Height, Tectonics, Flow, Sediment, Climate, Metric(Metric), Ground(Layer) }
 
 impl GlobeLayer {
     pub fn parse(name: &str) -> anyhow::Result<Self> {
+        if let Some(m) = Metric::parse(name) { return Ok(Self::Metric(m)); }
         Ok(match name {
+            "soil" => Self::Ground(Layer::Soil), "texture" => Self::Ground(Layer::Texture), "moisture" => Self::Ground(Layer::Moisture),
             "shaded" => Self::Shaded, "height" => Self::Height, "tectonics" => Self::Tectonics,
             "flow" => Self::Flow, "sediment" => Self::Sediment, "climate" => Self::Climate,
             other => anyhow::bail!("unknown globe layer {other}: shaded|height|tectonics|flow|sediment|climate"),
@@ -269,6 +368,10 @@ pub fn globe(cfg: &WorldSampleConfig, lon_deg: f64, lat_deg: f64, size: usize, l
             (field::sample(cfg, x, z, footprint), dir)
         })
     }).collect());
+    if matches!(layer, GlobeLayer::Ground(Layer::Soil)) {
+        let visible: Vec<Cell> = cells.iter().flatten().map(|(c, _)| c.clone()).collect();
+        println!("{}", soil_legend(&visible));
+    }
     let phase = f64::from(sun_phase_deg.to_radians());
     let sun = (centre * phase.cos() + east * phase.sin() * 0.92 + north * phase.sin() * 0.39).normalize();
     let skin = |px: usize, py: usize| cells[py * size + px].as_ref().map(|(c, _)| f64::from(c.skin()));
@@ -295,6 +398,11 @@ pub fn globe(cfg: &WorldSampleConfig, lon_deg: f64, lat_deg: f64, size: usize, l
                 let haze = ((1.0 - mu as f32).powi(4) * 0.6 * day).clamp(0.0, 0.8);
                 surface * (1.0 - haze) + Vec3::new(0.25, 0.42, 0.80) * haze
             }
+            GlobeLayer::Metric(m) => climate_colour(*m, cell.climate),
+            GlobeLayer::Ground(l) => match l {
+                Layer::Moisture => display(Vec3::new(0.75, 0.55, 0.25).lerp(Vec3::new(0.1, 0.3, 0.9), cell.moisture.clamp(0.0, 1.0))),
+                _ => soil_colour(cell, l),
+            },
             GlobeLayer::Height => hypsometric(if cell.wet() { cell.top.min(SEA - 0.01) } else { cell.top }) * 1.6,
             other => {
                 let p = planetary::review::lab::probe(cfg, *dir).unwrap_or_default();
@@ -315,4 +423,24 @@ pub fn globe(cfg: &WorldSampleConfig, lon_deg: f64, lat_deg: f64, size: usize, l
         };
         colour.to_array()
     }).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(soil: Option<(usize, &'static str, [f32; 3])>, water: f32) -> Cell {
+        Cell { top: 10.0, water, albedo: Vec3::splat(0.2), surface: engine_content::BlockId::Stone, suspended: 0.0,
+            climate: Climate { annual_c: 10.0, winter_c: 0.0, wet: 0.5 }, soil, moisture: 0.3 }
+    }
+
+    #[test]
+    fn sea_cells_draw_as_water_on_the_soil_layer() {
+        let sea = cell(None, 20.0);
+        assert_eq!(soil_colour(&sea, &Layer::Soil), WATER_FLAT);
+        assert_eq!(soil_colour(&sea, &Layer::Texture), WATER_FLAT);
+        let land = cell(Some((0, "order", [0.4, 0.4, 0.2])), f32::NAN);
+        assert_ne!(soil_colour(&land, &Layer::Soil), WATER_FLAT);
+        assert_ne!(soil_colour(&land, &Layer::Texture), WATER_FLAT);
+    }
 }

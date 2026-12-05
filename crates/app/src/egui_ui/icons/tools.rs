@@ -84,6 +84,8 @@ pub(crate) fn held_head(icon: Icon) -> Option<Vec<Pixel>> {
     sheet(icon, true).map(|(_, _, pixels)| pixels)
 }
 pub fn texels(icon:Icon)->Option<(usize,usize,Vec<Pixel>)> {
+    // This authored weapon shares its voxel painting with the held mesh.
+    if matches!(icon, Icon::Sword(tier) if (6..=u32::from(crate::world::inventory::LAST_WEAPON)).contains(&tier)) { return None; }
     if let Some(sprite)=sheet(icon, false) {return Some(sprite);}
     let mut s=Sprite::new();
     let mut flags=0;
@@ -110,24 +112,20 @@ pub fn texels(icon:Icon)->Option<(usize,usize,Vec<Pixel>)> {
                 for n in 0..(f&15).min(3) {s.rect(6+n as i32*2,18-n as i32*2,2,1,4,[116,191,196]);}
             }
         }
-        Icon::ToolPart(kind,mat)=>{
-            let k=PARTS.part_kinds.get(kind as usize)?;let c=material(mat);
-            match k.id.0.as_str() {
-                "head"=>s.head("pickaxe",c),"blade"=>s.head("sword",c),
-                "bow_limb"=>s.head("shortbow",c),"large_plate"=>{s.rect(6,5,12,13,1,c);s.rect(8,3,8,17,1,c);},
-                "binding"|"tough_binding"=>{s.rect(7,6,10,3,2,c);s.rect(7,14,10,3,2,c);s.rect(6,8,3,7,2,c);s.rect(15,8,3,7,2,c);},
-                "guard"=>s.line((5,15),(17,5),3,2,c),
-                "bowstring"=>{s.line((8,4),(16,9),1,3,c);s.line((16,9),(8,20),1,3,c);s.line((8,20),(8,4),1,3,c);},
-                _=>s.line((5,19),(17,5),3,3,c),
+        Icon::ToolPart(kind, mat) => {
+            use engine_tools::sprite::{SHEET, SIZE as S};
+            let kind = PARTS.part_kinds.get(kind as usize)?.id.as_str();
+            let material_id = MATERIALS.get(mat as usize).map_or("wood", |m| m.id.as_str());
+            if let Some(pixels) = SHEET.render_part(kind, material_id) {
+                return Some((S, S, pixels));
             }
+            s.line((5, 19), (17, 5), 3, 3, material(mat));
         }
-        Icon::ToolCast(kind)=>{
-            // Raised clay rim around a readable negative of the part.
-            let inset=texels(Icon::ToolPart(kind,0));
-            s.rect(3,2,18,20,5,[174,110,72]);
-            s.rect(4,3,16,18,5,[197,136,89]);
-            if let Some((_,_,cells))=inset {for(y,row)in cells.chunks(SIZE).enumerate(){for(x,p)in row.iter().enumerate(){if p.is_some_and(|(r,_)|r!=0){s.put(x as i32,y as i32,6,[80,51,43]);}}}}
-            else {s.rect(7,8,10,7,6,[80,51,43]);}
+        Icon::ToolCast(kind) => {
+            use engine_tools::sprite::{SHEET, SIZE as S};
+            let kind = PARTS.part_kinds.get(kind as usize).map(|part| part.id.as_str());
+            let pixels = SHEET.render_mold(kind).or_else(|| SHEET.render_mold(None))?;
+            return Some((S, S, pixels));
         }
         _=>return None,
     }

@@ -1,0 +1,15 @@
+// Terrain generation throughput: times `generate_padded` for the 9x9x9 chunk
+// cube (729 chunks) around the player. Prints `generate.chunks_per_s` and
+// `p95_ms` in the summary; wall times are report-only and never hashed.
+Scenario(
+    name: "measure_generate",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 1),
+        MeasureGenerate(radius_chunks: 4, passes: 2),
+        Expect(Generate(min_chunks: 729)),
+    ],
+)

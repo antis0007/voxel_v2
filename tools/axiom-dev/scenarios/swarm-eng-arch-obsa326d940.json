@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-obsa326d940",
+ "parity": [
+  "ENG-ARCH-OBSA326D940"
+ ],
+ "note": "signal_observe gains start field; new eval_step_at drives Clock gates from a chosen step. Request nodes,inputs,steps,start -> outputs,trace_last,steps,start,node_count. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "signal_observe",
+   "nodes": [
+    [
+     "clock",
+     [],
+     3
+    ]
+   ],
+   "steps": 6,
+   "start": 1,
+   "expect": {
+    "start": 1,
+    "trace_last": [
+     0,
+     0,
+     15,
+     0,
+     0,
+     15
+    ]
+   }
+  }
+ ]
+}

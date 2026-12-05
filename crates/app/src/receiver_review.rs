@@ -6,6 +6,7 @@ use crate::{player::Player, world::{self, BlockId as B, DayNightCycle, World,
 use glam::{IVec3, Vec3};
 use std::{collections::HashSet, path::PathBuf};
 mod caves;
+mod crystals;
 
 pub struct Review {
     root: PathBuf,
@@ -15,6 +16,7 @@ pub struct Review {
     expected: Option<(u32, u32, u32, Option<IVec3>)>,
     radio_expected: Option<Vec<u8>>,
     orbit_review: Option<(u32,f64)>,
+    facility: Option<world::adventure::hedrons::review::Facility>,
 }
 impl Review {
     fn record_orbital_pose(day: &DayNightCycle, p: &Player) {
@@ -28,9 +30,17 @@ impl Review {
         if std::env::var_os("VOXEL_SAVE_DIR").map(PathBuf::from) != Some(root.join("disposable-saves")) { return None; }
         std::fs::create_dir_all(&root).ok()?;
         world::storage::set_autosave_enabled(false);
-        Some(Self { root, last: String::new(), original: None, full: None, expected: None, radio_expected: None, orbit_review:None })
+        let facility = world::adventure::hedrons::review::Facility::from_env();
+        Some(Self { root, last: String::new(), original: None, full: None, expected: None, radio_expected: None, orbit_review:None, facility })
     }
     pub fn install(&mut self, w: &mut World, p: &mut Player, day: &mut DayNightCycle) {
+        if let Some(facility) = &mut self.facility {
+            facility.install(w, p, day);
+            return;
+        }
+        if crate::terrain_review::option("VOXEL_CRYSTAL_REVIEW") {
+            crystals::install(w,p,day);return;
+        }
         let mut edits = Vec::new();
         if !engine_worldgen::meridian_terminal::enabled(&w.sample_config()) {
         for z in -908..=-891 { for x in 1093..=1107 { for y in 96..=103 {
@@ -73,6 +83,9 @@ impl Review {
         dirty: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) -> (bool,Option<String>) {
         // Unlike ordinary benchmarks, this explicitly exercises the real save worker.
         saves.tick(Some(w),p,day);
+        if let Some(facility) = &mut self.facility {
+            return (false, facility.frame(w, p, dirty, chunks));
+        }
         // Frozen visual reviews must not retain an unrelated equip tutorial
         // across every composition capture. Production messages are unchanged.
         if w.generator_version>=65 {w.expedition.message_seconds=0.0;}
@@ -84,6 +97,10 @@ impl Review {
         self.last=text.to_owned();
         let mut reloaded=false;
         let mut changes=Vec::new();
+        if command.starts_with("crystal-") {
+            crystals::command(command,w,p,day,dirty,chunks);creative.show_palette=false;
+            return (false,None);
+        }
         match command {
             "cenote" | "cenote-night" | "cenote-entry" => {
                 caves::cenote(w,p,command);
@@ -94,11 +111,13 @@ impl Review {
                 caves::inspect(w,p);
                 creative.show_palette=false;
             }
-            "terminal-ground" | "terminal-court" | "terminal-gallery" | "terminal-dusk" | "terminal-dock" => {
+            "terminal-ground" | "terminal-court" | "terminal-gallery" | "terminal-dusk" | "terminal-dock" | "terminal-gate" | "terminal-gate-wide" => {
                 let cfg=w.sample_config();
                 let base=Vec3::new(1100.0,engine_worldgen::meridian_terminal::floor(&cfg),-900.0);
                 let (eye,target)=match command {
                     "terminal-ground" if cfg.generator_version>=65 =>(Vec3::new(-12.0,0.05,170.0),Vec3::new(0.0,108.0,0.0)),
+                    "terminal-gate"=>(Vec3::new(3.5,1.7,40.0),Vec3::new(0.0,1.5,26.0)),
+                    "terminal-gate-wide"=>(Vec3::new(-14.0,3.0,58.0),Vec3::new(0.0,1.5,28.0)),
                     "terminal-dock"=>(Vec3::new(65.0,0.05,42.0),Vec3::new(44.0,4.5,8.0)),
                     "terminal-ground"=>(Vec3::new(-28.0,1.7,66.0),Vec3::new(0.0,27.0,-7.0)),
                     "terminal-gallery" if cfg.generator_version>=65 =>(Vec3::new(-20.0,0.05,37.0),Vec3::new(-34.0,2.5,26.0)),
@@ -197,7 +216,10 @@ impl Review {
             }
             "radio-link-check" => {
                 use world::orbital::radio;
-                let site=world::orbital::site(w.seed,glam::IVec2::ZERO).unwrap();
+                let Some(site)=world::orbital::site(w.seed,glam::IVec2::ZERO) else {
+                    println!("[receiver-review] no site at origin cell");
+                    return (false,None);
+                };
                 let mut clear=DayNightCycle::new(0.5,600.0);clear.set_weather_preset(world::WeatherPreset::Clear);
                 let mut storm=DayNightCycle::new(0.5,600.0);storm.set_weather_preset(world::WeatherPreset::Stormy);
                 let a=radio::link(w,&clear,p,site);let b=radio::link(w,&storm,p,site);
@@ -259,8 +281,11 @@ impl Review {
             "orbital-flight" => {
                 // Visual review only: begin a real scheduled descent above the
                 // origin corridor, with a fixed ground camera and normal clock.
-                let site = world::orbital::contacts(w.seed,day,&w.orbital,Vec3::new(1100.0,0.0,-900.0))
-                    .into_iter().find(|c| c.service.site.cell == glam::IVec2::ZERO).unwrap().service;
+                let Some(site) = world::orbital::contacts(w.sample_config(),day,&w.orbital,Vec3::new(1100.0,0.0,-900.0))
+                    .into_iter().find(|c| c.service.site.cell == glam::IVec2::ZERO).map(|c| c.service) else {
+                    println!("[orbital-flight] origin contact missing; skipping stage");
+                    return (false,None);
+                };
                 let at = site.handoff_day - 0.11 + 0.22 * 0.17;
                 day.set_day_index(at.floor() as u32); day.set_time_of_day(at.fract() as f32);
                 day.set_day_length_seconds(600.0);
@@ -286,7 +311,7 @@ impl Review {
                     let offset=if command=="orbit-before" {-45.0} else if command=="orbit-after" {45.0} else {3000.0};
                     let at=peak+offset/86400.0;
                     day.set_day_index(at.floor() as u32);day.set_time_of_day(at.fract() as f32);
-                    let contacts=world::orbital::megastructures::contacts(w.seed,day,p.pos);
+                    let contacts=world::orbital::megastructures::contacts(w.world_type==crate::world::WorldType::Planet,w.seed,day,p.pos);
                     if let Some(c)=contacts.iter().find(|c|c.site.key==key) {
                         println!("[orbit-review] shot={command} key={key:08X} seconds={:.3} elevation={:.3} slant_m={:.1} altitude_m={:.1} period_s={:.3} sunlight={:.3} position={:?}",
                             world::orbital::megastructures::seconds(day),c.elevation_deg,c.distance_m,c.site.kind.altitude_m(),c.period_seconds,c.site.sunlight,c.site.position);
@@ -384,7 +409,10 @@ impl Review {
                     "courier-pop-far"=>(glam::IVec2::new(3,0),-6600.0),
                     _=>(glam::IVec2::ZERO,9000.0),
                 };
-                let site=world::orbital::site(w.seed,cell).unwrap();
+                let Some(site)=world::orbital::site(w.seed,cell) else {
+                    println!("[receiver-review] no site at cell {cell:?}");
+                    return (false,None);
+                };
                 let (x,z)=(site.x+reach,site.z);
                 let ground=cfg.world_y(world::terrain_height(&cfg,(x*cfg.inv_voxel_meters()).floor() as i32,(z*cfg.inv_voxel_meters()).floor() as i32)).max(cfg.world_y(cfg.water_level()));
                 p.pos=Vec3::new(x,ground+3.0,z);p.precise_pos=p.pos.as_dvec3();p.vel=Vec3::ZERO;
@@ -399,7 +427,10 @@ impl Review {
                 day.set_day_index(1);day.set_time_of_day(0.45);
                 let cfg=w.sample_config();
                 let cell=if command=="base-courier-near" {glam::IVec2::new(3,0)} else {glam::IVec2::new(3,-1)};
-                let site=world::orbital::site(w.seed,cell).unwrap();
+                let Some(site)=world::orbital::site(w.seed,cell) else {
+                    println!("[receiver-review] no site at cell {cell:?}");
+                    return (false,None);
+                };
                 let footing=world::orbital::footing_height(&cfg,&w.orbital,site);
                 let (x,z)=(site.x-60.0,site.z);
                 let ground=cfg.world_y(world::terrain_height(&cfg,(x*cfg.inv_voxel_meters()).floor() as i32,(z*cfg.inv_voxel_meters()).floor() as i32)).max(cfg.world_y(cfg.water_level()));
@@ -410,6 +441,42 @@ impl Review {
                 creative.show_palette=false;
                 self.report(w,text);
             }
+            "corridor-overhead" => {
+                // High view down a dry corridor's braid at carriage-hold height,
+                // with the boarding checkpoint and the plinth in one frame.
+                // Prints the matching --benchmark-terrain-camera pose.
+                day.set_day_index(1);day.set_time_of_day(0.45);
+                let cfg=w.sample_config();
+                let sea=cfg.world_y(cfg.water_level()+1);
+                // Prefer a dry footing; island seeds fall back to the nearest site.
+                let mut best:Option<(f32,world::orbital::Site)>=None;
+                for cz in -3..=3 { for cx in -3..=3 {
+                    let cell=glam::IVec2::new(cx,cz);
+                    if cell==glam::IVec2::ZERO { continue; }
+                    let Some(site)=world::orbital::site_for(cfg,cell) else { continue };
+                    let socket=world::orbital::Site { z: site.z-38.0, ..site };
+                    let wet=world::orbital::footing_height(&cfg,&w.orbital,socket)<sea+4.0;
+                    let d=site.x.hypot(site.z)+if wet {1.0e6} else {0.0};
+                    if best.is_none_or(|(b,_)| d<b) { best=Some((d,site)); }
+                }}
+                let Some((_,site))=best else {
+                    println!("[receiver-review] no dry corridor near the origin");
+                    return (false,None);
+                };
+                let hold=world::orbital::hold_height(&cfg,&w.orbital,site);
+                let (x,z)=(site.x+18.0,site.z+46.0);
+                let ground=cfg.world_y(world::terrain_height(&cfg,(x*cfg.inv_voxel_meters()).floor() as i32,(z*cfg.inv_voxel_meters()).floor() as i32));
+                let eye=hold-14.0;
+                p.pos=Vec3::new(x,eye,z)*cfg.inv_voxel_meters();p.precise_pos=p.pos.as_dvec3();p.vel=Vec3::ZERO;
+                p.flying=true;
+                let target=Vec3::new(site.x,world::orbital::footing_height(&cfg,&w.orbital,site).max(sea),site.z-38.0);
+                let d=target-Vec3::new(x,eye,z);
+                p.yaw=d.x.atan2(-d.z);p.pitch=(d.y.atan2(Vec3::new(d.x,0.0,d.z).length())*0.4).max(-1.2);
+                println!("[corridor-overhead] cell={:?} site={:.1},{:.1} hold={hold:.1} terrain_camera={x:.1},{z:.1},{:.1},{:.4},{:.4}",
+                    site.cell,site.x,site.z,eye-ground,p.yaw,p.pitch);
+                creative.show_palette=false;
+                self.report(w,text);
+            }
             "megastructure-foundry" | "megastructure-habitat" | "megastructure-mirror" | "megastructure-relay" | "megastructure-crown"
             | "megastructure-foundry-detail" | "megastructure-habitat-detail" | "megastructure-mirror-detail" => {
                 let cfg=w.sample_config();
@@ -417,7 +484,10 @@ impl Review {
                 let height=cfg.world_y(world::terrain_height(&cfg,(x*cfg.inv_voxel_meters()).floor() as i32,(z*cfg.inv_voxel_meters()).floor() as i32));
                 p.pos=Vec3::new(x,height.max(cfg.world_y(cfg.water_level()))+3.0,z);
                 let mut target=if command=="megastructure-crown" {
-                    let site=world::orbital::site(w.seed,glam::IVec2::ZERO).unwrap();
+                    let Some(site)=world::orbital::site(w.seed,glam::IVec2::ZERO) else {
+                        println!("[orbit-review] no site at origin cell; camera unchanged");
+                        return (false,None);
+                    };
                     world::orbital::crown_position(site,world::orbital::hold_height(&cfg,&w.orbital,site))
                 } else {
                     use world::orbital::megastructures::Kind;
@@ -430,7 +500,7 @@ impl Review {
                         let at=start+minute as f64/1440.0;
                         let mut clock=*day;clock.set_day_index(at.floor() as u32);clock.set_time_of_day(at.fract() as f32);
                         if (clock.lighting().sun_dir.y<0.0)!=night {continue;}
-                        for c in world::orbital::megastructures::contacts(w.seed,&clock,p.pos) {
+                        for c in world::orbital::megastructures::contacts(w.world_type==crate::world::WorldType::Planet,w.seed,&clock,p.pos) {
                             if std::mem::discriminant(&c.site.kind)!=std::mem::discriminant(&want) {continue;}
                             let score=c.elevation_deg+c.site.sunlight*35.0;
                             if best.as_ref().is_none_or(|(_,_,s)|score>*s) {best=Some((at,c,score));}
@@ -455,7 +525,7 @@ impl Review {
                     // Separate inspection view: true hardware scale, nearby
                     // camera. Reproject after relocation into its tangent frame.
                     p.pos=target+Vec3::new(0.7,0.35,0.8).normalize()*want.bound_m() as f32*2.8;
-                    if let Some(c)=megastructures::contacts(w.seed,day,p.pos).into_iter().find(|c|c.site.kind==want) {
+                    if let Some(c)=megastructures::contacts(w.world_type==crate::world::WorldType::Planet,w.seed,day,p.pos).into_iter().find(|c|c.site.kind==want) {
                         target=c.site.position;
                     }
                 }
@@ -469,12 +539,16 @@ impl Review {
             }
             "orbital-night" => {
                 day.set_day_index(1); day.set_time_of_day(0.83);
-                let answer=w.orbital.request(w.seed,day,Vec3::new(1100.0,97.0,-900.0),glam::IVec2::ZERO,world::orbital::Channel::Radio);
+                let cfg = w.sample_config();
+                let answer=w.orbital.request(cfg,day,Vec3::new(1100.0,97.0,-900.0),glam::IVec2::ZERO,world::orbital::Channel::Radio);
                 println!("[receiver-review] night_booking={answer}");self.report(w,text);
             }
             "orbital-ground" | "orbital-anchorage" | "orbital-anchorage-sweep" | "orbital-rim-detail" | "orbital-detail" => {
-                let contact = world::orbital::contacts(w.seed,day,&w.orbital,Vec3::new(1100.0,0.0,-900.0))
-                    .into_iter().find(|c| c.service.site.cell == glam::IVec2::ZERO).unwrap();
+                let Some(contact) = world::orbital::contacts(w.sample_config(),day,&w.orbital,Vec3::new(1100.0,0.0,-900.0))
+                    .into_iter().find(|c| c.service.site.cell == glam::IVec2::ZERO) else {
+                    println!("[receiver-review] no origin contact");
+                    return (false,None);
+                };
                 let site = contact.service.site;
                 let at = contact.service.handoff_day
                     - if command == "orbital-anchorage-sweep" {0.066} else {0.0};

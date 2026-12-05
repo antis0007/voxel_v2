@@ -1,0 +1,51 @@
+{
+ "id": "swarm-l057",
+ "parity": [
+  "L057"
+ ],
+ "note": "Enables autocraft system, requests a gear job via machine_test setup, checks factory_state shows autocraft_enabled and autocraft_active with a node.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "autocraft": true
+   }
+  },
+  {
+   "op": "factory_state",
+   "expect": {
+    "autocraft_enabled": true,
+    "autocraft_active": false
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Assembler",
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 0
+  },
+  {
+   "op": "factory_state",
+   "expect": {
+    "autocraft_enabled": true,
+    "autocraft_active": true,
+    "node_count": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

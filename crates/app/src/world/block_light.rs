@@ -23,11 +23,14 @@ pub fn propagate_light(world: &mut World, start_pos: IVec3, light_level: u8) {
             continue;
         };
         let index = ChunkData::local_index(pos.x, pos.y, pos.z);
-        if resident.blocks[index].is_opaque() || level <= (resident.light[index] & 0x0F) {
+        let old_light = resident.light.get(index);
+        if resident.blocks[index].is_opaque() || level <= (old_light & 0x0F) {
             continue;
         }
         let chunk = Arc::make_mut(&mut resident);
-        chunk.light[index] = (chunk.light[index] & 0xF0) | level;
+        if !chunk.light.set(index, (old_light & 0xF0) | level) {
+            continue;
+        }
         local.clear();
         local.push((index, level));
         let mut head = 0;
@@ -57,8 +60,9 @@ pub fn propagate_light(world: &mut World, start_pos: IVec3, light_level: u8) {
                     continue;
                 }
                 let neighbor = (index as isize + offset) as usize;
-                if !chunk.blocks[neighbor].is_opaque() && next > (chunk.light[neighbor] & 0x0F) {
-                    chunk.light[neighbor] = (chunk.light[neighbor] & 0xF0) | next;
+                let old_light = chunk.light.get(neighbor);
+                if !chunk.blocks[neighbor].is_opaque() && next > (old_light & 0x0F)
+                    && chunk.light.set(neighbor, (old_light & 0xF0) | next) {
                     local.push((neighbor, next));
                 }
             }
@@ -91,8 +95,22 @@ pub fn relight_bounds(world: &mut World, lo: IVec3, hi: IVec3) {
             }
         }
     }
+    // A limited chunk must admit equal candidates in the same order on each peer.
+    sources.sort_unstable_by_key(|p| (p.x, p.y, p.z));
     for cell in sources {
         if world.get(cell).is_light_source() {
+            propagate_light(world, cell, REACH as u8);
+        }
+    }
+    // Machines painted with a glowing facade also feed the nibble.
+    if world.rules.systems.enabled("automation") {
+        let mut skins: Vec<IVec3> = world.factory.nodes.iter()
+            .filter(|(p, n)| n.skin.is_some_and(|b| b.is_light_source() && !b.is_torch())
+                && !n.kind.conduit() && n.kind.tower_tier().is_none()
+                && p.cmpge(scan_lo).all() && p.cmple(scan_hi).all())
+            .map(|(p, _)| *p).collect();
+        skins.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        for cell in skins {
             propagate_light(world, cell, REACH as u8);
         }
     }
@@ -109,6 +127,9 @@ fn zero_block_light(world: &mut World, lo: IVec3, hi: IVec3) {
                     let Some(mut chunk) = world.chunks.get_mut(&coord) else {
                         continue;
                     };
+                    if chunk.light.allocated_bytes() == 0 {
+                        continue;
+                    }
                     let chunk = Arc::make_mut(&mut chunk);
                     let base = coord * CHUNK_SIZE;
                     let x0 = lo.x.max(base.x);
@@ -125,8 +146,9 @@ fn zero_block_light(world: &mut World, lo: IVec3, hi: IVec3) {
                             for cz in z0..=z1 {
                                 for cx in x0..=x1 {
                                     let idx = ChunkData::local_index(cx, cy, cz);
-                                    if chunk.light[idx] & 0x0F != 0 {
-                                        chunk.light[idx] &= 0xF0;
+                                    let old_light = chunk.light.get(idx);
+                                    if old_light & 0x0F != 0 {
+                                        chunk.light.set(idx, old_light & 0xF0);
                                         cleared = true;
                                     }
                                 }
@@ -147,7 +169,7 @@ pub fn level_at(world: &World, p: IVec3) -> u8 {
     world
         .chunks
         .get(&chunk_coord_from_world_block(p))
-        .map_or(0, |c| c.light[ChunkData::local_index(p.x, p.y, p.z)] & 0x0F)
+        .map_or(0, |c| c.light.get(ChunkData::local_index(p.x, p.y, p.z)) & 0x0F)
 }
 
 #[cfg(test)]

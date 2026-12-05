@@ -1,0 +1,46 @@
+{
+ "id": "swarm-eng-arch-in0c71b826",
+ "parity": [
+  "ENG-ARCH-IN0C71B826"
+ ],
+ "note": "planet_terrain_probe adds fault_contacts_per_km (gate 740 fault planes per 1 km window, both sets; null <740). Terrain unchanged. Bed-variety 736 vs 740 NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 740,
+   "x": 0,
+   "z": 0,
+   "expect": {
+    "fault_contacts_per_km": {
+     "ge": 2
+    },
+    "generator": 740
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 740,
+   "x": 3000,
+   "z": -2000,
+   "expect": {
+    "fault_contacts_per_km": {
+     "le": 12
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "expect": {
+    "fault_contacts_per_km": {
+     "eq": null
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-incf055843",
+ "parity": [
+  "ENG-ARCH-INCF055843"
+ ],
+ "note": "planet_terrain_probe now reports scarp_samples/scarp_bare_fraction (+baseline, delta). Owner must measure bare ratio and bed variety with --tilted-scarp-exposure; NOT measured here.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 740,
+   "radius_m": 64,
+   "step_m": 8,
+   "x": 0,
+   "z": 0,
+   "baseline": 736,
+   "expect": {
+    "scarp_samples": {
+     "ge": 0
+    },
+    "scarp_bare_fraction": {
+     "ge": 0
+    },
+    "baseline.scarp_bare_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

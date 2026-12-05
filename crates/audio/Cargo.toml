@@ -8,5 +8,9 @@ edition.workspace = true
 glam = { version = "0.34.2", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 
+[dev-dependencies]
+# Reads assets/music.ron in the music_lab example; the app already depends on it.
+ron = "0.12.2"
+
 [lints]
 workspace = true

@@ -35,6 +35,19 @@ pub struct Climate {
 }
 
 impl Climate {
+    /// Applies a world's planet dials (temperature 4, rainfall 5, axial tilt 6)
+    /// in place of the seed profile's own bias. The one formula for every
+    /// consumer: the solved planet, the shell, and (from
+    /// `gates::SETTINGS_TRUTH_GENERATOR`) the deep-time history's climate.
+    pub fn with_settings(mut self, s: engine_voxel::PlanetSettings, seed: u32) -> Climate {
+        let dials = profile(seed);
+        let swing = self.winter_c - self.annual_c;
+        self.annual_c += (s.unit(4) - 0.5) * 40.0 - f64::from(dials.temperature - 0.5) * 10.0;
+        self.winter_c = self.annual_c + swing * (s.unit(6) * 47.0).to_radians().sin() / 0.3978;
+        self.wet = ((self.wet - f64::from(dials.rainfall - 0.5) * 0.3) * s.unit(5) * 2.0).clamp(0.0, 1.0);
+        self
+    }
+
     /// The same climate `lift` metres above the shore.
     pub fn lifted(self, lift: f64) -> Climate {
         let cool = LAPSE_C_PER_M * lift.max(0.0);
@@ -43,7 +56,7 @@ impl Climate {
 
     /// Legacy 0..1 heat used by relief and woodland rules: -25 C to 27 C.
     pub fn heat01(self) -> f64 {
-        ((self.annual_c + 25.0) / 52.0).clamp(0.0, 1.0)
+        heat01_of_celsius(self.annual_c).clamp(0.0, 1.0)
     }
 }
 
@@ -124,6 +137,16 @@ impl ClimateBasis {
         let wet = self.wet_base - interior * 0.18;
         Climate { annual_c, winter_c, wet: wet.clamp(0.0, 1.0) }
     }
+}
+
+/// True Celsius of a `0..=1` heat value on the generator's scale.
+pub fn celsius_of_heat01(heat01: f64) -> f64 {
+    heat01 * 52.0 - 25.0
+}
+
+/// Inverse of [`celsius_of_heat01`].
+pub fn heat01_of_celsius(c: f64) -> f64 {
+    (c + 25.0) / 52.0
 }
 
 /// Whether the sea surface above a column freezes over.

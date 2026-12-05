@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-ina817e9a3",
+ "parity": [
+  "ENG-ARCH-INA817E9A3"
+ ],
+ "note": "Default-off rule: far chunks skip thermal steps on alternate seeded ticks; thermal_far_skips counter. Compiles; NOT measured: MeasureStep 600 drop w/ hot source 96 m, HashTrace unchanged when off",
+ "steps": [
+  {
+   "op": "water_probe",
+   "thermal_far_half_rate": true,
+   "expect": {
+    "thermal_far_half_rate": true,
+    "thermal_far_skips": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_far_half_rate": false,
+   "expect": {
+    "thermal_far_half_rate": false
+   }
+  }
+ ]
+}

@@ -163,8 +163,13 @@ pub(crate) fn muzzle(style: WandStyle) -> Vec3 {
     if style.head >= 6 { return super::reference_sprites::muzzle((style.clamped().head-5) as usize); }
     built(style.clamped().head).map_or(Vec3::Y * 0.4, |b| {
         let s = &b.sprite;
-        Vec3::new((s.muzzle[0] - s.width as f32 * 0.5) * b.pixel, (s.grip_row - s.muzzle[1]) * b.pixel, 0.0)
+        Vec3::new((s.muzzle[0] - s.width as f32 * 0.5) * b.pixel, (s.grip_row - s.muzzle[1]) * b.pixel * long_shaft(style), 0.0)
     })
+}
+
+/// Shaft length factor: styles 3-5 are 12% longer when `VOXEL_WAND_STYLE_VARIANTS=1`.
+fn long_shaft(style: WandStyle) -> f32 {
+    if style.clamped().head >= 3 && style.head < 6 && crate::dev_switches::is("VOXEL_WAND_STYLE_VARIANTS", "1") { 1.12 } else { 1.0 }
 }
 
 /// Appends the wand in `frame` (metres). Emitters take `glow` and emit with `energy`.
@@ -191,14 +196,22 @@ fn draw_dynamic(m: &mut Model, frame: Mat4, style: WandStyle, glow: [f32; 3], en
     let charging = cast_left > 0.0 && progress < 0.40;
     let charge = if charging { (progress / 0.40).clamp(0.0, 1.0) } else { 0.0 };
     let tip = muzzle(style).y.max(b.pixel);
+    let stretch = long_shaft(style);
+    let mut palette = palette;
+    if stretch != 1.0 {
+        let base = SHAFTS[style.shaft as usize].base;
+        for k in 1..128 { if !b.emitter[k] && !SHAFT_KEYS.contains(&(k as u8)) && !GRIP_KEYS.contains(&(k as u8)) { palette[k] = mix(palette[k], base, 0.15); } }
+    }
     m.vertices.reserve(b.vertices.len());
     m.vertices.extend(b.vertices.iter().zip(&b.keys).map(|(s, &k)| {
         let mut out = *s;
-        out.pos = transform.transform_point3(Vec3::from_array(s.pos)).to_array();
+        let mut local = Vec3::from_array(s.pos);
+        if local.y > 0.0 { local.y *= stretch; }
+        out.pos = transform.transform_point3(local).to_array();
         out.normal = normal.transform_vector3(Vec3::from_array(s.normal)).normalize_or_zero().to_array();
         out.surface[2] = kind;
         out.color = palette[k as usize];
-        let height = (s.pos[1] / tip).clamp(0.0, 1.0);
+        let height = (local.y / tip).clamp(0.0, 1.0);
         // The energy front advances along the existing surfaces, never moving
         // geometry or changing the socket that also drives the casting origin.
         let front = ((charge * 1.25 - height) * 5.0).clamp(0.0, 1.0);

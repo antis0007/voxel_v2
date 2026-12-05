@@ -9,6 +9,8 @@ use glam::{DVec3, IVec2, Vec2};
 pub const SHELL_HEIGHT_M: f64 = 980.0;
 /// Planet altitude band where the march fades out and the shell fades in.
 pub const HANDOFF_M: (f64, f64) = (3_200.0, 6_000.0);
+/// Fade the local fallback by this height when the shell is still loading.
+pub const HANDOFF_FALLBACK_TOP_M: f64 = 10_000.0;
 pub const MAX_LIGHTS: usize = 256;
 /// Reuse each expensive weather bake while the GPU blends between snapshots.
 pub const SHELL_REFRESH_S: f64 = 8.0;
@@ -47,9 +49,17 @@ pub struct Light {
 }
 const _: [(); 32] = [(); std::mem::size_of::<Light>()];
 
-/// Chart metres of texel centre `i` on a face edge of `resolution` texels.
+/// Share of a face edge each shell layer extends past the face on every side
+/// (`GLOBE_SHELL_MARGIN` in globe_shell.wgsl). The local weather grain is a
+/// flat-strip field, so neighbouring faces disagree at their shared edge; the
+/// margin gives the shader real data to cross-fade the two over the overlap.
+pub const SHELL_MARGIN: f64 = 0.0625;
+
+/// Chart metres of texel centre `i` on a face edge of `resolution` texels,
+/// including the margin past both face edges.
 pub(crate) fn texel_chart_m(i: u32, resolution: u32) -> f64 {
-    -HALF_M + (f64::from(i) + 0.5) * 2.0 * HALF_M / f64::from(resolution)
+    let span = 2.0 * HALF_M * (1.0 + 2.0 * SHELL_MARGIN);
+    -HALF_M * (1.0 + 2.0 * SHELL_MARGIN) + (f64::from(i) + 0.5) * span / f64::from(resolution)
 }
 
 /// Coverage 0..255 for one face, rows along chart z; chart metres equal world metres.
@@ -85,16 +95,26 @@ pub(super) fn shell_weather_texel(cfg: &ShellConfig, clock: WeatherClock,
     // The shared cloud-flow shader warps both the march and orbital lookup;
     // baking the same warp here would apply Karman streets twice in orbit.
     let q = Vec2::new(x as f32,z as f32);
-    let (local, storm) = crate::world::cloud_shell_sample_raw(q+clock.drift_m,clock,cfg.controls,cfg.weather_seed);
+    let local = crate::world::cloud_shell_sample_raw(q + clock.drift_m, clock, cfg.controls, cfg.weather_seed);
     let dir = chart::to_body(DVec3::new(x,0.0,z)).normalize();
     let cover = field.cover_at(dir,hint);
-    let c = front_coverage(local, storm, cover, cfg.controls.coverage, clock.planet.is_some());
+    let c = front_coverage(local, cover, cfg.controls.coverage, clock.planet.is_some());
     (c*255.0).round() as u8
 }
 
 /// Coverage 0..1 of the local field inside the pressure solver's fronts; the
 /// shell bakes it and, on planets, the march clipmap stores it too.
-pub(crate) fn front_coverage(local: f32, _storm: f32, cover: f32, preset: f32, planet: bool) -> f32 {
+pub(crate) fn front_coverage(local: f32, cover: f32, preset: f32, planet: bool) -> f32 {
+    let enabled = (preset / 0.12).clamp(0.0, 1.0);
+    let enabled = enabled * enabled * (3.0 - 2.0 * enabled);
+    if planet {
+        // Retain moderate-density spiral arms and thin outflow. The steep
+        // transfer used for flat-world fronts washed these into clear sky
+        // while saturating adjacent eyewalls into one featureless plate.
+        let area = ((cover - 0.08 + (preset - 0.5) * 0.33 + (local - 0.5) * 0.06) / 0.74)
+            .clamp(0.0, 1.0);
+        return (0.22 * area + 0.78 * area * area * (3.0 - 2.0 * area)) * enabled;
+    }
     // Keep the surface weather as texture within regional systems. Letting
     // it set the coverage on its own produces thousands of similar specks.
     // Leave optical headroom for fine structure: saturating most of a front
@@ -106,13 +126,18 @@ pub(crate) fn front_coverage(local: f32, _storm: f32, cover: f32, preset: f32, p
     let front = ((cover - 0.12) / 0.66).clamp(0.0, 1.0);
     let organised = front * front * (3.0 - 2.0 * front);
     let regional = 0.30 * organised + 0.07 * cover - 0.055;
-    let local_gain = if planet { 0.035 } else { 0.05 };
-    let c = regional + local_gain * (local - 0.5) + 0.16 * (preset - 0.5);
+    let c = regional + 0.05 * (local - 0.5) + 0.16 * (preset - 0.5);
     let area = ((c - 0.025) / 0.265).clamp(0.0, 1.0);
-    let enabled = (preset / 0.12).clamp(0.0, 1.0);
     // Store occupied area in 0..1 for BOTH renderers. Previously the surface
     // read a 0.58-biased density as coverage, while orbit thresholded it again.
-    area * area * (3.0 - 2.0 * area) * enabled * enabled * (3.0 - 2.0 * enabled)
+    area * area * (3.0 - 2.0 * area) * enabled
+}
+
+/// Blend the solver's larger pressure patterns into the storm catalogue
+/// while protecting the clear eye and the densest part of the eyewall.
+pub(crate) fn synoptic_cover(density: f32, circulation: f32) -> f32 {
+    let headroom = 4.0 * density * (1.0 - density);
+    (density + circulation * 0.25 * headroom).clamp(0.0, 1.0)
 }
 
 /// Extinction of the authored cloud column, shared by every orbital texel.
@@ -175,14 +200,19 @@ fn body_of(world_x: f64, world_z: f64) -> Option<DVec3> {
 }
 
 /// Anchorage sites over the whole chart with their chart cells; the shell worker runs this walk.
-pub fn anchorage_sites(seed: u32) -> Vec<(DVec3, IVec2)> {
+pub fn anchorage_sites(seed: u32, planet: Option<engine_voxel::WorldSampleConfig>) -> Vec<(DVec3, IVec2)> {
     let cell = f64::from(crate::world::orbital::CELL_M);
     let (x0, x1) = ((-PITCH_M * 0.5 / cell).floor() as i32, ((5.5 * PITCH_M) / cell).ceil() as i32);
     let z_cells = (HALF_M / cell).ceil() as i32;
     let mut sites = Vec::new();
     for cz in -z_cells..=z_cells {
         for cx in x0..=x1 {
-            let Some(site) = crate::world::orbital::site(seed, IVec2::new(cx, cz)) else { continue };
+            let cell = IVec2::new(cx, cz);
+            let site = match planet {
+                Some(cfg) => crate::world::orbital::site_for(engine_voxel::WorldSampleConfig { seed, ..cfg }, cell),
+                None => crate::world::orbital::site(seed, cell),
+            };
+            let Some(site) = site else { continue };
             if let Some(body) = body_of(f64::from(site.x), f64::from(site.z)) {
                 sites.push((body, IVec2::new(cx, cz)));
             }

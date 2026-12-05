@@ -1,0 +1,8 @@
+(
+    deny_tags: ["liquid", "machine", "container"],
+    faces: [
+        (split: "Whole", name: "single material", first_faces: 6),
+        (split: "Sides", name: "side panes", first_faces: 4),
+        (split: "TopBottom", name: "top and bottom", first_faces: 2),
+    ],
+)

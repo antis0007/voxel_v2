@@ -18,11 +18,33 @@ struct ResolveParams {
     // x: movement boost 0..1, y: SSAO scale, z: legacy grade,
     // w: vertical art-pixel size in scene texels (set by PostProcess).
     motion: vec4<f32>,
+    // Sublime landscape grade. xy: sun position in screen UV (may lie off
+    // screen), z: sun visibility 0..1, w: reverse-Z depth of a point 64 m ahead.
+    sun: vec4<f32>,
+    // rgb: normalised sun tint, w: grade strength (0 = untouched frame).
+    sublime: vec4<f32>,
+    // x: true horizon's UV y at the centre column, y: its slope (dUV.y/dUV.x),
+    // z: sun elevation (sine), w: light-shaft strength (0 on the lean tier).
+    horizon: vec4<f32>,
 };
 @group(0) @binding(2) var<uniform> params: ResolveParams;
 // Reverse-Z scene depth (1 near, 0 far), read for screen-space ambient occlusion.
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var write_noise: texture_2d<f32>;
+// x: scene-metered exposure gain from exposure_meter.wgsl (exactly 1 when the
+// meter is off: debug views, locked review exposure, lean tier, night).
+@group(0) @binding(5) var<uniform> metered_exposure: vec4<f32>;
+
+fn scene_exposure() -> f32 {
+    return params.resolve.x * metered_exposure.x;
+}
+
+// Sky and cloud take the meter's cut but never its lift. At sunrise and sunset the lit ground is dark,
+// so the meter opens up hard; letting the vault follow even a quarter of that pushed its 2-5 peak
+// values past the tonemap shoulder, which asymptotes to flat white. Cutting still follows the meter.
+fn sky_exposure() -> f32 {
+    return params.resolve.x * min(metered_exposure.x, 1.0);
+}
 
 // Only used by the headless A/B profiler; normal pipelines use pixel centres.
 override REFERENCE_RESOLVE_OFFSET: bool = false;
@@ -80,10 +102,17 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 // Copyright 2024 The Khronos Group, Inc.
 // SPDX-License-Identifier: Apache-2.0
 // See docs/licenses/Khronos-ToneMapping-Apache-2.0.txt.
-fn neutral_tonemap(input: vec3<f32>) -> vec3<f32> {
+const SHADOW_TOE: f32 = 0.25;
+// `toe` scales the reference shadow offset: 1 is the reference curve (sky and
+// cloud keep it, so a night sky stays deep), SHADOW_TOE is the terrain value.
+fn neutral_tonemap(input: vec3<f32>, toe: f32) -> vec3<f32> {
     let floor_channel = min(input.r, min(input.g, input.b));
     let offset = select(0.04, floor_channel - 6.25 * floor_channel * floor_channel, floor_channel < 0.08);
-    var color = input - vec3<f32>(offset);
+    // The reference toe squares everything under 0.08, which suits a product
+    // render exposed well above it. Outdoor shade here sits at 0.01-0.03, so
+    // a backlit wall landed 4.5 stops under sunlit ground and read black.
+    // A quarter of the offset keeps a soft black point and stays monotonic.
+    var color = input - vec3<f32>(offset * toe);
     let peak = max(color.r, max(color.g, color.b));
     if peak < 0.76 { return color; }
     let compressed_peak = 1.0 - 0.0576 / (peak - 0.52);
@@ -117,14 +146,27 @@ fn split_tone(c: vec3<f32>) -> vec3<f32> {
     return c * tint;
 }
 
-fn sample_color(uv: vec2<f32>) -> vec3<f32> {
-    let hdr = max(textureSampleLevel(scene, linear_sampler, uv, 0.0).rgb, vec3<f32>(0.0));
-    // Debug views expose raw HDR values and must not receive an art grade.
-    if params.resolve.w > 0.5 { return hdr; }
-    let c = hdr * params.resolve.x;
-    let mapped = neutral_tonemap(c);
+fn sample_hdr(uv: vec2<f32>) -> vec3<f32> {
+    return max(textureSampleLevel(scene, linear_sampler, uv, 0.0).rgb, vec3<f32>(0.0));
+}
+
+// `sky` is 1 for pixels at far depth (sky and cloud). Their colour is the
+// atmosphere's result: they get the tonemap and the event wash, and none of the
+// saturation, split-tone or vibrance terms that grade the ground.
+fn grade_color(c: vec3<f32>, sky: f32) -> vec3<f32> {
+    // Sky coverage is a per-pixel fraction, so blend the two curves instead of switching on it at
+    // 0.5: a hard step made every silhouette against a bright sunrise/sunset sky flicker between
+    // the two toes (visible as edge shimmer).
+    let mapped = neutral_tonemap(c, mix(SHADOW_TOE, 1.0, smoothstep(0.35, 0.65, sky)));
+    if sky > 0.5 {
+        return mapped * mix(vec3<f32>(1.0), max(params.grade.rgb, vec3<f32>(0.0)), clamp(params.grade.w, 0.0, 1.0));
+    }
     let grey = dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722));
-    var graded = split_tone(mix(vec3<f32>(grey), mapped, params.resolve.y));
+    // Colour returns gradually with luminance as a surface gets brighter.
+    // Apply the same adaptation curve across hues.
+    let vision = smoothstep(0.09, 0.58, grey);
+    let saturation = mix(params.resolve.y, max(params.resolve.y, 1.0), vision);
+    var graded = split_tone(mix(vec3<f32>(grey), mapped, saturation));
     // Sky events (blood moon, ember dusk, violet hour) wash the whole frame, so
     // terrain, water and cloud all sit in the same coloured light.
     graded *= mix(vec3<f32>(1.0), max(params.grade.rgb, vec3<f32>(0.0)), clamp(params.grade.w, 0.0, 1.0));
@@ -136,6 +178,10 @@ fn sample_color(uv: vec2<f32>) -> vec3<f32> {
     let sat = (hi - lo) / max(hi, 1e-4);
     let gain = 1.0 + 0.08 * (1.0 - smoothstep(0.18, 0.82, sat));
     return mix(vec3<f32>(dot(graded, vec3<f32>(0.2126, 0.7152, 0.0722))), graded, gain);
+}
+
+fn sample_color(uv: vec2<f32>) -> vec3<f32> {
+    return grade_color(sample_hdr(uv) * scene_exposure(), 0.0);
 }
 
 fn luma(c: vec3<f32>) -> f32 {
@@ -196,8 +242,230 @@ fn ssao_factor(pixel: vec2<f32>) -> f32 {
     return 1.0 - SSAO_STRENGTH * params.motion.y * occluded / 12.0;
 }
 
+// Sublime landscape grade, after John Martin's panoramas. The picture is lit
+// by one light: a blazing source, a luminous horizon band beneath it and beams
+// fanning through the gaps in the cloud. Sky, cloud and land all answer to that
+// one field, so the sky vault and the framing masses sink into shadow while the
+// distance glows. Then one painted palette over everything: bistre and umber in
+// the land's darks, slate in the sky's, an ochre glaze in the mid-tones, cream
+// in the lights. It runs on the tone-mapped colour, uses only smooth ramps (no
+// bands), and returns the input untouched at strength 0.
+const MARTIN_LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
+const SHAFT_TAPS: u32 = 28u;
+
+// A colour scaled to unit luminance, so `y * hue` keeps the value `y`.
+fn unit_hue(c: vec3<f32>) -> vec3<f32> {
+    return c / max(dot(c, MARTIN_LUMA), 1.0e-4);
+}
+
+// Screen-space light shafts: march from the pixel toward the sun and count the
+// bright open sky along the way. Cloud gaps and ridge notches pass light, cloud
+// bodies and terrain stop it, so beams fan out from every break.
+fn light_shafts(screen_uv: vec2<f32>, aspect: f32, jitter: f32) -> f32 {
+    var span = params.sun.xy - screen_uv;
+    let len = length(span * vec2<f32>(aspect, 1.0));
+    if (len < 1.0e-4) {
+        return 1.0;
+    }
+    // An off-screen sun would spread the taps thin; beams enter from the edge.
+    span *= min(len, 0.85) / len;
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    // Only open-sky taps count, so read them at the sky's exposure: the meter's
+    // lift for dark ground must not push overcast cloud bodies over the beam
+    // threshold. Same as scene_exposure() when the meter is off or cuts.
+    let exposure = sky_exposure();
+    var sum = 0.0;
+    var total = 0.0;
+    var w = 1.0;
+    for (var i: u32 = 0u; i < SHAFT_TAPS; i = i + 1u) {
+        let t = (f32(i) + jitter) / f32(SHAFT_TAPS);
+        let p = clamp(screen_uv + span * t, vec2<f32>(0.0), vec2<f32>(1.0));
+        let d = textureLoad(scene_depth, clamp(vec2<i32>(p * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1)), 0);
+        let y = dot(sample_hdr(p) * exposure, MARTIN_LUMA);
+        let open = select(0.0, 1.0, d <= 0.0) * smoothstep(0.45, 1.5, y);
+        sum += open * w;
+        total += w;
+        w *= 0.94;
+    }
+    return sum / max(total, 1.0e-4);
+}
+
+// Share of the sun's own place on screen that is open sky. Behind a ridge the
+// disc lights nothing in front of that ridge. Just past the frame edge the
+// nearest edge texels stand in, easing to open, so the blaze does not pop as
+// a hidden sun leaves the screen.
+fn sun_disc_open(aspect: f32) -> f32 {
+    let centre = params.sun.xy;
+    let outside = max(max(-centre.x, centre.x - 1.0), max(-centre.y, centre.y - 1.0));
+    if (outside >= 0.15) {
+        return 1.0;
+    }
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    let reach = vec2<f32>(0.012 / aspect, 0.012);
+    var open = 0.0;
+    for (var i: i32 = 0; i < 9; i = i + 1) {
+        let uv = centre + vec2<f32>(f32(i % 3 - 1), f32(i / 3 - 1)) * reach;
+        let texel = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+        open += select(0.0, 1.0, textureLoad(scene_depth, texel, 0) <= 0.0);
+    }
+    return mix(open / 9.0, 1.0, smoothstep(0.0, 0.15, outside));
+}
+
+fn sublime_grade(c: vec3<f32>, screen_uv: vec2<f32>, aspect: f32, depth_px: vec2<f32>) -> vec3<f32> {
+    let strength = clamp(params.sublime.w, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return c;
+    }
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    let d = textureLoad(scene_depth, clamp(vec2<i32>(depth_px), vec2<i32>(0), dims - vec2<i32>(1)), 0);
+    let sky = d <= 0.0;
+    let sky_w = select(0.0, 1.0, sky);
+    // Reverse-Z depth is inversely proportional to view distance, so the
+    // depth of a reference point 64 m ahead converts it without a near plane.
+    let dist = select(1.0e6, 64.0 * params.sun.w / max(d, 1.0e-9), d > 0.0);
+    let far = smoothstep(48.0, 1400.0, dist);
+    // The held arm and wand sit within ~1.5 m; they keep most of their own
+    // lighting so the viewmodel never sinks into the framing shadow.
+    let world = smoothstep(1.5, 4.0, dist);
+    let near = world * (1.0 - smoothstep(12.0, 160.0, dist));
+    // Middle distance, where a uniform haze washes the land out.
+    let mid = smoothstep(30.0, 140.0, dist) * (1.0 - smoothstep(2500.0, 9000.0, dist));
+
+    let sun_vis = clamp(params.sun.z, 0.0, 1.0);
+    let sun_tint = max(params.sublime.rgb, vec3<f32>(0.0));
+    let to_sun = vec2<f32>((screen_uv.x - params.sun.x) * aspect, screen_uv.y - params.sun.y);
+    let r2 = dot(to_sun, to_sun);
+    let elevation = params.horizon.z;
+    // Day fades in through twilight; a low sun is the golden, raking hour.
+    let day = smoothstep(-0.10, 0.10, elevation);
+    let low_sun = (1.0 - smoothstep(0.12, 0.55, elevation)) * day;
+    // Signed height above the true horizon line, in screen UV.
+    let horizon_y = params.horizon.x + params.horizon.y * (screen_uv.x - 0.5);
+    let above = horizon_y - screen_uv.y;
+
+    var col = max(c, vec3<f32>(0.0));
+    let y0 = dot(col, MARTIN_LUMA);
+
+    // Haze floor: in the middle distance, pale low-chroma pixels are fog
+    // lifted over the land. Remove part of that lift (black-point pull with
+    // gain compensation) so fields and hills regain their own value.
+    // Chroma in perceptual (sqrt) space: a tinted sunset haze is strongly
+    // chromatic in linear values but still reads as a pale veil.
+    let pc = sqrt(col);
+    let hi = max(pc.r, max(pc.g, pc.b));
+    let chroma = (hi - min(pc.r, min(pc.g, pc.b))) / max(hi, 1.0e-4);
+    let milky = mid * (1.0 - smoothstep(0.30, 0.60, chroma)) * smoothstep(0.20, 0.55, y0);
+    let lift = 0.24 * milky;
+    // Review aid (VOXEL_SUBLIME=2): near, middle-distance and haze masks as RGB.
+    if (params.sublime.w > 1.5) { return vec3<f32>(near, mid, milky); }
+    let veil = lift * mix(vec3<f32>(1.0), col / max(y0, 1.0e-4), 0.45);
+    col = max(col - veil, vec3<f32>(0.0)) / (1.0 - lift * 0.85);
+
+    // Mid-tone contrast in perceptual space, luminance only so hues stay put.
+    // Below the pivot the push fades out, so shadows never crush to black.
+    let y_mid = max(dot(col, MARTIN_LUMA), 0.0);
+    let p = sqrt(y_mid);
+    let dp = p - 0.45;
+    let toe = select(smoothstep(0.18, 0.45, p), 1.0, dp > 0.0);
+    let p2 = clamp(p + 0.26 * world * (1.0 - 0.5 * far) * dp * (1.0 - min(abs(dp) * 1.6, 1.0)) * toe * (1.0 - milky), 0.0, 1.2);
+    col *= (p2 * p2) / max(y_mid, 1.0e-5);
+
+    // ---- One light field: the focus every mass in the picture answers to.
+    let core = exp(-r2 * 16.0);
+    let halo = exp(-r2 * 2.6);
+    let broad = exp(-r2 * 0.55);
+    let dx = (screen_uv.x - params.sun.x) * aspect;
+    // The luminous horizon: a band of light under the source, widest at a low
+    // sun and strongest beneath it. It is air, so it lies over land and sky.
+    let band_w = 0.07 + 0.09 * low_sun;
+    let band = exp(-(above * above) / (band_w * band_w));
+    let horizon_glow = band * mix(0.40, 1.0, exp(-dx * dx * 0.9) * sun_vis) * day;
+    let field = clamp(sun_vis * (0.62 * halo + 0.38 * broad) + horizon_glow * 0.65, 0.0, 1.0);
+    // With the source far off screen the frame keeps an even key instead of
+    // sinking into shadow; with it in view the shadows deepen around it.
+    let off = max(abs(params.sun.xy - vec2<f32>(0.5)) - vec2<f32>(0.5), vec2<f32>(0.0));
+    let source_in_frame = sun_vis * exp(-dot(off, off) * 6.0);
+    let shadow_key = mix(0.96, 0.80, source_in_frame * mix(0.6, 1.0, low_sun));
+    let key = mix(shadow_key, 1.07, field);
+    // Lift only where there is headroom: pale haze and bright cloud keep
+    // their value instead of washing toward white.
+    let y_key = dot(col, MARTIN_LUMA);
+    let gain = select(key, 1.0 + (key - 1.0) * (1.0 - smoothstep(0.30, 0.85, y_key)), key > 1.0);
+    col *= mix(1.0, gain, max(world, sky_w) * 0.85 + 0.15);
+
+    // The sky vault darkens upward, away from the light, toward slate.
+    let vault = sky_w * smoothstep(0.02, 0.85, above) * (1.0 - halo * sun_vis);
+    col *= 1.0 - 0.30 * vault * mix(0.30, 1.0, max(low_sun, 1.0 - day));
+    let slate = unit_hue(vec3<f32>(0.78, 0.86, 1.06));
+    col = mix(col, dot(col, MARTIN_LUMA) * slate, vault * 0.25);
+
+    // ---- One palette. Darks: bistre on the land, slate in the sky and in the
+    // far ranges turned away from the light. Mids: an ochre glaze that warms
+    // with the light. Lights: cream.
+    let y = dot(col, MARTIN_LUMA);
+    let dark_w = 1.0 - smoothstep(0.02, 0.24, y);
+    let mid_w = smoothstep(0.05, 0.30, y) * (1.0 - smoothstep(0.38, 0.80, y));
+    let high_w = smoothstep(0.45, 0.95, y);
+    let umber = unit_hue(vec3<f32>(1.30, 0.92, 0.58));
+    let cool_dark = max(sky_w, far * (1.0 - field) * 0.75);
+    let dark_hue = mix(umber, slate, clamp(max(cool_dark, 1.0 - day), 0.0, 1.0));
+    col = mix(col, y * dark_hue, dark_w * 0.32 * max(world, sky_w));
+    col *= mix(vec3<f32>(1.0), vec3<f32>(1.06, 1.0, 0.88), mid_w * mix(0.45, 1.0, field) * day);
+    let cream = unit_hue(mix(vec3<f32>(1.06, 1.0, 0.80), sun_tint + vec3<f32>(0.35), 0.35));
+    col = mix(col, dot(col, MARTIN_LUMA) * cream, high_w * 0.25 * day);
+    // Painted greens lean warm and painted blues toward slate, without
+    // draining the grass and sky of their colour.
+    let g_ex = max(col.g - max(col.r, col.b), 0.0);
+    col += vec3<f32>(0.20, -0.03, -0.03) * g_ex;
+    let b_ex = max(col.b - max(col.r, col.g), 0.0);
+    col += vec3<f32>(0.06, 0.03, -0.18) * b_ex;
+    col = max(col, vec3<f32>(0.0));
+
+    // ---- The source itself: a blazing core and its halo, carried by the
+    // distance and the sky, never painted over the near ground.
+    let pale = mix(sun_tint, vec3<f32>(1.0, 0.97, 0.88), 0.55);
+    let carry = mix(0.12, 1.0, max(far, sky_w));
+    let y_glow = dot(col, MARTIN_LUMA);
+    // A tight core only: a wide additive halo whitened the whole sun side of
+    // the frame and buried the hills and haze beneath it.
+    // Past r2 = 0.3 the blaze is under 1/250; skip the disc taps there.
+    if (sun_vis > 0.01 && r2 < 0.3) {
+        let blaze = (exp(-r2 * 40.0) * 0.45 + core * 0.10) * sun_vis * sun_disc_open(aspect)
+            * carry * mix(1.0, 0.40, smoothstep(0.50, 0.90, y_glow));
+        col += clamp(pale * blaze, vec3<f32>(0.0), vec3<f32>(1.0)) * (vec3<f32>(1.0) - clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)));
+    }
+
+    // ---- Beams through the cloud gaps. They live in the air between the eye
+    // and the surface, so they cross the far land as well as the sky.
+    if (params.horizon.w > 0.0 && sun_vis > 0.01) {
+        let jitter = fract(52.9829189 * fract(0.06711056 * depth_px.x + 0.00583715 * depth_px.y));
+        let shaft = light_shafts(screen_uv, aspect, jitter);
+        let air = select(smoothstep(30.0, 900.0, dist), 1.0, sky);
+        // Light and shadow rays both: an open path brightens the air, a
+        // blocked one darkens it, so beams read as structure, not added glow.
+        let beam_w = air * sun_vis * exp(-r2 * 0.7) * mix(0.5, 1.0, low_sun) * params.horizon.w;
+        col *= vec3<f32>(1.0) + beam_w * (shaft - 0.55) * 0.5 * unit_hue(pale);
+    }
+
+    // ---- Repoussoir: the near ground and the frame's edges settle into warm
+    // shadow, so the eye travels in toward the light.
+    let shade = smoothstep(0.015, 0.08, y) * (1.0 - smoothstep(0.08, 0.40, y));
+    col = mix(col, col * umber * 0.20 + col * 0.72, near * shade * 0.40 * day);
+    let e = vec2<f32>((screen_uv.x - 0.5) * 2.0, (screen_uv.y - 0.5) * 2.0);
+    let edge = smoothstep(0.50, 1.25, length(e));
+    col *= 1.0 - 0.16 * edge * (1.0 - field) * max(world, sky_w);
+    let low_frame = smoothstep(0.62, 1.05, screen_uv.y) * (1.0 - far) * world;
+    col *= 1.0 - 0.12 * low_frame;
+
+    return mix(c, col, strength);
+}
+
 fn bloom_weight(c: vec3<f32>, threshold: f32) -> vec3<f32> {
-    return c * smoothstep(threshold, threshold + 0.22, luma(c));
+    // Read exposed HDR before the tone curve compresses the peak. Use the
+    // strongest channel so a saturated orange flame still contributes.
+    let peak = max(c.r, max(c.g, c.b));
+    let knee = smoothstep(threshold * 0.8, threshold * 1.25, peak);
+    return c * (knee * min(1.0, 2.5 / max(peak, 1e-4)));
 }
 
 fn resolve_color(position: vec4<f32>) -> vec4<f32> {
@@ -208,7 +476,7 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     if params.resolve.w > 0.5 {
         // Debug views stay at native resolution and keep their diagnostic
         // colours. Posterizing them would destroy the very values they expose.
-        return vec4<f32>(sample_color(position.xy * texel * source_scale), 1.0);
+        return vec4<f32>(sample_hdr(position.xy * texel * source_scale), 1.0);
     }
 
     // The pass renders one output texel per art pixel. Convert that texel to
@@ -263,12 +531,35 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
         );
     }
     let vignette_centered = screen_centered;
-    var center = sample_color(uv);
-
-    let north = sample_color(clamp(uv - vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0)));
-    let south = sample_color(clamp(uv + vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0)));
-    let west = sample_color(clamp(uv - vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)));
-    let east = sample_color(clamp(uv + vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)));
+    let depth_dims = vec2<i32>(textureDimensions(scene_depth));
+    let depth_here = textureLoad(scene_depth, clamp(vec2<i32>(uv * vec2<f32>(depth_dims)), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0);
+    let is_sky = select(0.0, 1.0, depth_here <= 0.0);
+    let exposure = select(scene_exposure(), sky_exposure(), depth_here <= 0.0);
+    let hdr_center = sample_hdr(uv) * exposure;
+    // Lean tier zeroes bloom, SSAO and the contour: no neighbour is consumed
+    // except the dark blend, so reuse the centre and save four taps + grades.
+    let need_neighbours = params.style2.x > 0.0 || params.style.w > 0.0 || params.motion.y > 0.0;
+    var hdr_north = hdr_center;
+    var hdr_south = hdr_center;
+    var hdr_west = hdr_center;
+    var hdr_east = hdr_center;
+    if (need_neighbours) {
+        hdr_north = sample_hdr(clamp(uv - vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
+        hdr_south = sample_hdr(clamp(uv + vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
+        hdr_west = sample_hdr(clamp(uv - vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
+        hdr_east = sample_hdr(clamp(uv + vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
+    }
+    var center = grade_color(hdr_center, is_sky);
+    var north = center;
+    var south = center;
+    var west = center;
+    var east = center;
+    if (need_neighbours) {
+        north = grade_color(hdr_north, is_sky);
+        south = grade_color(hdr_south, is_sky);
+        west = grade_color(hdr_west, is_sky);
+        east = grade_color(hdr_east, is_sky);
+    }
 
     // Noita-style glow: two stacked halo layers around bright scene light.
     // The tight ring keeps torches and emissive voxels chunky; the wide ring
@@ -278,31 +569,34 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     var bloom = vec3<f32>(0.0);
     let bloom_strength = max(params.style2.x, 0.0);
     if (bloom_strength > 0.0) {
-        let threshold = max(params.style2.y, 0.0);
-        let tight = (bloom_weight(north, threshold) + bloom_weight(south, threshold)
-            + bloom_weight(west, threshold) + bloom_weight(east, threshold)) * 0.25;
+        let threshold = max(params.style2.y, 0.001);
+        let tight = (bloom_weight(hdr_north, threshold) + bloom_weight(hdr_south, threshold)
+            + bloom_weight(hdr_west, threshold) + bloom_weight(hdr_east, threshold)) * 0.25;
 
-        let wide_radius = sample_stride * 4.25;
-        let wide_offsets = array<vec2<f32>, 4>(
-            vec2<f32>( 0.9,  0.9), vec2<f32>(-0.9,  0.9),
-            vec2<f32>( 0.9, -0.9), vec2<f32>(-0.9, -0.9),
+        let wide_radius = max(sample_stride * 5.0, 0.006 * scene_size.y * texel);
+        let wide_offsets = array<vec2<f32>, 8>(
+            vec2<f32>( 0.707,  0.707), vec2<f32>(-0.707,  0.707),
+            vec2<f32>( 0.707, -0.707), vec2<f32>(-0.707, -0.707),
+            vec2<f32>( 1.0, 0.0), vec2<f32>(-1.0,  0.0),
+            vec2<f32>( 0.0, 1.0), vec2<f32>( 0.0, -1.0),
         );
         var wide = vec3<f32>(0.0);
         var wide_peak = 0.0;
         var surround = vec3<f32>(0.0);
-        for (var i: u32 = 0u; i < 4u; i = i + 1u) {
+        for (var i: u32 = 0u; i < 8u; i = i + 1u) {
             let tap_uv = clamp(uv + wide_offsets[i] * wide_radius, vec2<f32>(0.0), vec2<f32>(1.0));
-            let tap = sample_color(tap_uv);
-            wide += bloom_weight(tap, threshold);
-            wide_peak = max(wide_peak, luma(tap));
-            surround += tap;
+            let tap = sample_hdr(tap_uv) * exposure;
+            let bright = bloom_weight(tap, threshold);
+            wide += bright;
+            wide_peak = max(wide_peak, max(bright.r, max(bright.g, bright.b)));
+            surround += min(tap, vec3<f32>(1.0));
         }
-        wide *= 0.25;
-        surround *= 0.25;
+        wide *= 0.125;
+        surround *= 0.125;
         // A lone bright block must not become a floating cross. The centre only
         // joins when its neighbourhood already carries light.
         let support = smoothstep(threshold * 0.35, threshold, wide_peak);
-        bloom = tight * 0.58 + wide * 0.52 + bloom_weight(center, threshold) * support * 0.22;
+        bloom = tight * 0.58 + wide * 0.60 + bloom_weight(hdr_center, threshold) * support * 0.16;
         // Glow marks light that stands out from its surroundings (a torch in a
         // cave, a spell in dusk). Where the whole neighbourhood is already
         // bright, as in daylit sky, snow or sand, it only washes the frame out,
@@ -339,6 +633,9 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     let base_color = center * (1.0 - edge) * ssao_factor(uv * scene_size);
     let glow = clamp(bloom * bloom_strength, vec3<f32>(0.0), vec3<f32>(1.0));
     var color = base_color + glow * (vec3<f32>(1.0) - clamp(base_color, vec3<f32>(0.0), vec3<f32>(1.0)));
+    if is_sky < 0.5 {
+        color = sublime_grade(color, screen_uv, aspect, uv * vec2<f32>(textureDimensions(scene_depth)));
+    }
 
     // A restrained vignette keeps the pixelated light sources focused without
     // turning the frame into a dark tunnel.
@@ -420,13 +717,19 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
         color.r = mix(color.r, r, boost * 0.6);
         color.b = mix(color.b, b, boost * 0.6);
         let angle = atan2(screen_centered.y, screen_centered.x);
-        let lane = floor(angle * 28.0);
+        // Thin lanes (about 0.7 degrees), one in four lit: long tapered
+        // needles, not blocks. Faster boost scrolls them faster and longer.
+        let lane_pos = angle * 80.0;
+        let lane = floor(lane_pos);
         let lane_seed = fract(sin(lane * 12.9898) * 43758.5453);
-        let streak = smoothstep(0.80, 1.0,
-            fract(radius * 2.2 - params.style2.z * (2.0 + lane_seed * 1.5) + lane_seed))
-            * step(0.55, lane_seed);
+        let across = abs(fract(lane_pos) - 0.5) * 2.0;
+        let phase = fract(radius * 1.3
+            - params.style2.z * (2.5 + lane_seed * 2.0) * (0.6 + boost) + lane_seed * 7.0);
+        let head = mix(0.72, 0.45, boost);
+        let streak = smoothstep(head, 1.0, phase) * (1.0 - smoothstep(0.35, 1.0, across))
+            * step(0.75, lane_seed);
         let line = streak * edge * edge * boost;
-        color = mix(color, vec3<f32>(0.92, 0.96, 1.0), line * 0.22);
+        color = mix(color, vec3<f32>(0.92, 0.96, 1.0), line * 0.30);
         color *= 1.0 - edge * boost * 0.10;
     }
 

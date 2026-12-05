@@ -17,7 +17,29 @@ pub(super) fn home(
     render: &mut RenderUiState,
 ) -> UiAction {
     let ctx = owner.ctx.clone();
+    owner.planet_editor.park_if_hidden(&ctx);
     if owner.home_page == HomePage::Title {
+        egui::Panel::bottom("title_diagnostic_report")
+            .frame(egui::Frame::new()
+                .fill(super::themes::current(&ctx).recess)
+                .inner_margin(egui::Margin::symmetric(20, 8)))
+            .show(root, |ui| {
+                let identity_id = egui::Id::new("title_diagnostic_identity");
+                let mut identity = ctx.data(|data| data.get_temp::<String>(identity_id)).unwrap_or_default();
+                ui.horizontal_wrapped(|ui| {
+                    let _ = diagnostic_export(ui, true, || {
+                        let result = crate::crash_log::export_last_report(&identity);
+                        if result.is_ok() {
+                            identity.clear();
+                        }
+                        result
+                    });
+                    ui.add(egui::TextEdit::singleline(&mut identity)
+                        .hint_text("Identity (optional)")
+                        .char_limit(120));
+                });
+                ctx.data_mut(|data| data.insert_temp(identity_id, identity));
+            });
         let recent = owner.library_entries.iter().filter(|e|e.saved > 0).max_by_key(|e|e.saved);
         let summary = recent.map(super::world_browser::summary);
         return match super::main_menu::draw(root, recent.map(|e|e.name.as_str()).zip(summary.as_deref()), owner.library_loading,
@@ -194,6 +216,76 @@ pub(super) fn heading(ui: &mut egui::Ui, title: &str, detail: &str) {
     if !detail.is_empty() { ui.label(RichText::new(detail).color(MUTED)); }
     ui.add_space(12.0);
 }
+fn diagnostic_export(ui: &mut egui::Ui, enabled: bool, export: impl FnOnce() -> std::io::Result<String>) -> Option<Response> {
+    let status_id = egui::Id::new("diagnostic_report_export_status");
+    let button = enabled.then(|| action(ui, "Export report", false));
+    if button.as_ref().is_some_and(Response::clicked) {
+        let status = match export() {
+            Ok(name) => format!("Saved to reports/{name} in your save directory."),
+            Err(err) => format!("Could not export report: {err}"),
+        };
+        ui.ctx().data_mut(|data| data.insert_temp(status_id, status));
+    }
+    if let Some(status) = ui.ctx().data(|data| data.get_temp::<String>(status_id)) {
+        ui.label(status);
+    }
+    button
+}
+
+#[cfg(test)]
+#[test]
+fn headless_pause_log_export_recovers_and_excludes_player_identity() {
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let save = std::env::temp_dir().join(format!("axiom-report-{}-{stamp}", std::process::id()));
+    fs::create_dir(&save).unwrap();
+    let reports = save.join("reports");
+    let panic_log = save.join("report-panic.log");
+    fs::write(&panic_log, "91 17 3\n92 18 4 player=IdentitySentinel\n").unwrap();
+    fs::write(save.join("crash.log"), "player=IdentitySentinel").unwrap();
+    fs::write(&reports, b"blocks directory creation").unwrap();
+    let ctx = egui::Context::default();
+    let frame = |events| {
+        let mut center = egui::Pos2::ZERO;
+        let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                center = diagnostic_export(ui, true, || {
+                    crate::crash_log::export_report_at(&save, &panic_log, 123, 7, 1, "vsync=true")
+                }).unwrap().rect.center();
+            });
+        });
+        center
+    };
+    let at = frame(vec![]);
+    let click = || {
+        frame(vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        ctx.data(|data| data.get_temp::<String>(egui::Id::new("diagnostic_report_export_status"))).unwrap_or_default()
+    };
+    let failure = click();
+    fs::remove_file(&reports).unwrap();
+    let recovery = click();
+    let files: Vec<_> = fs::read_dir(&reports).into_iter().flatten().map(|entry| entry.unwrap().path()).collect();
+    let exported: Vec<_> = files.iter().map(|file| fs::read_to_string(file).unwrap()).collect();
+    for file in files { fs::remove_file(file).unwrap(); }
+    let _ = fs::remove_dir(reports);
+    fs::remove_file(panic_log).unwrap();
+    fs::remove_file(save.join("crash.log")).unwrap();
+    fs::remove_dir(save).unwrap();
+
+    assert!(failure.starts_with("Could not export report:"), "{failure}");
+    assert!(recovery.starts_with("Saved to reports/report-"), "{recovery}");
+    assert_eq!(exported.len(), 1);
+    assert!(exported[0].contains("replay_seed=123"));
+    assert!(exported[0].contains("panic unix_time=91 line=17 column=3"));
+    assert!(!exported[0].contains("IdentitySentinel"));
+    assert!(!exported[0].contains("unix_time=92"));
+}
+
 pub(super) fn action(ui: &mut egui::Ui, text: &str, primary: bool) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width().max(80.0), 34.0), Sense::click());
@@ -503,6 +595,7 @@ fn new_world(
     egui::Panel::bottom("world_create_action").show(root, |ui| {
         ui.add_enabled_ui(!loading && !name.trim().is_empty(), |ui| {
             if action(ui, "Create world", true).clicked() {
+                planet.hand_off(*world == WorldType::Planet);
                 result = UiAction::StartWorld {
                     name: name.trim().to_owned(), reference: false, world_type: *world,
                     voxel_scale: *scale, seed: *seed, difficulty: *difficulty, mode: *mode, systems: *systems,
@@ -525,7 +618,7 @@ fn new_world(
                         let kinds = [
                             (WorldType::Planet,"Planet","Continents, climate and caves"),
                             (WorldType::Superflat,"Flat","Flat building ground."),
-                            (WorldType::Manyfold,"Manyfold","Shell maze"),
+                            (WorldType::Manyfold,"Manyfold","The Belfry Beneath the Square"),
                             (WorldType::Hall,"Hall","Hanging precinct · two wardens"),
                         ];
                         ui.horizontal_wrapped(|ui| {
@@ -581,12 +674,14 @@ fn new_world(
                         ui.add_space(6.0);caption(ui,"SYSTEMS");
                         ui.horizontal_wrapped(|ui| {
                             for def in crate::world::systems::catalog() {
+                                if !def.offered { continue; }
                                 let on=systems.enabled(&def.id);
                                 if tab(ui,&def.label,on).on_hover_text(&def.hint).clicked(){systems.set(&def.id,!on);}
                             }
                         });
                         let off=systems.off_ids().len();
                         ui.small(if off==0 {"Every System On".to_string()} else {format!("{off} Off · Fixed at Creation")});
+                        if let Some(band)=systems.discipline().declared_reach() {ui.small(format!("Reaches: {band}"));}
                         });
                         ui.add_space(12.0);
                         if let Some(status)=status {ui.label(RichText::new(status).small().color(MUTED));}
@@ -777,6 +872,7 @@ pub(super) fn pause(
     world: Option<&mut crate::world::World>,
     player: &crate::player::Player,
 ) -> UiAction {
+    let replay = world.as_deref().map(|w| (w.seed, w.generator_version, u32::from(w.world_type.code())));
     let ctx = owner.ctx.clone();
     let mut result = UiAction::None;
     let screen = ctx.content_rect();
@@ -878,7 +974,20 @@ pub(super) fn pause(
                             ui.label(RichText::new("Unsaved Changes").small().color(MUTED));
                         }
                         PausePage::Journal => journal(ui, owner.expedition.as_ref(), &owner.adventure),
-                        PausePage::Log => super::event_log::page(ui, &owner.event_log),
+                        PausePage::Log => {
+                            let _ = diagnostic_export(ui, replay.is_some(), || {
+                                let (seed, generator, kind) = replay.expect("export requires an active replay");
+                                let settings = format!(
+                                    "voxel_m={}\nvsync={}\nfxaa={}\natmosphere={}\nview_chunks={}\nlod_start_chunks={}\nlod_levels={}\nfov={}\nui_scale={}\nautosave={}\n",
+                                    physics.voxel_scale.meters(), render.vsync, render.fxaa_enabled,
+                                    render.atmosphere_mode.as_u32(), render.settings.view_distance_chunks,
+                                    render.settings.lod_start_chunks, render.settings.lod_levels,
+                                    owner.fov_degrees, owner.ui_scale, crate::world::storage::autosave_enabled(),
+                                );
+                                crate::crash_log::export_report(seed, generator, kind, &settings)
+                            });
+                            super::event_log::page(ui, &owner.event_log);
+                        }
                         PausePage::Graphics => {
                             heading(
                                 ui,
@@ -900,6 +1009,7 @@ pub(super) fn pause(
                                     .text("Hotbar size"),
                             );
                             ui.checkbox(&mut owner.offhand_right, "Offhand on right");
+                            ui.checkbox(&mut owner.pad_nav, "Controller menu navigation");
                             if let Some(status) = &owner.region_status {
                                 ui.collapsing("Storage diagnostics", |ui| {
                                     ui.small(status);

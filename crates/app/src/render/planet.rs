@@ -13,8 +13,15 @@ const SIDE: usize = 128;
 /// Grid cells along the solved spawn face, whose valleys are 100-300 m wide.
 const SOLVED_SIDE: usize = 384;
 
+/// Grid cells per edge on every face except the solved spawn face.
+pub(super) fn unsolved_side() -> usize {
+    if crate::low_spec::weak() { SIDE / 2 } else { SIDE }
+}
+
 fn side(cfg: &WorldSampleConfig, face: Face) -> usize {
-    if face == Face::ALL[0] && engine_worldgen::basin::solved_face(cfg) { SOLVED_SIDE } else { SIDE }
+    if face == Face::ALL[0] && engine_worldgen::basin::solved_face(cfg) {
+        if crate::low_spec::weak() { SOLVED_SIDE / 2 } else { SOLVED_SIDE }
+    } else { unsolved_side() }
 }
 
 /// Face and face-local centre in metres of the fine patch under the eye.
@@ -114,6 +121,8 @@ pub fn build_with_collar(cfg: WorldSampleConfig, anchor: Option<Anchor>,
 pub struct Streaming<'a> {
     pub terrain_ready: &'a dyn Fn(Cpu),
     pub cancel: &'a AtomicBool,
+    /// Publish the near patch inside coarse shells before the full face shells.
+    pub patch_first: bool,
 }
 
 pub fn build_with_progress(cfg: WorldSampleConfig, anchor: Option<Anchor>,
@@ -153,6 +162,8 @@ fn backstop_indices(cfg: &WorldSampleConfig, anchor: Option<Anchor>, mesh: &crat
     let water = crate::world::BlockId::Water.surface().shader_key();
     mesh.indices.chunks_exact(3).filter(|tri| {
         let vertices = [tri[0], tri[1], tri[2]].map(|i| &mesh.vertices[i as usize]);
+        // The fragment shader confines inland water to the exposed residency
+        // edge and only fills clear pixels, where an exact sheet is missing.
         vertices.iter().all(|v| (v.surface[2] == 0.0 || v.surface[2] == water)
             && v.ao_strength < 0.0 && v.ao_strength > -1.5)
             // A coarse triangle can cross the near region with all three
@@ -212,7 +223,7 @@ fn mesh_grid(
     cfg: &WorldSampleConfig, g: &Grid, vertices: &mut Vec<Vertex3>, indices: &mut Vec<u32>,
     meander: &(impl Fn(f32, f32, f32) -> bool + Sync),
     relief: Option<engine_worldgen::planetary::review::catchment::Frame>,
-    progress: Option<&progress::Progress>,
+    progress: Option<&progress::Progress>, cancel: &AtomicBool,
 ) -> SplitCells {
     let side = g.side;
     if let Some(p) = progress { p.begin("Surface Samples", ((side + 1) * (side + 1)) as u64); }
@@ -256,6 +267,18 @@ fn mesh_grid(
     let patch_distance = |p: Vec3| (p.x * cfg.voxel_meters() - centre.x as f32).abs()
         .max((p.z * cfg.voxel_meters() - centre.z as f32).abs());
     let near_patch = |p: Vec3| g.span_m == PATCH_M && patch_distance(p) < 1536.0;
+    // The wide slope-relief footprint blends out the channels and gullies
+    // already cut into resident terrain. Use the same erosion level around the
+    // residency edge, for the original grid as well as its split vertices.
+    let cover_footprint = |p: Vec3, metres: f32| {
+        if !g.refined || g.span_m != PATCH_M || !planetary {
+            return metres;
+        }
+        let blend = ((patch_distance(p) - 1536.0) / 512.0).clamp(0.0, 1.0);
+        let blend = blend * blend * (3.0 - 2.0 * blend);
+        let local = metres.min(8.0);
+        local + (metres - local) * blend
+    };
     let dry_relief = |p: Vec3| patch_distance(p) < 3300.0;
     let adaptive_relief = g.refined && g.span_m == PATCH_M && planetary && relief.is_none() && !precise_scarps;
     let vertex = |p: DVec3, column: &engine_worldgen::ColumnSample,
@@ -293,6 +316,7 @@ fn mesh_grid(
     let sample_row = |&z: &usize| {
         let mut row = Vec::with_capacity(side + 1);
         for x in 0..=side {
+            if x % 32 == 0 && cancel.load(Ordering::Relaxed) { return None; }
             let p = atlas::join(g.face, DVec3::new(
                 g.min_m[0] + g.span_m * x as f64 / side as f64,
                 0.0,
@@ -300,6 +324,7 @@ fn mesh_grid(
             )) / cfg.voxel_meters() as f64;
             let (cx, cz) = (p.x.floor() as i32, p.z.floor() as i32);
             let footprint = if inland(p.as_vec3(), cell_m as f32) { 8.0 } else { footprint };
+            let footprint = cover_footprint(p.as_vec3(), footprint);
             let (column, water_head, bed_correction, averaged) = cover(cx, cz, footprint);
             row.push((p, column, water_head, bed_correction, averaged));
         }
@@ -307,11 +332,11 @@ fn mesh_grid(
         Some(row)
     };
     let rows: Vec<_> = (0..=side).collect();
-    let workers = if g.refined {
-        parallel::workers(parallel::cap_from_env("VOXEL_HORIZON_WORKERS", 8))
-    } else { 1 };
-    let samples: Vec<_> = parallel::map_blocks(&rows, 2, workers, &AtomicBool::new(false), sample_row)
-        .expect("planet cover row worker failed").into_iter().flatten().collect();
+    let workers = parallel::workers(parallel::cap_from_env("VOXEL_HORIZON_WORKERS", 16));
+    let sampled = parallel::map_blocks(&rows, 2, workers, cancel, sample_row);
+    if cancel.load(Ordering::Relaxed) { return SplitCells::new(); }
+    let Some(sampled_rows) = sampled else { return SplitCells::new(); };
+    let samples: Vec<_> = sampled_rows.into_iter().flatten().collect();
     if let Some(p) = progress { p.begin("Surface Mesh", 0); }
     let mut beds: Vec<_> = samples.iter().map(|(_, column, _, correction, _)| bed_top(column, *correction)).collect();
     let height = |x: usize, z: usize| beds[z * (side + 1) + x];
@@ -373,12 +398,13 @@ fn mesh_grid(
             adaptive_relief.then_some(&dry_relief as &dyn Fn(Vec3) -> bool),
             precise_scarps,
             workers,
+            cancel,
             |p, normal, footprint, dry| {
                 let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
                 let footprint = if dry { footprint.max(if near_patch(p) { 16.0 } else { 32.0 }) }
                     else if inland(p, cell_m as f32) || near_patch(p) || scarp(p) { footprint.max(4.0) }
                     else { footprint.max(40.0) };
-                let (column, water_head, correction, _) = cover(x, z, footprint);
+                let (column, water_head, correction, _) = cover(x, z, cover_footprint(p, footprint));
                 let normal = if precise_scarps && scarp(p) {
                     let local = engine_worldgen::planetary::reference_relief::frame()
                         .local(glam::DVec2::new(f64::from(p.x), f64::from(p.z)) * f64::from(cfg.voxel_meters()));
@@ -389,6 +415,7 @@ fn mesh_grid(
                 (midpoint, bed_top(&column, correction))
             },
         );
+        if cancel.load(Ordering::Relaxed) { return SplitCells::new(); }
     }
     if precise_scarps && relief.is_some() {
         let frame = engine_worldgen::planetary::reference_relief::frame();
@@ -478,7 +505,7 @@ fn append_patch_trees(
         Some(row)
     });
     if cancel.load(Ordering::Relaxed) { return false; }
-    let placements = placements.expect("planet tree placement worker failed");
+    let Some(placements) = placements else { return false; };
     if let Some(p) = progress { p.begin("Vegetation Mesh", 0); }
     let mut trees = 0;
     for row in placements {
@@ -596,6 +623,9 @@ fn raw_cover(cfg: WorldSampleConfig, anchor: Option<Anchor>, refined: bool, mesh
 
 fn build(cfg: WorldSampleConfig, anchor: Option<Anchor>, mut refined: bool, mut shells: Shells,
     progress: Option<&progress::Progress>, streaming: Option<Streaming<'_>>) -> Cpu {
+    let never_cancel = AtomicBool::new(false);
+    let cancel = streaming.as_ref().map_or(&never_cancel, |job| job.cancel);
+    let cancelled = || raw_cover(cfg, None, false, crate::mesh::ChunkMesh::empty(), Shells::default());
     let mut vertices = Vec::with_capacity(6 * (SIDE + 1).pow(2));
     let mut indices = Vec::with_capacity(36 * SIDE * SIDE);
     let meander = engine_worldgen::planetary::meander_coverage(cfg);
@@ -610,7 +640,42 @@ fn build(cfg: WorldSampleConfig, anchor: Option<Anchor>, mut refined: bool, mut 
         let h = PATCH_M * 0.5;
         (face, [x as f64 - h, z as f64 - h, x as f64 + h, z as f64 + h])
     });
+    let relief = match patch {
+        Some((face, [x0, z0, _, _])) => relief.filter(|frame| {
+            let centre = frame.chart(2000.0, 2000.0);
+            let (relief_face, point) = atlas::split(DVec3::new(centre.x, 0.0, centre.y));
+            relief_face == face && point.x >= x0 - 2800.0 && point.x <= x0 + PATCH_M + 2800.0
+                && point.z >= z0 - 2800.0 && point.z <= z0 + PATCH_M + 2800.0
+        }),
+        None => relief,
+    };
+    let mut early = None;
+    if refined && let Some(job) = streaming.as_ref().filter(|j| j.patch_first)
+        && shells.faces.iter().all(Option::is_none)
+        && let Some((face, [x0, z0, _, _])) = patch && let Some(key) = anchor
+        && !shells.patches.iter().any(|(saved, _)| *saved == key) {
+        let side = patch_side(&cfg, face);
+        let mut patch_mesh = crate::mesh::ChunkMesh::empty();
+        let grid = Grid { face, min_m: [x0, z0], span_m: PATCH_M, side, refined };
+        let split_cells = mesh_grid(&cfg, &grid, &mut patch_mesh.vertices, &mut patch_mesh.indices, &meander, relief, progress, cancel);
+        if cancel.load(Ordering::Relaxed) { return cancelled(); }
+        let mut coarse = crate::mesh::ChunkMesh { vertices: Vec::new(), indices: Vec::new() };
+        for f in Face::ALL {
+            let here = patch.filter(|(pf, _)| *pf == f).map(|(_, rect)| rect);
+            let cell = 2.0 * atlas::HALF_M / 64.0;
+            let hole = here.map(|[a, b, c, d]| [a + cell, b + cell, c - cell, d - cell]);
+            let grid = Grid { face: f, min_m: [-atlas::HALF_M; 2], span_m: 2.0 * atlas::HALF_M, side: 64, refined: false };
+            let mut shell = crate::mesh::ChunkMesh::empty();
+            mesh_grid(&cfg, &grid, &mut shell.vertices, &mut shell.indices, &meander, None, progress, cancel);
+            if cancel.load(Ordering::Relaxed) { return cancelled(); }
+            append_shell(&cfg, &grid, &shell, hole, &mut coarse.vertices, &mut coarse.indices);
+        }
+        append_patch(&patch_mesh, &mut coarse.vertices, &mut coarse.indices);
+        (job.terrain_ready)(raw_cover(cfg, anchor, false, coarse, shells.clone()));
+        early = Some((patch_mesh, split_cells));
+    }
     for face in Face::ALL {
+        if cancel.load(Ordering::Relaxed) { return cancelled(); }
         let here = patch.filter(|(f, _)| *f == face).map(|(_, rect)| rect);
         let side = if refined { side(&cfg, face) } else if here.is_some() { SIDE } else { 64 };
         // The coarse hole is one coarse cell smaller than the patch so their skirts overlap.
@@ -619,7 +684,7 @@ fn build(cfg: WorldSampleConfig, anchor: Option<Anchor>, mut refined: bool, mut 
         let grid = Grid { face, min_m: [-atlas::HALF_M; 2], span_m: 2.0 * atlas::HALF_M, side, refined };
         let build_shell = || {
             let mut shell = crate::mesh::ChunkMesh::empty();
-            mesh_grid(&cfg, &grid, &mut shell.vertices, &mut shell.indices, &meander, None, progress);
+            mesh_grid(&cfg, &grid, &mut shell.vertices, &mut shell.indices, &meander, None, progress, cancel);
             shell
         };
         if refined {
@@ -627,19 +692,15 @@ fn build(cfg: WorldSampleConfig, anchor: Option<Anchor>, mut refined: bool, mut 
                 if let Some(p) = progress { p.finish_region(); }
             }
             let shell = shells.faces[face as usize].get_or_insert_with(|| Arc::new(build_shell()));
+            if cancel.load(Ordering::Relaxed) { return cancelled(); }
             append_shell(&cfg, &grid, shell, hole, &mut vertices, &mut indices);
         } else {
             append_shell(&cfg, &grid, &build_shell(), hole, &mut vertices, &mut indices);
         }
     }
     if let Some((face, [x0, z0, _, _])) = patch && let Some(key @ (_, centre)) = anchor {
+        if cancel.load(Ordering::Relaxed) { return cancelled(); }
         let side = if refined { patch_side(&cfg, face) } else { 96 };
-        let relief = relief.filter(|frame| {
-            let centre = frame.chart(2000.0, 2000.0);
-            let (relief_face, point) = atlas::split(DVec3::new(centre.x, 0.0, centre.y));
-            relief_face == face && point.x >= x0 - 2800.0 && point.x <= x0 + PATCH_M + 2800.0
-                && point.z >= z0 - 2800.0 && point.z <= z0 + PATCH_M + 2800.0
-        });
         let cached = shells.patches.iter().position(|(saved, _)| *saved == key)
             .and_then(|index| shells.patches.remove(index));
         let mesh = if let Some((_, mesh)) = cached {
@@ -647,13 +708,16 @@ fn build(cfg: WorldSampleConfig, anchor: Option<Anchor>, mut refined: bool, mut 
             eprintln!("[planet-cover-patch] anchor={key:?} cache_hit=true");
             mesh
         } else {
-            let mut patch_mesh = crate::mesh::ChunkMesh::empty();
-            let grid = Grid { face, min_m: [x0, z0], span_m: PATCH_M, side, refined };
-            let split_cells = mesh_grid(&cfg, &grid, &mut patch_mesh.vertices, &mut patch_mesh.indices, &meander, relief, progress);
+            let pre_built = early.is_some();
+            let (mut patch_mesh, split_cells) = if let Some(done) = early.take() { done } else {
+                let mut patch_mesh = crate::mesh::ChunkMesh::empty();
+                let grid = Grid { face, min_m: [x0, z0], span_m: PATCH_M, side, refined };
+                let split_cells = mesh_grid(&cfg, &grid, &mut patch_mesh.vertices, &mut patch_mesh.indices, &meander, relief, progress, cancel);
+                (patch_mesh, split_cells)
+            };
+            if cancel.load(Ordering::Relaxed) { return cancelled(); }
             if refined {
-                let never_cancel = AtomicBool::new(false);
-                let cancel = streaming.as_ref().map_or(&never_cancel, |job| job.cancel);
-                if let Some(job) = streaming.as_ref().filter(|_| !cancel.load(Ordering::Relaxed)) {
+                if let Some(job) = streaming.as_ref().filter(|_| !pre_built && !cancel.load(Ordering::Relaxed)) {
                     let mut terrain = crate::mesh::ChunkMesh { vertices: vertices.clone(), indices: indices.clone() };
                     append_patch(&patch_mesh, &mut terrain.vertices, &mut terrain.indices);
                     (job.terrain_ready)(raw_cover(cfg, anchor, false, terrain, shells.clone()));

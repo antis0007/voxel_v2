@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-obsf00a5740",
+ "parity": [
+  "ENG-ARCH-OBSF00A5740"
+ ],
+ "note": "New read-only op water_stats{} -> moved_ul, stepped_cells, settled_cells, tick from world.activity. No request fields. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "water_stats",
+   "expect": {
+    "tick": {
+     "ge": 0
+    },
+    "stepped_cells": {
+     "ge": 0
+    },
+    "settled_cells": {
+     "ge": 0
+    },
+    "moved_ul": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

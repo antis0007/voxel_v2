@@ -140,12 +140,20 @@ const SKY_DENSITY_MEAN: f32 = 0.25;
 /// Synoptic state at body direction `dir`: the planet sky's storms on a planet
 /// world, the fallback cyclones elsewhere.
 pub fn regional_at(planet: Planet, dir: DVec3, days: f64, seed: u32) -> Regional {
+    regional_with_density(planet, dir, days, seed).0
+}
+
+pub(super) fn regional_with_density(planet: Planet, dir: DVec3, days: f64, seed: u32) -> (Regional, Option<f32>) {
     match planet_sky(planet, days, seed) {
-        Some(sky) => Regional {
-            cover: 1.1 * (sky.density(dir) - SKY_DENSITY_MEAN),
-            storm: sky.storm_share(dir) as f32,
-        },
-        None => regional(dir, days, seed),
+        Some(sky) => {
+            let density = sky.density(dir);
+            let regional = Regional {
+                cover: 1.1 * (density - SKY_DENSITY_MEAN),
+                storm: sky.storm_share(dir) as f32,
+            };
+            (regional, Some(density))
+        }
+        None => (regional(dir, days, seed), None),
     }
 }
 

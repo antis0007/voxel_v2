@@ -40,7 +40,6 @@ impl Flood {
         inlets: &[(usize, f64)],
         sand_m3: f64,
     ) -> f64 {
-        let started = std::time::Instant::now();
         let Grid { nx, ny, dx, .. } = grid;
         let mut travelling = vec![0.0_f64; bed.len()];
         let mut moved = 0.0;
@@ -116,9 +115,8 @@ impl Flood {
             }
         }
         eprintln!(
-            "[worldgen] delta_bedload imported_m3={imported:.2} bar_sand_m3={bar_sand:.2} remobilized_m3={:.2} pass_ms={:.3}",
-            moved * dx * dx,
-            started.elapsed().as_secs_f64() * 1000.0
+            "[worldgen] delta_bedload imported_m3={imported:.2} bar_sand_m3={bar_sand:.2} remobilized_m3={:.2}",
+            moved * dx * dx
         );
         imported
     }

@@ -11,19 +11,27 @@ impl State {
             .saturating_sub(self.water_deficit.get(&key(p)).copied().unwrap_or(0))
     }
     pub fn can_encode(&self, amounts: &[(IVec3, u64)]) -> bool {
+        // Even if every amount creates a distinct fractional entry, it fits.
+        // Keep exact duplicate/existing-entry accounting only near the cap.
+        if amounts.len() <= MAX_FRACTIONS.saturating_sub(self.water_deficit.len()) {
+            return true;
+        }
+        let quantum = self.quantum();
         let additional = amounts
             .iter()
             .enumerate()
             .filter(|(i, (p, amount))| {
                 !amounts[..*i].iter().any(|(q, _)| p == q)
-                    && amount % self.quantum() != 0
+                    && amount % quantum != 0
                     && !self.water_deficit.contains_key(&key(*p))
             })
             .count();
         self.water_deficit.len() + additional <= MAX_FRACTIONS
     }
     pub fn encode_water(&mut self, p: IVec3, microlitres: u64) {
-        let deficit = (self.quantum() - microlitres % self.quantum()) % self.quantum();
+        let quantum = self.quantum();
+        let remainder = microlitres % quantum;
+        let deficit = if remainder == 0 { 0 } else { quantum - remainder };
         if deficit == 0 {
             self.water_deficit.remove(&key(p));
         } else {
@@ -50,23 +58,33 @@ pub(crate) fn surface_step(amount: u64, quantum: u64) -> u64 {
 impl super::super::World {
     /// Conservative exact-volume flow. Both source chunks must already be
     /// resident; a fluid rule never falls back to synchronous generation/I/O.
-    pub(crate) fn apply_water_transfer(&mut self, from: IVec3, to: IVec3, moved: u64) -> bool {
+    /// Return which mesh cells crossed a visible step. The cellular caller
+    /// publishes these in its existing dirty set with the rest of the sweep.
+    pub(crate) fn apply_water_transfer(&mut self, from: IVec3, to: IVec3, moved: u64) -> Option<[bool; 2]> {
         if self.ca_view.is_some() || !State::enabled(self.generator_version)
             || super::super::mill::owns_water(self, from) || super::super::mill::owns_water(self, to)
             || from == to || moved == 0 {
-            return false;
+            return None;
         }
         let cfg = self.sample_config();
+        let factory_step = super::super::factory::step(self);
         if [from, to].iter().any(|&p| p.y < cfg.min_world_y() || p.y >= cfg.max_world_y()
-            || !self.chunks.contains_key(&super::super::chunk_coord_from_world_block(p))
-            || self.factory.nodes.contains_key(&super::super::factory::anchor(p, super::super::factory::step(self))))
-            || self.get(from) != BlockId::Water
-            || !matches!(self.get(to), BlockId::Air | BlockId::Water) {
-            return false;
+            || self.factory.nodes.contains_key(&super::super::factory::anchor(p, factory_step))) {
+            return None;
         }
-        let source = self.water_microlitres(from);
-        let target = self.water_microlitres(to);
-        if moved > source { return false; }
+        // Admission requires resident cells. Read each material once and reuse
+        // it for the exact amount; general world queries would look it up again
+        // and check procedural/source fallback paths that cannot apply here.
+        let source_block = self.resident_block(from)?;
+        let target_block = self.resident_block(to)?;
+        if source_block != BlockId::Water || !matches!(target_block, BlockId::Air | BlockId::Water) {
+            return None;
+        }
+        let source = self.environment.exact_water(from, self.water_levels.get(&from).copied().unwrap_or(8));
+        let target = if target_block == BlockId::Water {
+            self.environment.exact_water(to, self.water_levels.get(&to).copied().unwrap_or(8))
+        } else { 0 };
+        if moved > source { return None; }
         let grains = self.environment.sediment_at(to)
             + engine_sim::environment::advected_quantity(
                 self.environment.sediment.get(&key(from)).map_or(0, |s| s.suspended), source, moved);
@@ -75,31 +93,34 @@ impl super::super::World {
             || !self.environment.can_transport(from, to, &impact)
             || !self.environment.can_encode(&[(from, source - moved), (to, target + moved)])
             || self.environment.hydraulic_work.get(&key(to)).copied().unwrap_or(0) >= 999_000_000_000_000 {
-            return false;
+            return None;
         }
         let quantum = self.environment.quantum();
         let published = self.changed_cells.len();
         let a = self.commit_resident_water_cell(from, (source - moved).div_ceil(quantum) as u8);
         let b = self.commit_resident_water_cell(to, (target + moved).div_ceil(quantum) as u8);
-        // Steady flow moves water every tick at nearly constant levels. Remesh a
-        // cell only when its surface crosses a step; the mesh trails by under one.
+        // These writes report through the caller's dirty set. Retain the
+        // ordinary journal for other writers of commit_resident_water_cell.
         self.changed_cells.truncate(published);
-        for (p, old, new) in [(from, source, source - moved), (to, target, target + moved)] {
-            if *crate::AB_OLD || surface_step(old, quantum) != surface_step(new, quantum) {
-                self.changed_cells.push(p);
-            }
-        }
         self.environment.transport_exact(from, to, source, target, moved, &impact);
         self.environment.encode_water(from, source - moved);
         self.environment.encode_water(to, target + moved);
-        self.wake_acting(from);
-        self.wake_acting(to);
+        // `--drainage-film-settle` (default off): a sub-visible level transfer
+        // inside a thin sheet wakes only its two cells, not the flat neighbours.
+        if crate::simulation::drainage_film_quiet_wake(from, to, source, target, moved, quantum) {
+            self.activity.wake(from);
+            self.activity.wake(to);
+        } else {
+            self.wake_acting_pair(from, to);
+        }
         self.invalidate_snapshot_at(a);
         if a != b { self.invalidate_snapshot_at(b); }
         self.revision = self.revision.wrapping_add(1);
         #[cfg(feature="multiplayer")]
         if self.network_host { self.network_changes.insert(from); self.network_changes.insert(to); }
-        true
+        Some([(source, source - moved), (target, target + moved)].map(|(old, new)| {
+            *crate::AB_OLD || surface_step(old, quantum) != surface_step(new, quantum)
+        }))
     }
 
     pub fn water_fill(&self, p: IVec3) -> f32 {

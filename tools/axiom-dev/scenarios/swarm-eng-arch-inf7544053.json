@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-inf7544053",
+ "parity": [
+  "ENG-ARCH-INF7544053"
+ ],
+ "note": "profile_probe count=5 writes 5 keyed profiles; expects records_on_disk 5 and written 5, loaded_ok 5.",
+ "steps": [
+  {
+   "op": "profile_probe",
+   "count": 5,
+   "expect": {
+    "written": 5,
+    "loaded_ok": 5,
+    "records_on_disk": 5
+   }
+  }
+ ]
+}

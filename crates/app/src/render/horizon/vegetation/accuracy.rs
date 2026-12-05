@@ -31,7 +31,7 @@ fn voxel_views(cfg: &WorldSampleConfig, cell: (i32, i32), v: &TreeVisual) -> Opt
             for x in -reach..=reach {
                 let p = IVec3::new(anchor.x + x, y, anchor.z + z);
                 let b = engine_worldgen::tree_block(cfg, profile, p);
-                if !matches!(b, BlockId::Leaves | BlockId::PineLeaves | BlockId::Log) {
+                if !matches!(b, BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::Log) {
                     continue;
                 }
                 for k in 0..sub * sub * sub {

@@ -49,6 +49,43 @@ pub struct DriftFrame {
     /// its crust from the previous published frame to this one. Empty when the
     /// history records no motion stages; playback then crossfades.
     pub motion: Vec<[f32; 3]>,
+    /// Deep-time histories: height, owning plate and climate at every
+    /// simulation node, three times the texel pitch, so displayed coasts,
+    /// relief and land colour are not limited to the coarse field grid.
+    pub fine: Option<FineRelief>,
+}
+
+/// Full-resolution relief of one history frame, laid out like
+/// `DriftFrame::texels` on an `n`-per-edge grid whose every third sample is a
+/// texel.
+#[derive(Clone)]
+pub struct FineRelief {
+    pub n: usize,
+    /// Height above the frame's sea, in quarter metres.
+    pub height_q: Vec<i16>,
+    pub plate: Vec<u8>,
+    /// Moisture (0..1 in 1/255 steps) and annual temperature (half degrees C,
+    /// signed); empty when the history has no simulated climate.
+    pub climate: Vec<[u8; 2]>,
+}
+
+impl FineRelief {
+    pub const METRES_PER_STEP: f32 = 0.25;
+
+    pub fn height_m(&self, i: usize) -> f32 { f32::from(self.height_q[i]) * Self::METRES_PER_STEP }
+
+    pub fn quantize(height_m: f64) -> i16 {
+        (height_m / f64::from(Self::METRES_PER_STEP)).round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+    }
+
+    /// Moisture and annual temperature (C) at sample `i`, as `DriftTexel::climate`.
+    pub fn climate(&self, i: usize) -> Option<[f32; 2]> {
+        self.climate.get(i).map(|&[w, t]| [f32::from(w) / 255.0, f32::from(t as i8) * 0.5])
+    }
+
+    pub fn quantize_climate(wet: f64, temperature_c: f64) -> [u8; 2] {
+        [(wet.clamp(0.0, 1.0) * 255.0).round() as u8, ((temperature_c * 2.0).round().clamp(-128.0, 127.0) as i8) as u8]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +178,7 @@ impl Drift {
         let mut field = Self { mesh, crust, history: None, sea_m: SEA, ice: None, deep: None };
         // The seeded warp depends on location, not plate positions or time.
         let warped: Vec<_> = mesh.directions.iter().map(|&dir| plates.warp(dir)).collect();
-        progress.publish_drift(field.frame(plates, 0, &warped));
+        progress.publish_drift(field.frame(plates, 0, &warped, 1));
         let mut next = Vec::with_capacity(field.crust.len());
         for myr in (STEP_MYR..=DRIFT_MYR).step_by(usize::from(STEP_MYR)) {
             if matches!(myr, 60 | 140) {
@@ -206,7 +243,7 @@ impl Drift {
             std::mem::swap(&mut field.crust, &mut next);
             next.clear();
             if myr % SNAPSHOT_MYR == 0 {
-                progress.publish_drift(field.frame(plates, myr, &warped));
+                progress.publish_drift(field.frame(plates, myr, &warped, 1));
             }
         }
         field
@@ -250,9 +287,9 @@ impl Drift {
         sample
     }
 
-    fn frame(&self, plates: &Plates, myr: u16, warped: &[DVec3]) -> DriftFrame {
+    fn frame(&self, plates: &Plates, myr: u16, warped: &[DVec3], workers: usize) -> DriftFrame {
         if super::fine_history(plates.config().generator_version) {
-            return cadence::frame(self, plates, myr, warped);
+            return cadence::frame(self, plates, myr, warped, workers);
         }
         let vertices: Vec<_> = self
             .mesh
@@ -300,6 +337,7 @@ impl Drift {
             budget: None,
             events: Vec::new(),
             motion: Vec::new(),
+            fine: None,
         }
     }
 }

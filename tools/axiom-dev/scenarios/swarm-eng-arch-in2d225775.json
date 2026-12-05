@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in2d225775",
+ "parity": [
+  "ENG-ARCH-IN2D225775"
+ ],
+ "note": "water_probe with probe_ice_melt:true; checks ambient boundary rule matches session switch, on is not slower than off, and the run is deterministic.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_ambient_boundary_rule.matches_session": true,
+    "ice_melt_ambient_boundary.on_not_slower": true,
+    "ice_melt_ambient_boundary.deterministic": true
+   }
+  }
+ ]
+}

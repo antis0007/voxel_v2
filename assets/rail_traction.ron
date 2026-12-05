@@ -1,0 +1,3 @@
+// Electric rail traction draw per powered segment (kW) and the least
+// surplus supply (generation + stored charge, kW units) a network needs.
+(segment_draw: 4, min_supply: 4)

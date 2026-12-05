@@ -1018,6 +1018,7 @@ name = "engine_audio"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "ron",
  "serde",
 ]
 
@@ -1056,6 +1057,10 @@ dependencies = [
  "glam",
  "serde",
 ]
+
+[[package]]
+name = "engine_factory"
+version = "0.1.0"
 
 [[package]]
 name = "engine_gpu"

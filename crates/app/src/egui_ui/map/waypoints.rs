@@ -29,6 +29,8 @@ pub struct Waypoint {
     pub pos: IVec3,
     pub colour: u8,
     pub kind: Kind,
+    /// 0 is the main world; n>=1 is index n-1 into the dimension definitions.
+    pub dim: u8,
 }
 
 impl Waypoint {
@@ -66,6 +68,15 @@ pub struct Waypoints {
 impl Waypoints {
     /// Add a numbered marker; `None` when the list is full.
     pub fn add(&mut self, pos: IVec3) -> Option<usize> {
+        self.add_in(pos, 0)
+    }
+
+    /// Waypoints visible in dimension `dim`, with their list indices.
+    pub fn in_dim(&self, dim: u8) -> impl Iterator<Item = (usize, &Waypoint)> {
+        self.list.iter().enumerate().filter(move |(_, w)| w.dim == dim)
+    }
+
+    pub fn add_in(&mut self, pos: IVec3, dim: u8) -> Option<usize> {
         if self.list.len() >= MAX_WAYPOINTS {
             return None;
         }
@@ -77,13 +88,19 @@ impl Waypoints {
             pos,
             colour: (self.list.len() % PALETTE.len()) as u8,
             kind: Kind::Marker,
+            dim,
         });
         Some(self.list.len() - 1)
     }
 
     /// Only the latest death is kept, as a fresh marker in place of the old one.
     pub fn set_death(&mut self, pos: IVec3) {
-        self.list.retain(|w| w.kind != Kind::Death);
+        self.set_death_in(pos, 0);
+    }
+
+    /// One death marker per dimension.
+    pub fn set_death_in(&mut self, pos: IVec3, dim: u8) {
+        self.list.retain(|w| !(w.kind == Kind::Death && w.dim == dim));
         if self.list.len() >= MAX_WAYPOINTS {
             self.list.pop();
         }
@@ -92,6 +109,7 @@ impl Waypoints {
             pos,
             colour: 2,
             kind: Kind::Death,
+            dim,
         });
     }
 

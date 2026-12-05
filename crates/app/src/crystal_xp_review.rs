@@ -34,7 +34,7 @@ pub fn run() -> Result<()> {
         world.sync_from_inventory();
         world.set(cell, BlockId::Crystal);
         let saved = world::block_data::sidecar::encode(&world.block_data);
-        ensure!(saved[7] == 5, "Block-data writer version changed");
+        ensure!(saved[7] == 6, "Block-data writer version changed");
         world.block_data = world::block_data::sidecar::decode(&saved)?;
         ensure!(world::mining::harvest(&mut world, cell, Some(tool), &mut blocks, &mut chunks, None, Vec3::ZERO), "Placed crystal harvest failed");
         ensure!(world.progression.xp == natural_xp, "Placed crystal awarded repeat XP");
@@ -45,7 +45,7 @@ pub fn run() -> Result<()> {
     world.set(cell, BlockId::Air);
     ensure!(!world.block_data.placed_sediment.contains(&world::block_data::key(cell)), "Removed crystal retained a placement record");
     println!("[crystal-xp] PASS natural reward, three production recipe cycles, saved provenance, unchanged material yield, record cleanup");
-    println!("[crystal-xp] PASS checkpoint=67 block-data=5 protocol=14; no player save opened");
+    println!("[crystal-xp] PASS block-data=6 ledger encode/decode; no player save opened");
     Ok(())
 }
 

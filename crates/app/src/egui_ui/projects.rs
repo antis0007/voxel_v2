@@ -161,14 +161,18 @@ fn machinery(ui: &mut Ui, inv: &SurvivalInventory, m: &Machines, page: &mut u32)
     ui.strong("Fuel → Generator → Cable → Machine → Pipe → Storage");
     super::production::iron_line(ui, m);
     ui.collapsing("Iron Routes", |ui| {
-        let raw = recipes::process(Kind::Furnace, 2).expect("raw iron recipe");
-        let dust = recipes::process(Kind::Furnace, 11).expect("iron dust recipe");
+        let (Some(raw), Some(dust)) = (recipes::process(Kind::Furnace, 2), recipes::process(Kind::Furnace, 11)) else {
+            ui.weak("Iron routes unavailable");
+            return;
+        };
         for (name, first) in [("Raw", None), ("Crush → Smelt", Some(Kind::Crusher)), ("Wash → Smelt", Some(Kind::Washer))] {
-            let (ingots, energy) = first.map_or((raw.output.1 / 64, raw.power * raw.ticks), |kind| {
-                let prep = recipes::process(kind, 2).expect("iron preparation recipe");
-                let batches = prep.output.1 / dust.inputs[0].1;
-                (batches * dust.output.1 / 64, prep.power * prep.ticks + batches * dust.power * dust.ticks)
-            });
+            let Some((ingots, energy)) = (match first {
+                None => Some((raw.output.1 / 64, raw.power * raw.ticks)),
+                Some(kind) => recipes::process(kind, 2).and_then(|prep| {
+                    let batches = prep.output.1.checked_div(dust.inputs[0].1)?;
+                    Some((batches * dust.output.1 / 64, prep.power * prep.ticks + batches * dust.power * dust.ticks))
+                }),
+            }) else { continue; };
             ui.horizontal_wrapped(|ui| {
                 ui.strong(name);
                 ui.label(format!("{ingots} iron / ore · {}", power::fmt_joules(energy as f64)));

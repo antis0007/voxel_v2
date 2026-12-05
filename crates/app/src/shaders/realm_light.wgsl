@@ -150,7 +150,13 @@ fn realm_water_glow(p: vec3<f32>, depth: f32, bed: vec3<f32>, view: vec3<f32>, n
 
 // Sky-free fill plus pool and shaft light for a solid surface, pre-exposure.
 fn realm_surface_light(p: vec3<f32>, n: vec3<f32>, t: f32, fp_m: f32, cavity: f32, hemi: f32) -> vec3<f32> {
-    let fill = light.realm[1].rgb * (0.55 + 0.45 * cavity) * (0.75 + 0.25 * hemi);
+    var fill = light.realm[1].rgb * (0.55 + 0.45 * cavity) * (0.75 + 0.25 * hemi);
+    if light.realm[0].w > 0.5 {
+        let nave = smoothstep(24.0, 36.0, p.x) * (1.0 - smoothstep(152.0, 164.0, p.x))
+            * (1.0 - smoothstep(30.0, 40.0, abs(p.z)))
+            * smoothstep(-42.0, -30.0, p.y) * (1.0 - smoothstep(82.0, 94.0, p.y));
+        fill *= nave;
+    }
     return fill + realm_pool_light(p, n, t, fp_m) + realm_shaft_light(p, n);
 }
 

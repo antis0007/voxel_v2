@@ -1,0 +1,39 @@
+// Field emitter rows, read by crates/app/src/world/field.rs. A row index is an emitter's
+// `def`, so append new rows at the end.
+//
+// shape:  Sphere(r), Box(x, y, z) half extents, or Plane(axis, half, thick); voxels, 32 at most.
+// filter: Any, Air, Solid, or Material("<block name>").
+// op:     Tend(ticks), Mana(per_second), Push(accel_mm_s2), Modifier(id, secs), Gather, Harvest, Harm(damage_milli), Sow.
+// cost_per_cell_mj: energy charged for each cell that passes the filter.
+// period: fixed steps between evaluations on the caller's clock.
+[
+    // Tending flowers, while the fieldEmitters world rule is on (farming/flowers.rs).
+    (id: "growth_pulse", shape: Sphere(r: 4), filter: Any, op: Tend(ticks: 60), cost_per_cell_mj: 2, period: 120),
+    // Mana flowers, while the same rule is on: the row sets the rate and which cells a player is fed in.
+    (id: "mana_bloom", shape: Sphere(r: 4), filter: Any, op: Mana(per_second: 0.5), cost_per_cell_mj: 0, period: 240),
+    // Gathering flowers, while the same rule is on: loose stacks in the row's cells go to the touching chest.
+    (id: "gather_reach", shape: Sphere(r: 4), filter: Any, op: Gather, cost_per_cell_mj: 0, period: 120),
+    // Mist flowers, while the same rule is on: plots inside the row's sphere count as watered.
+    // The mist list is rebuilt every flower pass, so secs and period are not read for this row.
+    (id: "mist_veil", shape: Sphere(r: 4), filter: Any, op: Modifier(id: "watered", secs: 1), cost_per_cell_mj: 0, period: 120),
+    // Harvesting flowers, while the same rule is on: the row's sphere sets how far ripe plots are reaped.
+    (id: "harvest_reach", shape: Sphere(r: 4), filter: Any, op: Harvest, cost_per_cell_mj: 0, period: 120),
+    // Grinding flowers, while the same rule is on: the row's sphere sets how far creatures are drawn in
+    // and the op sets the strike. The strike distance stays in crops.ron. A sphere this wide meets the
+    // 4096 cell cap, which only limits the cells counted, not the reach.
+    (id: "grind_reach", shape: Sphere(r: 10), filter: Any, op: Harm(damage_milli: 4000), cost_per_cell_mj: 0, period: 120),
+    // Feeding mana flowers, while the same rule is on: a loose feed item must lie in one of the row's
+    // cells to be eaten. The item and its worth stay in crops.ron. Runs on the two-second mana beat.
+    (id: "feed_reach", shape: Sphere(r: 1), filter: Any, op: Gather, cost_per_cell_mj: 0, period: 240),
+    // Gathering flowers with no touching chest, while the same rule is on: loose stacks in the row's
+    // cells slide towards the flower, as far each beat as the acceleration covers from rest in one period.
+    (id: "gather_pull", shape: Sphere(r: 4), filter: Any, op: Push(accel_mm_s2: 1000), cost_per_cell_mj: 0, period: 120),
+    // Grinding flowers, while the same rule is on: calm creatures standing in the row's open cells
+    // slide towards the flower, level with the ground, and stop at the strike distance from crops.ron.
+    // Each beat covers what the acceleration gives from rest in one period. Only air cells count.
+    (id: "grind_draw", shape: Sphere(r: 6), filter: Air, op: Push(accel_mm_s2: 500), cost_per_cell_mj: 0, period: 120),
+    // Spreading flowers, while the same rule is on: a new sprout may land in any open cell of the
+    // row's level slab around the flower (corners included), not only the four sides. The spread
+    // chance, crowd limit and soil stay in crops.ron. The period is 1 so every spread roll counts.
+    (id: "spread_bed", shape: Plane(axis: 1, half: 1, thick: 0), filter: Air, op: Sow, cost_per_cell_mj: 0, period: 1),
+]

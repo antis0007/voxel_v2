@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ce088bcd106",
+ "parity": [
+  "ENG-ARCH-CE088BCD106"
+ ],
+ "note": "Determinism replay of factory stepping to check the get().unwrap_or(0) allowance change causes no panic or divergence.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 200,
+   "sections": [
+    "factory"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

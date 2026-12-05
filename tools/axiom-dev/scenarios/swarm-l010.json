@@ -1,0 +1,20 @@
+{
+ "id": "swarm-l010",
+ "parity": [
+  "L010"
+ ],
+ "note": "brewing_fuel_probe: blaze fuel yields 20 brews, a fuel item is set, and the brewing_fuel gate reports off by default.",
+ "steps": [
+  {
+   "op": "brewing_fuel_probe",
+   "expect": {
+    "fuel_brews": 20,
+    "system_enabled": false,
+    "needs_fuel": false,
+    "fuel_item": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

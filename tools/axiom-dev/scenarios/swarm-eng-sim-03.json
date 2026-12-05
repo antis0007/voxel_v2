@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-sim-03",
+ "parity": [
+  "ENG-SIM-03"
+ ],
+ "note": "After reset, inspect world shows chunks resident (resident_chunks>0), so the count-bounded residency drain still loads chunks. The wall-time break removal is not measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "data.world.resident_chunks": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

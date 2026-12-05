@@ -1,4 +1,4 @@
-//! Drifting air matter for the sunless realms: ash, embers and spores in Hell,
+//! Drifting air matter for dimension biomes: ash, embers and spores in Hell,
 //! frost glitter on the cold Nether plain, slow dust in the Manyfold and Hall,
 //! and sand, gilt glints, grotto mist and shaft dust in the Gilded Cave.
 //! Each place also carries a rarer accent (tumbling gold leaf, ash flakes,
@@ -89,16 +89,6 @@ fn families(world: &World, x_m: f32, z_m: f32, pick: f32) -> [Mote; 2] {
         // Lightless: fine grit sifting from the roof and rare foxfire spores, the only
         // motes that show without a lamp.
         WorldType::Realm(engine_voxel::RealmKind::Lightless) => [Mote { share: 0.22, alpha: 0.45, ..GRIT }, FOXFIRE_SPORE],
-        // Highfold: pollen blown off the island tops and the odd pale seed tuft.
-        WorldType::Realm(engine_voxel::RealmKind::Highfold) => [
-            Mote { share: 0.18, rise: 0.12, sway: 0.75, color: [0.96, 0.92, 0.70], glow: 0.15, alpha: 0.40, ..DUST },
-            Mote { share: 0.06, rise: 0.25, sway: 0.9, radius: 0.02, color: [1.0, 1.0, 0.96], glow: 0.1, alpha: 0.5, ..DUST },
-        ],
-        // Gloaming: fireflies drifting low between the trunks, and spores.
-        WorldType::Realm(engine_voxel::RealmKind::Gloaming) => [
-            Mote { share: 0.20, rise: 0.05, sway: 0.9, radius: 0.016, color: [1.0, 0.86, 0.38], glow: 1.6, alpha: 0.85, twinkle: Twinkle::Pulse },
-            Mote { share: 0.12, rise: -0.04, sway: 0.4, radius: 0.012, color: [0.62, 0.52, 0.80], glow: 0.25, alpha: 0.45, twinkle: Twinkle::Steady },
-        ],
         // Gilded Cave, warm to cold along the procession: sand and the odd gilt
         // fleck in the gallery; thick golden dust and many glints over the coin
         // dunes; cold mist and foxfire spores in the grotto.
@@ -137,10 +127,6 @@ fn accent(world: &World, x_m: f32, z_m: f32, pick: f32) -> Mote {
             Some(Biome::AshBarrens) | None => FLAKE,
             Some(Biome::BasaltScarps) => Mote { share: 0.05, ..FLAKE },
         },
-        // Highfold: a petal now and then, blown off the island meadows.
-        WorldType::Realm(engine_voxel::RealmKind::Highfold) => Mote { share: 0.05, rise: -0.10, sway: 1.1, radius: 0.020, color: [1.0, 0.82, 0.88], glow: 0.12, alpha: 0.75, twinkle: Twinkle::Tumble },
-        // Gloaming: slow violet wisps between the trunks.
-        WorldType::Realm(engine_voxel::RealmKind::Gloaming) => Mote { share: 0.04, rise: 0.03, sway: 0.6, radius: 0.040, color: [0.66, 0.50, 1.0], glow: 0.9, alpha: 0.22, twinkle: Twinkle::Pulse },
         WorldType::Realm(engine_voxel::RealmKind::Gilded) => {
             let (hoard, grotto) = engine_worldgen::gilded::mood(world.seed, Vec3::new(x_m, 0.0, z_m));
             if grotto > pick { NONE } else if hoard > pick { Mote { share: 0.14, ..LEAF } } else { LEAF }
@@ -152,6 +138,34 @@ fn accent(world: &World, x_m: f32, z_m: f32, pick: f32) -> Mote {
             glow: 1.4, alpha: 0.75, twinkle: Twinkle::Glint,
         },
         _ => NONE,
+    }
+}
+
+fn pocket_motes(kind: engine_voxel::RealmKind, biome: engine_worldgen::landscape::Biome) -> [Mote; 3] {
+    use engine_voxel::RealmKind::{Gloaming, Highfold};
+    use engine_worldgen::landscape::Biome::*;
+    const FIREFLY: Mote = Mote {
+        share: 0.38, rise: 0.04, sway: 1.0, radius: 0.016, color: [1.0, 0.88, 0.46],
+        glow: 1.25, alpha: 0.82, twinkle: Twinkle::Pulse,
+    };
+    const WISP: Mote = Mote { share: 0.13, radius: 0.035, glow: 0.60, alpha: 0.24, ..FOXFIRE_SPORE };
+    const PETAL: Mote = Mote {
+        share: 0.22, rise: -0.19, sway: 1.1, radius: 0.025, color: [1.0, 0.82, 0.88],
+        glow: 0.12, alpha: 0.74, twinkle: Twinkle::Tumble,
+    };
+    match (kind, biome) {
+        (Gloaming, Marsh | OvergrownGardens) => [Mote { share: 0.55, ..FOXFIRE_SPORE }, FIREFLY, WISP],
+        (Gloaming, FungalGrove) => [
+            Mote { share: 0.66, color: [0.78, 0.60, 1.0], glow: 0.42, ..SPORE },
+            Mote { share: 0.24, ..FOXFIRE_SPORE },
+            Mote { color: [0.74, 0.51, 1.0], ..WISP },
+        ],
+        (Gloaming, _) => [FIREFLY, Mote { share: 0.32, ..DUST }, Mote { share: 0.12, color: [0.82, 0.65, 0.44], ..PETAL }],
+        (Highfold, Alpine) => [Mote { share: 0.46, ..FROST }, Mote { share: 0.23, color: [0.83, 0.86, 0.88], ..GRIT }, NONE],
+        (Highfold, CloudForest) => [Mote { share: 0.52, ..MIST }, Mote { share: 0.30, color: [0.73, 0.88, 0.72], ..DUST }, Mote { color: [0.70, 0.92, 0.63], ..PETAL }],
+        (Highfold, Coast) => [Mote { share: 0.14, ..MIST }, NONE, NONE],
+        (Highfold, _) => [Mote { share: 0.48, color: [0.96, 0.92, 0.70], rise: 0.12, ..DUST }, Mote { share: 0.18, ..FROST }, PETAL],
+        _ => [NONE; 3],
     }
 }
 
@@ -196,7 +210,20 @@ pub(super) fn draw(mesh: &mut Model, world: &World, player: &Player, chunks: &Ch
     let drift = wind.as_dvec3() * f64::from(time);
     let previous_alpha = mesh.alpha;
     let air = Air { world, chunks, eye_m, time };
+    let cfg = world.sample_config();
+    let tuning = crate::world::ambience::tuning();
+    let sky_realm = cfg.world_type.realm().filter(|kind| kind.has_sky());
     air.scatter(mesh, drift, Vec3::ZERO, 0x5245_4c4d, &|x, z, pick| {
+        if let Some(kind) = sky_realm {
+            if player.underwater || tuning.particles <= 0.0 { return [NONE; 3]; }
+            // Classify the visible tile, including its physical displacement by wind.
+            let tile = Vec3::new(x, 0.0, z) + drift.as_vec3();
+            if let Some(biome) = engine_worldgen::pocket_biome(&cfg, tile.x, tile.z) {
+                return pocket_motes(kind, biome).map(|m| Mote {
+                    share: m.share * tuning.particles, ..m
+                });
+            }
+        }
         let [a, b] = families(world, x, z, pick);
         [a, b, accent(world, x, z, pick)]
     });
@@ -216,7 +243,10 @@ pub(super) fn draw(mesh: &mut Model, world: &World, player: &Player, chunks: &Ch
         for (salt, pace) in [(0x5351_4c4c_u32, 1.0_f64), (0x4741_4c45, 1.18)] {
             air.scatter(mesh, gale * pace, streak * pace as f32, salt, &|x, z, _| {
                 let [a, b] = squall_families(world, x, z).unwrap_or([NONE, NONE]);
-                [Mote { share: a.share * strength, ..a }, Mote { share: b.share * strength, ..b }, NONE]
+                let density = if sky_realm.is_some() {
+                    if player.underwater { 0.0 } else { tuning.particles }
+                } else { 1.0 };
+                [Mote { share: a.share * strength * density, ..a }, Mote { share: b.share * strength * density, ..b }, NONE]
             });
         }
     }

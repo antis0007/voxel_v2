@@ -97,7 +97,13 @@ pub(crate) fn system() -> Option<&'static System> {
     SYSTEM
         .get_or_init(|| {
             let file = engine_space::parse(include_str!("../../../../assets/star_systems.ron")).ok()?;
-            System::compile(file.systems.first()?, 1.0 / 120.0).ok()
+            let def = file.systems.first()?;
+            // Home body and terrain sphere must share one radius; refuse a drifted table.
+            let home = def.bodies.iter().find(|b| b.id == "home")?;
+            if (home.radius_m - atlas::RADIUS_M).abs() > 0.5 {
+                return None;
+            }
+            System::compile(def, 1.0 / 120.0).ok()
         })
         .as_ref()
 }
@@ -115,15 +121,29 @@ pub fn foreign_body(atlas_m: DVec3, tick: u64) -> Option<BodyId> {
 
 /// Surface radius in metres along a body-axes direction.
 pub fn ground_radius(seed: u32, body: BodyId, dir: DVec3) -> f64 {
+    ground_radius_sampled(seed, body, dir, 0.0)
+}
+
+/// `ground_radius` for a mesh whose samples sit `footprint_m` apart; zero is the walked ground.
+pub fn ground_radius_sampled(seed: u32, body: BodyId, dir: DVec3, footprint_m: f64) -> f64 {
+    ground_sampled(seed, body, dir, footprint_m).0
+}
+
+/// Surface radius with the ground's brightness and lava-plain share, for a mesh
+/// whose samples sit `footprint_m` apart.
+pub fn ground_sampled(seed: u32, body: BodyId, dir: DVec3, footprint_m: f64) -> (f64, f32, f32) {
+    let surface = |radius: f64| {
+        let s = engine_worldgen::moon::surface_sampled(seed ^ u32::from(body.0), radius, dir, footprint_m);
+        (radius + s.height, s.tone, s.maria)
+    };
     if super::hell_moons::reserved(body) {
-        let radius = body_radius(seed, body);
-        return radius + engine_worldgen::moon::height(seed ^ u32::from(body.0), radius, dir);
+        return surface(body_radius(seed, body));
     }
-    let Some(system) = system() else { return 0.0 };
+    let Some(system) = system() else { return (0.0, 1.0, 0.0) };
     let radius = system.radius(body);
     match system.kind(body) {
-        BodyKind::Moon | BodyKind::Planet => radius + engine_worldgen::moon::height(seed ^ u32::from(body.0), radius, dir),
-        _ => radius,
+        BodyKind::Moon | BodyKind::Planet => surface(radius),
+        _ => (radius, 1.0, 0.0),
     }
 }
 

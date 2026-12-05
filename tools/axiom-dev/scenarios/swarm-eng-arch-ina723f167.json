@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-ina723f167",
+ "parity": [
+  "ENG-ARCH-INA723F167"
+ ],
+ "note": "headless_observe with a missing trace_path: trace comparison runs and reports matches:false with an error. Can't prove section names without a stored divergent trace file.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "step_ticks": 0,
+   "trace_path": "nonexistent_trace.ron",
+   "expect": {
+    "trace.matches": false,
+    "trace.error": {
+     "ne": ""
+    },
+    "failures": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-a08-09",
+ "parity": [
+  "A08-09"
+ ],
+ "note": "Fresh world has no ring machines, so inspect world reports radiation.beam_rings 0 and beam_laps_peak 0 (baseline of beam_lap wiring).",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.radiation.beam_rings": 0,
+    "world.radiation.beam_laps_peak": 0
+   }
+  }
+ ]
+}

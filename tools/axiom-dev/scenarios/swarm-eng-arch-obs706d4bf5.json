@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs706d4bf5",
+ "parity": [
+  "ENG-ARCH-OBS706D4BF5"
+ ],
+ "note": "freight_probe replies with automation_on and coupled_now false when couple is not requested.",
+ "steps": [
+  {
+   "op": "freight_probe",
+   "expect": {
+    "coupled_now": false,
+    "automation_on": {
+     "ne": "missing"
+    }
+   }
+  }
+ ]
+}

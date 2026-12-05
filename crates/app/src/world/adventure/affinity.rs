@@ -63,6 +63,26 @@ pub fn poison_dps(m: f32) -> f32 {
 }
 
 impl Adventure {
+    pub(super) fn recovery_multiplier(&self) -> f32 {
+        super::super::ambience::mana_recovery(self.affinity) * (1.0 - 0.35 * self.hedron_poisoning)
+            * self.location.planet_mana_factor()
+    }
+
+    pub(super) fn hedron_exposure_step(&mut self, pressure: f32, dt: f32) {
+        self.hedron_exposure = pressure;
+        if self.creative || self.death.is_some() || self.health <= 0.0 {
+            self.hedron_poisoning = 0.0;
+            return;
+        }
+        let rate = if pressure >= super::hedrons::POISONING_THRESHOLD { pressure * 0.22 * self.location.planet_hazard_factor() } else { -0.16 };
+        self.hedron_poisoning = (self.hedron_poisoning + dt * rate).clamp(0.0, 1.0);
+        let damage = (self.hedron_poisoning - 0.5).max(0.0) * 4.0;
+        if damage > 0.0 && self.invulnerable <= 1.0 {
+            self.health = (self.health - damage * dt * self.difficulty.incoming_damage()).max(0.0);
+            self.last_cause = Cause::ManaPoisoning;
+        }
+    }
+
     /// Review captures: holds the wand instrument on screen mid-recharge.
     pub fn review_cooldown(&mut self, seconds: f32) {
         self.cast_cd = seconds;

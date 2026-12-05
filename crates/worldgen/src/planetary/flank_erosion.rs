@@ -145,7 +145,12 @@ impl Flank {
                 .map(|(h, b)| if refined { (h - b) as f32 } else { h as f32 }).collect()));
         }
         let summit_guard = if vent.kind == Kind::Shield && vent.active { 330.0 } else { vent.radius_m * 0.16 };
-        Self { centre: vent.dir, summit_guard, east, north, reach, grid: previous.unwrap().0, change, exposed: None }
+        // `stages` is never empty; the fallback is a flat 2x2 grid with no change.
+        let (grid, change) = match previous {
+            Some((grid, _)) => (grid, change),
+            None => (Grid { n: 2, cell_m: 2.0 * reach, min_m: [-reach; 2] }, vec![0.0; 4]),
+        };
+        Self { centre: vent.dir, summit_guard, east, north, reach, grid, change, exposed: None }
     }
 
     fn bake_group(group: &[Vent], seed: u32, surface: &impl Fn(DVec3) -> (f64, f64, f64)) -> Self {

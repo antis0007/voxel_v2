@@ -61,7 +61,7 @@ pub(crate) fn requirements(spell: u32) -> Option<(f32, study::Lesson)> {
 }
 
 pub(crate) fn binding_upkeep(upkeep: f32, mode: u32) -> f32 {
-    upkeep * super::enchanting::binding(mode).map_or(1.0, |binding| binding.upkeep)
+    super::enchanting::binding_stat(mode, "upkeep", upkeep)
 }
 
 impl Adventure {

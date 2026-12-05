@@ -1,0 +1,6 @@
+// Hive habitat table (data only; no loader wired yet).
+// size: footprint in cells; population_max: occupants; output_slots: physical inventory slots.
+[
+    (name: "apiary", size: (3, 3, 3), population_max: 4, output_slots: 8, interval_steps: 1200),
+    (name: "alveary", size: (5, 5, 5), population_max: 12, output_slots: 24, interval_steps: 600),
+]

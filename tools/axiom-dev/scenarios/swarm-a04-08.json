@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a04-08",
+ "parity": [
+  "A04-08"
+ ],
+ "note": "Dimension inspect now rounds gravity to 3 decimals as f64, so the 0.4 expectation matches. Check failed only in a peer's spell_defs.rs. Not run in engine.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.dimensions.1.gravity": 0.4
+   }
+  }
+ ]
+}

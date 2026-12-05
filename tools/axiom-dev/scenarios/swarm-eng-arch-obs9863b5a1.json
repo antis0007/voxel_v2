@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs9863b5a1",
+ "parity": [
+  "ENG-ARCH-OBS9863B5A1"
+ ],
+ "note": "bestiary op reply gains has_pool (species has loot pool rows). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "bestiary",
+   "kind": 0,
+   "expect": {
+    "has_pool": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

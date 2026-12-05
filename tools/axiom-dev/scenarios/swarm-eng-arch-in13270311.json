@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-in13270311",
+ "parity": [
+  "ENG-ARCH-IN13270311"
+ ],
+ "note": "Culling indirect adds route{runs,draws,runs_per_frame,draws_per_frame,runs_per_draw} totals + tune indirect_runs_reset. Read-only. Compiles only; horizon-route baseline NOT measured.",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "indirect_runs_reset": true
+   },
+   "expect": {
+    "indirect.samples": 0,
+    "indirect.route.runs": 0,
+    "indirect.route.draws": 0,
+    "indirect.peak_runs": 0
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.indirect.route.runs_per_draw": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

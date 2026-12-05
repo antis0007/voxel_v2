@@ -21,12 +21,16 @@ node tools/axiom-dev/improve-cli.mjs done <id> applied|no-change|rejected [note]
 | haiku-medium | stale `TODO`/`FIXME` notes | `improver` |
 | sonnet-medium | `unwrap`/`expect` outside tests and startup | `improver-sonnet` |
 | opus-low | wall-clock reads in simulation and generation | `improver-opus` |
+| opus-low | wall-time bounds on world or simulation edits (`wall-budget`) | `improver-opus` |
+| opus-low | hash-order iteration in saved, replicated or simulated state (`map-order`) | `improver-opus` |
 
 A rule is one entry in `rules` in `improve-cli.mjs`: a ripgrep pattern, optional paths, the tier, the project rule it enforces and the instruction. Add a rule there; nothing else needs to change.
 
 ## Running it
 
-In Claude Code, one chore at a time: `scan --limit 1`, `brief <id>`, pass the brief as the whole prompt to the tier's agent, then `done <id> ...` with its answer. The agents edit one file, run one `cargo check` for the owning crate and do not commit. For an unattended run, wrap that sequence in `/loop` with a long interval; keep one agent active, since every agent shares this working tree and the cargo target.
+In Claude Code, one file per pass (fast path): `scan --by-file --limit 1`, `brief --file <path>`, pass the brief as the whole prompt to the tier's agent, then `done <id>,<id>,... applied|no-change` per its reply lines. One agent spawn and one `cargo check` clear up to 12 chores in a file instead of a cold spawn per hit. `brief <id>` still serves a single chore. The agents edit one file and do not commit. For an unattended run: `/loop 10m run one improve-cli batch: scan --by-file --limit 1, brief --file, hand it to the tier's agent, settle the ids with done`. Keep one agent active, since every agent shares this working tree and the cargo target.
+
+The scan skips test code it can see: `tests/`, `*_test(s).rs`, `tests_*.rs`, crate-root build-script modules, inline `#[cfg(test)]` tails, and every file declared as `#[cfg(test)] mod x;` (including `#[path]` targets and their child modules).
 
 In ChatGPT or any other chat model: paste the brief, save the reply to a file, run `check <id> <file>`, apply the diff with `git apply` if it passes, `cargo check` the crate, then `done`.
 

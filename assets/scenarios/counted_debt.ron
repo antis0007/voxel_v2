@@ -1,0 +1,25 @@
+// Counted cellular debt: with the `CountedDebt` rule on, cellular carry-over is
+// counted in cells (quota - cells served), not wall microseconds, so four steps
+// per frame must give the same hash trace as the one-step reference run in
+// counted_debt_one.ron. The rule is off by default and turned off at the end.
+Scenario(
+    name: "counted_debt",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        CountedDebt(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 600),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/counted_debt_one.ron")),
+        CountedDebt(on: false),
+    ],
+)

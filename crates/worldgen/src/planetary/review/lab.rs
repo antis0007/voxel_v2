@@ -78,3 +78,25 @@ pub fn drainage_gradient(cfg: &WorldSampleConfig, x: f64, z: f64) -> Option<([f6
     let (east, north) = Projection::Tangent.tangents(face, local.x / atlas::HALF_M, local.z / atlas::HALF_M);
     Some(([gradient.dot(east.normalize()), gradient.dot(north.normalize())], weight))
 }
+
+/// Ground at chart metres `(x, z)` before and after the slope tiles, at a 1 m
+/// footprint: coarse solved height, base top, base water head and the top
+/// once the tiles applied. The lab uses it to tell which stage moved a bank.
+pub fn stages(cfg: &WorldSampleConfig, x: f64, z: f64) -> Option<[f64; 4]> {
+    if !active(cfg) { return None; }
+    let w = get(cfg);
+    let dir = direction(cfg, x, z);
+    let point = w.surface_query(dir);
+    let mut ground = point.ground_base(cfg, 1.0, w.volcano_shape(dir));
+    let base = f64::from(ground.top_m);
+    let water = ground.water_m.map_or(f64::NAN, f64::from);
+    if uses_headwater_relief(cfg.generator_version) { w.slope_tiles.apply(&w, cfg, dir, 1.0, &mut ground); }
+    Some([w.mesh.sample(&w.height, dir), base, water, f64::from(ground.top_m)])
+}
+
+/// Solved surface height alone, metres. Cheap enough to march along great circles per pixel.
+pub fn solved_height(cfg: &WorldSampleConfig, dir: DVec3) -> Option<f64> {
+    if !active(cfg) { return None; }
+    let w = get(cfg);
+    Some(w.mesh.sample(&w.height, dir))
+}

@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inee21d347",
+ "parity": [
+  "ENG-ARCH-INEE21D347"
+ ],
+ "note": "granular_quota reports env_cost_far_prune_off/on [us,updates] for live --env-far-prune A/B. Owner must measure cost/update off vs on, parked counts, digest repeat, 4-core CPU; NOT measured.",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "env_far_prune": true,
+   "expect": {
+    "env_far_prune": true
+   }
+  },
+  {
+   "op": "granular_quota",
+   "env_far_prune": false,
+   "expect": {
+    "env_far_prune": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in416f459b",
+ "parity": [
+  "ENG-ARCH-IN416F459B"
+ ],
+ "note": "Tune adaptive_far_voxel_ab_reset with revision 1 (engine's current revision after reset), then check gpu_ab total_samples is 0 and saved_ms_by_tier has 3 entries.",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 1,
+   "values": {
+    "adaptive_far_voxel_ab_reset": true
+   },
+   "expect": {
+    "ok": true,
+    "adaptive_budget.gpu_ab.total_samples": 0,
+    "adaptive_budget.gpu_ab.saved_ms_by_tier": {
+     "has": "null"
+    }
+   }
+  },
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "gpu_ab.total_samples": 0
+   }
+  }
+ ]
+}

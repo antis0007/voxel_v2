@@ -19,11 +19,11 @@ Normal Game mode leaves installed save/cache paths and inherited environment unc
 
 ## Ownership and integrity
 
-`profiles.v1.json` maps each profile to its executable. Current points to
-`target/shared-integration-4773c629/AXIOM.exe`, built from source commit
-`4773c629` with the `release-fast` profile. `current-build.json` records
-the source commit and executable SHA-256. The local executable lives under
-the ignored `target` directory. Workshop uses its package's `build.json`.
+`profiles.v1.json` maps each profile to its executable. Current uses a local
+`release-fast` build under the ignored `target` directory.
+`current-build.json` records the base commit, whether the build included
+workspace edits, and the executable SHA-256. Workshop uses its package's
+`build.json`.
 The separate multiplayer profiles use `legacy-binary-hashes.json`.
 The launcher checks the selected executable against its receipt before launch.
 

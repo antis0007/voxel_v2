@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs31c78d26",
+ "parity": [
+  "ENG-ARCH-OBS31C78D26"
+ ],
+ "note": "plot_probe{pos?,harvester?} reply adds ripe_total (plots world-wide harvestable per growth_query, capped 4096). Compiles; NOT measured in engine.",
+ "steps": [
+  {
+   "op": "plot_probe",
+   "expect": {
+    "ripe_total": 0
+   }
+  }
+ ]
+}

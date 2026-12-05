@@ -1,0 +1,24 @@
+// Rigid collapse measurement: a 4x4x4 cobblestone mass loses its one-cell
+// pillar and falls onto flat ground. One `[rigid-collapse]` line reports
+// bodies, awake_end, asleep_tick, peak_contacts and step time p50/p95/max so
+// the rigid switches (sleep stagger, near-first) can be compared run to run.
+// Timing is report only; the step fails only if bodies never sleep by 600.
+Scenario(
+    name: "rigid_collapse",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        MeasureRigid(at: (4, 3, 0), size: 4, ticks: 600, expect_asleep_by: 600),
+        // Same drop with sleep stagger and near-first on, for a side-by-side line.
+        MeasureRigid(at: (20, 3, 0), size: 4, ticks: 600, expect_asleep_by: 600, stagger: Some(true), near_first: Some(true)),
+        // Same drop with warm contacts forced on, so all three switches print side by side.
+        MeasureRigid(at: (36, 3, 0), size: 4, ticks: 600, expect_asleep_by: 600, warm: Some(true)),
+        // All three switches on; each overridden drop also prints a `[rigid-compare]` line
+        // (p95/max ratio, asleep and contact deltas) against the first, plain drop.
+        MeasureRigid(at: (52, 3, 0), size: 4, ticks: 600, expect_asleep_by: 600, stagger: Some(true), near_first: Some(true), warm: Some(true)),
+        Expect(Finite),
+    ],
+)

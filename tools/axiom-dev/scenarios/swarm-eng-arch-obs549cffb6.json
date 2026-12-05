@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs549cffb6",
+ "parity": [
+  "ENG-ARCH-OBS549CFFB6"
+ ],
+ "note": "sides_probe on an empty cell replies found=false, changed=false. This avoids the static describe operations list, which lacks sides_probe.",
+ "steps": [
+  {
+   "op": "sides_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": false,
+    "changed": false
+   }
+  }
+ ]
+}

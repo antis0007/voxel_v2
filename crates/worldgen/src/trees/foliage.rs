@@ -6,6 +6,15 @@ use super::{TreeProfile, WorldSampleConfig, hash2};
 use crate::value_noise3;
 use glam::Vec3;
 
+/// Bevelled cluster planes in the authored branch frame. This norm is at
+/// least the Euclidean length (0.42 > sqrt(2)-1), so old ellipsoid bounds
+/// remain conservative and the cluster's tips keep their authored reach.
+pub(crate) fn faceted_field(p: Vec3) -> f32 {
+    let a = p.abs();
+    let distance = a.max_element() * 0.58 + (a.x + a.y + a.z) * 0.42;
+    distance * distance
+}
+
 /// Original authoring gate; also released in tree-only generator 127.
 pub const VERSION: u32 = 130;
 

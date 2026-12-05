@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsc72b429e",
+ "parity": [
+  "ENG-ARCH-OBSC72B429E"
+ ],
+ "note": "Added read-only op multiblock_probe {pos?} -> found,pos,kind,formed,mode,temperature,working_temperature,controllers. Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "multiblock_probe",
+   "expect": {
+    "found": false,
+    "controllers": 0
+   }
+  }
+ ]
+}

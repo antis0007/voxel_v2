@@ -8,6 +8,8 @@ use glam::{IVec3, Mat4, Vec3, Vec4};
 use std::cmp::Reverse;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 pub(super) type ColumnRange = (i32, i32, i32);
 pub fn lod_for_chunk(center: IVec3, chunk: IVec3) -> u8 {
     lod_for_chunk_with_settings(center, chunk, render_distance_settings())
@@ -17,24 +19,314 @@ pub(super) fn lod_for_chunk_with_settings(center: IVec3, chunk: IVec3, settings:
     let dx = (chunk.x - center.x).abs();
     let dz = (chunk.z - center.z).abs();
     // A terrain column shares one detail level, including its tree crowns.
-    lod_at_distance(dx.max(dz), settings)
+    let d = dx.max(dz);
+    let lod = crate::mesh::low_spec_far_lod(d, lod_at_distance(d, settings), settings.lod_levels);
+    far_governor_lod(d, lod, settings.lod_levels)
+}
+
+/// Frames over budget before the far governor coarsens one level.
+const GOVERNOR_UP_FRAMES: u32 = 120;
+/// Frames with headroom before it refines one level.
+const GOVERNOR_DOWN_FRAMES: u32 = 600;
+/// Minimum frames between two level changes.
+const GOVERNOR_COOLDOWN_FRAMES: u32 = 120;
+/// Terrain GPU stage budget (ms); headroom is under 70% of it.
+const GOVERNOR_BUDGET_MS: f32 = 16.6;
+const GOVERNOR_MAX_LEVEL: u8 = 2;
+
+/// Measured far-region coarsening: level 0 keeps the default table, level 1
+/// uses the low-spec far steps, level 2 one step coarser. Counted in frames.
+#[derive(Clone, Copy, Default)]
+struct FarGovernor {
+    level: u8,
+    over: u32,
+    under: u32,
+    cooldown: u32,
+    switches: u32,
+    stage_ms: f32,
+}
+
+impl FarGovernor {
+    fn observe(&mut self, stage_ms: f32) {
+        let stage_ms = if stage_ms.is_finite() { stage_ms.max(0.0) } else { 0.0 };
+        self.stage_ms = stage_ms;
+        self.cooldown = self.cooldown.saturating_sub(1);
+        if stage_ms > GOVERNOR_BUDGET_MS {
+            self.over = self.over.saturating_add(1);
+            self.under = 0;
+        } else if stage_ms < GOVERNOR_BUDGET_MS * 0.7 {
+            self.under = self.under.saturating_add(1);
+            self.over = 0;
+        } else {
+            self.over = 0;
+            self.under = 0;
+        }
+        if self.cooldown > 0 {
+            return;
+        }
+        if self.over >= GOVERNOR_UP_FRAMES && self.level < GOVERNOR_MAX_LEVEL {
+            self.level += 1;
+        } else if self.under >= GOVERNOR_DOWN_FRAMES && self.level > 0 {
+            self.level -= 1;
+        } else {
+            return;
+        }
+        self.over = 0;
+        self.under = 0;
+        self.cooldown = GOVERNOR_COOLDOWN_FRAMES;
+        self.switches = self.switches.saturating_add(1);
+    }
+}
+
+static GOVERNOR_ON: AtomicBool = AtomicBool::new(false);
+/// The saved preference; a live override (cull op) never changes it.
+static GOVERNOR_PREF: AtomicBool = AtomicBool::new(false);
+static GOVERNOR_LEVEL: AtomicU8 = AtomicU8::new(0);
+static GOVERNOR: Mutex<FarGovernor> = Mutex::new(FarGovernor { level: 0, over: 0, under: 0, cooldown: 0, switches: 0, stage_ms: 0.0 });
+
+/// Preference `far_governor` (default off). Turning it off returns to level 0.
+pub(super) fn set_far_governor(on: bool) {
+    GOVERNOR_PREF.store(on, Ordering::Relaxed);
+    apply_far_governor(on);
+}
+
+/// The saved preference value (what preferences persist).
+pub(super) fn far_governor_pref() -> bool {
+    GOVERNOR_PREF.load(Ordering::Relaxed)
+}
+
+/// Session override for A/B runs; `None` returns to the saved preference.
+pub(super) fn set_far_governor_live(on: Option<bool>) {
+    apply_far_governor(on.unwrap_or_else(far_governor_pref));
+}
+
+fn apply_far_governor(on: bool) {
+    GOVERNOR_ON.store(on, Ordering::Relaxed);
+    if !on {
+        if let Ok(mut g) = GOVERNOR.lock() {
+            let switches = g.switches;
+            *g = FarGovernor { switches, ..FarGovernor::default() };
+        }
+        if GOVERNOR_LEVEL.swap(0, Ordering::Relaxed) != 0 {
+            GOVERNOR_CHANGED.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Set when the governor level moves so resident LOD keys are re-chosen
+/// without waiting for the player to cross a chunk.
+static GOVERNOR_CHANGED: AtomicBool = AtomicBool::new(false);
+static GOVERNOR_REFRESHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Consume a pending level change (the visible-set sync rebuilds on true).
+pub(super) fn take_far_governor_change() -> bool {
+    let changed = GOVERNOR_CHANGED.swap(false, Ordering::Relaxed);
+    if changed {
+        GOVERNOR_REFRESHES.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+pub(super) fn far_governor_on() -> bool {
+    GOVERNOR_ON.load(Ordering::Relaxed)
+}
+
+/// Once per rendered frame with the terrain GPU stage time. No-op while off.
+pub(super) fn observe_far_governor(stage_ms: f32) {
+    if !far_governor_on() {
+        return;
+    }
+    if let Ok(mut g) = GOVERNOR.lock() {
+        g.observe(stage_ms);
+        if GOVERNOR_LEVEL.swap(g.level, Ordering::Relaxed) != g.level {
+            GOVERNOR_CHANGED.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Largest frame count one synthetic feed accepts.
+const GOVERNOR_FEED_MAX_FRAMES: u32 = 20_000;
+
+/// Drive the governor with `frames` synthetic stage samples (headless proofs
+/// and A/B rehearsal; no frames render there). No-op while off. Returns frames fed.
+pub(super) fn feed_far_governor(stage_ms: f32, frames: u32) -> u32 {
+    if !far_governor_on() {
+        return 0;
+    }
+    let frames = frames.min(GOVERNOR_FEED_MAX_FRAMES);
+    for _ in 0..frames {
+        observe_far_governor(stage_ms);
+    }
+    frames
+}
+
+/// `far_governor {enabled, level, switches, stage_ms}` for `cull_counters()`.
+pub(super) fn far_governor_counters() -> serde_json::Value {
+    let g = GOVERNOR.lock().map(|g| *g).unwrap_or_default();
+    serde_json::json!({"enabled":far_governor_on(),"level":g.level,"switches":g.switches,"stage_ms":g.stage_ms,
+        "lod_refreshes":GOVERNOR_REFRESHES.load(Ordering::Relaxed),"refresh_pending":GOVERNOR_CHANGED.load(Ordering::Relaxed)})
+}
+
+/// Governor level in effect this frame (0 while off), for the frames.csv A/B split.
+pub(super) fn far_governor_level() -> u8 {
+    if far_governor_on() { GOVERNOR_LEVEL.load(Ordering::Relaxed) } else { 0 }
+}
+
+/// Raise `lod` for the governor level; the near ring (64 m) never changes.
+fn far_governor_lod(d: i32, lod: u8, lod_levels: u8) -> u8 {
+    let level = if far_governor_on() { GOVERNOR_LEVEL.load(Ordering::Relaxed) } else { 0 };
+    if level == 0 || lod_levels <= 1 || d.saturating_mul(CHUNK_SIZE) < crate::mesh::LOW_SPEC_FULL_DETAIL_M {
+        return lod;
+    }
+    let step = crate::mesh::low_spec_far_step(d, lod, lod_levels);
+    let step = if level >= 2 { step.saturating_add(1) } else { step };
+    lod.max(step.min(lod_levels - 1))
+}
+
+/// Highest coarse-ring bias step accepted (each step is 4 chunks).
+const COARSE_RING_BIAS_MAX: u8 = 8;
+/// Saved preference `terrain_coarse_ring_bias`; the live value may be overridden by the cull op.
+static COARSE_RING_BIAS_PREF: AtomicU8 = AtomicU8::new(0);
+static COARSE_RING_BIAS: AtomicU8 = AtomicU8::new(0);
+
+/// Preference `terrain_coarse_ring_bias` (default 0 = current boundary).
+pub(super) fn set_coarse_ring_bias(steps: u32) {
+    let steps = u8::try_from(steps.min(u32::from(COARSE_RING_BIAS_MAX))).unwrap_or(0);
+    COARSE_RING_BIAS_PREF.store(steps, Ordering::Relaxed);
+    apply_coarse_ring_bias(steps);
+}
+
+pub(super) fn coarse_ring_bias_pref() -> u32 {
+    u32::from(COARSE_RING_BIAS_PREF.load(Ordering::Relaxed))
+}
+
+/// Session override for A/B runs; `None` returns to the saved preference.
+pub(super) fn set_coarse_ring_bias_live(steps: Option<u32>) {
+    let steps = steps.map_or(COARSE_RING_BIAS_PREF.load(Ordering::Relaxed), |s| {
+        u8::try_from(s.min(u32::from(COARSE_RING_BIAS_MAX))).unwrap_or(0)
+    });
+    apply_coarse_ring_bias(steps);
+}
+
+fn apply_coarse_ring_bias(steps: u8) {
+    // A change re-chooses resident LOD keys through the governor's refresh path.
+    if COARSE_RING_BIAS.swap(steps, Ordering::Relaxed) != steps {
+        GOVERNOR_CHANGED.store(true, Ordering::Relaxed);
+    }
+}
+
+pub(super) fn coarse_ring_bias() -> u8 {
+    COARSE_RING_BIAS.load(Ordering::Relaxed)
+}
+
+/// Most chunks `--coarse-lod-ring-chunks` accepts.
+const COARSE_RING_CLI_MAX: u32 = 32;
+
+/// Session override of the startup ring pull (tune `coarse_lod_ring_chunks`);
+/// `u32::MAX` = none, use the startup flag.
+static COARSE_RING_LIVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// Tune `coarse_lod_ring_chunks`: `Some(n)` overrides the startup flag for the
+/// session (clamped to 32), `None` returns to it. Re-chooses LOD keys on change.
+pub(crate) fn set_coarse_ring_chunks_live(chunks: Option<u32>) {
+    let v = chunks.map_or(u32::MAX, |c| c.min(COARSE_RING_CLI_MAX));
+    if COARSE_RING_LIVE.swap(v, Ordering::Relaxed) != v {
+        GOVERNOR_CHANGED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Chunks the startup flag or its session override pulls the coarse ring inward.
+pub(super) fn coarse_ring_cli_chunks() -> u32 {
+    match COARSE_RING_LIVE.load(Ordering::Relaxed) {
+        u32::MAX => coarse_ring_startup_chunks(),
+        live => live,
+    }
+}
+
+/// `--coarse-lod-ring-chunks=<n>` startup flag (default 0 = current boundary), parsed once.
+fn coarse_ring_startup_chunks() -> u32 {
+    static CHUNKS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *CHUNKS.get_or_init(|| {
+        std::env::args()
+            .skip(1)
+            .find_map(|a| a.strip_prefix("--coarse-lod-ring-chunks=").and_then(|v| v.parse::<u32>().ok()))
+            .unwrap_or(0)
+            .min(COARSE_RING_CLI_MAX)
+    })
+}
+
+/// Last total pull applied; a change re-chooses resident LOD keys.
+static COARSE_PULL_APPLIED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Total chunks the coarse ring starts closer: 4 per bias step, plus the startup
+/// flag, plus the frame-pacer adaptive step. 0 with every source at its default.
+fn coarse_pull_chunks(bias: u8) -> u32 {
+    let pull = 4 * u32::from(bias) + coarse_ring_cli_chunks() + crate::render::frame_pacer::adaptive_coarse_ring_chunks();
+    if COARSE_PULL_APPLIED.swap(pull, Ordering::Relaxed) != pull {
+        GOVERNOR_CHANGED.store(true, Ordering::Relaxed);
+    }
+    pull
+}
+
+/// `lod_start_chunks` pulled inward by the total pull, never below the chunk ring
+/// covering `LOW_SPEC_FULL_DETAIL_M` (64 m) and never further out than before.
+fn biased_lod_start(lod_start: i32, bias: u8) -> i32 {
+    let pull = coarse_pull_chunks(bias);
+    if pull == 0 {
+        return lod_start;
+    }
+    lod_start.saturating_sub(i32::try_from(pull).unwrap_or(i32::MAX)).max(coarse_floor_chunks().min(lod_start))
+}
+
+/// Chunk ring covering `LOW_SPEC_FULL_DETAIL_M` (64 m); the pull never goes inside it.
+fn coarse_floor_chunks() -> i32 {
+    (crate::mesh::LOW_SPEC_FULL_DETAIL_M + CHUNK_SIZE - 1) / CHUNK_SIZE.max(1)
+}
+
+/// Pulled-in coarse switchover radius in chunks last used by LOD selection; 0
+/// while no pull is active (draw grouping then keeps its fixed rings).
+static COARSE_RING_ACTIVE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Active pulled-in coarse switchover radius (Chebyshev chunks), 0 = no pull.
+pub(super) fn active_coarse_ring_chunks() -> i32 {
+    COARSE_RING_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// `{bias, pref, cli_chunks, adaptive_chunks, pull_chunks, lod_start_chunks, biased_lod_start_chunks}` for the cull counters.
+pub(super) fn coarse_ring_counters() -> serde_json::Value {
+    let settings = render_distance_settings();
+    let bias = coarse_ring_bias();
+    let biased = biased_lod_start(settings.lod_start_chunks, bias);
+    serde_json::json!({"bias":bias,"pref":coarse_ring_bias_pref(),"lod_start_chunks":settings.lod_start_chunks,
+        "cli_chunks":coarse_ring_cli_chunks(),"startup_chunks":coarse_ring_startup_chunks(),
+        "live_override":COARSE_RING_LIVE.load(Ordering::Relaxed) != u32::MAX,"adaptive_chunks":crate::render::frame_pacer::adaptive_coarse_ring_chunks(),
+        "adaptive":crate::render::frame_pacer::adaptive_coarse_ring_enabled(),
+        "pull_chunks":COARSE_PULL_APPLIED.load(Ordering::Relaxed),"active_ring_chunks":active_coarse_ring_chunks(),
+        "biased_lod_start_chunks":biased,"floor_chunks":coarse_floor_chunks(),
+        "floor_m":coarse_floor_chunks() * CHUNK_SIZE,
+        "adaptive_state":crate::render::frame_pacer::adaptive_coarse_ring_report()})
 }
 
 fn lod_at_distance(d: i32, settings: RenderDistanceSettings) -> u8 {
+    let mut settings = settings;
+    let unbiased = settings.lod_start_chunks;
+    settings.lod_start_chunks = biased_lod_start(unbiased, coarse_ring_bias());
+    let active = if settings.lod_start_chunks < unbiased { settings.lod_start_chunks } else { 0 };
+    COARSE_RING_ACTIVE.store(active, Ordering::Relaxed);
     if settings.lod_levels <= 1 || d <= settings.lod_start_chunks {
         0
     } else if settings.lod_levels == 2 {
         1
     } else if settings.lod_levels == 3 {
         let far_band = (settings.view_distance_chunks - settings.lod_start_chunks).max(2);
-        let lod2_start = settings.lod_start_chunks + (far_band / 2).max(1);
+        let lod2_start = settings.lod_start_chunks + if crate::render::terrain_lean() { ((far_band as f32 * 0.34).round() as i32).max(1) } else { (far_band * 2 / 3).max(1) };
         if d <= lod2_start { 1 } else { 2 }
     } else {
-        // lod_levels >= 4: three LOD bands beyond lod_start_chunks
+        // Bias the three bands toward finer cells near the player.
         let far_band = (settings.view_distance_chunks - settings.lod_start_chunks).max(3);
-        let third = (far_band / 3).max(1);
-        let lod2_start = settings.lod_start_chunks + third;
-        let lod3_start = settings.lod_start_chunks + third * 2;
+        let lean = crate::render::terrain_lean();
+        let lod2_start = settings.lod_start_chunks + if lean { (far_band * 3 / 8).max(1) } else { far_band / 2 };
+        let lod3_start = settings.lod_start_chunks + if lean { (far_band * 5 / 8).max(2) } else { far_band * 3 / 4 };
         if d <= lod2_start {
             1
         } else if d <= lod3_start {
@@ -43,6 +335,18 @@ fn lod_at_distance(d: i32, settings: RenderDistanceSettings) -> u8 {
             3
         }
     }
+}
+
+pub(super) fn realm_lod_settings(
+    mut settings: RenderDistanceSettings,
+    cfg: &WorldSampleConfig,
+) -> RenderDistanceSettings {
+    if settings.lod_levels > 1 && cfg.world_type.realm() == Some(engine_voxel::RealmKind::Gloaming) {
+        let chunk_m = CHUNK_SIZE as f32 * cfg.voxel_meters();
+        settings.lod_start_chunks = settings.lod_start_chunks.min((64.0 / chunk_m).ceil() as i32);
+        settings.view_distance_chunks = crate::altitude::realm_view_chunks(cfg, settings.view_distance_chunks);
+    }
+    settings
 }
 
 /// Compute the terrain-driven Y-chunk range that should be loaded for an XZ column.
@@ -118,6 +422,7 @@ pub(super) fn column_y_chunk_range(cx: i32, cz: i32, cfg: &WorldSampleConfig) ->
             .max(engine_worldgen::ruins::top_near(cfg, lo, hi))
             .max(crown_top_over_column(cfg, ox, oz))
     };
+    let mut landmark_volume = false;
     let mut effective_max = (max_h + tree_margin)
         .max(water_level)
         .max(structure_top.unwrap_or(i32::MIN));
@@ -126,13 +431,25 @@ pub(super) fn column_y_chunk_range(cx: i32, cz: i32, cfg: &WorldSampleConfig) ->
     {
         effective_min = effective_min.min(bottom);
         effective_max = effective_max.max(top);
+        landmark_volume = cfg.generator_version == engine_voxel::ROMANTIC_REALMS_GENERATOR;
     }
 
+    if let Some((bottom,top))=engine_worldgen::nether::vertical::bounds(cfg,lo,hi) {effective_min=effective_min.min(bottom);effective_max=effective_max.max(top);}
+    for bounds in [engine_worldgen::hall::structure_bounds(cfg,lo,hi),
+        engine_worldgen::gloaming::ruin_bounds(cfg,lo,hi),
+        engine_worldgen::lightless::nave_bounds(cfg,lo,hi)] {
+        if let Some((bottom,top))=bounds {
+            effective_min=effective_min.min(bottom);effective_max=effective_max.max(top);
+            landmark_volume=true;
+        }
+    }
     let min_cy =
         chunk_axis_from_world_block(effective_min).max(chunk_axis_from_world_block(cfg.min_world_y()));
     let max_cy = chunk_axis_from_world_block(effective_max)
         .min(chunk_axis_from_world_block(cfg.max_world_y() - 1));
-    let surface_base = if min_h <= water_level {
+    // Monument foundations, suspended islands and tall naves need their whole
+    // vertical silhouette even in the distant bands of a fine-voxel world.
+    let surface_base = if landmark_volume { effective_min } else if min_h <= water_level {
         min_h.min(water_level)
     } else {
         min_h - cfg.blocks_for_span(8.0)
@@ -243,6 +560,7 @@ fn column_y_bands(
     } else {
         min_y
     };
+    if cfg.world_type == engine_voxel::WorldType::Nether && matches!(cfg.generator_version, engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR) {return [(min_y.max(floor),max_y.min(ceiling)),(1,0)];}
     let interior_realm = matches!(cfg.world_type, engine_voxel::WorldType::Nether) || cfg.world_type.is_interior();
     let underground = if (chebyshev <= 2 || eye_underground || interior_realm) && center.y <= surface_min + 1 {
         // Only a player underground needs distant cave floors and ceilings.
@@ -381,7 +699,7 @@ pub(super) fn keys_in_view(
 ) -> Vec<ChunkKey> {
     let above_top = center.y - range.1;
     let distance = (center.x - column.0).abs().max((center.z - column.1).abs());
-    let settings = render_distance_settings();
+    let settings = realm_lod_settings(render_distance_settings(), cfg);
     // The altitude policy sets the resident radius. A second cutoff in
     // vertical chunks drops the ground while it is still visible below.
     let (cx, cz) = column;
@@ -503,6 +821,77 @@ pub fn build_draw_list(cache: &ChunkCache, view_proj: Mat4) -> Vec<ChunkKey> {
 pub struct DrawScratch {
     occlusion: super::occlusion::Scratch,
     depth_keys: Vec<(f32, ChunkKey)>,
+    last: Option<DrawListKey>,
+    /// Side-plane normals the cached list was built against (pose cache only).
+    built_normals: Option<[Vec3; 4]>,
+    /// Chunks that failed only the frustum, for the GPU cull (gpu_cull.rs).
+    gpu_outside: Vec<(f32, ChunkKey)>,
+}
+
+const POSE_CELL_M: f32 = 4.0;
+const POSE_PAD_M: f32 = POSE_CELL_M * 1.732_050_8;
+
+/// `--terrain-pose-cache` (parsed once, default off): reuse the draw list inside a 4 m eye cell
+/// and a small rotation window, built against widened frustum planes.
+fn pose_cache_enabled() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| std::env::args().skip(1).any(|a| a == "--terrain-pose-cache"))
+}
+
+/// Everything the draw list depends on besides wall-clock LOD handoffs.
+#[derive(Clone, Copy, PartialEq)]
+struct DrawListKey {
+    view_proj: [u32; 16],
+    eye: Option<[u32; 3]>,
+    eye_cell: Option<IVec3>,
+    pose_cache: bool,
+    coverage: crate::render::coverage::ResidentCoverage,
+    mesh_revision: u64,
+    columns: usize,
+    center: IVec3,
+    spawn_ready: bool,
+    radius_cap: Option<i32>,
+    /// Live horizon switch, so a toggle with a still camera rebuilds the list.
+    horizon: bool,
+    /// Live GPU cull switch: on hands frustum rejects to the GPU, so a toggle must rebuild.
+    gpu_cull: bool,
+    /// Live GPU horizon switch: it drops GPU candidates, so a toggle must rebuild.
+    gpu_horizon: bool,
+    /// Screen-size threshold bits and scene height for the CPU fallback cull.
+    screen_px: [u32; 2],
+}
+
+/// Last draw list per LOD ring: drawn chunks, triangles, near/far view depth (m bits),
+/// drawn chunks whose mesh is finer than the LOD plan for their distance, and their triangles.
+static RINGS: [[std::sync::atomic::AtomicU64; 6]; 5] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 6] }; 5];
+
+fn record_rings(tris: &[u64; 5], draws: &[u32; 5], depth: &[(f32, f32); 5], finer: &[u32; 5], finer_tris: &[u64; 5]) {
+    use std::sync::atomic::Ordering::Relaxed;
+    for ring in 0..5 {
+        let near = if draws[ring] == 0 { 0.0 } else { depth[ring].0 };
+        let row = [u64::from(draws[ring]), tris[ring],
+            u64::from(near.to_bits()), u64::from(depth[ring].1.to_bits()), u64::from(finer[ring]), finer_tris[ring]];
+        for (slot, value) in RINGS[ring].iter().zip(row) {
+            slot.store(value, Relaxed);
+        }
+    }
+}
+
+/// Per-ring counters from the last draw list build, for the `culling` inspect section.
+pub fn ring_counters() -> serde_json::Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    let rings: Vec<serde_json::Value> = RINGS.iter().enumerate().map(|(lod, row)| {
+        let v = row.each_ref().map(|c| c.load(Relaxed));
+        serde_json::json!({"lod":lod,"chunks":v[0],"triangles":v[1],
+            "near_depth":f32::from_bits(v[2] as u32),"far_depth":f32::from_bits(v[3] as u32),
+            "finer_than_plan":v[4],"finer_triangles":v[5]})
+    }).collect();
+    let finer_total: u64 = RINGS.iter().map(|row| row[4].load(Relaxed)).sum();
+    let finer_tris_total: u64 = RINGS.iter().map(|row| row[5].load(Relaxed)).sum();
+    let drawn_tris: u64 = RINGS.iter().map(|row| row[1].load(Relaxed)).sum();
+    let finer_share = if drawn_tris == 0 { 0.0 } else { finer_tris_total as f64 / drawn_tris as f64 };
+    serde_json::json!({"rings":rings,"finer_than_plan":finer_total,
+        "finer_triangles":finer_tris_total,"finer_triangle_share":finer_share})
 }
 
 pub fn build_draw_list_with_coverage(
@@ -513,13 +902,88 @@ pub fn build_draw_list_with_coverage(
     scratch: &mut DrawScratch,
     out: &mut Vec<ChunkKey>,
 ) {
+    cache.tick_view_fill(view_proj);
+    let pose_cache = pose_cache_enabled() && eye.is_some_and(|e| e.is_finite());
+    let eye_cell = eye.filter(|_| pose_cache).map(|e| (e / POSE_CELL_M).floor().as_ivec3());
+    let raw_planes = extract_planes(view_proj);
+    let normals = [0, 1, 2, 3].map(|i| raw_planes[i].truncate());
+    let key = DrawListKey {
+        view_proj: if pose_cache { [0; 16] } else { view_proj.to_cols_array().map(f32::to_bits) },
+        eye: if pose_cache { None } else { eye.map(|e| [e.x.to_bits(), e.y.to_bits(), e.z.to_bits()]) },
+        eye_cell,
+        pose_cache,
+        coverage: *coverage,
+        mesh_revision: cache.gpu_mesh_revision,
+        columns: cache.published_columns.len(),
+        center: cache.center_chunk,
+        spawn_ready: cache.spawn_ready,
+        radius_cap: cache.radius_cap,
+        horizon: super::horizon_cull::enabled() || super::gpu_cull::horizon_active() || super::gpu_cull::terrain_horizon_active(),
+        gpu_cull: super::gpu_cull::enabled(),
+        gpu_horizon: super::gpu_cull::horizon_active(),
+        screen_px: super::gpu_cull::cpu_screen_key(),
+    };
+    let normals_hold = !pose_cache || scratch.built_normals.is_some_and(|old|
+        old.iter().zip(normals).all(|(a, b)| a.distance(b) <= crate::mesh::visibility_cone::NORMAL_SLACK));
+    if scratch.last == Some(key) && normals_hold {
+        // depth_keys still holds the sorted result for this key.
+        out.clear();
+        out.extend(scratch.depth_keys.iter().map(|&(_, key)| key));
+        return;
+    }
+    scratch.last = None;
+    scratch.built_normals = pose_cache.then_some(normals);
+    let mut any_transition = false;
     let now = std::time::Instant::now();
-    let planes = extract_planes(view_proj);
-    let mut occlusion = super::occlusion::Occlusion::new(cache, eye, &mut scratch.occlusion);
+    let mut planes = raw_planes;
+    if pose_cache {
+        // Superset of every pose in the eye cell and rotation window; near plane unpadded.
+        let reach = render_distance_settings().view_distance_chunks as f32 * 32.0;
+        let side = POSE_PAD_M + crate::mesh::visibility_cone::NORMAL_SLACK * reach;
+        for (i, plane) in planes.iter_mut().enumerate() {
+            if i != 4 {
+                plane.w += if i == 5 { POSE_PAD_M } else { side };
+            }
+        }
+    }
+    let mut occlusion = super::occlusion::Occlusion::new(cache, eye, coverage, &planes[..4], &mut scratch.occlusion);
+    let gpu_horizon = super::gpu_cull::horizon_active();
+    let terrain_horizon = super::gpu_cull::terrain_horizon_active();
+    // Far-only mode: only `--terrain-horizon-cull` asked for the pass.
+    let far_only = terrain_horizon && !super::horizon_cull::enabled() && !gpu_horizon;
+    let horizon = eye.filter(|e| (super::horizon_cull::enabled() || gpu_horizon || terrain_horizon) && e.is_finite())
+        .map(|e| {
+            let max_m = far_only.then_some(super::gpu_cull::TERRAIN_HORIZON_OCCLUDER_MAX_M);
+            super::horizon_cull::Horizon::build_within(cache, e, max_m)
+        });
+    let mut horizon_hidden = 0usize;
+    let mut horizon_hidden_indices = 0u64;
+    // `--gpu-horizon-cull`: GPU candidates dropped by the horizon before upload.
+    let mut gpu_horizon_slots = 0usize;
+    let (mut cull_tested, mut cull_outside, mut horizon_tested) = (0usize, 0usize, 0usize);
     let keys = &mut scratch.depth_keys;
     keys.clear();
     let forward = Vec3::new(view_proj.x_axis.w, view_proj.y_axis.w, view_proj.z_axis.w);
+    let gpu_cull = key.gpu_cull;
+    // Off unless VOXEL_TERRAIN_MIN_PROJ_PX is set and the GPU pass is off.
+    let screen = super::gpu_cull::cpu_screen_cull(&planes);
+    let mut screen_culled = 0usize;
+    scratch.gpu_outside.clear();
+    let (mut ring_tris, mut ring_draws) = ([0u64; 5], [0u32; 5]);
+    let mut ring_depth = [(f32::MAX, 0.0f32); 5];
+    // LOD-plan check: a drawn mesh finer than its planned tier costs triangles far away.
+    let mut ring_finer = [0u32; 5];
+    let mut ring_finer_tris = [0u64; 5];
+    let lod_settings = cache.terrain_lod_settings();
+    // Per-stage survivors [chunks, triangles] (resident, column, frustum, occlusion, horizon, submitted).
+    let mut stages = [[0u64; 2]; super::gpu_cull::STAGE_COUNT];
+    let bump = |stages: &mut [[u64; 2]; super::gpu_cull::STAGE_COUNT], stage: usize, tris: u64| {
+        stages[stage][0] += 1;
+        stages[stage][1] += tris;
+    };
 
+    let mut tiers = [0u64; 4];
+    let mut gpu_outside_submitted = [0u64; 2];
     // Coverage admits complete surface bundles or full underground/proxy
     // bundles. The horizon and draw list use the same ownership decision.
     for (&(x, z), members) in &cache.published_columns {
@@ -535,44 +999,123 @@ pub fn build_draw_list_with_coverage(
                 let endpoint = if plane.y >= 0.0 { top } else { bottom };
                 plane.truncate().dot(endpoint) + plane.w < -radius
             }) {
+                // Resident stage still counts rejected columns (diagnostics only).
+                for coord in members {
+                    if let Some(mesh) = cache.gpu_meshes.get(coord) {
+                        if mesh.index_count > 0 || mesh.outgoing_lod.is_some() {
+                            bump(&mut stages, 0, u64::from(mesh.index_count / 3));
+                        }
+                    }
+                }
                 continue;
             }
         }
         for &coord in members {
             let Some(mesh) = cache.gpu_meshes.get(&coord) else { continue; };
-            let transitioning = (mesh.index_count == 0 || mesh.lod == 0)
-                && mesh.outgoing_lod.is_some()
+            if mesh.index_count > 0 || mesh.outgoing_lod.is_some() {
+                bump(&mut stages, 0, u64::from(mesh.index_count / 3));
+            }
+            let transitioning = mesh.outgoing_lod.is_some()
                 && cache.lod_transition(coord, now).is_some();
+            any_transition |= transitioning;
             if mesh.index_count == 0 && !transitioning {
                 continue;
             }
 
             let (center, radius) = chunk_bounds_sphere(coord);
+            let mesh_tris = u64::from(mesh.index_count / 3);
+            bump(&mut stages, 1, mesh_tris);
             // Residency bounds horizontal reach. A far plane can otherwise
             // cull terrain that the resident column already masks in the horizon.
             let outside = planes[..5]
                 .iter()
                 .any(|plane| plane.truncate().dot(center) + plane.w < -radius);
+            cull_tested += 1;
             if outside {
+                cull_outside += 1;
+                if gpu_cull && !transitioning && !occlusion.peek(coord) {
+                    if gpu_horizon && horizon.as_ref().is_some_and(|h| h.hides(coord)) {
+                        gpu_horizon_slots += 1;
+                        continue;
+                    }
+                    // Far-only pass beside the GPU cull: the candidate never reaches the GPU.
+                    if far_only
+                        && horizon.as_ref().is_some_and(|h| h.hides_beyond(coord, super::gpu_cull::TERRAIN_HORIZON_MIN_M))
+                    {
+                        gpu_horizon_slots += 1;
+                        horizon_hidden_indices += u64::from(mesh.index_count);
+                        continue;
+                    }
+                    scratch.gpu_outside.push((forward.dot(coord.as_vec3()), ChunkKey { coord, lod: mesh.lod }));
+                    gpu_outside_submitted[0] += 1;
+                    gpu_outside_submitted[1] += mesh_tris;
+                }
                 continue;
             }
+            if !transitioning && screen.as_ref().is_some_and(|s| s.hides(center, radius)) {
+                screen_culled += 1;
+                continue;
+            }
+            bump(&mut stages, 2, mesh_tris);
             // The outgoing coarse mesh is still part of the visible handoff.
-            if !transitioning && occlusion.hides(coord, mesh.lod) {
+            if !transitioning && occlusion.hides(coord) {
                 continue;
             }
+            bump(&mut stages, 3, mesh_tris);
+            horizon_tested += usize::from(!transitioning && horizon.is_some());
+            if !transitioning
+                && horizon.as_ref().is_some_and(|h| {
+                    if far_only { h.hides_beyond(coord, super::gpu_cull::TERRAIN_HORIZON_MIN_M) } else { h.hides(coord) }
+                })
+            {
+                horizon_hidden += 1;
+                horizon_hidden_indices += u64::from(mesh.index_count);
+                continue;
+            }
+            bump(&mut stages, 4, mesh_tris);
 
+            {
+                let ring = (mesh.lod as usize).min(ring_tris.len() - 1);
+                ring_tris[ring] += u64::from(mesh.index_count) / 3;
+                ring_draws[ring] += 1;
+                // LOD-tier check: view depth span per ring shows overlap or fine meshes far away.
+                let d = (view_proj.x_axis.w * center.x + view_proj.y_axis.w * center.y
+                    + view_proj.z_axis.w * center.z + view_proj.w_axis.w).max(0.0);
+                ring_depth[ring] = (ring_depth[ring].0.min(d), ring_depth[ring].1.max(d));
+                if !transitioning && mesh.lod < lod_for_chunk_with_settings(cache.center_chunk, coord, lod_settings) {
+                    ring_finer[ring] += 1;
+                    ring_finer_tris[ring] += u64::from(mesh.index_count) / 3;
+                }
+            }
             keys.push((forward.dot(coord.as_vec3()), ChunkKey {
                 coord,
                 lod: mesh.lod,
             }));
+            let base = if mesh.lod == 0 { 0 } else { 2 };
+            tiers[base] += 1;
+            tiers[base + 1] += mesh_tris;
         }
     }
-    occlusion.publish();
+    record_rings(&ring_tris, &ring_draws, &ring_depth, &ring_finer, &ring_finer_tris);
+    let helpful = occlusion.publish(keys.len());
+    if horizon.is_some() && super::horizon_cull::log_enabled() {
+        println!("[horizon-cull] hidden={horizon_hidden} drawn={}", keys.len());
+    }
+    if horizon.is_some() {
+        super::horizon_cull::record_frame(horizon_tested, horizon_hidden, keys.len());
+    }
+    if gpu_horizon || terrain_horizon {
+        crate::render::frame_pacer::record_gpu_horizon_cull(horizon_hidden, gpu_horizon_slots);
+        super::gpu_cull::record_terrain_horizon(horizon_tested, horizon_hidden_indices);
+    }
+    scratch.occlusion.settle(helpful);
 
     // Publication waits for a complete column so the horizon can safely
-    // yield ownership. If that leaves the whole view empty, draw the nearby
-    // uploaded pieces as temporary cover without claiming horizon ownership.
-    if keys.is_empty() && cache.spawn_ready && cache.radius_cap != Some(0) {
+    // yield ownership. Keep nearby uploaded pieces visible until THEIR column
+    // is complete. Restricting this to an empty draw list made every temporary
+    // neighbour disappear when the first unrelated column finished loading.
+    // This bounded local cover does not claim the horizon's column footprint.
+    if cache.spawn_ready && cache.radius_cap != Some(0) {
         for dz in -2..=2 {
             for dx in -2..=2 {
                 let column = cache.center_chunk + IVec3::new(dx, 0, dz);
@@ -582,16 +1125,26 @@ pub fn build_draw_list_with_coverage(
                 for dy in -1..=1 {
                     let coord = column + IVec3::Y * dy;
                     let Some(mesh) = cache.gpu_meshes.get(&coord) else { continue };
-                    if mesh.index_count == 0 {
+                    let local_transition = mesh.outgoing_lod.is_some();
+                    any_transition |= local_transition;
+                    if mesh.index_count == 0 && cache.lod_transition(coord, now).is_none() {
                         continue;
                     }
                     let (center, radius) = chunk_bounds_sphere(coord);
                     if planes[..5].iter().any(|plane| {
                         plane.truncate().dot(center) + plane.w < -radius
                     }) {
+                        if gpu_cull && !local_transition {
+                            scratch.gpu_outside.push((forward.dot(coord.as_vec3()), ChunkKey { coord, lod: mesh.lod }));
+                            gpu_outside_submitted[0] += 1;
+                            gpu_outside_submitted[1] += u64::from(mesh.index_count / 3);
+                        }
                         continue;
                     }
                     keys.push((forward.dot(coord.as_vec3()), ChunkKey { coord, lod: mesh.lod }));
+                    let base = if mesh.lod == 0 { 0 } else { 2 };
+                    tiers[base] += 1;
+                    tiers[base + 1] += u64::from(mesh.index_count / 3);
                 }
             }
         }
@@ -604,6 +1157,22 @@ pub fn build_draw_list_with_coverage(
         .then_with(|| (a.coord.x, a.coord.y, a.coord.z).cmp(&(b.coord.x, b.coord.y, b.coord.z))));
     out.clear();
     out.extend(keys.iter().map(|&(_, key)| key));
+    super::gpu_cull::record_frame(cull_tested, cull_outside, horizon_hidden, out.len());
+    super::gpu_cull::record_tiers(tiers);
+    // Submitted: the CPU draw list plus, with the GPU cull on, the frustum
+    // candidates handed to the GPU (its survivors need a readback: not counted).
+    stages[5] = [tiers[0] + tiers[2] + gpu_outside_submitted[0], tiers[1] + tiers[3] + gpu_outside_submitted[1]];
+    super::gpu_cull::record_stages(&stages);
+    if !gpu_cull {
+        super::gpu_cull::note_cpu_screen_culled(screen_culled);
+    }
+    if gpu_cull {
+        super::gpu_cull::publish(&planes, forward, &mut scratch.gpu_outside);
+    }
+    // Report-only wall time of a full rebuild, for the perf `stages_ms` A/B of the GPU cull.
+    crate::gameplay_trace::note("visibility.draw_list", now.elapsed().as_secs_f64() * 1000.0);
+    // Timed LOD handoffs change the list without a revision bump.
+    scratch.last = (!any_transition).then_some(key);
 }
 
 #[cfg(test)]

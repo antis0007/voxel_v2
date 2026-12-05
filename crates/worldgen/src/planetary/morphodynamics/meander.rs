@@ -41,13 +41,14 @@ impl Path {
         let mut length = Vec::with_capacity(points.len());
         length.push(0.0);
         for pair in points.windows(2) {
-            length.push(length.last().unwrap() + pair[0].distance(pair[1]));
+            let prev = length.last().copied().unwrap_or(0.0);
+            length.push(prev + pair[0].distance(pair[1]));
         }
         Self { points, length }
     }
 
     fn total(&self) -> f64 {
-        *self.length.last().unwrap()
+        self.length.last().copied().unwrap_or(0.0)
     }
 
     fn nearest(&self, p: DVec2) -> (f64, f64) {
@@ -138,7 +139,9 @@ fn touching(path: &Path, width: f64, fall: f64) -> Option<(usize, usize)> {
 }
 
 fn loop_area(points: &[DVec2]) -> f64 {
-    let origin = points[0];
+    let Some(&origin) = points.first() else {
+        return 0.0;
+    };
     0.5 * points
         .windows(2)
         .map(|p| (p[0] - origin).perp_dot(p[1] - origin))
@@ -324,7 +327,7 @@ fn scroll_relief(
 
 impl Tile {
     pub fn bake(reach: Reach, scrolls: bool, terrain: impl Fn(DVec3) -> Ground) -> Option<Self> {
-        let first = reach.route[0];
+        let first = *reach.route.first()?;
         let last = *reach.route.last()?;
         let origin = (first + last).normalize() * RADIUS_M;
         let along = (last - first)
@@ -400,7 +403,7 @@ impl Tile {
         let mut wet = Vec::with_capacity(cells.capacity());
         let lake_head = capture.loop_heads[1] - 0.16;
         let depth = (0.82 + width * 0.055).min(2.6);
-        let valley_start = original.points[0].x;
+        let valley_start = original.points.first()?.x;
         let valley_run = original.points.last()?.x - valley_start;
         for y in 0..size[1] {
             for x in 0..size[0] {
@@ -584,6 +587,7 @@ impl Tile {
             deposited: shift,
             blend,
             rock_exposure: 0.0,
+            bar: None,
         })
     }
 }

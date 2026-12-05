@@ -41,7 +41,7 @@ pub fn stats_for(tier: u32, loadout: &wands::Loadout, rank: u32) -> wands::WandS
     if let Some(binding) = super::enchanting::binding(loadout.mode) {
         s.name = &binding.grimoire;
         s.chassis = "Bound";
-        s.mana_max *= binding.mana_capacity;
+        s.mana_max = super::enchanting::binding_stat(binding.mode, "mana_capacity", s.mana_max);
     }
     let seed = loadout.seed;
     if seed == 0 || tier == 0 {
@@ -85,7 +85,11 @@ pub fn style(seed: u32, crafted: WandStyle) -> WandStyle {
         shaft: pick(seed, 10, SHAFTS.len()) as u8,
         // Existing saved seeds were rolled against six families. Keep those
         // identities stable; appended families are selectable in the atelier.
-        head: pick(seed, 11, 6) as u8,
+        head: if crate::wand_appearance::family_from_table() {
+            crate::wand_appearance::family_for_seed(seed) as u8
+        } else {
+            pick(seed, 11, 6) as u8
+        },
         trail: pick(seed, 12, TRAILS.len()) as u8,
         grip: pick(seed, 13, GRIPS.len()) as u8,
         glow: pick(seed, 14, GLOWS.len()) as u8,

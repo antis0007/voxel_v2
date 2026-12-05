@@ -12,7 +12,7 @@ const SLOT: f32 = 52.0;
 const TAB_ID: &str = "tool_station_tab";
 const TABS: [&str; 4] = ["Tool Station","Part Builder","Service","Expeditions"];
 
-fn send(action:&mut UiAction,a:Action){*action=UiAction::Factory(crate::world::factory::Action::ToolWorkshop(a));}
+fn send(action:&mut UiAction,a:Action){*action=UiAction::factory(crate::world::factory::Action::ToolWorkshop(a));}
 fn icon(ui:&mut egui::Ui,icon:icons::Icon,size:f32)->egui::Response {
     let (rect,response)=ui.allocate_exact_size(egui::vec2(size,size),egui::Sense::click());
     icons::paint(ui.painter(),rect.shrink(3.0),icon);response
@@ -27,9 +27,48 @@ fn stats(ui:&mut egui::Ui,tool:&ToolAssembly){
     }
 }
 fn traits(ui:&mut egui::Ui,tool:&ToolAssembly){
+    fn words(name:String)->String{let mut out=String::new();for (i,c) in name.chars().enumerate(){if i>0&&c.is_uppercase(){out.push(' ');}out.push(c);}out}
+    fn rule(p:&engine_tools::traits::Predicate)->String{
+        match p {
+            engine_tools::traits::Predicate::Gt(prop,limit)=>format!("{} above {limit}",words(format!("{prop:?}"))),
+            engine_tools::traits::Predicate::Lt(prop,limit)=>format!("{} below {limit}",words(format!("{prop:?}"))),
+            engine_tools::traits::Predicate::Flag(flag)=>words(format!("{flag:?}")),
+            engine_tools::traits::Predicate::Not(inner)=>format!("not {}",rule(inner)),
+            engine_tools::traits::Predicate::All(inner)=>inner.iter().map(rule).collect::<Vec<_>>().join(", "),
+            engine_tools::traits::Predicate::Any(inner)=>inner.iter().map(rule).collect::<Vec<_>>().join(" or "),
+        }
+    }
+    let forging=ui.ctx().data(|d|d.get_temp::<bool>(egui::Id::new("tool_station_forging"))).unwrap_or(false);
     for t in tool.traits().unwrap_or_default(){
         if let Some(r)=engine_tools::TRAITS.iter().find(|r|r.effect==t.effect){
-            ui.label(RichText::new(format!("{} ×{}",r.display_name,t.stacks)).color(icons::GOLD));
+            let label = ui.label(RichText::new(format!("{} ×{}",r.display_name,t.stacks)).color(icons::GOLD));
+            match t.effect {
+                engine_tools::TraitEffect::SelfRepair if forging => {
+                    label.on_hover_text(format!("Restores 1 durability per living part every {} s.",crate::world::progression::REGROW_SECONDS));
+                }
+                engine_tools::TraitEffect::SelfRepair => {
+                    label.on_hover_text("Inactive while Tool Forging is off.");
+                }
+                engine_tools::TraitEffect::Jagged => {
+                    label.on_hover_text("A crystalline head gains up to 2 hit damage per stack as it wears. No bonus at full durability.");
+                }
+                _ => {}
+            }
+            let scope=match r.stacking {
+                engine_tools::traits::Stacking::Once=>"any part",
+                engine_tools::traits::Stacking::PerPart=>"each part",
+                engine_tools::traits::Stacking::HeadOnly=>"head",
+                engine_tools::traits::Stacking::Synergy=>"every part",
+            };
+            ui.label(RichText::new(format!("From {scope}: {}",rule(&r.when))).size(12.0).weak());
+            let cost:Option<String>=match t.effect {
+                engine_tools::TraitEffect::SelfRepair=>forging.then(||format!("Cost: {} Fungal biomass per point restored",crate::world::progression::REGROW_BIOMASS_PER_POINT)),
+                engine_tools::TraitEffect::Jagged=>Some("Cost: no bonus until the tool wears".to_owned()),
+                engine_tools::TraitEffect::Conductive if forging=>Some("Cost: draws storm lightning under open sky".to_owned()),
+                engine_tools::TraitEffect::InsulatedGrip if forging=>Some("Cost: blocks Conductive storm arcs".to_owned()),
+                _=>Some("Cost: none".to_owned()),
+            };
+            if let Some(cost)=cost {ui.label(RichText::new(cost).size(12.0).color(presentation::AMBER));}
             if let Some(line)=engine_content::descriptions::hint(&r.display_name){ui.label(RichText::new(line).size(12.0).weak());}
         }
     }
@@ -64,7 +103,7 @@ pub(super) fn page(ui:&mut egui::Ui,view:&crate::world::adventure::View,inv:&Sur
     });
     ui.separator();
     match tab {
-        0=>build(ui,inv,bench,action),
+        0=>{ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("tool_station_forging"),view.forging));build(ui,inv,view.tool_bank.len(),bench,action)},
         1=>service::parts(ui,inv,bench,action),
         2=>service::service(ui,view,inv,bench,action),
         _=>super::resonance::draw(ui,&view.resonance,bench,action),
@@ -72,7 +111,7 @@ pub(super) fn page(ui:&mut egui::Ui,view:&crate::world::adventure::View,inv:&Sur
     ui.ctx().data_mut(|d|d.insert_temp(id,tab));
 }
 
-fn build(ui:&mut egui::Ui,inv:&SurvivalInventory,bench:bool,action:&mut UiAction){
+fn build(ui:&mut egui::Ui,inv:&SurvivalInventory,tool_count:usize,bench:bool,action:&mut UiAction){
     let id=egui::Id::new("tool_station_choices");
     let (mut schema,mut selected,mut slot)=ui.ctx().data_mut(|d|d.get_temp::<(usize,[u8;8],usize)>(id).unwrap_or((0,[0;8],0)));
     schema=schema.min(PARTS.schemas.len()-1);
@@ -89,14 +128,18 @@ fn build(ui:&mut egui::Ui,inv:&SurvivalInventory,bench:bool,action:&mut UiAction
         });
         let def=&PARTS.schemas[schema];
         slot=slot.min(def.parts.len().saturating_sub(1));
-        let mut available=inv.clone();
-        let mut have=[false;8];
-        for (i,p) in def.parts.iter().enumerate().take(8){
-            selected[i]=selected[i].min((MATERIALS.len()-1) as u8);
-            have[i]=available.remove_item(Item::Part{kind:kind_index(&p.kind) as u8,material:selected[i]},1);
+        for material in selected.iter_mut().take(def.parts.len()) {
+            *material = (*material).min((MATERIALS.len() - 1) as u8);
         }
-        let materials=|picks:&[u8;8]|->Vec<_>{picks.iter().take(def.parts.len()).map(|&i|MATERIALS[i as usize].id.clone()).collect()};
-        let current=ToolAssembly::new(&def.id,&materials(&selected)).ok();
+        let quoted = selected;
+        let mut have = [false; 8];
+        let mut available = inv.clone();
+        let current = tool_workshop::resolve_assembly(def, &quoted).ok().map(|(parts, tool)| {
+            for (i, part) in parts.into_iter().enumerate() {
+                have[i] = available.remove_item(part, 1);
+            }
+            tool
+        });
         // Slots in the tool's shape, then the choices for the active slot.
         ui.vertical(|ui|{
             ui.strong(&def.display_name);
@@ -124,7 +167,7 @@ fn build(ui:&mut egui::Ui,inv:&SurvivalInventory,bench:bool,action:&mut UiAction
                     if owned.is_empty(){ui.label(RichText::new(format!("No {}",PARTS.part_kinds[k].display_name)).color(presentation::DANGER));}
                     for (m,row,n) in owned {
                         let mut picks=selected;picks[slot]=m as u8;
-                        let next=ToolAssembly::new(&def.id,&materials(&picks)).ok();
+                        let next = tool_workshop::resolve_assembly(def, &picks).ok().map(|(_, tool)| tool);
                         let response=icon(ui,icons::Icon::ToolPart(k as u8,m as u8),36.0).on_hover_ui(|ui|{
                             ui.strong(format!("{} ×{n}",row.display_name));
                             if let (Some(a),Some(b))=(&current,&next) {compare(ui,a,b);}
@@ -137,7 +180,20 @@ fn build(ui:&mut egui::Ui,inv:&SurvivalInventory,bench:bool,action:&mut UiAction
             }
         });
         // Result and stats.
-        let complete=have.iter().take(def.parts.len()).all(|h|*h);
+        let missing = have.iter().take(def.parts.len()).filter(|h| !**h).count();
+        let blocked = if !bench {
+            Some("Workbench Required".to_owned())
+        } else if current.is_none() {
+            Some("Invalid Assembly".to_owned())
+        } else if missing > 0 {
+            Some(format!("Missing Parts: {missing}"))
+        } else if tool_count >= tool_workshop::MAX_TOOLS {
+            Some("Tool Storage Full".to_owned())
+        } else {
+            let output = Item::Assembled { id: tool_count as u16, schema: schema as u16 };
+            let stack = crate::world::inventory::ItemStack::new(output, 1);
+            (available.try_insert(stack).1 != 0).then(|| "Inventory Full".to_owned())
+        };
         ui.vertical(|ui|{
             if let Some(tool)=&current{
                 icon(ui,held_art::tool_icon(tool),96.0);
@@ -145,10 +201,8 @@ fn build(ui:&mut egui::Ui,inv:&SurvivalInventory,bench:bool,action:&mut UiAction
                 traits(ui,tool);
             }
             ui.add_space(6.0);
-            if ui.add_enabled(bench&&complete,egui::Button::new("Assemble").min_size(egui::vec2(120.0,28.0))).clicked(){send(action,Action::Assemble(schema as u16,selected));}
-            let missing=have.iter().take(def.parts.len()).filter(|h|!**h).count();
-            let state=if !bench {Some("Workbench Required".to_owned())} else if missing>0 {Some(format!("Missing Parts: {missing}"))} else {None};
-            if let Some(state)=state {ui.label(RichText::new(state).color(presentation::DANGER));}
+            if ui.add_enabled(blocked.is_none(),egui::Button::new("Assemble").min_size(egui::vec2(120.0,28.0))).clicked(){send(action,Action::Assemble(schema as u16,quoted));}
+            if let Some(state)=blocked {ui.label(RichText::new(state).color(presentation::DANGER));}
         });
     };
     if wide {ui.horizontal_top(|ui|body(ui));} else {ui.vertical(|ui|body(ui));}

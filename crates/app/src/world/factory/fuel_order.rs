@@ -1,5 +1,55 @@
 //! A bounded fermentation request. The existing Cultivator target word is
 //! zero for continuous operation, otherwise remaining delivery units plus one.
+//!
+//! A11-07 reference batch using the existing factory chain:
+//! Start with a reusable culture, 0.50 fibre, a powered Cultivator with room
+//! for its output, and a combustion Generator connected to a load. Route the
+//! outputs to storage or transfer them before starting the next stage.
+//!
+//! 1. Run Cultivator mode 0 for one cycle. Feed 1 reusable culture and
+//!    0.25 fibre and collect 2 biomass. Keep the culture for the next cycle.
+//! 2. Run Cultivator mode 2 for one cycle. Feed 2 biomass and 0.25 fibre
+//!    and collect 1 bio-ethanol (64 internal units). The recipe label lists
+//!    no separate residue. Use direct mode selection for this one cycle.
+//!    The bounded delivery request is four cycles, or 256 internal units.
+//! 3. Collect the ethanol into inventory. Connect a Generator in Combustion
+//!    mode by cable to a load and provide a clear exhaust route. Load the
+//!    ethanol, with no other fuel in the Generator, and enable it. Expect
+//!    Generating and up to 16 kW supplied to the connected load.
+//!    The recipe and the Generator both use resource 21. One ethanol pays
+//!    for four 16-unit fuel portions, each yielding 600 burn units. Work
+//!    adds gas exhaust at the ethanol rates and creates no solid residue.
+//!
+//! `recipes::process` dispatches the machine recipe. Factory persistence
+//! owns the saved delivery target. For a bounded order, queued ethanol is
+//! tracked in machine output and transit, and the target falls when storage
+//! accepts delivery. The order view exposes Paused, In Transit, and
+//! Check Pipe / Storage when applicable.
+//!
+//! Mode 0 uses 32 processing steps at 8 energy units per step (256 total).
+//! Mode 2 uses 40 steps at 6 energy units per step (240 total). A full
+//! machine output buffer or insufficient buffered power pauses progress with
+//! inputs still in place. Work already spent stays charged. Completion debits
+//! the recipe inputs and credits the machine output together, then clears
+//! progress. Mode 0 keeps the culture. Mode 2 declares no separate residue.
+//! Save/load preserves the recipe, progress, energy, and machine buffers.
+//! Completed product stays in machine output until collected or routed. Pipe
+//! launch reserves destination space, and saves settle shipments into that
+//! space. A live delivery that can no longer fit queues the remainder for
+//! refund. Generator starvation shows Needs fuel once paid burn is empty
+//! and less than one portion is available. Exhaust blocked and Buffer full
+//! stop generation without debiting more fuel or spending paid burn.
+//! Disabling the Generator stops generation and power delivery. Buffered
+//! fuel and remaining paid burn stay in the machine. Collect returns buffered
+//! fuel as inventory space permits, and restarting resumes remaining burn
+//! when power buffer and exhaust room allow. Unlocks and player observations
+//! still need verification.
+//!
+//! The existing plot harvest checks room for the primary yield, replaces the
+//! crop cell, removes the tracked plot, then credits inventory. The reference
+//! machine batch does not specify a plot, substrate, growing conditions, or
+//! harvest waste. A bog-earth harvest and heated still contract, or explicit
+//! acceptance of this machine substitute, is required for A11-07 acceptance.
 use super::{ETHANOL, Factory, Kind, Node, World, near, transit};
 use glam::{IVec3, Vec3};
 

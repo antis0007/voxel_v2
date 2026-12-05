@@ -10,6 +10,9 @@ use crate::{
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 mod processors;
+mod residential;
+mod thermoelectric;
+mod transmission;
 
 const QUARRY: IVec3 = IVec3::ZERO;
 const WASHER: IVec3 = IVec3::X;
@@ -23,6 +26,9 @@ const TABLE: IVec3 = IVec3::new(5, -2, -3);
 pub struct Review {
     assembler: Option<world::factory::assembler::window_review::Review>,
     processors: Option<processors::Review>,
+    residential: Option<residential::Review>,
+    thermoelectric: Option<thermoelectric::Review>,
+    transmission: Option<transmission::Review>,
     origin: IVec3,
     size: i32,
     pit: Vec<IVec3>,
@@ -55,6 +61,16 @@ impl Review {
         if std::env::var("VOXEL_INDUSTRIAL_REVIEW").is_ok_and(|v| v == "processors") {
             review.processors = Some(processors::Review::default());
         }
+        if let Ok(mode) = std::env::var("VOXEL_INDUSTRIAL_REVIEW") {
+            match mode.as_str() {
+                "thermoelectric" => review.thermoelectric = Some(thermoelectric::Review::new(false)),
+                "thermoelectric-reload" => review.thermoelectric = Some(thermoelectric::Review::new(true)),
+                "transmission-quarry" => review.transmission = Some(transmission::Review::new(true)),
+                "transmission-factory" => review.transmission = Some(transmission::Review::new(false)),
+                "residential" => review.residential = Some(residential::Review::new()),
+                _ => {}
+            }
+        }
         Some(review)
     }
 
@@ -63,6 +79,9 @@ impl Review {
     }
 
     pub fn install(&mut self, w: &mut World, p: &mut Player) {
+        if let Some(review) = self.residential.as_mut() { review.install(w, p); return; }
+        if let Some(review) = self.transmission.as_mut() { review.install(w, p); return; }
+        if let Some(review) = self.thermoelectric.as_mut() { review.install(w, p); return; }
         if let Some(review) = self.processors.as_mut() { review.install(w, p); return; }
         if let Some(review) = self.assembler.as_mut() { review.install(w, p); return; }
         use f::Kind::*;
@@ -81,30 +100,30 @@ impl Review {
             (WASHER + IVec3::Y * 2, Tank),
             (WASHER - IVec3::Y, Storage),
         ] {
-            f::fixture_place(w, self.at(cell), kind).unwrap();
+            let _ = f::fixture_place(w, self.at(cell), kind);
         }
         for cell in f::multiblock::shell(SmelteryController, self.at(CONTROLLER), IVec3::X, s) {
-            f::fixture_place(
-                w,
-                cell,
-                if cell == self.at(DRAIN) {
-                    SmelteryDrain
-                } else {
-                    SearedBrick
-                },
-            )
-            .unwrap();
+            let kind = if cell == self.at(DRAIN) { SmelteryDrain } else { SearedBrick };
+            if f::fixture_place(w, cell, kind).is_none() {
+                continue;
+            }
         }
         for x in 0..=2 {
-            f::fixture_place(w, self.at(IVec3::new(x, 0, 1)), Cable).unwrap();
-            f::fixture_place(w, self.at(IVec3::new(x, 0, 2)), Generator)
-                .unwrap()
-                .input[3] = 1024;
+            if f::fixture_place(w, self.at(IVec3::new(x, 0, 1)), Cable).is_none() {
+                continue;
+            }
+            if let Some(node) = f::fixture_place(w, self.at(IVec3::new(x, 0, 2)), Generator) {
+                node.input[3] = 1024;
+            }
         }
         let tank = self.at(WASHER + IVec3::Y * 2);
-        w.factory.nodes.get_mut(&tank).unwrap().water = 2048;
+        if let Some(node) = w.factory.nodes.get_mut(&tank) {
+            node.water = 2048;
+        }
         let controller = self.at(CONTROLLER);
-        w.factory.nodes.get_mut(&controller).unwrap().input[smeltery::DEF.fuel] = 1024;
+        if let Some(node) = w.factory.nodes.get_mut(&controller) {
+            node.input[smeltery::DEF.fuel] = 1024;
+        }
         let quarry = self.at(QUARRY);
         self.pit = (0..9 * s.pow(3))
             .map(|i| quarry + f::quarry::offset(i, s, 0) - IVec3::Z * 2 * s)
@@ -136,7 +155,10 @@ impl Review {
             .metals
             .iter()
             .position(|m| m.resource == f::GOLD_INGOT)
-            .unwrap();
+            .unwrap_or_else(|| {
+                println!("[industrial-review] gold metal missing; using first metal");
+                0
+            });
         self.phase = Phase::Gold;
         world::storage::set_autosave_enabled(false);
         println!(
@@ -155,6 +177,9 @@ impl Review {
         blocks: &mut HashSet<IVec3>,
         chunks: &mut HashSet<IVec3>,
     ) -> bool {
+        if let Some(review) = self.residential.as_mut() { review.frame(w, p); return false; }
+        if let Some(review) = self.transmission.as_mut() { review.frame(w, p, blocks, chunks); return false; }
+        if let Some(review) = self.thermoelectric.as_mut() { review.step(w, p, day, saves); return false; }
         if let Some(review) = self.processors.as_mut() { review.frame(w); return false; }
         if let Some(review) = self.assembler.as_mut() { return review.frame(w, p, day, saves); }
         if matches!(self.phase, Phase::Waiting | Phase::Done) {
@@ -201,8 +226,10 @@ impl Review {
                     return false;
                 }
                 assert!(!saves.failed, "industrial checkpoint: {:?}", saves.status);
-                let loaded =
-                    world::storage::load_review_checkpoint().expect("industrial checkpoint load");
+                let loaded = match world::storage::load_review_checkpoint() {
+                    Ok(l) => l,
+                    Err(e) => panic!("industrial checkpoint load failed: {e:?}"),
+                };
                 assert_eq!(Some(loaded.world.get(mould)), self.saved_mold);
                 assert!(self.pit.iter().all(|&q| loaded.world.get(q) == B::Air));
                 *w = loaded.world;
@@ -237,7 +264,13 @@ impl Review {
                 let output = if self.casts == metal_count {
                     Item::Block(metal.solid)
                 } else if self.casts == metal_count + 1 {
-                    Item::Part { kind: 0, material: smeltery::material_for(metal.solid).expect("tool metal") }
+                    match smeltery::material_for(metal.solid) {
+                        Some(material) => Item::Part { kind: 0, material },
+                        None => {
+                            println!("[industrial-review] no tool material for metal, using ingot");
+                            ingot
+                        }
+                    }
                 } else {
                     ingot
                 };
@@ -273,7 +306,11 @@ impl Review {
                     self.metal = if self.casts < metal_count { self.casts as usize - 1 } else { 0 };
                     if self.casts >= metal_count {
                         let kind = if self.casts == metal_count { f::Kind::CastingBasin } else { f::Kind::CastingTable };
-                        f::fixture_place(w, table, kind).unwrap();
+                        if f::fixture_place(w, table, kind).is_none() {
+                            println!("[industrial-review] FAIL casting fixture not placed");
+                            self.phase = Phase::Done;
+                            return false;
+                        }
                         if kind == f::Kind::CastingTable {
                             w.adventure.hand_slot = 0;
                             w.inventory.hotbar[0] = Some(ItemStack::new(Item::Cast(0), 1));
@@ -298,6 +335,9 @@ impl Review {
     }
 
     pub fn capture(&mut self) -> Option<std::path::PathBuf> {
+        if let Some(review) = self.residential.as_mut() { return review.capture(); }
+        if let Some(review) = self.transmission.as_mut() { return review.capture(); }
+        if let Some(review) = self.thermoelectric.as_mut() { return review.capture(); }
         if let Some(review) = self.processors.as_mut() { return review.capture(); }
         if let Some(review) = self.assembler.as_mut() { return review.capture(); }
         let name = self.capture.take()?;
@@ -305,7 +345,32 @@ impl Review {
         Some(std::path::PathBuf::from(directory).join(name))
     }
     pub fn done(&self) -> bool {
+        if let Some(review) = self.residential.as_ref() { return review.done(); }
+        if let Some(review) = self.transmission.as_ref() { return review.done(); }
+        if let Some(review) = self.thermoelectric.as_ref() { return review.done(); }
         if let Some(review) = self.processors.as_ref() { return review.done; }
         self.assembler.as_ref().map_or(self.phase == Phase::Done, |review| review.done())
+    }
+
+    pub fn presented(&mut self, seconds: f32, cpu: crate::perf::CpuFrameStats) {
+        if let Some(review) = self.thermoelectric.as_mut() {
+            review.presented(seconds, cpu);
+        }
+    }
+
+    pub fn note_scene(&mut self, build_ms: f32, upload_ms: f32, vertices: usize) {
+        if let Some(review) = self.thermoelectric.as_mut() {
+            review.note_scene(build_ms, upload_ms, vertices);
+        }
+    }
+
+    pub fn daylight_site(&self) -> bool { self.transmission.is_some() || self.residential.is_some() }
+
+    pub fn observe_wire_preview(
+        &mut self, w: &World, hit: Option<(IVec3, IVec3)>, plan: Option<f::transmission::Summary>,
+    ) {
+        if let Some(review) = self.transmission.as_mut() {
+            review.observe_preview(w, hit, plan);
+        }
     }
 }

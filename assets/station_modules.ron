@@ -1,0 +1,18 @@
+// Modular station sample graph, loaded only under VOXEL_MODULAR_STATIONS=1.
+// leak: pressure lost per pressure step by a module with hull 0.
+// divider: fixed steps between pressure steps (120 Hz fixed step).
+(
+    leak: 1,
+    divider: 12,
+    graph: (
+        modules: [
+            (id: 1, body: 0, kind: "core", hull: 100, pressure: 1000, powered: true),
+            (id: 2, body: 0, kind: "lab", hull: 100, pressure: 1000, powered: true),
+            (id: 3, body: 0, kind: "storage", hull: 0, pressure: 1000, powered: false),
+        ],
+        joints: [
+            (a: 1, port_a: 0, b: 2, port_b: 0, state: Open),
+            (a: 2, port_a: 1, b: 3, port_b: 0, state: Open),
+        ],
+    ),
+)

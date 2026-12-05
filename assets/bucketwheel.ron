@@ -1,0 +1,6 @@
+// Bucketwheel finite excavation budget (parity B-IE-06). A Face-shape quarry
+// stops after `max_cells` excavated cells; the saved cursor is kept.
+// Values are a placeholder budget, not traced from the reference mod.
+(
+    max_cells: 4096,
+)

@@ -1,0 +1,37 @@
+{
+ "id": "swarm-b-ie-06",
+ "parity": [
+  "B-IE-06"
+ ],
+ "note": "quarry_probe: Face shape (code 3) reports face_budget 4096; Rectangle (code 0) reports no budget (absent/null).",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "shape": 3,
+   "width": 8,
+   "length": 8,
+   "expect": {
+    "face_budget": 4096
+   }
+  },
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "shape": 0,
+   "width": 8,
+   "length": 8,
+   "expect": {
+    "face_budget": null
+   }
+  }
+ ]
+}

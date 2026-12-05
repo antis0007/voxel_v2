@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-grdf99681ae",
+ "parity": [
+  "ENG-ARCH-GRDF99681AE"
+ ],
+ "note": "Removed dead_code allow on ground_detail_distance_lod_counts; caller in chunk_memory reply (enabled/saved/thinned/skipped). Not measured; tree red in worldgen tilted.rs",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.ground_detail_distance_lod.enabled": false,
+    "mesh_build_bytes.ground_detail_distance_lod.saved_bytes": 0,
+    "mesh_build_bytes.ground_detail_distance_lod.skipped_chunks": 0
+   }
+  }
+ ]
+}

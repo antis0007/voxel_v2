@@ -209,14 +209,14 @@ impl Prepared {
                 // Resident boundary walls can be pushed 0.22 voxels by coarse LOD.
                 let wall = parallel && (tri[0].pos[axis] - plane).abs() <= 0.25;
                 let segment = if wall {
-                    let lo = tri
-                        .iter()
-                        .min_by(|a, b| a.pos[along].total_cmp(&b.pos[along]))
-                        .unwrap();
-                    let hi = tri
-                        .iter()
-                        .max_by(|a, b| a.pos[along].total_cmp(&b.pos[along]))
-                        .unwrap();
+                    let (Some(lo), Some(hi)) = (
+                        tri.iter()
+                            .min_by(|a, b| a.pos[along].total_cmp(&b.pos[along])),
+                        tri.iter()
+                            .max_by(|a, b| a.pos[along].total_cmp(&b.pos[along])),
+                    ) else {
+                        continue;
+                    };
                     Some([*lo, *hi])
                 } else {
                     section(&tri, axis, plane, along)
@@ -631,11 +631,14 @@ fn apply_strip(
         if i % 256 == 0 && cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let tri = [
-            mesh.vertices[indices[0] as usize],
-            mesh.vertices[indices[1] as usize],
-            mesh.vertices[indices[2] as usize],
-        ];
+        let (Some(&v0), Some(&v1), Some(&v2)) = (
+            mesh.vertices.get(indices[0] as usize),
+            mesh.vertices.get(indices[1] as usize),
+            mesh.vertices.get(indices[2] as usize),
+        ) else {
+            return Some(Outcome::Ineligible);
+        };
+        let tri = [v0, v1, v2];
         if tri.iter().any(|v| {
             !bytemuck::cast_slice::<Vertex3, f32>(std::slice::from_ref(v))
                 .iter()

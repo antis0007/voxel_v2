@@ -7,9 +7,10 @@
 use super::*;
 use crate::world::adventure::Adventure;
 use engine_netcode::wire::{Reader, put_u64};
-use std::io::Write;
 mod water;
+pub(super) mod interest;
 mod industry;
+pub(super) mod components;
 #[cfg(test)]
 mod industry_tests;
 pub(super) mod terrain;
@@ -28,16 +29,14 @@ mod turbine_tests;
 #[cfg(test)]
 mod boiler_tests;
 
-const VERSION: u8 = 12;
+const VERSION: u8 = 13;
 const HEADER: u8 = 0;
 const BODY: u8 = 1;
 const ADVENTURE: u8 = 2;
 const INVENTORY: u8 = 3;
 const EXPEDITION: u8 = 4;
 const FACTORY: u8 = 5;
-const PARTS: u8 = 6;
-const PART_COUNT: usize = 11;
-const WATER: u8 = PARTS + PART_COUNT as u8;
+const WATER: u8 = 17;
 const WATER_FULL: u8 = WATER + 1;
 const RESERVOIRS: u8 = WATER_FULL + 1;
 const FACTORY_SELECTION: u8 = RESERVOIRS + 1;
@@ -47,6 +46,9 @@ const PROGRESSION: u8 = HELL_GATES + 1;
 const TRAVEL_STATE: u8 = PROGRESSION + 1;
 const TERRAIN: u8 = TRAVEL_STATE + 1;
 const INDUSTRY: u8 = TERRAIN + 1;
+/// The mounted player's records and goal track, after every component section.
+const PLAYER_STATS: u8 = components::LAST_COMPONENT_TAG + 1;
+const PLAYER_GOALS: u8 = PLAYER_STATS + 1;
 /// Joiner to host: its water disagrees with the last digest; send a full list.
 pub const RESEND_WATER: u8 = 24;
 /// Longest a section goes without a resend, and the shortest gap between full water lists.
@@ -97,13 +99,24 @@ impl FactoryImage {
 }
 
 /// Last encoded sections, including any frame awaiting publication.
-#[derive(Default)]
 pub struct Mirror {
-    sent: [Option<u64>; TRAVEL_STATE as usize + 1],
+    sent: [Option<u64>; components::LAST_FRAME_TAG as usize + 1],
     water: water::Sent,
     industry: industry::Sent,
     bulk_due: Option<std::time::Instant>,
     inventory: Option<(world::inventory::SurvivalInventory, String, u64)>,
+}
+
+impl Default for Mirror {
+    fn default() -> Self {
+        Self {
+            sent: [None; components::LAST_FRAME_TAG as usize + 1],
+            water: water::Sent::default(),
+            industry: industry::Sent::default(),
+            bulk_due: None,
+            inventory: None,
+        }
+    }
 }
 
 impl Mirror {
@@ -116,6 +129,12 @@ impl Mirror {
 
     pub fn resend_water(&mut self) {
         self.water.reset();
+    }
+
+    /// Digest repair: forget the inventory section so the next frame carries it again.
+    pub fn resend_inventory(&mut self) {
+        self.sent[INVENTORY as usize] = None;
+        self.sent[EXPEDITION as usize] = None;
     }
 }
 
@@ -148,49 +167,21 @@ pub fn capture_frame(w: &World, body: &Player, day: &DayNightCycle, command_ack:
         mirror.inventory = Some((w.inventory.clone(), text, digest));
     }
     let (_, inventory, inventory_digest) = mirror.inventory.as_ref().expect("inventory cached");
-    let texts = [
-        // The joiner owns its viewmodel; do not resend animated state it ignores.
-        ron::to_string(&(body.scale, crate::player::viewmodel::State::default()))?,
-        ron::to_string(&(&w.adventure, &others))?,
-    ];
+    // The joiner owns its viewmodel; carry the resting state used by this wire version.
+    let shown = ron::to_string(&(body.scale, crate::player::viewmodel::State::default()))?;
+    let adventure = ron::to_string(&(&w.adventure, &others))?;
     let expedition = ron::to_string(&w.expedition)?;
-    let mut parts = vec![Vec::new(); PART_COUNT];
-    let now = std::time::Instant::now();
-    let bulk_due = mirror.bulk_due.is_none_or(|due| now >= due);
-    w.factory.chips.encode(&mut parts[0]);
-    w.undercrown.encode(&mut parts[1]);
-    if bulk_due {
-        w.sandbox.encode_thermal_image(&mut parts[2]);
-        w.orbital.encode(&mut parts[3], world::storage::SAVE_VERSION);
-        w.habitats.encode_versioned(&mut parts[4], world::storage::SAVE_VERSION);
-        w.activity.snapshot().encode(&mut parts[6]);
-        mirror.bulk_due = Some(now + std::time::Duration::from_secs(1));
+    let sections = [
+        (BODY, shown.as_bytes(), fnv(shown.as_bytes())),
+        (ADVENTURE, adventure.as_bytes(), fnv(adventure.as_bytes())),
+        (INVENTORY, inventory.as_bytes(), *inventory_digest),
+        (EXPEDITION, expedition.as_bytes(), fnv(expedition.as_bytes())),
+        (FACTORY, factory.text.as_bytes(), factory.digest),
+    ];
+    for (tag, bytes, digest) in sections {
+        write_changed(&mut out, &mut mirror.sent, tag, bytes, digest);
     }
-    // Keep exact water alongside the coarse water update to avoid stale film heights.
-    w.environment.encode(&mut parts[5]);
-    parts[7] = world::block_data::sidecar::encode(&w.block_data);
-    world::containers::encode(&w.caches, &mut parts[8]);
-    parts[9] = world::farming::sidecar::encode(w);
-    parts[10] = world::travel::sidecar::encode(&w.travel);
-    let bodies = texts.iter().map(String::as_bytes)
-        .chain([inventory.as_bytes(), expedition.as_bytes()])
-        .chain(std::iter::once(factory.text.as_bytes()))
-        .chain(parts.iter().map(Vec::as_slice));
-    for (tag, body) in (BODY..).zip(bodies) {
-        if !bulk_due && matches!(tag, t if t == PARTS+2 || t == PARTS+3 || t == PARTS+4 || t == PARTS+6) {
-            continue;
-        }
-        let digest = match tag {
-            FACTORY => factory.digest,
-            INVENTORY => *inventory_digest,
-            _ => fnv(body),
-        };
-        let sent = &mut mirror.sent[usize::from(tag)];
-        if *sent != Some(digest) {
-            section(&mut out, tag, body);
-            *sent = Some(digest);
-        }
-    }
+    let bulk_due = components::capture_before_water(&mut out, mirror, w, Instant::now());
     let mut water = Vec::new();
     let full = mirror.water.write(&w.water_levels, &mut water);
     section(&mut out, if full { WATER_FULL } else { WATER }, &water);
@@ -230,11 +221,15 @@ pub fn capture_frame(w: &World, body: &Player, day: &DayNightCycle, command_ack:
     if let Some(bytes) = mirror.industry.write(&factory.industry) {
         section(&mut out, INDUSTRY, &bytes);
     }
-    ensure!(out.len() <= gameplay::MAX_IMAGE, "gameplay image exceeds budget");
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder.write_all(&out)?;
-    let bytes = encoder.finish()?;
-    ensure!(bytes.len() <= engine_net::transfer::MAX_TRANSFER, "compressed image exceeds budget");
+    components::capture_after_industry(&mut out, mirror, w, bulk_due);
+    // Play time moves every step; a page of counters needs it once a second.
+    if bulk_due {
+        let stats = world::stats::sidecar::encode(&w.stats);
+        write_changed(&mut out, &mut mirror.sent, PLAYER_STATS, &stats, fnv(&stats));
+    }
+    let goals = world::goals::sidecar::encode(&w.goals.completed);
+    write_changed(&mut out, &mut mirror.sent, PLAYER_GOALS, &goals, fnv(&goals));
+    let bytes = gameplay::compress_image(&out)?;
     if std::env::var_os("VOXEL_NETWORK_PROFILE").is_some() {
         eprintln!("[image-timing] capture_ms={:.2} raw={} compressed={}", started.elapsed().as_secs_f64()*1000.0, out.len(), bytes.len());
     }
@@ -245,6 +240,27 @@ pub struct Applied {
     pub command_ack: u64,
     /// The joiner's water no longer matches the host's; send `RESEND_WATER`.
     pub water_mismatch: bool,
+    /// Bit `n` set: section tag `n` differs from the host's digest (only with `repair_enabled`).
+    pub mismatched: u32,
+}
+
+/// Debug switch for replica digest repair; off by default.
+pub fn repair_enabled() -> bool {
+    std::env::var_os("VOXEL_REPLICA_DIGEST_REPAIR").is_some()
+}
+
+/// Digest of the joiner's own copy of a section, encoded like `capture_frame`.
+fn local_digest(w: &World, tag: u8) -> Option<u64> {
+    match tag {
+        INVENTORY => ron::to_string(&w.inventory).ok().map(|t| fnv(t.as_bytes())),
+        EXPEDITION => ron::to_string(&w.expedition).ok().map(|t| fnv(t.as_bytes())),
+        _ => None,
+    }
+}
+
+/// Read-only digests of the local inventory and expedition sections, for the dev probe.
+pub fn probe_digests(w: &World) -> (Option<u64>, Option<u64>) {
+    (local_digest(w, INVENTORY), local_digest(w, EXPEDITION))
 }
 
 type Publish = Box<dyn FnOnce(&mut World, &mut Player, &mut DayNightCycle, &mut HashSet<IVec3>, &mut HashSet<IVec3>) -> Applied>;
@@ -265,19 +281,19 @@ pub fn apply(bytes: &[u8], w: &mut World, p: &mut Player, day: &mut DayNightCycl
 
 /// Validates an entire image before changing the visible world.
 pub fn prepare(bytes: &[u8], w: &World) -> Result<Prepared> {
-    ensure!(bytes.len() <= gameplay::MAX_IMAGE, "oversized gameplay image");
-    let mut raw = Vec::new();
-    flate2::read::ZlibDecoder::new(bytes).take(gameplay::MAX_IMAGE as u64 + 1).read_to_end(&mut raw)?;
-    ensure!(raw.len() <= gameplay::MAX_IMAGE, "expanded gameplay image exceeds budget");
+    let raw = gameplay::expand_image(bytes, gameplay::MAX_IMAGE)?;
     let mut r = Reader::new(&raw);
     ensure!(wire(r.u8())? == VERSION, "gameplay image version mismatch");
     let command_ack = wire(r.u64())?;
     let sequence = wire(r.u64())?;
-    let mut bodies: [Option<&[u8]>; INDUSTRY as usize + 1] = Default::default();
+    let mut bodies = [None; components::LAST_FRAME_TAG as usize + 1];
     let mut last = None;
     while !r.done() {
         let tag = wire(r.u8())?;
-        ensure!(tag <= INDUSTRY && last.is_none_or(|l| tag > l), "gameplay sections out of order");
+        ensure!(
+            tag <= components::LAST_FRAME_TAG && last.is_none_or(|l| tag > l),
+            "gameplay sections out of order"
+        );
         let len = usize::try_from(wire(r.u64())?)?;
         bodies[usize::from(tag)] = Some(wire(r.take(len))?);
         last = Some(tag);
@@ -307,28 +323,21 @@ pub fn prepare(bytes: &[u8], w: &World) -> Result<Prepared> {
     let expedition: Option<world::expedition::Expedition> = body(EXPEDITION).map(ron::de::from_bytes).transpose()?;
     let factory: Option<world::factory::Factory> = body(FACTORY).map(ron::de::from_bytes).transpose()?;
     let selection: Option<(Option<IVec3>, Option<IVec3>)> = body(FACTORY_SELECTION).map(ron::de::from_bytes).transpose()?;
-    ensure!(factory.as_ref().is_none_or(|f| f.nodes.len() <= 8192), "gameplay entity budget exceeded");
-    let part = |i: u8| body(PARTS + i);
-    let chips = part(0).map(|b| words(b, |r| world::factory::chips::Bay::decode(&mut || r()))).transpose()?;
-    let undercrown = part(1).map(|b| words(b, |r| world::undercrown::State::decode(&mut || r()))).transpose()?;
-    let sandbox = part(2).map(|b| words(b, |r| crate::simulation::sandbox::Sandbox::decode(&mut || r()))).transpose()?;
+    ensure!(factory.as_ref().is_none_or(|f| f.nodes.len() <= crate::world::factory::MAX_ASSEMBLIES), "gameplay entity budget exceeded");
+    let components = components::prepare(&bodies, w, inventory.as_ref())?;
     let rigid = body(RIGID).map(|b| words(b, |r| crate::simulation::sandbox::Sandbox::decode(&mut || r()))).transpose()?;
-    let orbital = part(3).map(|b| words(b, |r| world::orbital::State::decode(&mut || r(), world::storage::SAVE_VERSION))).transpose()?;
-    let habitats = part(4).map(|b| words(b, |r| world::habitats::State::decode(&mut || r(), world::storage::SAVE_VERSION))).transpose()?;
-    let environment = part(5).map(|b| words(b, |r| world::environment::State::decode(&mut || r(), w.voxel_scale))).transpose()?;
-    let activity = part(6).map(|b| words(b, |r| world::activity::Activity::decode(&mut || r(), true))).transpose()?;
-    let storage = part(7).map(world::block_data::sidecar::decode).transpose()?;
-    let caches = part(8).map(|b| words(b, |r| world::containers::decode(&mut || r(), inventory.as_ref().unwrap_or(&w.inventory)))).transpose()?;
-    let farming = part(9).map(world::farming::sidecar::decode).transpose()?.map(|(state, _)| state);
-    let travel = part(10).map(world::travel::sidecar::decode).transpose()?;
     let gates: Option<Vec<world::hell_gate::built::Threshold>> = body(HELL_GATES).map(ron::de::from_bytes).transpose()?;
     let progression = body(PROGRESSION).map(world::progression::sidecar::decode).transpose()?;
+    let stats = body(PLAYER_STATS).map(world::stats::sidecar::decode).transpose()?;
+    let goals = body(PLAYER_GOALS).map(world::goals::sidecar::decode).transpose()?;
     let travel_state: Option<(Option<world::travel::Ride>, Option<world::travel::fishing::Cast>, Option<u32>, Option<u32>)> =
         body(TRAVEL_STATE).map(ron::de::from_bytes).transpose()?;
     if let Some(gates) = &gates {
         realm::validate_gates(gates, w.voxel_scale)?;
     }
 
+    let received_inventory = body(INVENTORY).map(|b| fnv(b));
+    let received_expedition = body(EXPEDITION).map(|b| fnv(b));
     let industry = body(INDUSTRY).map(|b| industry::read(b, &w.industry)).transpose()?;
     let terrain = terrain::Frame::decode(body(TERRAIN).context("gameplay image has no terrain frame")?)?;
     let publish: Publish = Box::new(move |w, p, day, blocks, chunks| {
@@ -359,26 +368,9 @@ pub fn prepare(bytes: &[u8], w: &World) -> Result<Prepared> {
         w.progression = progression;
     }
     world::progression::study::restore_spells(w);
+    if let Some(stats) = stats { w.stats.adopt(stats); }
+    if let Some(goals) = goals { w.goals.adopt(goals); }
     w.rules = rules;
-    if let Some(mut state) = storage {
-        state.storage_revision = w.block_data.storage_revision.wrapping_add(1);
-        w.block_data = state;
-    }
-    if let Some(caches) = caches { w.caches = caches; }
-    if let Some(farming) = farming { w.farming = farming; }
-    if let Some(mut travel) = travel {
-        travel.riding = w.travel.riding;
-        travel.cast = w.travel.cast;
-        travel.last_colour = w.travel.last_colour;
-        travel.following = w.travel.following;
-        w.travel = travel;
-    }
-    if let Some((ride, cast, last_colour, following)) = travel_state {
-        w.travel.riding = ride;
-        w.travel.cast = cast;
-        w.travel.last_colour = last_colour;
-        w.travel.following = following;
-    }
     if let Some(gates) = gates { w.portals.hell = gates; }
     if let Some(e) = expedition {
         w.expedition = e;
@@ -394,38 +386,17 @@ pub fn prepare(bytes: &[u8], w: &World) -> Result<Prepared> {
         w.factory.focus = focus;
         w.factory.bench = bench;
     }
-    if let Some(v) = chips {
-        w.factory.chips = v;
+    for publish in components {
+        publish(w, blocks, chunks);
     }
-    if let Some(v) = undercrown {
-        w.undercrown = v;
-    }
-    if let Some(mut v) = sandbox {
-        v.bodies = std::mem::take(&mut w.sandbox.bodies);
-        w.sandbox = v;
+    if let Some((ride, cast, last_colour, following)) = travel_state {
+        w.travel.riding = ride;
+        w.travel.cast = cast;
+        w.travel.last_colour = last_colour;
+        w.travel.following = following;
     }
     if let Some(v) = rigid { w.sandbox.bodies = v.bodies; }
-    if let Some(v) = orbital {
-        w.orbital = v;
-    }
-    if let Some(v) = habitats {
-        w.habitats = v;
-    }
-    if let Some(v) = environment {
-        // Coarse levels may be unchanged when an exact-volume film moves.
-        for (key, _) in v.water_deficit.iter().chain(w.environment.water_deficit.iter()) {
-            if v.water_deficit.get(key) != w.environment.water_deficit.get(key) {
-                let p = IVec3::new(key.0, key.1, key.2);
-                blocks.insert(p);
-                world::mark_chunk_and_neighbors_dirty(chunks, p);
-            }
-        }
-        w.environment = v;
-    }
     if let Some(v) = industry { w.industry = v; }
-    if let Some(v) = activity {
-        w.activity = v;
-    }
     let digest = water.digest;
     water.publish(&mut w.water_levels, blocks, chunks);
     // Movement and viewmodel state stay with the joiner, which steps both locally.
@@ -439,7 +410,18 @@ pub fn prepare(bytes: &[u8], w: &World) -> Result<Prepared> {
     *day = next_day;
     w.manyfold_weight = weight;
     w.sync_from_inventory();
-    Applied { command_ack, water_mismatch: water::digest(&w.water_levels) != digest }
+    let mut mismatched = 0u32;
+    if repair_enabled() && let Some(received) = received_inventory
+        && local_digest(w, INVENTORY).is_some_and(|d| d != received)
+    {
+        mismatched |= 1 << INVENTORY;
+    }
+    if repair_enabled() && let Some(received) = received_expedition
+        && local_digest(w, EXPEDITION).is_some_and(|d| d != received)
+    {
+        mismatched |= 1 << EXPEDITION;
+    }
+    Applied { command_ack, water_mismatch: water::digest(&w.water_levels) != digest, mismatched }
     });
     Ok(Prepared { sequence, command_ack, terrain, publish })
 }
@@ -450,11 +432,19 @@ fn section(out: &mut Vec<u8>, tag: u8, body: &[u8]) {
     out.extend_from_slice(body);
 }
 
+fn write_changed(out: &mut Vec<u8>, sent: &mut [Option<u64>], tag: u8, bytes: &[u8], digest: u64) {
+    let previous = &mut sent[usize::from(tag)];
+    if *previous != Some(digest) {
+        section(out, tag, bytes);
+        *previous = Some(digest);
+    }
+}
+
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
-fn words<T>(bytes: &[u8], f: impl FnOnce(&mut dyn FnMut() -> Result<u32>) -> Result<T>) -> Result<T> {
+pub(super) fn words<T>(bytes: &[u8], f: impl FnOnce(&mut dyn FnMut() -> Result<u32>) -> Result<T>) -> Result<T> {
     let mut offset = 0;
     let mut next = || {
         let slice = bytes.get(offset..offset + 4).context("truncated gameplay component")?;

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inc073f891",
+ "parity": [
+  "ENG-ARCH-INC073F891"
+ ],
+ "note": "VOXEL_DEFER_PIPELINES=1 now works as well as --defer-pipelines; startup op adds defer_pipelines, deferred_pipelines, deferred_ms_total, bootstrap_ms_total. Startup timing NOT measured here.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "defer_pipelines": false,
+    "deferred_pipelines": 0,
+    "deferred_ms_total": 0
+   }
+  }
+ ]
+}

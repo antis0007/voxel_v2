@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ineb078015",
+ "parity": [
+  "ENG-ARCH-INEB078015"
+ ],
+ "note": "Headless MeasureMelt gains ambient_melt override (restored after) and logs ambient gain ticks + melted cells. Owner must measure 2x2x2@25C on/off; not measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_ambient_cube.off_gain_ticks": 0,
+    "ice_melt_ambient_cube.on_gain_ticks": {
+     "gt": 0
+    },
+    "ice_melt_ambient_cube.deterministic": true
+   }
+  }
+ ]
+}

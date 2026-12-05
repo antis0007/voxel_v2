@@ -1,0 +1,70 @@
+{
+ "id": "swarm-l017",
+ "parity": [
+  "L017"
+ ],
+ "note": "Generator with 3 needy mode-9 presses on one source: shaft overloads (Wood limit 32 < 3x16); expects end.status 'Shaft overloaded'.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "energy": 5000
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "mode": 9
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    -1,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "mode": 9
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    41,
+    0
+   ],
+   "kind": "GasTank",
+   "mode": 9
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "ticks": 120,
+   "set": {},
+   "expect": {
+    "end.status": "Shaft overloaded"
+   }
+  }
+ ]
+}

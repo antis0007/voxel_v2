@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-ind29ec597",
+ "parity": [
+  "ENG-ARCH-IND29EC597"
+ ],
+ "note": "Startup report adds lazy_sky_compute_pipelines flag, sky_volume_bake_startup_ms/lazy_ms and sky_compute_lazy_hits for --lazy-sky-compute-pipelines A/B. Default unchanged; not measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_sky_compute_pipelines": false
+   }
+  }
+ ]
+}

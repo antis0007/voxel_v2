@@ -1,3 +1,5 @@
+> Superseded by `docs/reviews/2026-11-26-engine-audit.md`. This file describes the single-crate tree of 2026-10-22.
+
 # Repo audit (Phase 0, 2026-10-22)
 
 Single crate `minecraft_style_voxel_prototype`, branch `growth-xmb`, rustc 1.93.1. Numbers measured on the working tree, not HEAD (HEAD does not build alone). Companion: `PLAN.md`.

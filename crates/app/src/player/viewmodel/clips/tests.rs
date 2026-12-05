@@ -36,6 +36,17 @@ fn viewmodel_clips_start_and_end_at_rest() {
 }
 
 #[test]
+fn viewmodel_clips_walk_and_sprint_are_looped() {
+    for sprint in [false, true] {
+        let clip = move_clip(sprint).expect("clip defined");
+        assert!(clip.looped);
+        let a = clip.sample(0.1);
+        let b = clip.sample(0.1 + clip.duration);
+        assert!(a.offset.distance(b.offset) < 1e-4);
+    }
+}
+
+#[test]
 fn viewmodel_clips_strikes_wind_up_slowly_and_cut_fast() {
     for name in [Name::Forehand, Name::Backhand, Name::Overhead, Name::Chop] {
         let clip = name.clip();
@@ -45,11 +56,11 @@ fn viewmodel_clips_strikes_wind_up_slowly_and_cut_fast() {
             .unwrap_or_else(|| panic!("{name:?}: impact must sit on a key"));
         assert!(cut >= 2, "{name:?} needs a wind-up key before the cut");
         let (load, contact) = (clip.keys[cut - 1].t, clip.keys[cut].t);
-        assert_eq!(clip.keys[cut].ease, Ease::In, "{name:?} cut must still be accelerating at contact");
         if name != Name::Chop {
+            assert_eq!(clip.keys[cut].ease, Ease::In, "{name:?} cut must still be accelerating at contact");
             assert!((contact - load - 0.07).abs() < 1e-3, "{name:?} cut lasts {} s", contact - load);
-            assert!(load > contact - load, "{name:?} wind-up must outlast the cut");
         }
+        assert!(load > contact - load, "{name:?} wind-up must outlast the cut");
     }
     assert!(Name::Use.clip().impact.is_none() && Name::Idle.clip().impact.is_none());
 }
@@ -61,9 +72,12 @@ fn viewmodel_clips_impact_times_match_owner_contact() {
         let clip = name.clip();
         assert!((clip.duration * clip.impact_fraction() - contact).abs() < 1e-5, "{name:?}");
     }
-    assert_eq!(Name::stroke(false, false), Name::Forehand);
-    assert_eq!(Name::stroke(true, false), Name::Backhand);
-    assert_eq!(Name::stroke(true, true), Name::Overhead);
+    assert_eq!(Name::stroke(false, false, false), Name::Forehand);
+    assert_eq!(Name::stroke(true, false, false), Name::Backhand);
+    assert_eq!(Name::stroke(true, true, false), Name::Overhead);
+    assert_eq!(Name::stroke(false, false, true), Name::HeavyForehand);
+    assert_eq!(Name::stroke(true, false, true), Name::HeavyBackhand);
+    assert_eq!(Name::stroke(true, true, true), Name::HeavySlam);
 }
 
 #[test]

@@ -1,0 +1,24 @@
+// Steps-per-frame replay check with the `tick_clocked_edits` rule on: the same player
+// edits as frame_steps_one_tick_edits.ron, but four steps per frame share one live
+// budget. Edits are released by the 120 Hz tick quota, not wall time, so TraceMatches
+// should report no diverging tick (it prints first_diverge tick=... section=... if one is found).
+Scenario(
+    name: "frame_steps_four_tick_edits",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TickClockedEdits(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        ToolEdit(offset: (2, 0, 0), block: "Stone"),
+        ToolEdit(offset: (3, 0, 0), block: "Stone"),
+        ToolEdit(offset: (2, 1, 0), block: "Stone"),
+        ToolEdit(offset: (2, -1, 0), block: "Air"),
+        Advance(ticks: 600),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_tick_edits.ron")),
+    ],
+)

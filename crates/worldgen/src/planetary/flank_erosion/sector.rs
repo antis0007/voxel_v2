@@ -28,7 +28,7 @@ impl Sector {
             let upper = surface(origin + axis * radius * 0.52).0;
             let toe = surface(origin + axis * radius * 1.28).0;
             (axis, upper - toe)
-        }).max_by(|a,b| a.1.total_cmp(&b.1)).unwrap();
+        }).max_by(|a,b| a.1.total_cmp(&b.1)).unwrap_or((DVec2::X, 0.0));
         let mobility = if vent.kind == Kind::Shield { 0.72 + 0.28 * roll } else { 0.30 + 0.32 * roll };
         Self { origin, downhill, radius, depth: fall.clamp(0.0, 150.0) * mobility }
     }

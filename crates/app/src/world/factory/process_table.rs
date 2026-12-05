@@ -18,8 +18,21 @@ struct Row {
     output: (usize, u32),
     #[serde(default)]
     byproduct: Option<(usize, u32)>,
+    /// Optional grinding media: when the machine holds this stack, each batch
+    /// spends it and doubles the byproduct (parity A03-08).
+    #[serde(default)]
+    media: Option<(usize, u32)>,
     ticks: u32,
     power: u32,
+    /// Lowest cable tier the machine's network must be to admit this recipe.
+    #[serde(default)]
+    tier: u32,
+    /// Minimum heat level (crucible); 0 means no heat condition.
+    #[serde(default)]
+    heat: u32,
+    /// Backfire chance in 1/256 per completed batch, waste resource and count.
+    #[serde(default)]
+    risk: Option<(u32, usize, u32)>,
 }
 
 /// Parses and checks the table; every problem is reported, not only the first.
@@ -35,13 +48,31 @@ pub(super) fn build(text: &str) -> Result<Vec<(Kind, usize, Process)>, Vec<Strin
         if row.inputs.len() > MAX_INPUTS {
             errors.push(format!("{at}: more than {MAX_INPUTS} inputs"));
         }
-        for &(resource, count) in row.inputs.iter().chain([&row.output]).chain(&row.byproduct) {
+        for (index, &(resource, _)) in row.inputs.iter().enumerate() {
+            if row.inputs[..index].iter().any(|&(item, _)| item == resource) {
+                errors.push(format!("{at}: input resource {resource} is listed twice"));
+            }
+        }
+        for &(resource, count) in row.inputs.iter().chain(std::iter::once(&row.output)).chain(row.byproduct.iter()) {
             if resource >= RESOURCE_COUNT || count == 0 {
                 errors.push(format!("{at}: resource {resource} x {count} is outside the resource table or empty"));
+            } else if count > super::CAPACITY {
+                errors.push(format!("{at}: resource {resource} x {count} exceeds machine buffer capacity"));
             }
+        }
+        if row.media.is_some() && row.byproduct.is_none() {
+            errors.push(format!("{at}: grinding media without a byproduct to boost"));
+        }
+        if row.media.is_some_and(|(resource, count)| resource >= RESOURCE_COUNT || count == 0
+            || row.inputs.iter().any(|&(item, _)| item == resource))
+        {
+            errors.push(format!("{at}: grinding media is empty, unknown or repeats an input"));
         }
         if row.byproduct.is_some_and(|(resource, _)| resource == row.output.0) {
             errors.push(format!("{at}: byproduct repeats the output resource"));
+        }
+        if row.risk.is_some_and(|(chance, waste, count)| chance > 256 || waste >= RESOURCE_COUNT || count == 0) {
+            errors.push(format!("{at}: backfire risk or waste is out of range"));
         }
         if row.ticks == 0 {
             errors.push(format!("{at}: zero ticks"));
@@ -60,16 +91,89 @@ pub(super) fn build(text: &str) -> Result<Vec<(Kind, usize, Process)>, Vec<Strin
         for (slot, input) in inputs.iter_mut().zip(&row.inputs) {
             *slot = *input;
         }
-        table.push((row.machine, row.recipe, Process { inputs, block_input, output: row.output, byproduct: row.byproduct, ticks: row.ticks, power: row.power }));
+        table.push((row.machine, row.recipe, Process { inputs, block_input, output: row.output, byproduct: row.byproduct, ticks: row.ticks, power: row.power, heat: row.heat, risk: row.risk }));
     }
     if errors.is_empty() { Ok(table) } else { Err(errors) }
 }
 
 static TABLE: std::sync::LazyLock<Vec<(Kind, usize, Process)>> = std::sync::LazyLock::new(|| {
-    // The asset is compiled in and checked by a test, like fabrication.ron.
-    build(super::recipes::PROCESS_DRAFT.get().copied().unwrap_or(include_str!("../../../../../assets/processes.ron")))
-        .unwrap_or_else(|errors| panic!("assets/processes.ron: {}", errors.join("; ")))
+    let draft = super::recipes::PROCESS_DRAFT.get().copied();
+    let mut table = build(draft.unwrap_or(include_str!("../../../../../assets/processes.ron")))
+        .unwrap_or_else(|errors| panic!("assets/processes.ron: {}", errors.join("; ")));
+    if draft.is_none() {
+        let resources = engine_content::factory_resources::resource_table();
+        // Every declared material gets the same chain from its definition
+        // (no code per metal): crusher ore -> dust and furnace dust -> ingot,
+        // each saved under the recipe id equal to its input resource id.
+        // Authored rows win. A missing row copies the first authored row of the
+        // chain (batch units, output units, ticks, power, heat) without its
+        // byproduct, which belongs to that metal (copper's trace gold).
+        for (machine, input_form, output_form) in [
+            (Kind::Crusher, "ore", "dust"),
+            (Kind::Furnace, "dust", "ingot"),
+        ] {
+            let mut template: Option<Process> = None;
+            for material in resources.material_keys() {
+                let (Some(input), Some(output)) = (
+                    resources.material_form_id(material, input_form),
+                    resources.material_form_id(material, output_form),
+                ) else {
+                    continue;
+                };
+                if let Some((_, _, process)) = table.iter().find(|(kind, id, _)| *kind == machine && *id == input) {
+                    assert!(process.inputs.iter().any(|&(resource, units)| resource == input && units > 0)
+                        && process.output.0 == output,
+                        "assets/processes.ron: {machine:?} recipe {input} must turn {material} {input_form} into {material} {output_form}");
+                    template.get_or_insert(*process);
+                    continue;
+                }
+                let base = template.unwrap_or_else(|| panic!(
+                    "assets/processes.ron: no authored {machine:?} {input_form} -> {output_form} row to derive {material} from"));
+                let units = base.inputs.iter().find(|&&(_, units)| units > 0).map_or(64, |&(_, units)| units);
+                let mut inputs = [(0, 0); MAX_INPUTS];
+                inputs[0] = (input, units);
+                table.push((machine, input, Process {
+                    inputs,
+                    block_input: None,
+                    output: (output, base.output.1),
+                    byproduct: None,
+                    ticks: base.ticks,
+                    power: base.power,
+                    heat: base.heat,
+                    risk: None,
+                }));
+            }
+        }
+    }
+    table
 });
+
+static MEDIA: std::sync::LazyLock<Vec<(Kind, usize, (usize, u32))>> = std::sync::LazyLock::new(|| {
+    let text = super::recipes::PROCESS_DRAFT.get().copied()
+        .unwrap_or(include_str!("../../../../../assets/processes.ron"));
+    ron::from_str::<Vec<Row>>(text).unwrap_or_default().into_iter()
+        .filter_map(|row| row.media.map(|media| (row.machine, row.recipe, media)))
+        .collect()
+});
+
+static TIERS: std::sync::LazyLock<Vec<(Kind, usize, u32)>> = std::sync::LazyLock::new(|| {
+    let text = super::recipes::PROCESS_DRAFT.get().copied()
+        .unwrap_or(include_str!("../../../../../assets/processes.ron"));
+    ron::from_str::<Vec<Row>>(text).unwrap_or_default().into_iter()
+        .filter(|row| row.tier > 0)
+        .map(|row| (row.machine, row.recipe, row.tier))
+        .collect()
+});
+
+/// Cable tier this recipe needs; 0 when any powered network will do.
+pub(crate) fn min_tier(kind: Kind, recipe: usize) -> u32 {
+    TIERS.iter().find(|(k, r, _)| (*k, *r) == (kind, recipe)).map_or(0, |(_, _, tier)| *tier)
+}
+
+/// Grinding media `(resource, units per batch)` that doubles this recipe's byproduct.
+pub(crate) fn media(kind: Kind, recipe: usize) -> Option<(usize, u32)> {
+    MEDIA.iter().find(|(k, r, _)| (*k, *r) == (kind, recipe)).map(|(_, _, media)| *media)
+}
 
 /// Process of `kind` at a saved recipe id.
 pub(super) fn get(kind: Kind, recipe: usize) -> Option<Process> {
@@ -84,7 +188,7 @@ mod tests {
     #[test]
     fn the_shipped_table_loads_and_keeps_the_ids_code_refers_to() {
         let table = build(include_str!("../../../../../assets/processes.ron")).unwrap();
-        assert_eq!(table.len(), 29);
+        assert_eq!(table.len(), 31);
         assert_eq!(get(Kind::Furnace, GOLD_RECIPE).unwrap().output, (crate::world::factory::GOLD_INGOT, 64));
         for kind in [Kind::Crusher, Kind::Washer] {
             let quartz = get(kind, QUARTZ_RECIPE).unwrap();

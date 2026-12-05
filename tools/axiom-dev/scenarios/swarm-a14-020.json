@@ -1,0 +1,31 @@
+{
+ "id": "swarm-a14-020",
+ "parity": [
+  "A14-020"
+ ],
+ "note": "plan_probe plans gear from 2 iron_ingot (ok, first step on the assembler) and fails when stock is empty.",
+ "steps": [
+  {
+   "op": "plan_probe",
+   "item": "gear",
+   "count": 1,
+   "stock": {
+    "iron_ingot": 2
+   },
+   "expect": {
+    "ok": true,
+    "steps.0.item": "gear",
+    "steps.0.machine": "assembler"
+   }
+  },
+  {
+   "op": "plan_probe",
+   "item": "gear",
+   "count": 1,
+   "stock": {},
+   "expect": {
+    "ok": false
+   }
+  }
+ ]
+}

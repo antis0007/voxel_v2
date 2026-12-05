@@ -69,6 +69,12 @@ pub struct Brewing {
     pub found_chance: f32,
     #[serde(default)]
     pub found: Vec<Found>,
+    /// Item burnt to charge a stand; `None` brews without fuel.
+    #[serde(default)]
+    pub fuel: Option<Item>,
+    /// Brews one fuel item pays for.
+    #[serde(default)]
+    pub fuel_brews: u16,
 }
 
 fn load<T: Default + serde::de::DeserializeOwned>(name: &str, text: &str) -> T {
@@ -92,7 +98,23 @@ impl Stations {
     }
 
     pub fn cuts(&self, input: Item) -> impl Iterator<Item = &Cut> {
-        self.stonecutter.iter().filter(move |c| c.input == input)
+        self.indexed_cuts(input).into_iter().map(|(_, cut)| cut)
+    }
+
+    /// Lists available cuts in shape order while retaining their authored recipe indices.
+    pub fn indexed_cuts(&self, input: Item) -> Vec<(usize, &Cut)> {
+        let mut cuts: Vec<_> = self.stonecutter.iter().enumerate()
+            .filter(|(_, cut)| cut.input == input)
+            .collect();
+        if let Item::Block(base) = input {
+            if let Some(outputs) = engine_content::shaped::architectural_outputs(base) {
+                cuts.sort_by_key(|(_, cut)| {
+                    outputs.iter().position(|&output| cut.output == Item::Block(output))
+                        .unwrap_or(outputs.len())
+                });
+            }
+        }
+        cuts
     }
 }
 

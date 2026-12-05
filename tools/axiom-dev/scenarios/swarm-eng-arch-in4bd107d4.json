@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in4bd107d4",
+ "parity": [
+  "ENG-ARCH-IN4BD107D4"
+ ],
+ "note": "planet_terrain_probe cap_snap_ab:true: same-grid resistant-cap snap off/on A/B (thread-local, uncached) with riser/cap-share/single-bed deltas; default off=identical. Not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "radius_m": 64,
+   "step_m": 8,
+   "cap_snap_ab": true,
+   "expect": {
+    "cap_snap_ab.applies": true,
+    "cap_snap_ab.off.resistant_cap_benches": {
+     "ge": 0
+    },
+    "cap_snap_ab.on.resistant_cap_benches": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

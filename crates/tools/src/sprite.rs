@@ -87,7 +87,10 @@ impl Sheet {
 
     /// Renders `schema` with one material per part slot; unknown materials fall back to stone.
     pub fn render(&self, schema: &str, materials: &[&str]) -> Option<Vec<Texel>> {
-        let px = self.paint_layers(schema, materials, true)?;
+        Some(Self::outline(self.paint_layers(schema, materials, true)?))
+    }
+
+    fn outline(px: Vec<Texel>) -> Vec<Texel> {
         let filled = |x: i32, y: i32| (0..SIZE as i32).contains(&x) && (0..SIZE as i32).contains(&y) && px[y as usize * SIZE + x as usize].is_some();
         let mut out = px.clone();
         for y in 0..SIZE as i32 {
@@ -97,7 +100,48 @@ impl Sheet {
                 }
             }
         }
-        Some(out)
+        out
+    }
+
+    /// Renders the loose part with its own silhouette and the shared material ramp.
+    pub fn render_part(&self, kind: &str, material: &str) -> Option<Vec<Texel>> {
+        let cells = self.masks.get(&format!("part_{kind}"))?;
+        let ramp = self.ramp(material)?;
+        let pixels = cells.iter().map(|&shade| {
+            (shade > 0).then(|| (shade, ramp[shade as usize - 1]))
+        }).collect();
+        Some(Self::outline(pixels))
+    }
+
+    /// Uses the loose part's silhouette to cut a cavity into the clay tile.
+    pub fn render_mold(&self, kind: Option<&str>) -> Option<Vec<Texel>> {
+        let tile = self.masks.get("mold_tile")?;
+        let clay = self.palettes.get("mold_clay")?;
+        let cavity = match kind {
+            Some(kind) => Some(self.masks.get(&format!("part_{kind}"))?),
+            None => None,
+        };
+        let cut = |index: usize| cavity.is_some_and(|mask| mask.get(index).is_some_and(|&v| v > 0));
+        let pixels = tile.iter().enumerate().map(|(index, &shade)| {
+            if shade == 0 {
+                return None;
+            }
+            if !cut(index) {
+                return Some((shade, clay[shade as usize - 1]));
+            }
+            // The upper and left walls cast shade into the cavity. The opposite
+            // walls catch the same top-left light as the tile's raised rim.
+            let x = index % SIZE;
+            let color = if index < SIZE || !cut(index - SIZE) || x == 0 || !cut(index - 1) {
+                [57, 33, 31]
+            } else if !cut(index + SIZE) || x == SIZE - 1 || !cut(index + 1) {
+                [143, 82, 55]
+            } else {
+                [95, 53, 41]
+            };
+            Some((1, color))
+        }).collect();
+        Some(Self::outline(pixels))
     }
 
     /// Metalwork and fittings for a held tool with a separate haft mesh.

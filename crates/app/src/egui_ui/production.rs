@@ -13,6 +13,12 @@ pub(super) fn iron_line(ui: &mut egui::Ui, view: &View) {
     if let Some(state) = view.iron_line {
         ui.label(RichText::new(format!("Iron Line · {state}")).color(PAPER));
     }
+    if let Some(gate) = &view.gate_line {
+        ui.label(RichText::new(format!("Gate routes · {gate}")).color(PAPER));
+    }
+    if let Some(primer) = &view.primer_line {
+        ui.label(RichText::new(format!("Primer · {primer}")).color(PAPER));
+    }
 }
 
 /// Which base the dashboard shows. `Here` follows the player between bases.
@@ -41,6 +47,7 @@ struct Rates<'a> {
     hour: (crate::world::factory::stats::Sample, f32),
     power: &'a [(u64, u64)],
     machines: usize,
+    worst: (&'static str, u32),
     health: &'a Summary,
     stored: std::borrow::Cow<'a, [u64]>,
 }
@@ -118,8 +125,9 @@ fn fuel_request(ui: &mut egui::Ui, view: &View, action: &mut super::UiAction) {
         }
         return;
     };
-    let recipe = recipes::process(Kind::Cultivator, fuel_order::MODE as usize)
-        .expect("Cultivator fermentation recipe");
+    let Some(recipe) = recipes::process(Kind::Cultivator, fuel_order::MODE as usize) else {
+        return;
+    };
     ui.horizontal_wrapped(|ui| {
         ui.strong(format!("{} × {}", fuel_order::BATCH, NAMES[ETHANOL]));
         if order.target > 0 {
@@ -130,10 +138,10 @@ fn fuel_request(ui: &mut egui::Ui, view: &View, action: &mut super::UiAction) {
             ui.weak(order.status);
         }
         if ui.add_enabled(order.ready, egui::Button::new("Request Fuel")).clicked() {
-            *action = super::UiAction::Factory(FactoryAction::SetTarget(order.pos, fuel_order::REQUEST));
+            *action = super::UiAction::factory(FactoryAction::SetTarget(order.pos, fuel_order::REQUEST));
         }
         if order.target != 0 && ui.small_button("Clear & Pause").clicked() {
-            *action = super::UiAction::Factory(FactoryAction::SetTarget(order.pos, 0));
+            *action = super::UiAction::factory(FactoryAction::SetTarget(order.pos, 0));
         }
         if order.target == 1 && ui.link("Burner Jetpack").clicked() {
             super::recipe_book::request(ui.ctx(), Item::Armor(EquipSlot::Chest, ArmorTier::Burner), false);
@@ -225,6 +233,7 @@ fn dashboard(ui: &mut egui::Ui, view: &View, scope: Scope) {
             hour: o.hour,
             power: &o.power,
             machines: o.machines,
+            worst: ("", 0),
             health: &o.health,
             stored: std::borrow::Cow::Borrowed(&o.stored[..]),
         },
@@ -240,6 +249,7 @@ fn dashboard(ui: &mut egui::Ui, view: &View, scope: Scope) {
                 hour: view.hour,
                 power: &view.power_history,
                 machines: view.outposts.iter().map(|o| o.machines).sum(),
+                worst: view.worst_stalled,
                 health: &view.health,
                 stored: std::borrow::Cow::Owned(totals),
             }
@@ -347,6 +357,11 @@ fn draw_rates(ui: &mut egui::Ui, rates: &Rates) {
             power::fmt_power(balance.abs() / 4.0),
         )).color(if balance >= 0.0 { MUTED } else { DANGER }).size(13.0));
     });
+    ui.label(RichText::new(format!("Machine-ticks starved {} · blocked {}", sample.starved, sample.blocked))
+        .color(MUTED).size(12.0));
+    if rates.worst.1 > 0 {
+        ui.label(RichText::new(format!("Most stalled now: {} ×{}", rates.worst.0, rates.worst.1)).color(MUTED).size(12.0));
+    }
     let graph_height = (ui.ctx().content_rect().height() * 0.2).clamp(40.0, 90.0);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().min(560.0), graph_height), Sense::hover());
     let p = ui.painter();

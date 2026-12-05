@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsef184836",
+ "parity": [
+  "ENG-ARCH-OBSEF184836"
+ ],
+ "note": "low_spec_probe (threads, mesh_workers) reply gains terrain_cap_fits_budget. Compiles; NOT run or measured.",
+ "steps": [
+  {
+   "op": "low_spec_probe",
+   "threads": 8,
+   "mesh_workers": 2,
+   "expect": {
+    "terrain_cap_fits_budget": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-b-create-10",
+ "parity": [
+  "B-CREATE-10"
+ ],
+ "note": "overview seed 13 selects the 14th primer example; primer_text must read 'Full input' with its cause text.",
+ "steps": [
+  {
+   "op": "overview",
+   "seed": 13,
+   "expect": {
+    "seed": 13,
+    "primer_text": {
+     "has": "Full input: The input buffer is at capacity"
+    }
+   }
+  }
+ ]
+}

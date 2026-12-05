@@ -1,0 +1,16 @@
+// Paid keep-awake banks (parity PK-04). Read by
+// crates/app/src/world/factory/keep_awake.rs.
+//
+// far_sleep_m:        machines farther than this (horizontal metres) from the
+//                     player sleep unless a keep-awake bank pays for them.
+//                     0 turns sleeping off: every machine runs everywhere.
+// range_m:            horizontal reach of one bank from its centre.
+// upkeep_per_machine: charge units a bank spends per factory tick for each
+//                     machine it keeps awake (4 units = 1 kJ).
+// awake_cap:          most far machines all banks together keep awake.
+(
+    far_sleep_m: 192.0,
+    range_m: 24.0,
+    upkeep_per_machine: 1,
+    awake_cap: 64,
+)

@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inc292f9cc",
+ "parity": [
+  "ENG-ARCH-INC292F9CC"
+ ],
+ "note": "chunk_memory adds dense_block_bytes, packed_saved_bytes, packed_to_dense_milli and by_lod bytes_per_mesh. Compile only; owner must record view 16/64 values, NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "cpu_bytes.by_packing.dense_block_bytes": {
+     "ge": 0
+    },
+    "cpu_bytes.by_packing.packed_saved_bytes": {
+     "ge": 0
+    },
+    "cpu_bytes.by_packing.packed_block_bytes": {
+     "le": 0
+    }
+   }
+  }
+ ]
+}

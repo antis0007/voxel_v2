@@ -1,12 +1,71 @@
 // Procedural music. Each piece is a seeded melody over a scale; the world seed
 // and a play counter pick the piece and its notes. Long silences between
-// pieces are intended. Moods: Day, Night, Underground, Combat.
+// pieces are intended. Moods: Day, Night, Underground, Combat, Building, Boss1-3.
+// `chords` gives a chord root per bar as a scale degree; `picking` adds a
+// fingerpicked pattern. Parts enter as play gets busier (see `Part` in
+// crates/audio/src/music.rs). `tune` is a written melody (see `PieceDef::tune`);
+// pieces without one are seeded. Measure and render with the `music_lab` example.
 // Scales are semitones above `root_hz`. `cargo test music_ron` checks the format.
 (
     first_gap_s: (40.0, 180.0),
     gap_s: (300.0, 900.0),
     combat_gap_s: 90.0,
+    main: Some("day_home_theme"),
     pieces: [
+        (
+            // Main theme, written for this game: warm fingerpicked guitar over a
+            // pad, unhurried, major with a lifted bridge. Mood reference only.
+            name: "day_home_theme",
+            moods: [Day, Building],
+            root_hz: 146.83,
+            scale: [0, 2, 4, 5, 7, 9, 11],
+            tempo_bpm: 88.0,
+            beats_per_bar: 4,
+            bars: 34,
+            density: 0.5,
+            span: 12,
+            melody: Guitar,
+            bass: Some(Pad),
+            chords: [0, 0, 0, 0, 3, 3, 5, 5, 4, 4, 0, 0, 3, 3, 5, 4, 0, 0, 3, 3, 1, 4, 3, 3, 1, 4, 0, 0, 3, 3, 5, 4, 0, 0],
+            picking: Some(Guitar),
+            subdivide: 2,
+            tune: "
+                ./8 |
+                ./8 |
+                ./2 2 4 5/2 4/2 |
+                2/3 1 0/4 |
+                ./2 4 5 7/2 5/2 |
+                4/6 ./2 |
+                ./2 2 4 5/2 7/2 |
+                8/2 7 5 4/4 |
+                2/2 4/2 5/2 4 2 |
+                1/6 ./2 |
+                ./2 2 4 5/2 4/2 |
+                2/3 1 0/4 |
+                ./2 4 5 7/2 5/2 |
+                4/6 ./2 |
+                ./2 2 4 5/2 7/2 |
+                9/3 8 7/2 5/2 |
+                4/2 5/2 2/2 1/2 |
+                0/8 |
+                5/3 4 5/2 7/2 |
+                8/4 7/2 5/2 |
+                3/3 2 3/2 5/2 |
+                4/6 ./2 |
+                5/3 4 5/2 9/2 |
+                8/3 7 5/2 4/2 |
+                3/2 4/2 5/2 6/2 |
+                7/6 ./2 |
+                ./2 2 4 5/2 4/2 |
+                2/3 1 0/4 |
+                ./2 4 5 7/2 5/2 |
+                4/6 ./2 |
+                ./2 2 4 5/2 7/2 |
+                9/3 8 7/2 5/2 |
+                4/2 5/2 2/2 1/2 |
+                0/8
+            ",
+        ),
         (
             name: "day_pentatonic",
             moods: [Day],
@@ -97,6 +156,237 @@
             span: 7,
             melody: Pluck,
             bass: Some(Pad),
+        ),
+        (
+            name: "boss_open",
+            moods: [Boss1],
+            root_hz: 164.81,
+            scale: [0, 2, 3, 5, 7, 8, 10],
+            tempo_bpm: 84.0,
+            beats_per_bar: 4,
+            bars: 8,
+            density: 0.6,
+            span: 7,
+            melody: Bell,
+            bass: Some(Pad),
+        ),
+        (
+            name: "boss_wounded",
+            moods: [Boss2],
+            root_hz: 164.81,
+            scale: [0, 1, 3, 5, 7, 8, 10],
+            tempo_bpm: 104.0,
+            beats_per_bar: 4,
+            bars: 8,
+            density: 0.75,
+            span: 8,
+            melody: Pluck,
+            bass: Some(Pad),
+        ),
+        (
+            name: "boss_last_stand",
+            moods: [Boss3],
+            root_hz: 164.81,
+            scale: [0, 1, 3, 5, 6, 8, 10],
+            tempo_bpm: 128.0,
+            beats_per_bar: 4,
+            bars: 8,
+            density: 0.9,
+            span: 9,
+            melody: Pluck,
+            bass: Some(Pad),
+        ),
+        (
+            name: "combat_drive_dorian",
+            moods: [Combat],
+            root_hz: 185.0,
+            scale: [0, 2, 3, 5, 7, 9, 10],
+            tempo_bpm: 100.0,
+            beats_per_bar: 4,
+            bars: 12,
+            density: 0.7,
+            span: 8,
+            melody: Pluck,
+            bass: Some(Pad),
+            chords: [0, 0, 6, 3],
+            picking: Some(Guitar),
+            subdivide: 2,
+        ),
+        (
+            name: "day_long_grass",
+            moods: [Day],
+            root_hz: 196.0,
+            scale: [0, 2, 4, 5, 7, 9, 11],
+            tempo_bpm: 80.0,
+            beats_per_bar: 4,
+            bars: 28,
+            density: 0.5,
+            span: 12,
+            melody: Guitar,
+            bass: Some(Pad),
+            chords: [0, 0, 0, 0, 3, 0, 5, 3, 4, 0, 3, 3, 0, 0, 1, 1, 4, 4, 0, 0, 3, 0, 5, 3, 4, 0, 0, 0],
+            picking: Some(Guitar),
+            subdivide: 2,
+            tune: "
+                ./8 |
+                ./8 |
+                2 4 5/2 4/2 2/2 |
+                4/3 2 1/2 0/2 |
+                5/2 7/3 5 4/2 |
+                2/4 ./4 |
+                2 4 5/2 7/2 5/2 |
+                5/3 4 3/2 2/2 |
+                1/2 2/2 4/2 1/2 |
+                0/6 ./2 |
+                7/3 5 7/2 8/2 |
+                9/2 8/2 7/2 5/2 |
+                4/3 5 4/2 2/2 |
+                4/4 ./4 |
+                5/3 7 8/2 7/2 |
+                5/2 3/2 5/4 |
+                4/2 6/2 8/2 6/2 |
+                8/6 ./2 |
+                2 4 5/2 4/2 2/2 |
+                4/3 2 1/2 0/2 |
+                5/2 7/3 5 4/2 |
+                2/4 ./4 |
+                2 4 5/2 7/2 5/2 |
+                5/3 4 3/2 2/2 |
+                1/2 2/2 4/2 1/2 |
+                0/8 |
+                ./8 |
+                ./8
+            ",
+        ),
+        (
+            name: "night_embers",
+            moods: [Night],
+            root_hz: 164.81,
+            scale: [0, 2, 3, 5, 7, 9, 10],
+            tempo_bpm: 63.0,
+            beats_per_bar: 3,
+            bars: 28,
+            density: 0.5,
+            span: 12,
+            melody: Guitar,
+            bass: Some(Pad),
+            chords: [0, 0, 0, 3, 0, 6, 0, 3, 6, 0, 3, 3, 0, 0, 6, 6, 4, 4, 0, 3, 0, 6, 0, 3, 6, 0, 0, 0],
+            picking: Some(Guitar),
+            subdivide: 2,
+            tune: "
+                ./6 |
+                ./6 |
+                4/3 2/3 |
+                3/2 5/2 7/2 |
+                4/4 2/2 |
+                1/3 3/3 |
+                4/3 2/3 |
+                3/2 5/2 7/2 |
+                8/3 6/3 |
+                7/4 ./2 |
+                10/3 7/3 |
+                9/2 8/2 7/2 |
+                4/3 7/3 |
+                9/4 ./2 |
+                8/2 6/2 8/2 |
+                10/3 8/3 |
+                8/2 6/2 4/2 |
+                6/4 ./2 |
+                4/3 2/3 |
+                3/2 5/2 7/2 |
+                4/4 2/2 |
+                1/3 3/3 |
+                4/3 2/3 |
+                3/2 5/2 7/2 |
+                8/3 6/3 |
+                7/6 |
+                ./6 |
+                ./6
+            ",
+        ),
+        (
+            name: "building_plumb_line",
+            moods: [Building],
+            root_hz: 174.61,
+            scale: [0, 2, 4, 5, 7, 9, 11],
+            tempo_bpm: 92.0,
+            beats_per_bar: 4,
+            bars: 28,
+            density: 0.5,
+            span: 12,
+            melody: Guitar,
+            bass: Some(Pad),
+            chords: [0, 0, 0, 5, 3, 4, 0, 5, 3, 0, 5, 5, 3, 3, 0, 0, 4, 4, 0, 5, 3, 4, 0, 5, 3, 0, 0, 0],
+            picking: Some(Guitar),
+            subdivide: 2,
+            tune: "
+                ./8 |
+                ./8 |
+                4 4 2 4 ./1 7/2 4 |
+                5/2 7 5 ./1 4 2/2 |
+                3 3 5 7 ./1 8/2 7 |
+                8/2 6/2 4/4 |
+                4 4 2 4 ./1 7/2 4 |
+                5/2 7 5 ./1 4 2/2 |
+                3 5 7 5 3/2 2/2 |
+                0/6 ./2 |
+                7/3 9 7/2 5/2 |
+                7/2 5/2 2/4 |
+                5/3 7 5/2 3/2 |
+                5/2 3/2 0/4 |
+                2 4 7/2 4 2 4/2 |
+                7/4 9/4 |
+                8/3 6 8/2 11/2 |
+                8/6 ./2 |
+                4 4 2 4 ./1 7/2 4 |
+                5/2 7 5 ./1 4 2/2 |
+                3 3 5 7 ./1 8/2 7 |
+                8/2 6/2 4/4 |
+                4 4 2 4 ./1 7/2 4 |
+                5/2 7 5 ./1 4 2/2 |
+                3 5 7 5 3/2 2/2 |
+                0/8 |
+                ./8 |
+                ./8
+            ",
+        ),
+        (
+            name: "underground_slow_water",
+            moods: [Underground],
+            root_hz: 146.83,
+            scale: [0, 2, 3, 5, 7, 8, 10],
+            tempo_bpm: 56.0,
+            beats_per_bar: 4,
+            bars: 20,
+            density: 0.5,
+            span: 12,
+            melody: Guitar,
+            bass: Some(Pad),
+            chords: [0, 0, 0, 5, 3, 0, 0, 5, 6, 0, 5, 6, 0, 0, 3, 6, 0, 0, 0, 0],
+            picking: Some(Guitar),
+            subdivide: 2,
+            tune: "
+                ./8 |
+                ./8 |
+                ./2 4/2 7/4 |
+                9/3 7 5/4 |
+                7/2 5/2 3/4 |
+                4/6 ./2 |
+                ./2 4/2 7/4 |
+                9/3 7 9/4 |
+                8/2 6/2 8/4 |
+                7/6 ./2 |
+                9/2 10/2 9/2 7/2 |
+                8/4 6/4 |
+                7/3 4 2/4 |
+                4/6 ./2 |
+                3/2 5/2 7/4 |
+                6/2 8/2 10/4 |
+                9/2 7/2 4/4 |
+                7/8 |
+                ./8 |
+                ./8
+            ",
         ),
     ],
 )

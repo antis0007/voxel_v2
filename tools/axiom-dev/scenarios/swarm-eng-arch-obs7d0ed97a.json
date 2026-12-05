@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs7d0ed97a",
+ "parity": [
+  "ENG-ARCH-OBS7D0ED97A"
+ ],
+ "note": "New read-only op crash_log (no request fields) -> {has_record,uptime_s,frames,profile,context}. Compiles; NOT run or measured here.",
+ "steps": [
+  {
+   "op": "crash_log",
+   "expect": {
+    "profile": "debug"
+   }
+  }
+ ]
+}

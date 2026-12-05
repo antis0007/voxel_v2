@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs7cceb9a2",
+ "parity": [
+  "ENG-ARCH-OBS7CCEB9A2"
+ ],
+ "note": "charge_probe gains barrel field; replies cannon_range_voxels, cannon_recoil_milli, cannon_recoil_clamped (min 12). Compiles; NOT measured. Does not fire a cannon.",
+ "steps": [
+  {
+   "op": "charge_probe",
+   "hold_s": 0.85,
+   "barrel": 6,
+   "expect": {
+    "cannon_recoil_clamped": {
+     "le": 12
+    }
+   }
+  }
+ ]
+}

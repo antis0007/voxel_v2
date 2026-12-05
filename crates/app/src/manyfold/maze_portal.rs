@@ -12,16 +12,38 @@ use glam::{DMat3, DQuat, DVec2, Vec3};
 
 const PAIR: u64 = 0x8200;
 
-pub fn shown(world: &World) -> Network {
+pub fn shown(world: &World, near_m: Vec3) -> Network {
     let mut network = world.portals.network().clone();
     network.portals.extend(pair(world));
     if world.world_type != WorldType::Manyfold {
         crate::world::portals::authored::append(world.world_type, &mut network);
+        if network.portals.len() + 2 <= crate::world::portals::MAX_PORTALS
+            && let Some(pair) = crate::world::portals::astral::pair(world, near_m)
+        {
+            network.portals.extend(pair);
+        }
     }
     network
 }
 
 pub fn step(world: &World, p: &mut Player, before: Vec3) {
+    if world.world_type == WorldType::Manyfold && engine_worldgen::manyfold::belfry::enabled(world.generator_version)
+        && p.pos.y * world.voxel_scale.meters() < 16.0 {
+        // Last-resort void recovery after mining away a catching shelf. Reuse
+        // the same player and carried weight; never clear the arrival edits.
+        let at = engine_worldgen::manyfold::belfry::ARRIVAL / world.voxel_scale.meters();
+        for rise in 0..16 {
+            let to = at + Vec3::Y * (rise as f32 / world.voxel_scale.meters());
+            if radial::clear_landing(world, p, to, Vec3::Y) {
+                p.pos = to;
+                p.precise_pos = to.as_dvec3();
+                p.vel = Vec3::ZERO;
+                p.gravity_frame = glam::Quat::IDENTITY;
+                p.movement.fall_speed = 0.0;
+                return;
+            }
+        }
+    }
     if p.manyfold_crossing != 0 {
         return;
     }
@@ -91,11 +113,22 @@ fn pair(world: &World) -> Vec<Portal> {
     active(world).unwrap_or_default()
 }
 
-fn active(world: &World) -> Option<Vec<Portal>> {
+pub(crate) fn active(world: &World) -> Option<Vec<Portal>> {
     if world.world_type != WorldType::Manyfold {
         return None;
     }
     let mut portals = Vec::new();
+    if engine_worldgen::manyfold::belfry::enabled(world.generator_version) {
+        for (index, fold) in engine_worldgen::manyfold::belfry::folds().into_iter().enumerate() {
+            if !belfry_frame_intact(world, fold.a) || !belfry_frame_intact(world, fold.b) { continue; }
+            let realm = gates::realm();
+            let forward = Portal { id: 0xB40300 + index as u64 * 2,
+                source: realm.clone(), destination: realm,
+                entrance: belfry_frame(fold.a), exit: belfry_frame(fold.b) };
+            portals.extend([forward.clone(), forward.reverse(forward.id + 1)]);
+        }
+        return Some(portals);
+    }
     if let Some((gallery, inside)) = engine_worldgen::manyfold::maze::mouths(world.generator_version) {
         let realm = gates::realm();
         let forward = Portal {
@@ -112,6 +145,43 @@ fn active(world: &World) -> Option<Vec<Portal>> {
         portals.extend_from_slice(authored);
     }
     Some(portals)
+}
+
+fn belfry_frame(mouth: engine_worldgen::manyfold::belfry::Mouth) -> Frame {
+    let right = mouth.up.cross(mouth.normal);
+    Frame { center: mouth.center.as_dvec3(),
+        rotation: DQuat::from_mat3(&DMat3::from_cols(right.as_dvec3(), mouth.up.as_dvec3(), mouth.normal.as_dvec3())),
+        half_size: DVec2::new(1.85, 1.6) }
+}
+
+fn belfry_frame_intact(world: &World, mouth: engine_worldgen::manyfold::belfry::Mouth) -> bool {
+    let right = mouth.up.cross(mouth.normal);
+    [-1.0, 1.0].into_iter().all(|side| {
+        let point = mouth.center + right * (side * 2.5) - mouth.up * 0.6;
+        world.get((point / world.voxel_scale.meters()).floor().as_ivec3()) == crate::world::BlockId::Limestone
+    })
+}
+
+/// The same fixed transforms carry a loose weight, including through the dry
+/// quarter turn. Its radius and destination clearance are checked before commit.
+pub fn weight_transit(world: &World, from: Vec3, to: Vec3, velocity: Vec3) -> super::weave::WeightTransit {
+    use super::weave::WeightTransit;
+    if !engine_worldgen::manyfold::belfry::enabled(world.generator_version) { return WeightTransit::None; }
+    let Some(portals) = active(world) else { return WeightTransit::None };
+    let hit = portals.into_iter().filter_map(|portal| portal.intersect(from.as_dvec3(), to.as_dvec3(),
+        DVec2::splat(0.22)).map(|t| (portal, t))).min_by(|a,b| a.1.total_cmp(&b.1));
+    let Some((portal, t)) = hit else { return WeightTransit::None };
+    let entry = from.lerp(to, t as f32);
+    let scale = world.voxel_scale.meters();
+    let end = portal.point(to.as_dvec3()).as_vec3();
+    let start = portal.point(entry.as_dvec3()).as_vec3();
+    for i in 0..=4 {
+        let p = start.lerp(end, i as f32 / 4.0);
+        if crate::world::collides_world(world, (p - Vec3::splat(0.2)) / scale, (p + Vec3::splat(0.2)) / scale) {
+            return WeightTransit::Blocked;
+        }
+    }
+    WeightTransit::Crossed(end, portal.vector(velocity.as_dvec3()).as_vec3())
 }
 
 fn frame(mouth: &engine_worldgen::manyfold::maze::Mouth, face_into_maze: bool) -> Frame {

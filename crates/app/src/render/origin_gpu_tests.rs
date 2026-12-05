@@ -133,7 +133,8 @@ fn gpu_draw_offset_first_instance() {
         label: Some("draw offset contract"),
         source: wgpu::ShaderSource::Wgsl(crate::shader_sources::SHADOW_SHADER.into()),
     });
-    let renderer = ShadowRenderer::new(&device, &shader, None);
+    let atlas = crate::render::foliage_atlas::Atlas::new(&device, &queue);
+    let renderer = ShadowRenderer::new(&device, &shader, &atlas, None);
     let mut offsets = DrawOffsets::default();
     offsets.begin_frame(DrawTransform::IDENTITY);
     assert_eq!(offsets.slot(IVec3::X, || transform(8.0)), 1);

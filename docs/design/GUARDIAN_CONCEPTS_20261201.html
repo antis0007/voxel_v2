@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Axiom guardians: concept sheets (2026-12-01)</title>
+<style>
+:root{--bg:#121418;--panel:#1a1d23;--ink:#e6e2d8;--dim:#aaa598;--line:#2c3038;--amber:#e8a24a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,Segoe UI,system-ui,sans-serif}
+main{max-width:1440px;margin:0 auto;padding:48px 40px 96px;display:flex;flex-direction:column;gap:72px}
+h1{font:700 56px/1.05 "Space Grotesk",Segoe UI,sans-serif;margin:0}
+h2{font:700 36px/1.1 "Space Grotesk",Segoe UI,sans-serif;margin:0}
+h3{font:700 19px/1.2 "Space Grotesk",Segoe UI,sans-serif;margin:0}
+.kicker{font:600 13px/1 Consolas,"IBM Plex Mono",monospace;letter-spacing:3px;text-transform:uppercase}
+.dim{color:var(--dim)}
+section{display:flex;flex-direction:column;gap:24px}
+.head{display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line);padding-bottom:16px}
+.views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.views figure,.card{margin:0;background:var(--panel);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:10px}
+figcaption{font-size:14px;color:var(--dim)}
+figcaption b{color:var(--ink)}
+svg{width:100%;height:auto;display:block}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+ul{margin:0;padding-left:18px}
+li{margin:4px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:600}
+.tag{display:inline-block;font:600 12px/1 Consolas,monospace;padding:4px 8px;border-radius:4px;background:#262a32;color:var(--dim)}
+@media (max-width:900px){.views,.cols{grid-template-columns:repeat(2,minmax(0,1fr))}.cols2{grid-template-columns:1fr}h1{font-size:38px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+    <linearGradient id="stone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#77716a"/><stop offset="1" stop-color="#4a4641"/></linearGradient>
+    <linearGradient id="bone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e7dfcc"/><stop offset="1" stop-color="#a99f8a"/></linearGradient>
+    <linearGradient id="brick" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a3f2c"/><stop offset="1" stop-color="#4f2219"/></linearGradient>
+    <linearGradient id="iron" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5560"/><stop offset="1" stop-color="#2a2f36"/></linearGradient>
+    <radialGradient id="ember"><stop offset="0" stop-color="#fff1c2"/><stop offset=".35" stop-color="#ffab3d"/><stop offset="1" stop-color="#ff6a1a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="teal"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#8ff0de"/><stop offset="1" stop-color="#3fbfae" stop-opacity="0"/></radialGradient>
+    <radialGradient id="violet"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#c9a8ff"/><stop offset="1" stop-color="#8a5cf0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="ice"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#9fd2ff"/><stop offset="1" stop-color="#4a8fe0" stop-opacity="0"/></radialGradient>
+    <pattern id="tiles" width="16" height="10" patternUnits="userSpaceOnUse"><rect width="16" height="10" fill="url(#brick)"/><path d="M0 9.5H16M8 0V5M0 5H16M0 5V10M16 5V10" stroke="#2c130d" stroke-width="1"/></pattern>
+  </defs>
+</svg>
+<main>
+
+<!-- ============ DIRECTION ============ -->
+<section>
+  <div class="head">
+    <div class="kicker" style="color:var(--amber)">Axiom · guardian pass · design only, no code</div>
+    <h1>One idea per silhouette.</h1>
+    <p class="dim" style="margin:0;max-width:980px;font-size:18px">These are concepts for the next guardian redesigns. Each one is built from the same engine parts as the new Glassweaver (box rods, crossed-prism gems, plates, glow veins). Each has a single shape you can name from 30 m away, and its weak point is drawn on the body where the player can see it. The fights stay as the code already plays them: these sheets change looks, not rules. Every name used is already in the game.</p>
+  </div>
+  <div class="cols">
+    <div class="card"><span class="kicker" style="color:var(--amber)">01 · Reads at 30 m</span><span class="dim">One nameable shape each: boulder hunch, lantern on stilts, kiln saint, hanging armillary, tablet monk, foundry crane. Check by rendering a black silhouette from eight angles.</span></div>
+    <div class="card"><span class="kicker" style="color:var(--amber)">02 · Weak point is drawn</span><span class="dim">Cores glow through real gaps in the armour. The Colossus core opens on its back during slam recovery, and the Walker lens shows through its shutters. The player learns the fight by looking.</span></div>
+    <div class="card"><span class="kicker" style="color:var(--amber)">03 · One telegraph language</span><span class="dim">Asleep is dark. Idle glows at about 0.6, and a charge ramps toward about 3.8. At the lock everything flashes white, then goes dark: that is the cue to sidestep. Stunned glows at about 0.1. Each creature keeps its own hue.</span></div>
+    <div class="card"><span class="kicker" style="color:var(--amber)">04 · Built from parts</span><span class="dim">Box rods (24 vertices) instead of round beams (96). Gems are 3 crossed prisms, plus plates, studs and glow veins. Budget: about 1.5k vertices for a field foe and about 4k for a boss.</span></div>
+    <div class="card"><span class="kicker" style="color:var(--amber)">05 · Damage shows</span><span class="dim">Armour plates crack at half health and fall off as real blocks below a third, the same way the Colossus already throws torn-up ground.</span></div>
+    <div class="card"><span class="kicker" style="color:var(--amber)">06 · Menace = proportion</span><span class="dim">Heads sit low, below the shoulder line. Reach is longer than the body. Light comes from inside, and faces don't read as friendly. No smiles: every eye arc is a scowl, the lesson from the Glassweaver's second iteration.</span></div>
+  </div>
+</section>
+
+<!-- ============ COLOSSUS ============ -->
+<section>
+  <div class="head">
+    <div class="kicker" style="color:#ff9a3d">Kind 61 · Stone Colossus · 3.4 m · windup 1.25 s</div>
+    <h2>Boulder hunch: a hill that stood up.</h2>
+    <p class="dim" style="margin:0;max-width:980px">It sleeps as a pile of boulders and wakes when approached or struck. The body is armoured; only the slam's recovery exposes the core on its back. At range it tears a chunk of ground loose and throws it. The design leans on that: its fists <b style="color:var(--ink)">are</b> ground, and the core is a furnace you can see through the cracks.</p>
+  </div>
+  <div class="views">
+    <figure>
+      <svg viewBox="0 0 360 380" role="img" aria-label="Colossus front view: hunched boulder body, sunken head with one ember slit, long arms ending in slabs of earth">
+        <rect x="0" y="352" width="360" height="28" fill="#23262c"/>
+        <rect x="112" y="262" width="52" height="92" fill="url(#stone)"/><rect x="198" y="262" width="52" height="92" fill="url(#stone)"/>
+        <rect x="104" y="334" width="66" height="20" fill="#3d3a36"/><rect x="192" y="334" width="66" height="20" fill="#3d3a36"/>
+        <polygon points="72,132 288,132 318,196 280,282 82,282 42,196" fill="url(#stone)"/>
+        <polyline points="120,170 140,205 128,240 150,270" fill="none" stroke="#ff8a2a" stroke-width="2.5" filter="url(#glow)" opacity=".85"/>
+        <polyline points="240,165 222,200 238,236 216,268" fill="none" stroke="#ff8a2a" stroke-width="2.5" filter="url(#glow)" opacity=".85"/>
+        <rect x="20" y="96" width="104" height="84" rx="6" fill="#6d6760" transform="rotate(-8 72 138)"/>
+        <rect x="236" y="96" width="104" height="84" rx="6" fill="#6d6760" transform="rotate(8 288 138)"/>
+        <rect x="24" y="92" width="96" height="12" fill="#4f6b3a" transform="rotate(-8 72 138)"/><rect x="240" y="92" width="96" height="12" fill="#4f6b3a" transform="rotate(8 288 138)"/>
+        <rect x="18" y="178" width="58" height="104" fill="#5f5a54"/><rect x="284" y="178" width="58" height="104" fill="#5f5a54"/>
+        <polyline points="48,186 40,226 52,262" fill="none" stroke="#ff8a2a" stroke-width="2" filter="url(#glow)"/>
+        <polyline points="312,186 320,226 308,262" fill="none" stroke="#ff8a2a" stroke-width="2" filter="url(#glow)"/>
+        <rect x="2" y="282" width="92" height="66" fill="#6b5a3e"/><rect x="2" y="282" width="92" height="12" fill="#5d7d3a"/>
+        <rect x="266" y="282" width="92" height="66" fill="#6b5a3e"/><rect x="266" y="282" width="92" height="12" fill="#5d7d3a"/>
+        <rect x="10" y="306" width="18" height="14" fill="#7d7c78"/><rect x="58" y="320" width="22" height="16" fill="#7d7c78"/><rect x="300" y="310" width="20" height="16" fill="#7d7c78"/>
+        <rect x="146" y="142" width="68" height="54" fill="#55504a"/>
+        <rect x="136" y="132" width="88" height="20" fill="#3a3632"/>
+        <rect x="158" y="166" width="44" height="7" fill="#ffb85a" filter="url(#glow)"/>
+        <circle cx="180" cy="169" r="26" fill="url(#ember)" opacity=".35"/>
+      </svg>
+      <figcaption><b>Front.</b> The head sits below the shoulder boulders, and one ember slit hides under a heavy brow. The arms reach past the knees. The fists are slabs of the ground it slept in.</figcaption>
+    </figure>
+    <figure>
+      <svg viewBox="0 0 360 380" role="img" aria-label="Colossus side view: deep forward hunch, basalt column spine on the back with ember gaps">
+        <rect x="0" y="352" width="360" height="28" fill="#23262c"/>
+        <rect x="160" y="262" width="56" height="92" fill="url(#stone)"/>
+        <polygon points="96,150 230,104 292,150 290,262 140,282 78,220" fill="url(#stone)"/>
+        <g fill="#47433e" stroke="#1b1a18" stroke-width="2">
+          <rect x="232" y="100" width="22" height="70" transform="rotate(20 243 135)"/>
+          <rect x="256" y="124" width="22" height="70" transform="rotate(28 267 159)"/>
+          <rect x="272" y="160" width="22" height="70" transform="rotate(34 283 195)"/>
+          <rect x="276" y="200" width="20" height="58" transform="rotate(40 286 229)"/>
+        </g>
+        <polyline points="254,130 272,160 284,196 288,232" fill="none" stroke="#ff8a2a" stroke-width="3" filter="url(#glow)"/>
+        <rect x="70" y="150" width="46" height="40" fill="#55504a"/><rect x="62" y="142" width="60" height="16" fill="#3a3632"/>
+        <rect x="64" y="166" width="12" height="6" fill="#ffb85a" filter="url(#glow)"/>
+        <polygon points="120,170 96,276 140,286 150,190" fill="#5f5a54"/>
+        <rect x="70" y="276" width="96" height="70" fill="#6b5a3e"/><rect x="70" y="276" width="96" height="12" fill="#5d7d3a"/>
+      </svg>
+      <figcaption><b>Side.</b> A deep forward hunch with the head well ahead of the hips. The back is a ridge of tilted basalt columns, and ember light leaks between them, hinting where the weak point is.</figcaption>
+    </figure>
+    <figure>
+      <svg viewBox="0 0 360 380" role="img" aria-label="Colossus back view during slam recovery: columns splayed open exposing a bright core">
+        <rect x="0" y="352" width="360" height="28" fill="#23262c"/>
+        <rect x="112" y="262" width="52" height="92" fill="url(#stone)"/><rect x="198" y="262" width="52" height="92" fill="url(#stone)"/>
+        <polygon points="72,132 288,132 318,196 280,282 82,282 42,196" fill="url(#stone)"/>
+        <circle cx="180" cy="200" r="70" fill="url(#ember)"/>
+        <circle cx="180" cy="200" r="22" fill="#fff4d0" filter="url(#glow)"/>
+        <g fill="#47433e" stroke="#1b1a18" stroke-width="2">
+          <rect x="104" y="128" width="24" height="96" transform="rotate(-28 116 176)"/>
+          <rect x="232" y="128" width="24" height="96" transform="rotate(28 244 176)"/>
+          <rect x="120" y="214" width="22" height="70" transform="rotate(-50 131 249)"/>
+          <rect x="218" y="214" width="22" height="70" transform="rotate(50 229 249)"/>
+        </g>
+        <path d="M180 120 l-8 14 h16z" fill="#3a3632"/>
+      </svg>
+      <figcaption><b>Back, during recovery.</b> The spine columns swing open like a split geode, and the core blazes white-orange. Seen from behind, the opening is the reward for dodging the slam.</figcaption>
+    </figure>
+    <figure>
+      <svg viewBox="0 0 360 380" role="img" aria-label="Colossus asleep: a mossy boulder pile with faint ember cracks">
+        <rect x="0" y="352" width="360" height="28" fill="#23262c"/>
+        <rect x="70" y="250" width="120" height="104" rx="10" fill="#615b55"/>
+        <rect x="160" y="220" width="140" height="134" rx="10" fill="#6d6760"/>
+        <rect x="40" y="300" width="80" height="54" rx="8" fill="#57524c"/>
+        <rect x="250" y="300" width="80" height="54" rx="8" fill="#57524c"/>
+        <rect x="160" y="214" width="140" height="14" fill="#4f6b3a"/><rect x="70" y="244" width="120" height="12" fill="#4f6b3a"/>
+        <polyline points="180,250 196,280 186,316" fill="none" stroke="#ff8a2a" stroke-width="2" opacity=".55" filter="url(#glow)"/>
+        <polyline points="110,280 124,310" fill="none" stroke="#ff8a2a" stroke-width="2" opacity=".45" filter="url(#glow)"/>
+        <rect x="214" y="268" width="26" height="5" fill="#ffb85a" opacity=".4"/>
+      </svg>
+      <figcaption><b>Asleep.</b> A pile of boulders with moss caps. Faint ember cracks breathe slowly (about 4 s). One dim slit is the only clue that it's a creature.</figcaption>
+    </figure>
+  </div>
+  <div class="cols2">
+    <div class="card"><h3>Telegraphs</h3><ul class="dim">
+      <li><b style="color:var(--ink)">Raise fists (1.25 s):</b> glow veins run from the shoulders down to the fists, and the slit brightens. Dust pours off the fist slabs.</li>
+      <li><b style="color:var(--ink)">Slam lock:</b> the veins flash white, then go dark. A ring of cracks marks the impact spot before damage lands.</li>
+      <li><b style="color:var(--ink)">Throw:</b> both fists dig into the dirt, then the real torn-up chunk rises overhead. Its underside shows roots and stone layers, so the player can see it is real ground.</li>
+      <li><b style="color:var(--ink)">Wake:</b> the boulders roll into place as limbs, and the moss slides off in clumps.</li>
+    </ul></div>
+    <div class="card"><h3>Parts and budget</h3><table>
+      <tr><th>Part</th><th>Build</th><th>~verts</th></tr>
+      <tr><td>Torso, shoulders, head</td><td>9 stone boxes, slight rotations</td><td>216</td></tr>
+      <tr><td>Spine columns</td><td>8 hinged boxes, open on recovery</td><td>192</td></tr>
+      <tr><td>Arms, legs</td><td>10 boxes</td><td>240</td></tr>
+      <tr><td>Fist slabs</td><td>2×3 boxes, colours sampled from the ground under its spawn</td><td>144</td></tr>
+      <tr><td>Glow veins, slit, core</td><td>14 kind-40 rods + 1 gem</td><td>408</td></tr>
+      <tr><td>Moss caps, pebbles</td><td>8 boxes (rank 3, dropped far)</td><td>192</td></tr>
+      <tr><th>Total</th><th></th><th>~1.4k</th></tr>
+    </table></div>
+  </div>
+</section>
+
+<!-- ============ WALKER ============ -->
+<section>
+  <div class="head">
+    <div class="kicker" style="color:#8ff0de">Kind 62 · Ruin Walker · 3.0 m · beam range 36 m · windup 2.0 s</div>
+    <h2>A watch-lantern on stilts.</h2>
+    <p class="dim" style="margin:0;max-width:980px">It keeps its distance and charges a beam. The sight line tracks until half a second before release, then locks, so a sidestep beats it, and enough damage during the charge breaks it. The current six-legged dome sentry is too close to an existing game's guardian. This redesign keeps six legs for gameplay but changes the idea: a <b style="color:var(--ink)">tall hexagonal lantern on reverse-kneed stilts</b>. The beam lens lives inside, behind rotating shutters, so the charge and lock read as shutters opening and snapping shut.</p>
+  </div>
+  <div class="views">
+    <figure style="grid-column:span 2">
+      <svg viewBox="0 0 720 440" role="img" aria-label="Ruin Walker front: hexagonal lantern body with slatted shutters and a glowing lens, on six tall stilt legs with reverse knees">
+        <rect x="0" y="410" width="720" height="30" fill="#23262c"/>
+        <g stroke="#2b2f36" stroke-width="12" stroke-linecap="square" fill="none">
+          <polyline points="320,220 230,110 160,404"/><polyline points="400,220 490,110 560,404"/>
+        </g>
+        <g stroke="#3d434c" stroke-width="14" stroke-linecap="square" fill="none">
+          <polyline points="320,230 180,130 90,404"/><polyline points="400,230 540,130 630,404"/>
+          <polyline points="336,236 290,150 250,404"/><polyline points="384,236 430,150 470,404"/>
+        </g>
+        <g fill="#8ff0de" filter="url(#glow)"><rect x="176" y="124" width="10" height="10"/><rect x="534" y="124" width="10" height="10"/><rect x="286" y="144" width="8" height="8"/><rect x="426" y="144" width="8" height="8"/></g>
+        <g fill="#596069"><polygon points="80,404 100,404 96,380 84,380"/><polygon points="620,404 640,404 636,380 624,380"/><polygon points="240,404 260,404 256,384 244,384"/><polygon points="460,404 480,404 476,384 464,384"/></g>
+        <polygon points="300,70 420,70 448,104 448,236 420,262 300,262 272,236 272,104" fill="url(#iron)" stroke="#16181c" stroke-width="3"/>
+        <polygon points="300,70 360,14 420,70" fill="#3d434c"/><polygon points="352,24 368,24 364,2 356,2" fill="#596069"/>
+        <polygon points="388,40 420,70 404,70" fill="#23262c"/>
+        <circle cx="360" cy="168" r="78" fill="url(#teal)"/>
+        <circle cx="360" cy="168" r="24" fill="#eafffb" filter="url(#glow)"/>
+        <g fill="#2b2f36" stroke="#16181c" stroke-width="2">
+          <rect x="286" y="96" width="16" height="148"/><rect x="310" y="96" width="16" height="148" transform="rotate(-18 318 170)"/>
+          <rect x="394" y="96" width="16" height="148" transform="rotate(18 402 170)"/><rect x="418" y="96" width="16" height="148"/>
+        </g>
+        <g stroke="#596069" stroke-width="3"><line x1="272" y1="104" x2="448" y2="104"/><line x1="272" y1="236" x2="448" y2="236"/></g>
+        <g stroke="#7a8089" stroke-width="2"><line x1="320" y1="262" x2="316" y2="300"/><line x1="360" y1="262" x2="360" y2="314"/><line x1="400" y1="262" x2="404" y2="296"/></g>
+        <rect x="350" y="312" width="20" height="16" fill="#596069"/><rect x="309" y="298" width="14" height="12" fill="#596069"/><rect x="398" y="294" width="14" height="12" fill="#596069"/>
+      </svg>
+      <figcaption><b>Front, charging.</b> The middle shutters rotate open, and the lens grows from a teal point to a white core. Broken cage weights swing beneath it. The knee lights match the lens, so the player can read the creature's state from below.</figcaption>
+    </figure>
+    <figure style="grid-column:span 2">
+      <svg viewBox="0 0 720 440" role="img" aria-label="Walker charge sequence in four panels: idle, charging, locked, broken">
+        <g font-family="Consolas,monospace" font-size="16" fill="#aaa598">
+          <text x="90" y="420" text-anchor="middle">IDLE</text><text x="270" y="420" text-anchor="middle">CHARGE</text><text x="450" y="420" text-anchor="middle">LOCK −0.5 s</text><text x="630" y="420" text-anchor="middle">BROKEN</text>
+        </g>
+        <g transform="translate(30,60)">
+          <polygon points="30,20 90,20 106,40 106,240 90,260 30,260 14,240 14,40" fill="url(#iron)"/>
+          <g fill="#2b2f36"><rect x="18" y="40" width="20" height="200"/><rect x="40" y="40" width="20" height="200"/><rect x="62" y="40" width="20" height="200"/><rect x="84" y="40" width="20" height="200"/></g>
+          <rect x="58" y="130" width="4" height="20" fill="#8ff0de" opacity=".6"/>
+        </g>
+        <g transform="translate(210,60)">
+          <polygon points="30,20 90,20 106,40 106,240 90,260 30,260 14,240 14,40" fill="url(#iron)"/>
+          <circle cx="60" cy="140" r="60" fill="url(#teal)"/>
+          <g fill="#2b2f36"><rect x="18" y="40" width="14" height="200"/><rect x="88" y="40" width="14" height="200"/></g>
+          <g fill="none" stroke="#8ff0de" stroke-width="2" opacity=".8"><ellipse cx="60" cy="300" rx="50" ry="10"/><ellipse cx="60" cy="320" rx="70" ry="13" opacity=".6"/></g>
+        </g>
+        <g transform="translate(390,60)">
+          <polygon points="30,20 90,20 106,40 106,240 90,260 30,260 14,240 14,40" fill="url(#iron)"/>
+          <g fill="#2b2f36"><rect x="18" y="40" width="40" height="200"/><rect x="64" y="40" width="40" height="200"/></g>
+          <rect x="58" y="40" width="6" height="200" fill="#ffffff" filter="url(#glow)"/>
+          <line x1="61" y1="140" x2="170" y2="120" stroke="#ffffff" stroke-width="2" stroke-dasharray="6 6"/>
+        </g>
+        <g transform="translate(570,60)">
+          <polygon points="30,20 90,20 106,40 106,240 90,260 30,260 14,240 14,40" fill="#2a2f36"/>
+          <circle cx="60" cy="140" r="16" fill="#3c6b64"/>
+          <g fill="#2b2f36"><rect x="18" y="40" width="20" height="200" transform="rotate(14 28 140)"/><rect x="0" y="282" width="40" height="12" transform="rotate(-10 20 288)"/><rect x="70" y="290" width="44" height="12" transform="rotate(8 92 296)"/></g>
+          <g stroke="#ffd36a" stroke-width="2" fill="none"><polyline points="60,124 70,110 64,100"/><polyline points="52,150 40,162"/></g>
+        </g>
+      </svg>
+      <figcaption><b>The telegraph is a mechanism.</b> While it tracks, the shutters are open. At the lock they snap shut to one bright vertical slit, so the line is set and the player should sidestep now. Enough damage during the charge blows the shutters off; the lens cracks and sparks, and the beam can't fire.</figcaption>
+    </figure>
+  </div>
+  <div class="cols2">
+    <div class="card"><h3>Why it's original</h3><ul class="dim">
+      <li>Vertical, architectural body (a lantern), not a dome. The danger sits <i>inside</i> a cage, not in one exposed eye.</li>
+      <li>Stilts with reverse knees, not tentacle legs, so its gait reads like a heron or a wading bird.</li>
+      <li>The shutter mechanism tells the player the lock state without needing a laser-sight colour change.</li>
+    </ul></div>
+    <div class="card"><h3>Parts and budget</h3><table>
+      <tr><th>Part</th><th>Build</th><th>~verts</th></tr>
+      <tr><td>Hex lantern hull, roof, spire</td><td>12 iron boxes</td><td>288</td></tr>
+      <tr><td>Shutters</td><td>6 boxes, angle driven by charge</td><td>144</td></tr>
+      <tr><td>Lens</td><td>gem + orb, kind 40 core</td><td>~300</td></tr>
+      <tr><td>Legs</td><td>6 × (2 rods + foot + knee light)</td><td>576</td></tr>
+      <tr><td>Hanging weights</td><td>3 rods + 3 boxes, swing</td><td>144</td></tr>
+      <tr><th>Total</th><th></th><th>~1.45k</th></tr>
+    </table></div>
+  </div>
+</section>
+
+<!-- ============ HALL WARDENS ============ -->
+<section>
+  <div class="head">
+    <div class="kicker" style="color:#ffb35a">Kinds 46 / 47 · Hall Wardens · bosses that open a dimension</div>
+    <h2>Furnace Saint and Chain Astronomer.</h2>
+    <p class="dim" style="margin:0;max-width:980px">Today each one is two boxes. In the code, heat yields to water and the beam yields to a pillar or a broken ring. The designs make those rules visible: the Saint is a kiln you can put out, and the Astronomer's rings are parts you can see and break.</p>
+  </div>
+  <div class="views">
+    <figure style="grid-column:span 2">
+      <svg viewBox="0 0 720 460" role="img" aria-label="Furnace Saint lit and doused: a robed kiln figure with a furnace mouth in its chest, a crown of flue pipes, censers on chains; doused version grey with steam">
+        <rect x="0" y="430" width="720" height="30" fill="#23262c"/>
+        <g>
+          <g fill="#3a3632"><rect x="142" y="40" width="16" height="90"/><rect x="166" y="20" width="18" height="110"/><rect x="194" y="10" width="20" height="120"/><rect x="224" y="20" width="18" height="110"/><rect x="250" y="40" width="16" height="90"/></g>
+          <g fill="#ffb35a" filter="url(#glow)"><rect x="142" y="36" width="16" height="6"/><rect x="166" y="16" width="18" height="6"/><rect x="194" y="6" width="20" height="6"/><rect x="224" y="16" width="18" height="6"/><rect x="250" y="36" width="16" height="6"/></g>
+          <polygon points="150,150 254,150 300,424 104,424" fill="url(#tiles)"/>
+          <polygon points="150,150 254,150 262,190 142,190" fill="#c7a052"/>
+          <rect x="176" y="100" width="52" height="56" fill="#4f2219"/><rect x="168" y="94" width="68" height="20" fill="#c7a052"/>
+          <polygon points="184,128 196,122 196,128" fill="#ffd27a"/><polygon points="220,128 208,122 208,128" fill="#ffd27a"/>
+          <path d="M168 330 V240 A34 34 0 0 1 236 240 V330 Z" fill="#1a0c08"/>
+          <path d="M174 330 V244 A28 28 0 0 1 230 244 V330 Z" fill="url(#ember)"/>
+          <rect x="164" y="330" width="76" height="12" fill="#c7a052"/>
+          <rect x="96" y="196" width="40" height="120" fill="url(#brick)" transform="rotate(10 116 256)"/><rect x="268" y="196" width="40" height="120" fill="url(#brick)" transform="rotate(-10 288 256)"/>
+          <line x1="96" y1="316" x2="80" y2="372" stroke="#8a8578" stroke-width="2"/><line x1="308" y1="316" x2="326" y2="372" stroke="#8a8578" stroke-width="2"/>
+          <rect x="66" y="372" width="28" height="30" fill="#c7a052"/><rect x="312" y="372" width="28" height="30" fill="#c7a052"/>
+          <circle cx="80" cy="388" r="22" fill="url(#ember)"/><circle cx="326" cy="388" r="22" fill="url(#ember)"/>
+        </g>
+        <g transform="translate(360,0)">
+          <g fill="#3d3b39"><rect x="142" y="40" width="16" height="90"/><rect x="166" y="20" width="18" height="110"/><rect x="194" y="10" width="20" height="120"/><rect x="224" y="20" width="18" height="110"/><rect x="250" y="40" width="16" height="90"/></g>
+          <g fill="#c9d2da" opacity=".35" filter="url(#soft)"><circle cx="204" cy="10" r="30"/><circle cx="176" cy="0" r="22"/><circle cx="232" cy="4" r="24"/><circle cx="204" cy="250" r="40"/></g>
+          <polygon points="150,150 254,150 300,424 104,424" fill="#575250"/>
+          <g stroke="#3a3735" stroke-width="1" opacity=".7"><path d="M120 300 H284 M126 260 H278 M114 340 H290 M108 380 H296"/></g>
+          <polygon points="150,150 254,150 262,190 142,190" fill="#7c7466"/>
+          <rect x="176" y="100" width="52" height="56" fill="#3a3735"/><rect x="168" y="94" width="68" height="20" fill="#7c7466"/>
+          <path d="M168 330 V240 A34 34 0 0 1 236 240 V330 Z" fill="#141414"/>
+          <rect x="196" y="270" width="12" height="12" fill="#ff7a2a" filter="url(#glow)"/>
+          <rect x="164" y="330" width="76" height="12" fill="#7c7466"/>
+          <rect x="96" y="196" width="40" height="120" fill="#4a4644" transform="rotate(22 116 256)"/><rect x="268" y="196" width="40" height="120" fill="#4a4644" transform="rotate(-22 288 256)"/>
+          <g fill="#6f8ea8" opacity=".8"><rect x="120" y="420" width="160" height="6"/></g>
+        </g>
+        <g font-family="Consolas,monospace" font-size="15" fill="#aaa598"><text x="204" y="452" text-anchor="middle">LIT</text><text x="564" y="452" text-anchor="middle">DOUSED: CORE EXPOSED</text></g>
+      </svg>
+      <figcaption><b>Furnace Saint.</b> A robed kiln: tiled brick robe, gilded trim, a crown of flue pipes in place of a halo, and censers swinging on chains. Its chest is an open furnace mouth. Water turns the tiles grey and sends steam out of the flues, and the furnace drops to one ember: the core, now open to attack.</figcaption>
+    </figure>
+    <figure style="grid-column:span 2">
+      <svg viewBox="0 0 720 460" role="img" aria-label="Chain Astronomer: hangs from four chains, a body of nested armillary rings around a gem core, a lens head on a long neck; second view shows a broken ring and the beam blocked by a pillar">
+        <rect x="0" y="430" width="720" height="30" fill="#23262c"/>
+        <g stroke="#7a8089" stroke-width="2" stroke-dasharray="5 3"><line x1="120" y1="0" x2="168" y2="150"/><line x1="290" y1="0" x2="242" y2="150"/><line x1="160" y1="0" x2="186" y2="130"/><line x1="250" y1="0" x2="224" y2="130"/></g>
+        <circle cx="205" cy="230" r="90" fill="url(#ice)" opacity=".35"/>
+        <g fill="none" stroke-width="7">
+          <ellipse cx="205" cy="230" rx="110" ry="38" stroke="#b49a5a" transform="rotate(-18 205 230)"/>
+          <ellipse cx="205" cy="230" rx="96" ry="96" stroke="#8f7a46"/>
+          <ellipse cx="205" cy="230" rx="40" ry="100" stroke="#c7a052" transform="rotate(24 205 230)"/>
+        </g>
+        <g transform="translate(205 230)"><rect x="-22" y="-22" width="44" height="44" fill="#9fd2ff" transform="rotate(45)"/><rect x="-14" y="-28" width="28" height="56" fill="#cfe8ff" opacity=".8"/><circle r="10" fill="#fff" filter="url(#glow)"/></g>
+        <rect x="199" y="78" width="12" height="62" fill="#596069"/>
+        <rect x="181" y="54" width="48" height="30" fill="#3d434c"/><circle cx="205" cy="69" r="12" fill="#e8f4ff" filter="url(#glow)"/>
+        <g fill="#596069"><rect x="196" y="330" width="18" height="40"/><polygon points="190,370 220,370 205,404"/><rect x="160" y="320" width="10" height="30"/><rect x="240" y="320" width="10" height="30"/></g>
+        <g transform="translate(360,0)">
+          <g stroke="#7a8089" stroke-width="2" stroke-dasharray="5 3"><line x1="120" y1="0" x2="168" y2="150"/><line x1="290" y1="0" x2="242" y2="150"/></g>
+          <g fill="none" stroke-width="7">
+            <path d="M101 262 A110 38 -18 0 1 205 192" stroke="#b49a5a" transform="rotate(-18 205 230)"/>
+            <ellipse cx="205" cy="230" rx="96" ry="96" stroke="#8f7a46"/>
+          </g>
+          <g fill="#b49a5a"><rect x="250" y="390" width="40" height="8" transform="rotate(14 270 394)"/><rect x="300" y="404" width="30" height="8" transform="rotate(-8 315 408)"/></g>
+          <g transform="translate(205 230)"><rect x="-22" y="-22" width="44" height="44" fill="#9fd2ff" transform="rotate(45)"/><circle r="10" fill="#fff" filter="url(#glow)"/></g>
+          <rect x="181" y="54" width="48" height="30" fill="#3d434c"/><circle cx="205" cy="69" r="12" fill="#e8f4ff" filter="url(#glow)"/>
+          <line x1="229" y1="69" x2="318" y2="150" stroke="#e8f4ff" stroke-width="4" filter="url(#glow)"/>
+          <rect x="318" y="110" width="36" height="320" fill="#4b4741"/><rect x="314" y="104" width="44" height="14" fill="#5d5851"/>
+        </g>
+        <g font-family="Consolas,monospace" font-size="15" fill="#aaa598"><text x="205" y="452" text-anchor="middle">INTACT</text><text x="565" y="452" text-anchor="middle">RING BROKEN · BEAM ON PILLAR</text></g>
+      </svg>
+      <figcaption><b>Chain Astronomer.</b> It hangs from four chains instead of standing. The body is three nested rings that turn slowly around a crystal core, and the head is a lens on a long neck that fires the beam. Each ring is a real part: break one and it falls as debris and the spin wobbles. A pillar between you and the lens visibly takes the beam.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============ SANCTUM WARDEN + OSSUARY ENGINE ============ -->
+<section>
+  <div class="head">
+    <div class="kicker" style="color:#c9a8ff">Kind 5 · Sanctum Warden &nbsp;·&nbsp; Kind 6 · The Ossuary Engine</div>
+    <h2>A tablet monk and a foundry that fights.</h2>
+  </div>
+  <div class="views">
+    <figure style="grid-column:span 2">
+      <svg viewBox="0 0 720 460" role="img" aria-label="Sanctum Warden: hooded figure with a vertical slit face, a tower shield of stacked carved tablets, and a long halberd">
+        <rect x="0" y="430" width="720" height="30" fill="#23262c"/>
+        <g transform="translate(150,0)">
+          <rect x="300" y="40" width="10" height="380" fill="#596069" transform="rotate(8 305 230)"/>
+          <polygon points="318,30 360,58 330,96 308,60" fill="#8a8f96" transform="rotate(8 305 230)"/>
+          <polygon points="176,120 260,120 296,424 140,424" fill="#3a3346"/>
+          <polygon points="176,120 260,120 270,170 166,170" fill="#4d4460"/>
+          <path d="M178 120 Q218 40 258 120 Z" fill="#2c2636"/>
+          <rect x="214" y="80" width="8" height="36" fill="#d9c2ff" filter="url(#glow)"/>
+          <g>
+            <rect x="96" y="150" width="118" height="70" fill="#6b6660" stroke="#2c2a27" stroke-width="3"/>
+            <rect x="92" y="222" width="126" height="76" fill="#615c56" stroke="#2c2a27" stroke-width="3"/>
+            <rect x="100" y="300" width="114" height="96" fill="#57524c" stroke="#2c2a27" stroke-width="3"/>
+            <g stroke="#c9a8ff" stroke-width="3" fill="none" filter="url(#glow)"><path d="M155 166 v38 M138 185 h34"/><path d="M155 240 l-16 20 l16 20 l16 -20 z"/><path d="M130 330 h50 M155 316 v60"/></g>
+          </g>
+          <rect x="260" y="180" width="30" height="110" fill="#3a3346" transform="rotate(-18 275 235)"/>
+        </g>
+      </svg>
+      <figcaption><b>Sanctum Warden (1.75 m, reach 5 m, windup 0.75 s).</b> A hooded monk with no face, only a vertical violet slit. Its tower shield is three stacked carved tablets whose runes light in order during the windup, top to bottom, so the player can count to the swing. The halberd gives its 5 m reach a shape. Each tablet breaks separately.</figcaption>
+    </figure>
+    <figure style="grid-column:span 2">
+      <svg viewBox="0 0 720 460" role="img" aria-label="Ossuary Engine: bone-white gantry body on heavy legs, a rack of seven stock bins on its back, a long service arm carrying a glowing module from a cradle to a mount">
+        <rect x="0" y="430" width="720" height="30" fill="#23262c"/>
+        <g fill="url(#bone)" stroke="#5a5244" stroke-width="2">
+          <rect x="170" y="330" width="40" height="100"/><rect x="330" y="330" width="40" height="100"/>
+          <rect x="150" y="410" width="80" height="20"/><rect x="310" y="410" width="80" height="20"/>
+          <polygon points="130,180 410,180 430,340 110,340"/>
+        </g>
+        <g stroke="#5a5244" stroke-width="5"><path d="M150 210 H390 M144 250 H396 M138 290 H402"/></g>
+        <circle cx="270" cy="260" r="30" fill="url(#ember)"/>
+        <g transform="translate(110,70)">
+          <rect x="0" y="0" width="210" height="110" fill="#3b3730" stroke="#5a5244" stroke-width="3"/>
+          <g fill="#2a2722" stroke="#5a5244" stroke-width="1"><rect x="10" y="12" width="40" height="38"/><rect x="58" y="12" width="40" height="38"/><rect x="106" y="12" width="40" height="38"/><rect x="154" y="12" width="40" height="38"/><rect x="10" y="60" width="40" height="38"/><rect x="58" y="60" width="40" height="38"/><rect x="106" y="60" width="40" height="38"/></g>
+          <g fill="#ffb85a" filter="url(#glow)"><rect x="18" y="20" width="24" height="22"/><rect x="66" y="20" width="24" height="22"/><rect x="114" y="20" width="24" height="22"/><rect x="18" y="68" width="24" height="22"/><rect x="66" y="68" width="24" height="22"/></g>
+        </g>
+        <rect x="130" y="186" width="70" height="40" fill="#5a5244"/><text x="165" y="212" text-anchor="middle" font-family="Consolas,monospace" font-size="13" fill="#e7dfcc">CRADLE</text>
+        <g stroke="url(#bone)" stroke-width="16" stroke-linecap="square" fill="none"><polyline points="400,200 500,110 620,170"/></g>
+        <g stroke="#5a5244" stroke-width="3" fill="none"><polyline points="400,200 500,110 620,170"/></g>
+        <circle cx="500" cy="110" r="12" fill="#5a5244"/>
+        <rect x="604" y="170" width="32" height="20" fill="#5a5244"/>
+        <rect x="598" y="190" width="44" height="40" fill="#ffd27a" filter="url(#glow)"/>
+        <circle cx="620" cy="210" r="40" fill="none" stroke="#ffd27a" stroke-width="2" stroke-dasharray="6 5"/>
+        <rect x="402" y="296" width="70" height="40" fill="#5a5244"/><text x="437" y="322" text-anchor="middle" font-family="Consolas,monospace" font-size="13" fill="#e7dfcc">MOUNT</text>
+        <path d="M600 240 Q520 300 476 312" fill="none" stroke="#aaa598" stroke-width="2" stroke-dasharray="4 6"/>
+      </svg>
+      <figcaption><b>The Ossuary Engine.</b> A foundry crane built like a ribcage in bone-white ceramic. The <b>7 stock bins</b> on its back are lit and go dark as modules are spent (2 per module), so the player can read how much it has left. The service arm carries each module from the cradle to the mount over 2.2 s, with a ring around it marking the hit window: a heavy hit (14+ damage in one tick) knocks the module loose as a real item. Foundry, Bastion and Siege share this body and change only the mount and the bin colour.</figcaption>
+    </figure>
+  </div>
+  <div class="cols2">
+    <div class="card"><h3>Open questions for the owner</h3><ul class="dim">
+      <li>Hall Wardens and the Sanctum Warden currently use the kind-60 corrupted-gear red as glow. Keep it as the "corrupted" signature, or give them the kind-40 plasma glow like the field foes?</li>
+      <li>Should the Colossus's fist slabs sample the actual ground blocks where it spawned? That would be the strongest single "it's made of this world" beat.</li>
+      <li>Same wrong-material eye glow in folklore.rs, monsters.rs and aberrations.rs: fold it into this pass?</li>
+    </ul></div>
+    <div class="card"><h3>Order I'd build them</h3><ol class="dim" style="margin:0;padding-left:18px">
+      <li>Ruin Walker: highest priority because its current look is closest to another game's guardian.</li>
+      <li>Stone Colossus: biggest jump in quality, and it's common in the open world.</li>
+      <li>Hall Wardens: each boss currently has the lowest quality relative to its importance.</li>
+      <li>Ossuary Engine: it already has the most moving parts, so this is mostly paint and readability.</li>
+      <li>Sanctum Warden.</li>
+    </ol></div>
+  </div>
+</section>
+
+<!-- ============ ENGINE CONCEPTS ============ -->
+<section>
+  <div class="head">
+    <div class="kicker" style="color:#6ec6d8">Engine improvements · concepts, no code yet</div>
+    <h2>Make the next ten creatures cheap to make well.</h2>
+    <p class="dim" style="margin:0;max-width:980px">The Glassweaver pass showed where the time goes: hand-placing boxes, missing helpers, and review captures that only show one stunned front view. Each idea below extends something that already exists, in line with the architecture rule of one implementation per concept.</p>
+  </div>
+  <div class="cols">
+    <div class="card">
+      <svg viewBox="0 0 300 120" role="img" aria-label="Part kit icons: rod, gem, plate, vein">
+        <rect x="20" y="20" width="14" height="80" fill="#7a8089" transform="rotate(20 27 60)"/>
+        <g transform="translate(110 60)"><rect x="-20" y="-16" width="40" height="32" fill="#b493f0" opacity=".8"/><rect x="-16" y="-16" width="32" height="32" fill="#c9a8ff" opacity=".6" transform="rotate(45)"/><rect x="-14" y="-23" width="28" height="46" fill="#e3d4ff" opacity=".5"/></g>
+        <polygon points="170,30 230,22 236,90 172,98" fill="#5f5a54" stroke="#2c2a27" stroke-width="3"/>
+        <polyline points="250,20 262,50 252,78 266,104" fill="none" stroke="#ff8a2a" stroke-width="4" filter="url(#glow)"/>
+      </svg>
+      <h3>1 · One part kit</h3>
+      <span class="dim">Promote the Glassweaver's <span class="tag">rod</span> <span class="tag">crystal_rod</span> <span class="tag">gem</span> helpers into models.rs beside <span class="tag">cuboid</span>, and add <span class="tag">plate</span> (bevelled armour panel) and <span class="tag">vein</span> (a glow rod whose brightness travels with a phase). Every creature then uses the same pieces, instead of each module keeping its own copy.</span>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 300 120" role="img" aria-label="Glow timeline: asleep, idle, charge ramp, lock flash, dark, stunned">
+        <line x1="10" y1="100" x2="290" y2="100" stroke="#2c3038"/>
+        <polyline points="10,100 50,100 50,82 120,82 200,24 214,10 220,100 250,100 250,94 290,94" fill="none" stroke="#e8a24a" stroke-width="3"/>
+        <g font-family="Consolas,monospace" font-size="11" fill="#aaa598"><text x="12" y="116">sleep</text><text x="62" y="76">idle .6</text><text x="160" y="80">charge→3.8</text><text x="222" y="22">lock</text><text x="254" y="88">stun</text></g>
+      </svg>
+      <h3>2 · Telegraph states as data</h3>
+      <span class="dim">A small per-creature table in the bestiary RON: hue, idle, peak charge, lock flash length, stunned level. Motion code sets the <i>state</i>; the model reads one energy value. Every boss then flashes and goes dark at its lock the same way, and tuning needs no rebuild.</span>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 300 120" role="img" aria-label="Damage stages: intact plate, cracked plate, plate falling as blocks">
+        <rect x="20" y="30" width="70" height="60" fill="#6d6760"/>
+        <rect x="115" y="30" width="70" height="60" fill="#6d6760"/><polyline points="130,30 150,60 140,90" fill="none" stroke="#ff8a2a" stroke-width="3" filter="url(#glow)"/>
+        <rect x="210" y="70" width="22" height="22" fill="#6d6760" transform="rotate(18 221 81)"/><rect x="240" y="84" width="18" height="18" fill="#6d6760" transform="rotate(-12 249 93)"/><rect x="262" y="60" width="16" height="16" fill="#6d6760"/>
+      </svg>
+      <h3>3 · Breakable armour</h3>
+      <span class="dim">Plates tagged on the model with a health share: cracked at 50 %, gone at 33 %. A gone plate becomes debris blocks through the existing <span class="tag">hurled</span> path, so there's one way to turn a body part into world blocks.</span>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 300 120" role="img" aria-label="Detail ranks: rank 1 always, rank 2 under 40 m, rank 3 under 15 m">
+        <g font-family="Consolas,monospace" font-size="12" fill="#aaa598"><text x="10" y="30">rank 1 · body, glow</text><text x="10" y="64">rank 2 · plates, joints</text><text x="10" y="98">rank 3 · studs, moss, veins</text></g>
+        <rect x="190" y="18" width="100" height="16" fill="#6ec6d8"/><rect x="190" y="52" width="64" height="16" fill="#6ec6d8" opacity=".7"/><rect x="190" y="86" width="26" height="16" fill="#6ec6d8" opacity=".45"/>
+      </svg>
+      <h3>4 · Detail ranks, not LOD meshes</h3>
+      <span class="dim">Each part call carries a rank, and the model builder skips ranks the camera distance can't resolve. That means one model function and no second mesh. A 4k-vertex boss drops to about 1.2k at 40 m.</span>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 300 120" role="img" aria-label="Silhouette test: eight small black silhouettes from different angles">
+        <g fill="#0b0c0e" stroke="#2c3038">
+          <rect x="8" y="10" width="64" height="48"/><rect x="80" y="10" width="64" height="48"/><rect x="152" y="10" width="64" height="48"/><rect x="224" y="10" width="64" height="48"/>
+          <rect x="8" y="64" width="64" height="48"/><rect x="80" y="64" width="64" height="48"/><rect x="152" y="64" width="64" height="48"/><rect x="224" y="64" width="64" height="48"/>
+        </g>
+        <g fill="#e6e2d8"><polygon points="30,52 50,52 54,30 40,18 26,30"/><polygon points="100,52 126,52 122,26 104,26"/><polygon points="176,52 196,52 200,22 172,22"/><polygon points="244,52 268,52 264,30 256,16 248,30"/><polygon points="26,106 54,106 50,80 30,80"/><polygon points="98,106 128,106 124,74 102,74"/><polygon points="172,106 198,106 196,76 186,70 176,76"/><polygon points="246,106 266,106 262,72 250,72"/></g>
+      </svg>
+      <h3>5 · Silhouette and angle sheet</h3>
+      <span class="dim">Extend the enemy review capture to render front, three-quarter, side and back, plus a flat black silhouette at 30 m, in one run. Add an <i>awake</i> pose: today poses mode forces the stunned attack, so the eyes are always captured dim.</span>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 300 120" role="img" aria-label="Secondary motion: a chain and tail fibres lagging behind a moving body">
+        <rect x="120" y="20" width="60" height="40" fill="#3d434c"/>
+        <g fill="none" stroke="#7a8089" stroke-width="3"><path d="M130 60 Q120 85 100 104"/><path d="M150 60 Q146 88 132 110"/><path d="M170 60 Q170 88 162 112"/></g>
+        <path d="M200 40 H280" stroke="#e8a24a" stroke-width="2" marker-end="url(#)"/><polygon points="280,34 292,40 280,46" fill="#e8a24a"/>
+      </svg>
+      <h3>6 · Cheap secondary motion</h3>
+      <span class="dim">Chains, tail fibres, censers and hanging weights lag behind the body, derived in closed form from the creature's last two fixed-step positions. No per-part state is saved, and the result is deterministic. That is the difference between a moving prop and something that feels heavy.</span>
+    </div>
+  </div>
+</section>
+
+<p class="dim" style="font-size:14px;margin:0">Sources: kind numbers, sizes, windups, ranges and fight rules come from assets/bestiary.ron, field_foes.rs, hall_warden.rs and engine.rs as of 2026-12-01. Vertex counts are estimates from the current primitives (box 24, beam 96). Concept art is schematic: final proportions get settled with in-engine A/B captures.</p>
+</main>
+</body>
+</html>

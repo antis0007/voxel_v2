@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-c6e9d64c78a",
+ "parity": [
+  "ENG-ARCH-C6E9D64C78A"
+ ],
+ "note": "Inspect world after reset; expects resident chunks > 0 and a non-null seed, so worldgen with the thermal creep step (let-else continue) runs without panic.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.resident_chunks": {
+     "gt": 0
+    },
+    "world.seed": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

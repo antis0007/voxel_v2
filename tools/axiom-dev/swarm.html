@@ -76,6 +76,23 @@ code{font:12px var(--mono);background:var(--raise);padding:0 4px;border-radius:3
 .kpi .v{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .kpi .l{color:var(--fg2);font-size:12px}.kpi .s{color:var(--dim);font-size:11.5px}
 .kpi svg{width:100%;height:38px;margin-top:6px}
+/* sources: every subscription and API key (provider-hub.mjs, GET /providers) */
+.srcs{display:flex;align-items:center;gap:6px;flex:none}
+.src{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;font-size:11.5px;color:var(--fg2);white-space:nowrap;background:transparent}
+.src i{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none}
+.src.ok i{background:var(--ok)}.src.tight i{background:var(--warn)}.src.limited i,.src.error i{background:var(--bad)}
+.src b{font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
+.sc{display:flex;flex-direction:column;gap:9px}
+.sc .hd{display:flex;align-items:center;gap:8px}.sc .hd b{font-size:14px;font-weight:650}.sc .hd small{color:var(--dim);margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc p{margin:0;color:var(--fg2);font-size:12px}.sc p.u{color:var(--dim)}.sc p b{color:var(--fg);font-weight:600}
+.mt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;font-size:12px}
+.mt .v{color:var(--fg2);font-variant-numeric:tabular-nums;text-align:right}
+.mt .tr{grid-column:1/-1;position:relative;height:6px;border-radius:3px;background:var(--line);margin-bottom:5px}
+.mt .tr i{display:block;height:100%;border-radius:3px;background:var(--ok);transition:width .4s var(--ease)}
+.mt .tr i.w{background:var(--warn)}.mt .tr i.b{background:var(--bad)}
+.mt .tr u{position:absolute;top:-3px;width:2px;height:12px;background:var(--fg2);border-radius:1px}
+/* A narrow header keeps only the sources that need a look; the Sources view and its rail count hold the rest. */
+@media (max-width:1700px){.srcs .src.ok{display:none}}@media (max-width:1100px){.srcs{display:none}}
 .delta{font-size:11.5px;font-weight:600}.delta.up{color:var(--ok)}.delta.down{color:var(--bad)}
 
 /* attention */
@@ -207,6 +224,7 @@ dialog::backdrop{background:#05070acc;backdrop-filter:blur(2px)}
   <div class="pill" id="pill" title=""><i></i><span id="pill-t">connecting…</span></div>
   <button class="chip" id="fam-chip" title="Family the swarm draws rows from (Settings)">family <b id="fam">–</b></button>
   <span class="grow"></span>
+  <div class="srcs" id="srcs"></div>
   <div class="spend" title="Spend against the cap"><div><b id="sp-v">$0</b> <span id="sp-c"></span> · <span id="sp-run"></span></div><div class="bar"><i id="sp-bar" style="width:0"></i></div></div>
   <button class="ghost kbtn" id="pal-btn" title="Command palette"><span>Search or run a command</span><kbd>Ctrl K</kbd></button>
   <button id="run-btn" title="Pause or resume every agent (P)">Pause</button>
@@ -235,8 +253,10 @@ dialog::backdrop{background:#05070acc;backdrop-filter:blur(2px)}
   <a href="#results" data-view="results"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12l5 5L20 6"/></svg>Results<span class="n" id="n-results"></span></a>
   <a href="#buildout" data-view="buildout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Buildout<span class="n" id="n-build"></span></a>
   <div class="sep"></div>
+  <a href="#sources" data-view="sources" title="Every AI subscription and API key, what is left on each, and what this run uses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="var(--panel)"/><circle cx="16" cy="12" r="2" fill="var(--panel)"/><circle cx="10" cy="17" r="2" fill="var(--panel)"/></svg>Sources<span class="n" id="n-src"></span></a>
   <a href="#designs" data-view="designs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/></svg>Designs<span class="n" id="n-dsg"></span></a>
   <a href="#engine" data-view="engine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Engine board</a>
+  <a href="/gaps" title="What the critic sees: flaws against the best sandbox games, scores, bake-offs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5M8.5 11h5M11 8.5v5"/></svg>Gaps</a>
   <a href="#log" data-view="log"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Log &amp; lessons</a>
   <div class="foot" id="foot"></div>
 </nav>
@@ -310,6 +330,16 @@ dialog::backdrop{background:#05070acc;backdrop-filter:blur(2px)}
 </section>
 
 <!-- DESIGNS -->
+<section class="view" id="v-sources">
+  <div class="vh"><h1>Sources</h1><small id="src-sub"></small><span class="grow"></span><button class="sm" id="src-refresh" title="Read every vendor again now">Read again</button></div>
+  <div class="grid g2" style="margin-bottom:12px">
+    <div class="card sc"><h3>Route now <span class="r"><small style="color:var(--dim)">cheapest source with room first</small></span></h3><div class="sc" id="src-advice"></div></div>
+    <div class="card sc"><h3>This run uses</h3><div class="sc" id="src-run"></div></div>
+  </div>
+  <div class="card sc" style="margin-bottom:12px"><h3>Contacted right now <span class="r"><small style="color:var(--dim)" id="src-live-sub"></small></span></h3><div class="sc" id="src-live"></div></div>
+  <div class="grid g3" id="src-cards"><div class="card"><div class="empty">Reading the vendors…</div></div></div>
+</section>
+
 <section class="view" id="v-designs">
   <div class="vh"><h1>Designs</h1><small id="d-sub"></small><span class="grow"></span><button class="sm" id="d-refresh">Refresh</button></div>
   <div class="card dsg" id="d-body"><div class="empty">Loading…</div></div>
@@ -442,12 +472,12 @@ $('more-btn').onclick=()=>{const m=$('more'),open=m.hidden;m.hidden=!open;$('mor
 function closeMenu(){$('more').hidden=true;$('more-btn').setAttribute('aria-expanded','false')}
 
 /* ---------- routing ---------- */
-const VIEWS=['overview','agents','queue','results','buildout','designs','engine','log'];
+const VIEWS=['overview','agents','queue','results','buildout','sources','designs','engine','log'];
 let view='overview';
 function route(){const h=location.hash.replace(/^#/,'').split('~')[0];const v=VIEWS.includes(h)?h:(pref('view')||'overview');show(v)}
 function show(v){view=v;pref('view',v);document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));
   document.querySelectorAll('.rail a').forEach(a=>{if(a.dataset.view===v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
-  if(v==='designs')loadDesigns();if(v==='engine')loadEngine();paint()}
+  if(v==='designs')loadDesigns();if(v==='engine')loadEngine();if(v==='sources')loadSources();paint()}
 document.querySelectorAll('.rail a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const s=sess();history.replaceState(null,'','#'+a.dataset.view+(s?'~'+s:''));show(a.dataset.view)}));
 addEventListener('hashchange',route);
 // The swarm launcher opens the page with "#<session>"; keep that token, move it behind "~".
@@ -508,6 +538,9 @@ function attention(s){const out=[],c=s.cfg;
   if(s.fallbackFamily)out.push({k:'info',t:'Working outside family '+c.family,d:'Family '+c.family+' has nothing left to start, so agents take rows, wire passes and proofs from the rest of the ledger.',a:[['settings','Choose family']]});
   if((s.deadOwners||[]).length)out.push({k:'warn',t:'Owner systems parked',d:'Rows needing '+s.deadOwners.join(', ')+' are skipped until a design exists.',a:[['view:designs','Open designs']]});
   const p=s.proof;if(p&&p.waiting>50)out.push({k:'info',t:p.waiting+' landed rows wait for a proof scenario',d:`${p.hour}/${p.cap} proof passes used this hour; idle agents prove beyond the cap.`,a:[]});
+  for(const p of SRC?.providers||[]){if(p.id==='swarm')continue;
+    if(p.status==='limited')out.push({k:'warn',t:p.name+' has no room left',d:srcLine(p)||p.note||'',a:[['view:sources','Open sources']]});
+    else if(p.status==='tight'&&p.id==='claude')out.push({k:'info',t:'Claude plan is ahead of its pace',d:srcLine(p),a:[['view:sources','Open sources']]})}
   if(c.budget){const left=c.budget-(s.spend?.total??0);if(left<c.budget*.1)out.push({k:'warn',t:'Spend cap nearly reached',d:usd(left)+' left of '+usd(c.budget)+'.',a:[['settings','Raise cap']]})}
   if(!out.length)out.push({k:'ok',t:'All clear',d:'Agents are building and nothing needs you.',a:[]});
   return out}
@@ -715,7 +748,7 @@ $('settings').addEventListener('close',()=>{if($('settings').returnValue!=='save
 let palItems=[],palSel=0;
 function commands(){const c=[
   ['view','Go to Overview','G O',()=>go('overview')],['view','Go to Agents','G A',()=>go('agents')],['view','Go to Queue','G Q',()=>go('queue')],['view','Go to Results','G R',()=>go('results')],
-  ['view','Go to Buildout','G B',()=>go('buildout')],['view','Go to Designs','G D',()=>go('designs')],['view','Go to Engine board','G E',()=>go('engine')],['view','Go to Log & lessons','G L',()=>go('log')],
+  ['view','Go to Buildout','G B',()=>go('buildout')],['view','Go to Sources: subscriptions, API keys and limits','',()=>go('sources')],['view','Go to Designs','G D',()=>go('designs')],['view','Go to Engine board','G E',()=>go('engine')],['view','Go to Log & lessons','G L',()=>go('log')],
   ['run',S?.paused?'Resume all agents':'Pause all agents','P',()=>runCmd('toggle')],['run','Add an agent','+',()=>runCmd('add')],['run','Remove an agent','−',()=>runCmd('drop')],
   ['run','Checkpoint: cargo check and repair','',()=>runCmd('checkpoint')],['run','Prove now: build and run every scenario','',()=>runCmd('prove')],['run','Requeue blocked rows','',()=>runCmd('requeue')],['run','Restart supervisor (load new code, keep results)','',()=>runCmd('restart')],
   ['run','Settings','S',()=>runCmd('settings')],['run','Keyboard shortcuts','?',()=>runCmd('keys')],['run','Open classic view','',()=>runCmd('classic')],['run','Stop all agents','',()=>runCmd('stop')]];
@@ -753,6 +786,44 @@ document.addEventListener('keydown',e=>{
     else if(e.key==='Enter'&&rSel>=0)openResult(rRows[rSel]);else if(k==='l'&&rSel>=0)inspectRow(rRows[rSel].id,rRows[rSel],'log');else if(k==='d'&&rSel>=0)inspectRow(rRows[rSel].id,rRows[rSel],'diff')}});
 function selScroll(){const tr=document.querySelector('#r-body tr.sel');if(tr)tr.scrollIntoView({block:'nearest'})}
 
+/* ---------- sources ---------- */
+// Every subscription and API key (GET /providers, read by provider-hub.mjs). The header strip is on every view.
+let SRC=null;
+const SRC_SHORT={claude:'Claude',antigravity:'Antigravity',nvidia:'NVIDIA',openrouter:'OpenRouter','gemini-api':'Gemini key','anthropic-api':'Anthropic key'};
+const SRC_TAG={ok:'ok',tight:'warn',limited:'bad',error:'bad'};
+const srcIn=t=>t>Date.now()?dur(t-Date.now()):'';
+const srcTop=p=>(p.meters||[]).reduce((a,m)=>!a||m.used>a.used?m:a,null);
+const srcHead=p=>{const m=srcTop(p);return m?(m.text?m.text.split(' of ')[0]:Math.round(m.used*100)+'%'):p.kind==='free'&&p.status==='ok'?'free':p.status};
+const srcLine=p=>(p.meters||[]).map(m=>m.label+' '+Math.round(m.used*100)+'% used'+(m.pace!==undefined?' (even pace '+Math.round(m.pace*100)+'%)':'')+(m.resetsAt?', resets in '+srcIn(m.resetsAt):'')).join(' · ');
+async function loadSources(fresh){try{SRC=await get('providers'+(fresh?'?fresh=1':''));paintSources();if(SRC.refreshing)setTimeout(()=>loadSources(),6000)}
+  // A supervisor started before this view existed answers /providers with the page itself.
+  catch{if(!SRC)put('src-cards','<div class="card"><div class="empty">The running supervisor predates this view. Restart it to load it; the same reading is in <code>node tools/axiom-dev/limits-cli.mjs</code>.</div></div>')}}
+$('src-refresh').onclick=()=>{toast('Reading every source…');loadSources(true)};
+$('srcs').addEventListener('click',()=>go('sources'));
+function paintSources(){if(!SRC)return;const ps=SRC.providers||[],run=SRC.swarm||{};
+  put('srcs',ps.filter(p=>SRC_SHORT[p.id]&&p.status!=='off').map(p=>`<button class="src ${H(p.status)}" title="${H(p.name+(srcLine(p)?': '+srcLine(p):'')+(p.note?' · '+p.note:''))}"><i></i>${H(SRC_SHORT[p.id])} <b>${H(srcHead(p))}</b></button>`).join(''));
+  const hot=ps.filter(p=>p.id!=='swarm'&&(p.status==='tight'||p.status==='limited')),n=$('n-src');n.textContent=hot.length||'';n.className='n'+(hot.some(p=>p.status==='limited')?' red':hot.length?' hot':'');
+  if(view!=='sources')return;
+  put('src-sub',SRC.at?'read '+dur(Date.now()-SRC.at)+' ago'+(SRC.refreshing?' · reading again…':''):'reading…');
+  put('src-advice',(SRC.advice||[]).map(a=>`<p>${H(a)}</p>`).join('')||'<p class="u">No reading yet.</p>');
+  const free=run.freeLane==='nvidia'?'NVIDIA':'OpenRouter',lanes=(run.lanes||[]).length?run.lanes.join(', ')+' (worker 1, 2, 3… in turn)':'every worker on the main lane';
+  put('src-run',[`<p><b>Builders:</b> ${H(run.provider==='auto'?'Claude plan, cheap ladder first':run.provider==='opencode'?'OpenCode lane on '+run.opencodeModel:run.provider||'–')}${run.asked&&run.asked!==run.provider?' <span class="tag warn">moved from '+H(run.asked)+'</span>':''}</p>`,
+    `<p><b>Worker lanes:</b> ${H(lanes)}</p>`,
+    `<p><b>Spotting and small edits:</b> ${H(free)} · ${H(run.freeModel||'')}${run.freeLane==='nvidia'?' <span class="tag ok">no charge</span>':''}</p>`,
+    `<p><b>Lead lenses on Gemini and ${H(free)}:</b> ${run.leadLanes?'on':'off'} · <b>Antigravity builds when Claude is limited:</b> ${run.googleBuild?'on':'off'}</p>`,
+    `<p class="u">Not in use unless asked: OpenCode lane (<code>--lanes claude,opencode</code> or <code>--provider opencode</code>, model <code>${H(run.opencodeModel||'')}</code>). OpenRouter and NVIDIA share one lane; NVIDIA holds it while its key is set.</p>`].join(''));
+  const cl=run.calls,tk=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n);
+  put('src-live-sub',cl?'spent $'+Number(run.spent||0).toFixed(2)+(run.budget>0?' of $'+run.budget:', no cap')+' · Claude models through Antigravity: '+(run.googleFallback||'off'):'');
+  put('src-live',!cl?'<p class="u">This supervisor predates the call ledger; restart it.</p>':
+    (cl.open.length?cl.open.map(o=>`<p><span class="tag ok">open</span> <b>${H(o.provider)}</b> · ${H(o.model)} · ${H(o.tier)} · ${H(o.what)} · ${dur(Date.now()-o.at)} · <code>${H(o.endpoint)}</code></p>`).join(''):'<p class="u">No call is open.</p>')+
+    ['claude','antigravity','nvidia','openrouter','opencode'].map(id=>{const b=cl.by[id];return b?`<p><b>${H(id)}:</b> ${b.calls} calls, ${b.ok} ok, ${b.failed} failed · ${tk(b.in)} in, ${tk(b.out)} out · $${b.cost.toFixed(2)} · last ${dur(Date.now()-b.lastAt)} ago · ${H(Object.entries(b.models).map(([m,n])=>m+' x'+n).join(', '))}${b.lastError?' <span class="tag warn" title="'+H(b.lastError)+'">last failure '+dur(Date.now()-b.lastErrorAt)+' ago</span>':''}</p>`:`<p class="u"><b>${H(id)}:</b> not contacted since this supervisor started</p>`}).join(''));
+  put('src-cards',ps.map(p=>`<div class="card sc"><div class="hd"><b>${H(p.name)}</b><span class="tag ${SRC_TAG[p.status]||''}">${H(p.status)}</span><small title="${H(p.via||'')}">${H(p.via||'')}</small></div>`+
+    ((p.meters||[]).length?'<div class="mt">'+p.meters.map(m=>{const pc=Math.round(m.used*100),cl=m.used>=.97?'b':m.used>=.8||(m.pace!==undefined&&m.used>m.pace+.15)?'w':'';
+      return `<span>${H(m.label)}</span><span class="v">${H(m.text||pc+'% used')}${m.resetsAt?' · resets in '+srcIn(m.resetsAt):''}</span><div class="tr"><i class="${cl}" style="width:${pc}%"></i>${m.pace!==undefined?`<u style="left:${Math.round(m.pace*100)}%" title="Even pace: ${Math.round(m.pace*100)}% of the week has passed"></u>`:''}</div>`}).join('')+'</div>':'')+
+    (p.note?`<p>${H(p.note)}</p>`:'')+(p.hint?`<p>${H(p.hint)}</p>`:'')+((p.uses||[]).length?`<p class="u">Used by ${H(p.uses.join(' · '))}</p>`:'')+'</div>').join(''))}
+setInterval(()=>{if(!document.hidden)loadSources()},60000);
+setInterval(()=>{if(!document.hidden&&view==='sources')loadSources()},8000); // the open-call list is live; /providers answers from cache
+
 /* ---------- live updates ---------- */
 let sse=false,pushT=0,pushFull=false,lastRev='',wasPaused=null;
 const push=msg=>{const r=msg.slice(5).trim().split('.')[0];if(r!==lastRev){lastRev=r;pushFull=true}if(document.hidden||pushT)return;pushT=setTimeout(async()=>{pushT=0;const f=pushFull;pushFull=false;await tick(f);alertPause()},250)};
@@ -763,5 +834,5 @@ function alertPause(){if(!S)return;if(wasPaused===false&&S.paused&&pref('alert')
 (function planLoop(){const busy=S&&S.workers.some(w=>w.status==='working');setTimeout(async()=>{await loadPlan();planLoop()},busy?4000:12000)})();
 setInterval(()=>{if(!document.hidden&&S)paint()},1000); // ticking clocks between pushes
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick(true);loadPlan()}});
-route();tick(true);loadPlan();
+route();tick(true);loadPlan();loadSources();
 </script>

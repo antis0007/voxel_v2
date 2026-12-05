@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a14-039",
+ "parity": [
+  "A14-039"
+ ],
+ "note": "Scenario fixed: systems op with set stalker_gaze succeeds only if the id exists (unknown id errors); expects source eq. No code change this turn; gaze retreat untested in game.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "stalker_gaze": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

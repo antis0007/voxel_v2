@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obsfe3a139d",
+ "parity": [
+  "ENG-ARCH-OBSFE3A139D"
+ ],
+ "note": "Builds an all-iron sword via tool_workshop_probe built; checks ok and one distinct material. Cannot reach tool_trait_probe (rejected as unknown op), so resonant and blade_damage are unchecked.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "schema": "sword",
+   "materials": [
+    "iron",
+    "iron",
+    "iron"
+   ],
+   "expect": {
+    "built.ok": true,
+    "built.distinct_materials": 1
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in387fc827",
+ "parity": [
+  "ENG-ARCH-IN387FC827"
+ ],
+ "note": "water_probe gains far_half_rate toggle plus far_half_rate/far_chunk_skips readout; compiles; NOT measured here",
+ "steps": [
+  {
+   "op": "water_probe",
+   "far_half_rate": true,
+   "expect": {
+    "far_half_rate": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "far_half_rate": false,
+   "expect": {
+    "far_half_rate": false,
+    "far_chunk_skips": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

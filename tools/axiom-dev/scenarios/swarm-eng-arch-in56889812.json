@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in56889812",
+ "parity": [
+  "ENG-ARCH-IN56889812"
+ ],
+ "note": "Weather step timed with quota on or off; 10 s windowed mean/max us + quota_on in storm_index_probe column_quota.step_window. Owner: A/B 4-core heavy snow; NOT measured",
+ "steps": [
+  {
+   "op": "storm_index_probe",
+   "expect": {
+    "column_quota.enabled": false,
+    "column_quota.far_cap": 64,
+    "column_quota.plan_same": true,
+    "column_quota.sweep.full": true,
+    "column_quota.step_window.window_steps": 1200,
+    "column_quota.step_window.windows": {
+     "ge": 0
+    },
+    "column_quota.step_window.pending_steps": {
+     "lt": 1200
+    }
+   }
+  }
+ ]
+}

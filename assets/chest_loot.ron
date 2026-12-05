@@ -1,0 +1,3 @@
+// (city cache index 0..5: Household, Clinic, Dispatch, Freight, Workshop, Relay, pool of weighted drops)
+// Keys 100 + encounter recipe index add a pool roll on that encounter's death.
+[]

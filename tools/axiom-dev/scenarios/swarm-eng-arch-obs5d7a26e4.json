@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs5d7a26e4",
+ "parity": [
+  "ENG-ARCH-OBS5D7A26E4"
+ ],
+ "note": "Op storm_index_probe {seed,days,samples} -> storm_count,cells,used_cells,longest_list,entries,samples,mismatches,max_delta,max_bucket_len; indexed vs full-walk storm_share. Compiles; not run.",
+ "steps": [
+  {
+   "op": "storm_index_probe",
+   "seed": 1,
+   "days": 1,
+   "samples": 256,
+   "expect": {
+    "mismatches": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-incfb7398f",
+ "parity": [
+  "ENG-ARCH-INCFB7398F"
+ ],
+ "note": "live_budget drops wall deadline for granular quota pref too; granular_quota adds granular_saturated_ticks. Owner: sand one/four TraceMatches + first diverging tick; not measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "quota": 500,
+   "expect": {
+    "granular_effective_quota": 500,
+    "granular_quota_tick_keyed": true,
+    "granular_saturated_ticks": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "granular_quota",
+   "quota": 0,
+   "expect": {
+    "granular_effective_quota": 0,
+    "granular_quota_tick_keyed": false
+   }
+  }
+ ]
+}

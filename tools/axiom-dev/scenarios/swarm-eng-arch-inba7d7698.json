@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inba7d7698",
+ "parity": [
+  "ENG-ARCH-INBA7D7698"
+ ],
+ "note": "Chip panel shows a sensor's first source and sample age, or a no-source line, behind VOXEL_CHIP_CHANNEL_READOUT (off). Owner to check in game; NOT measured here.",
+ "steps": [
+  {
+   "op": "switches",
+   "names": [
+    "VOXEL_CHIP_CHANNEL_READOUT"
+   ],
+   "expect": {
+    "unset": {
+     "has": "VOXEL_CHIP_CHANNEL_READOUT"
+    }
+   }
+  }
+ ]
+}

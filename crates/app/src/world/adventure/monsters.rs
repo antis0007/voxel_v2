@@ -45,7 +45,7 @@ fn quadruped(e: &Enemy, m: &mut Model, hip_y: f32, half_width: f32, half_length:
         let foot = p(e, side * half_width, 0.06 + lift, -front * half_length) + stride;
         beam(m, hip, knee, thickness, color);
         beam(m, knee, foot, thickness * 0.75, color);
-        block(m, foot, Vec3::new(thickness * 1.3, 0.12, thickness * 1.6), DARK, BONE);
+        block(m, foot - Vec3::Z * 0.035, Vec3::new(thickness * 1.92, 0.12, thickness * 2.7), DARK, BONE);
     }
 }
 
@@ -81,18 +81,29 @@ fn owlbear(e: &Enemy, m: &mut Model, wind: f32) {
     m.material_box(chest, Vec3::new(1.15, 1.1, 0.95), Quat::from_rotation_x(-rear * 0.6), fur, SKIN, 0.0);
     block(m, chest + Vec3::new(0.0, 0.35, -0.25), Vec3::new(0.95, 0.45, 0.5), feather, SKIN);
     for side in [-1.0f32, 1.0] {
-        let shoulder = chest + Vec3::new(side * 0.6, 0.35, -0.1);
-        let paw = shoulder + Vec3::new(side * 0.15, -0.85 + rear * 1.1 - release * 1.2, -0.45 - wind * 0.3);
-        beam(m, shoulder, paw, 0.2, fur);
-        block(m, paw, Vec3::new(0.3, 0.16, 0.34), DARK, BONE);
+        let shoulder = chest + Vec3::new(side * 0.51, 0.35, -0.1);
+        let mut paw = shoulder + Vec3::new(side * 0.15, -0.85 + rear * 1.1 - release * 1.2, -0.45 - wind * 0.3);
+        paw.y = paw.y.max(e.pos.y + 0.11);
+        let elbow = shoulder.lerp(paw, 0.48) + Vec3::new(side * 0.09, 0.04, 0.11);
+        block(m, shoulder, Vec3::new(0.41, 0.52, 0.44), fur, SKIN);
+        beam(m, shoulder, elbow, 0.18, fur);
+        beam(m, elbow, paw, 0.14, feather);
+        block(m, paw, Vec3::new(0.31, 0.21, 0.35), fur, SKIN);
+        for x in [-0.09, 0.0, 0.09] {
+            block(m, paw + Vec3::new(x, -0.064, -0.17), Vec3::new(0.052, 0.070, 0.104), DARK, BONE);
+        }
     }
     let head = chest + Vec3::new(0.0, 0.85 - rear * 0.1, -0.3);
+    beam(m, chest + Vec3::Y * 0.41, head - Vec3::Y * 0.12, 0.24, fur);
     block(m, head, Vec3::new(0.62, 0.56, 0.56), feather, SKIN);
     block(m, head + Vec3::new(0.0, -0.06, -0.33), Vec3::new(0.14, 0.2, 0.18), [0.85, 0.72, 0.3], BONE);
     for side in [-1.0f32, 1.0] {
-        block(m, head + Vec3::new(side * 0.26, 0.32, 0.0), Vec3::new(0.1, 0.18, 0.12), feather, SKIN);
+        m.material_box(head + Vec3::new(side * 0.23, 0.29, 0.018), Vec3::new(0.12, 0.21, 0.13),
+            Quat::from_rotation_z(-side * 0.31), fur, SKIN, 0.0);
+        block(m, head + Vec3::new(side * 0.15, 0.055, -0.255), Vec3::new(0.27, 0.23, 0.088),
+            [0.67, 0.55, 0.37], SKIN);
     }
-    eyes(m, head, 0.17, -0.28, [0.95, 0.75, 0.2], 0.35 + wind * 0.4);
+    eyes(m, head, 0.17, -0.302, [0.95, 0.75, 0.2], 0.35 + wind * 0.4);
 }
 
 fn gnoll(e: &Enemy, m: &mut Model, wind: f32) {
@@ -101,17 +112,23 @@ fn gnoll(e: &Enemy, m: &mut Model, wind: f32) {
     let release = strike(e);
     biped(e, m, 0.95, 0.17, 0.11, fur, wind);
     let chest = p(e, 0.0, 1.3 - wind * 0.1, -wind * 0.18 - release * 0.1);
+    beam(m, p(e, 0.0, 0.91 - wind * 0.07, 0.0), chest - Vec3::Y * 0.16, 0.20, fur);
     m.material_box(chest, Vec3::new(0.56, 0.6, 0.34), Quat::from_rotation_x(-0.25 - wind * 0.3), fur, SKIN, 0.0);
     block(m, chest + Vec3::new(0.0, 0.3, 0.1), Vec3::new(0.2, 0.5, 0.2), mane, SKIN);
     let head = chest + Vec3::new(0.0, 0.5, -0.22 - wind * 0.1);
+    beam(m, chest + Vec3::new(0.0, 0.20, -0.07), head, 0.116, mane);
     block(m, head, Vec3::new(0.3, 0.3, 0.46), fur, SKIN);
     block(m, head + Vec3::new(0.0, -0.08, -0.3), Vec3::new(0.18, 0.16, 0.2), DARK, SKIN);
     for side in [-1.0f32, 1.0] {
-        block(m, head + Vec3::new(side * 0.14, 0.22, 0.05), Vec3::new(0.08, 0.16, 0.06), fur, SKIN);
+        m.material_box(head + Vec3::new(side * 0.126, 0.175, 0.072), Vec3::new(0.092, 0.17, 0.088),
+            Quat::from_rotation_z(-side * 0.34), mane, SKIN, 0.0);
         // Spear arm leads the charge; the other arm trails.
         let shoulder = chest + Vec3::new(side * 0.32, 0.22, 0.0);
         let hand = shoulder + Vec3::new(side * 0.1, -0.35 + wind * 0.3 * side.max(0.0), -0.3 - release * 0.5 * side.max(0.0));
-        beam(m, shoulder, hand, 0.09, fur);
+        let elbow = shoulder.lerp(hand, 0.52) + Vec3::new(side * 0.042, -0.064, 0.072);
+        beam(m, shoulder, elbow, 0.092, fur);
+        beam(m, elbow, hand, 0.068, fur);
+        block(m, hand, Vec3::new(0.145, 0.145, 0.145), mane, SKIN);
         if side > 0.0 {
             beam(m, hand + Vec3::new(0.0, 0.0, 0.5), hand + Vec3::new(0.0, 0.0, -0.9), 0.04, [0.45, 0.35, 0.22]);
             block(m, hand + Vec3::new(0.0, 0.0, -0.98), Vec3::new(0.05, 0.05, 0.2), [0.6, 0.62, 0.64], BONE);
@@ -130,8 +147,14 @@ fn stirge(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
     beam(m, body + Vec3::new(0.0, -0.02, -0.2), body + Vec3::new(0.0, -0.12 - release * 0.1, -0.55 - wind * 0.2 - release * 0.3), 0.035, [0.75, 0.7, 0.62]);
     for side in [-1.0f32, 1.0] {
         let root = body + Vec3::new(side * 0.12, 0.08, 0.0);
-        let tip = root + Vec3::new(side * 0.6, flap * 0.3, -0.1);
-        m.material_box((root + tip) * 0.5, Vec3::new(0.6, 0.03, 0.4), Quat::from_rotation_z(side * flap * 0.45), [0.3, 0.2, 0.22], SKIN, 0.0);
+        let rotation = Quat::from_rotation_z(side * flap * 0.75) * Quat::from_rotation_y(side * 0.20);
+        let elbow = root + rotation * Vec3::new(side * 0.31, 0.0, 0.0);
+        let outer = rotation * Quat::from_rotation_y(-side * 0.37);
+        m.material_box(root + rotation * Vec3::new(side * 0.147, 0.0, 0.048),
+            Vec3::new(0.32, 0.032, 0.26), rotation, [0.35, 0.22, 0.26], SKIN, 0.0);
+        m.material_box(elbow + outer * Vec3::new(side * 0.12, 0.0, 0.022),
+            Vec3::new(0.28, 0.024, 0.16), outer, [0.27, 0.18, 0.21], SKIN, 0.0);
+        beam(m, root, elbow, 0.026, hide);
         beam(m, body + Vec3::new(side * 0.08, -0.12, 0.1), body + Vec3::new(side * 0.1, -0.3, 0.14), 0.025, DARK);
     }
     eyes(m, body, 0.08, -0.2, [0.9, 0.2, 0.2], 0.4);
@@ -141,7 +164,8 @@ fn gelatinous_cube(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
     let jelly = [0.62, 0.78, 0.72];
     let wobble = (time * 2.0 + e.slot as f32).sin() * 0.03;
     let size = 1.7 + wind * 0.1;
-    m.material_box(p(e, 0.0, size * 0.5, 0.0), Vec3::new(size + wobble, size - wobble, size + wobble), Quat::IDENTITY, jelly, 62.0, 0.08 + wind * 0.2);
+    let height = size - wobble;
+    m.material_box(p(e, 0.0, height * 0.5, 0.0), Vec3::new(size + wobble, height, size + wobble), Quat::IDENTITY, jelly, 62.0, 0.08 + wind * 0.2);
     // Things it has eaten, suspended inside.
     for (i, (x, y, z)) in [(-0.4, 0.5, 0.2), (0.35, 1.0, -0.3), (0.1, 1.3, 0.4)].into_iter().enumerate() {
         let drift = (time * 0.7 + i as f32).sin() * 0.04;
@@ -151,25 +175,46 @@ fn gelatinous_cube(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
 
 fn hell_hound(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
     let coat = [0.16, 0.1, 0.09];
+    let muzzle = [0.12, 0.077, 0.068];
     let ember = [1.0, 0.45, 0.12];
     let release = strike(e);
     quadruped(e, m, 0.78, 0.2, 0.42, 0.1, coat);
     let trunk = p(e, 0.0, 0.92, 0.0);
-    m.material_box(trunk, Vec3::new(0.46, 0.44, 1.0), Quat::from_rotation_x(-wind * 0.2), coat, SKIN, 0.0);
-    let head = trunk + Vec3::new(0.0, 0.3 - wind * 0.15, -0.62 - release * 0.2);
-    block(m, head, Vec3::new(0.3, 0.3, 0.5), coat, SKIN);
-    block(m, head + Vec3::new(0.0, -0.1, -0.32), Vec3::new(0.2, 0.12 + release * 0.12, 0.24), DARK, SKIN);
+    let posture = Quat::from_rotation_x(-wind * 0.2);
+    m.material_box(trunk, Vec3::new(0.46, 0.44, 1.0), posture, coat, SKIN, 0.0);
+    block(m, trunk + posture * Vec3::new(0.0, 0.015, -0.30), Vec3::new(0.47, 0.47, 0.37), coat, SKIN);
+    let tail = trunk + posture * Vec3::new(0.0, 0.092, 0.44);
+    let bend = tail + Vec3::new((time * 3.0).sin() * 0.075, -0.14, 0.21);
+    beam(m, tail, bend, 0.061, coat);
+    beam(m, bend, bend + Vec3::new((time * 3.0 - 0.4).sin() * 0.11, -0.075, 0.18), 0.038, muzzle);
+
+    let shoulder = trunk + posture * Vec3::new(0.0, 0.13, -0.31);
+    let neck = Quat::from_rotation_x(-wind * 0.40 - release * 0.46);
+    let head = shoulder + neck * Vec3::new(0.0, 0.23, -0.33);
+    beam(m, shoulder, head, 0.145, coat);
+    let head_mark = m.mark();
+    block(m, head, Vec3::new(0.30, 0.29, 0.36), coat, SKIN);
+    block(m, head + Vec3::new(0.0, -0.033, -0.23), Vec3::new(0.214, 0.143, 0.23), muzzle, SKIN);
+    block(m, head + Vec3::new(0.0, -0.008, -0.343), Vec3::new(0.167, 0.075, 0.048), DARK, SKIN);
+    let jaw = head + Vec3::new(0.0, -0.10, -0.105);
+    let jaw_mark = m.mark();
+    block(m, jaw + Vec3::new(0.0, -0.032, -0.112), Vec3::new(0.184, 0.096, 0.257), coat, SKIN);
+    m.rotate_since(jaw_mark, jaw, Quat::from_rotation_x(-wind * 0.35 + release * 0.15));
     // Flames lick along the spine; brighter as the bite comes.
     let pulse = 0.6 + (time * 9.0).sin() * 0.2 + wind * 0.8;
     for i in 0..4 {
         let z = 0.4 - i as f32 * 0.26;
-        glow(m, trunk + Vec3::new(0.0, 0.26 + (time * 7.0 + i as f32).sin() * 0.05, z), Vec3::new(0.12, 0.2, 0.14), ember, pulse);
+        let height = 0.17 + (time * 7.0 + i as f32).sin() * 0.05;
+        glow(m, trunk + posture * Vec3::new(0.0, 0.187 + height * 0.44, z),
+            Vec3::new(0.092, height, 0.118), ember, pulse);
     }
-    glow(m, head + Vec3::new(0.0, -0.02, -0.38), Vec3::new(0.14, 0.05, 0.08), ember, pulse * 1.4);
-    eyes(m, head, 0.1, -0.24, ember, 1.0);
+    glow(m, head + Vec3::new(0.0, -0.089, -0.337), Vec3::new(0.14, 0.038, 0.054), ember, pulse * 1.4);
+    eyes(m, head + Vec3::Y * 0.053, 0.111, -0.177, ember, 1.0);
     for side in [-1.0f32, 1.0] {
-        block(m, head + Vec3::new(side * 0.12, 0.2, 0.1), Vec3::new(0.07, 0.14, 0.06), coat, SKIN);
+        m.material_box(head + Vec3::new(side * 0.109, 0.188, 0.075), Vec3::new(0.084, 0.173, 0.092),
+            Quat::from_rotation_z(-side * 0.28), coat, SKIN, 0.0);
     }
+    m.rotate_since(head_mark, head, Quat::from_rotation_x(-wind * 0.28 - release * 0.12));
 }
 
 fn yeti(e: &Enemy, m: &mut Model, wind: f32) {
@@ -178,18 +223,25 @@ fn yeti(e: &Enemy, m: &mut Model, wind: f32) {
     let release = strike(e);
     biped(e, m, 1.2, 0.3, 0.22, fur, wind);
     let chest = p(e, 0.0, 1.9 - wind * 0.1, -wind * 0.12 - release * 0.1);
+    block(m, p(e, 0.0, 1.23 - wind * 0.065, -release * 0.05), Vec3::new(0.89, 0.45, 0.64), fur, SKIN);
     m.material_box(chest, Vec3::new(1.3, 1.2, 0.8), Quat::from_rotation_x(-wind * 0.25), fur, SKIN, 0.0);
     block(m, chest + Vec3::new(0.0, -0.1, -0.35), Vec3::new(0.7, 0.7, 0.16), skin, SKIN);
     for side in [-1.0f32, 1.0] {
-        let shoulder = chest + Vec3::new(side * 0.72, 0.4, 0.0);
+        let shoulder = chest + Vec3::new(side * 0.65, 0.4, 0.0);
         // Both arms rise together and slam on the release.
-        let hand = shoulder + Vec3::new(side * 0.1, -1.0 + wind * 1.3 - release * 1.5, -0.3 - release * 0.4);
-        beam(m, shoulder, hand, 0.24, fur);
-        block(m, hand, Vec3::new(0.34, 0.2, 0.34), skin, SKIN);
+        let mut hand = shoulder + Vec3::new(side * 0.1, -1.0 + wind * 1.3 - release * 1.5, -0.3 - release * 0.4);
+        hand.y = hand.y.max(e.pos.y + 0.125);
+        let elbow = shoulder.lerp(hand, 0.49) + Vec3::new(side * 0.14, -0.08, 0.11);
+        block(m, shoulder, Vec3::new(0.49, 0.50, 0.52), fur, SKIN);
+        beam(m, shoulder, elbow, 0.22, fur);
+        beam(m, elbow, hand, 0.17, fur);
+        block(m, hand, Vec3::new(0.34, 0.25, 0.30), skin, SKIN);
+        block(m, hand + Vec3::new(0.0, -0.027, -0.122), Vec3::new(0.31, 0.16, 0.12), [0.30, 0.35, 0.42], SKIN);
     }
     let head = chest + Vec3::new(0.0, 0.8, -0.1);
     block(m, head, Vec3::new(0.6, 0.6, 0.6), fur, SKIN);
     block(m, head + Vec3::new(0.0, -0.08, -0.3), Vec3::new(0.4, 0.34, 0.1), skin, SKIN);
+    block(m, head + Vec3::new(0.0, -0.111, -0.355), Vec3::new(0.20, 0.105, 0.063), [0.30, 0.35, 0.42], SKIN);
     eyes(m, head, 0.12, -0.36, [0.7, 0.9, 1.0], 0.3 + wind * 0.5);
 }
 

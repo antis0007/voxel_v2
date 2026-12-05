@@ -1,0 +1,22 @@
+// Modular station dock/undock pressure equalization check (`VOXEL_MODULAR_STATIONS=1`).
+// Off by default: steps report "station modules are off" and change nothing.
+// When enabled, isolates leaking module 3 so its pressure drops below 1000, docks it
+// to pressurized module 1, advances 240 ticks (20 pressure steps), asserts lowest
+// pressure rose, undocks, then asserts a second undock fails.
+Scenario(
+    name: "station_dock_undock",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        StationUndock(a: 2, b: 3),
+        Advance(ticks: 600),
+        Expect(StationLowestPressure(min: 940, max: 960)),
+        StationDock(a: 1, port_a: 1, b: 3, port_b: 1),
+        Advance(ticks: 240),
+        Expect(StationLowestPressure(min: 955, max: 990)),
+        StationUndock(a: 1, b: 3),
+        StationUndock(a: 1, b: 3, expect_fail: true),
+    ],
+)

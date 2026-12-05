@@ -1,0 +1,51 @@
+{
+ "id": "swarm-b-create-05",
+ "parity": [
+  "B-CREATE-05"
+ ],
+ "note": "GasTank mode 9 press with 700 energy and 4 iron ingots for 60 ticks makes 1 steel ingot. A second run with 0 energy makes none.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 9,
+    "energy": 700,
+    "input": {
+     "Iron ingots": 4
+    }
+   },
+   "ticks": 60,
+   "expect": {
+    "end.out.Steel ingots": 1
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    4
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 9,
+    "energy": 0,
+    "input": {
+     "Iron ingots": 4
+    }
+   },
+   "ticks": 60,
+   "expect": {
+    "end.out.Steel ingots": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

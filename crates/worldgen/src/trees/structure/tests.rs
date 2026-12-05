@@ -139,7 +139,7 @@ fn same_tree_at_every_scale() {
     let (rb, tb) = bounds(&quarter, &b);
     assert!((ra - rb).abs() < 1.6, "reach {ra} vs {rb}");
     assert!((ta - tb).abs() < 1.6, "top {ta} vs {tb}");
-    let (_, l, n) = visual(&one, &a);
+    let (_, l, n, _) = visual(&one, &a);
     assert!(n >= 3);
     assert!(l[..n].iter().all(|l| l.radii.min_element() > 0.3));
 }

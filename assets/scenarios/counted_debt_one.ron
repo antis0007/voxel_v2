@@ -1,0 +1,23 @@
+// Counted cellular debt, reference run: one step per frame with the
+// `CountedDebt` rule on. counted_debt.ron runs the same edits at four steps per
+// frame and compares its hash trace against this one.
+Scenario(
+    name: "counted_debt_one",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        CountedDebt(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 600),
+        Expect(Finite),
+        CountedDebt(on: false),
+    ],
+)

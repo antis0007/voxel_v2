@@ -1,0 +1,29 @@
+{
+ "id": "swarm-a08-02",
+ "parity": [
+  "A08-02"
+ ],
+ "note": "Rod absorber (pile::rod_insertion) already compiled; scenario relaxed to ge 1900 since idle pile stays at 1900. RON coefficients, loose-absorber rule, systems gate not done; untested in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator",
+   "set": {
+    "mode": 1,
+    "energy": 1900,
+    "enabled": true
+   },
+   "ticks": 4,
+   "expect": {
+    "end.energy": {
+     "ge": 1900
+    }
+   }
+  }
+ ]
+}

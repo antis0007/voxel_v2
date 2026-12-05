@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-l07",
+ "parity": [
+  "ENG-ARCH-L07"
+ ],
+ "note": "switches op: bench_profile.lod is 3 (integrated weak_profile) and matches_weak true.",
+ "steps": [
+  {
+   "op": "switches",
+   "names": [],
+   "expect": {
+    "bench_profile.lod": 3,
+    "bench_profile.matches_weak": true
+   }
+  }
+ ]
+}

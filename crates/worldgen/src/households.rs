@@ -1,6 +1,7 @@
 //! Seeded surface households. Stable IDs also own resident stock and absences.
 use crate::{BlockId as B, WorldSampleConfig};
-use glam::Vec3;
+use crate::village_detail::{self, Cottage};
+use glam::{IVec3, Vec3};
 pub const VERSION: u32 = 79;
 const SPAN: f32 = 256.0;
 const BASE: u32 = 1024;
@@ -59,6 +60,93 @@ fn site_uncached(cfg: &WorldSampleConfig, x: i32, z: i32) -> Option<Household> {
     Some(Household { id, home:Vec3::new(wx,high.ceil()+0.02,wz) })
 }
 
+/// One parcel survey. `site_uncached` samples a plot and its whole approach
+/// lane (up to ~80 terrain columns), so it must not run inside a fixed step.
+type SurveyCell = (WorldSampleConfig, i32, i32);
+/// Hashable identity of a survey. `planet_fingerprint` keeps recipes apart; a
+/// collision in world type or scale is corrected by the stored config.
+type SurveyKey = (u32, u32, u64, i32, i32);
+
+/// Finished surveys shared between the terrain workers and the resident
+/// discovery path. A survey is a pure function of (config, cell), so it can run
+/// on any thread; discovery reads finished entries and asks the worker for the
+/// rest instead of stalling the gameplay thread on cold terrain.
+struct Surveys {
+    done: engine_core::fast_hash::FastMap<SurveyKey, (WorldSampleConfig, Option<Household>)>,
+    asked: std::collections::HashSet<SurveyKey>,
+    sender: Option<std::sync::mpsc::SyncSender<Vec<SurveyCell>>>,
+}
+
+/// Finished surveys kept before the map starts over. Entries are a few words each.
+const SURVEY_ENTRIES: usize = 8_192;
+/// Requests in flight before the bookkeeping list starts over.
+const SURVEY_ASKED: usize = 2_048;
+
+static SURVEYS: std::sync::OnceLock<std::sync::Mutex<Surveys>> = std::sync::OnceLock::new();
+
+fn survey_key(cfg: &WorldSampleConfig, x: i32, z: i32) -> SurveyKey {
+    (cfg.seed, cfg.generator_version, cfg.planet_fingerprint(), x, z)
+}
+
+fn surveys() -> &'static std::sync::Mutex<Surveys> {
+    SURVEYS.get_or_init(|| std::sync::Mutex::new(Surveys {
+        done: engine_core::fast_hash::FastMap::default(),
+        asked: std::collections::HashSet::new(),
+        sender: survey_worker(),
+    }))
+}
+
+/// One worker surveys parcels off the gameplay thread. A dropped request only
+/// delays a villager by a pass; the next `nearby` asks again.
+fn survey_worker() -> Option<std::sync::mpsc::SyncSender<Vec<SurveyCell>>> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<SurveyCell>>(1);
+    std::thread::Builder::new()
+        .name("household-survey".into())
+        .spawn(move || {
+            while let Ok(cells) = receiver.recv() {
+                for (cfg, x, z) in cells {
+                    // A world that released its context no longer wants its parcels.
+                    if crate::context::is_released(cfg.seed) { continue; }
+                    let found = site_uncached(&cfg, x, z);
+                    if let Ok(mut surveys) = surveys().lock() {
+                        if surveys.done.len() >= SURVEY_ENTRIES { surveys.done.clear(); }
+                        surveys.done.insert(survey_key(&cfg, x, z), (cfg, found));
+                    }
+                }
+            }
+        })
+        .ok()
+        .map(|_| sender)
+}
+
+/// A finished survey, or `None` while the worker has not reported the cell.
+fn surveyed(cfg: &WorldSampleConfig, x: i32, z: i32) -> Option<Option<Household>> {
+    let surveys = surveys().lock().ok()?;
+    let (stored, found) = *surveys.done.get(&survey_key(cfg, x, z))?;
+    (stored == *cfg).then_some(found)
+}
+
+/// Asks the worker for cells it has neither surveyed nor been given yet.
+fn request_surveys(cfg: &WorldSampleConfig, cells: impl Iterator<Item = (i32, i32)>) {
+    let mut surveys = match surveys().lock() { Ok(s) => s, Err(e) => e.into_inner() };
+    let fresh: Vec<SurveyCell> = cells
+        .filter(|&(x, z)| {
+            let key = survey_key(cfg, x, z);
+            if surveys.asked.contains(&key) { return false; }
+            match surveys.done.get(&key) {
+                Some((stored, _)) => stored != cfg,
+                None => true,
+            }
+        })
+        .map(|(x, z)| (*cfg, x, z))
+        .collect();
+    if fresh.is_empty() { return; }
+    let Some(sender) = &surveys.sender else { return };
+    if sender.try_send(fresh.clone()).is_err() { return; }
+    if surveys.asked.len() >= SURVEY_ASKED { surveys.asked.clear(); }
+    for (cell_cfg, x, z) in &fresh { surveys.asked.insert(survey_key(cell_cfg, *x, *z)); }
+}
+
 pub fn home(cfg: &WorldSampleConfig, id: u32) -> Option<Vec3> {
     if !(BASE..BASE+256*256*4).contains(&id) { return crate::civilization::home(cfg, id); }
     let n=(id-BASE)/4;
@@ -66,6 +154,27 @@ pub fn home(cfg: &WorldSampleConfig, id: u32) -> Option<Vec3> {
 }
 
 pub fn nearby(cfg: &WorldSampleConfig, p: Vec3) -> Vec<Household> {
+    if cfg.generator_version < VERSION { return Vec::new(); }
+    let x=(p.x/SPAN).floor() as i32; let z=(p.z/SPAN).floor() as i32;
+    let mut out=Vec::new();
+    crate::civilization::nearby(cfg, p, &mut out);
+    if !crate::fernwake::active(cfg) { return out; }
+    // Only finished surveys are read here. A cold parcel is asked for once and
+    // reported by the worker, so this call never samples terrain itself.
+    for dz in -1..=1 { for dx in -1..=1 {
+        if let Some(Some(s))=surveyed(cfg,x+dx,z+dz) { if s.home.distance_squared(p)<100.0*100.0 {out.push(s);} }
+    }}
+    // Nearest cell first: the worker reports in order, so residents in the
+    // player's own parcel appear before the ring around it.
+    let mut cells: Vec<(i32, i32)> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (x + dx, z + dz))).collect();
+    cells.sort_unstable_by_key(|&(cx, cz)| (cx - x) * (cx - x) + (cz - z) * (cz - z));
+    request_surveys(cfg, cells.into_iter());
+    out
+}
+
+/// Synchronous discovery for tools and reviews: surveys cold parcels on the
+/// calling thread. Never call this from a fixed step.
+pub fn nearby_surveyed(cfg: &WorldSampleConfig, p: Vec3) -> Vec<Household> {
     if cfg.generator_version < VERSION { return Vec::new(); }
     let x=(p.x/SPAN).floor() as i32; let z=(p.z/SPAN).floor() as i32;
     let mut out=Vec::new();
@@ -97,15 +206,24 @@ pub fn sample(cfg: &WorldSampleConfig, m: Vec3) -> Option<B> {
     let s=site(cfg,x,z)?;
     let mut p=m-(s.home-Vec3::Y*0.02);
     // Both rows open onto the shared lane, rather than all facing south.
-    if cfg.generator_version >= 92 && z.rem_euclid(2) == 0 { p.x = -p.x; p.z = -p.z; }
+    let reflected = cfg.generator_version >= 92 && z.rem_euclid(2) == 0;
+    if reflected { p.x = -p.x; p.z = -p.z; }
     if !(-4.0..7.0).contains(&p.y) {return None;}
-    if p.y<0.0 {return Some(if p.y < -1.0 {B::Dirt} else {B::Grass});}
     let role=role(s.id)?;
+    let detailed = role < 2 && village_detail::enabled(cfg);
+    if detailed {
+        let right = if reflected { -IVec3::X } else { IVec3::X };
+        let cottage = Cottage::for_lot(if role == 0 { 0 } else { 2 });
+        if let Some(block) = cottage.sample(p, cfg.voxel_meters(), B::Cobblestone, right) {
+            return Some(block);
+        }
+    }
+    if p.y<0.0 {return Some(if p.y < -1.0 {B::Dirt} else {B::Grass});}
     // Open grove, low sprite household, and two full-sized workshop shelters.
     if role==2 {
         if p.x.abs()>4.0 && p.z.abs()>4.0 && p.y<4.0 {return Some(B::Log);}
         if p.x.abs()>3.0 && p.z.abs()>3.0 && (4.0..6.0).contains(&p.y) {return Some(B::Leaves);}
-    } else {
+    } else if !detailed {
         let h=if role==3 {2.0} else {4.0};
         let w=if role==3 {2.5} else {4.5};
         if p.x.abs()<w && p.z.abs()<w {

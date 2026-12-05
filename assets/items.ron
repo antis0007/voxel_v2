@@ -1,0 +1,21 @@
+// Stable string keys for numbered items. Saves keep the numbers; tables may name an item by key.
+// Numbers are frozen: never reuse or renumber, append only.
+[
+    (key: "tool.bronze_bore", kind: Tool, num: 1, name: "Bronze bore"),
+    (key: "tool.resonant_bore", kind: Tool, num: 2, name: "Resonant bore"),
+    (key: "tool.pickaxe_wood", kind: Tool, num: 6, name: "Wooden pickaxe"),
+    (key: "tool.pickaxe_stone", kind: Tool, num: 7, name: "Stone pickaxe"),
+    (key: "tool.pickaxe_iron", kind: Tool, num: 8, name: "Iron pickaxe"),
+    (key: "tool.axe_wood", kind: Tool, num: 12, name: "Wooden axe"),
+    (key: "tool.axe_stone", kind: Tool, num: 13, name: "Stone axe"),
+    (key: "tool.axe_iron", kind: Tool, num: 14, name: "Iron axe"),
+    (key: "tool.shovel_wood", kind: Tool, num: 15, name: "Wooden shovel"),
+    (key: "tool.shovel_stone", kind: Tool, num: 16, name: "Stone shovel"),
+    (key: "tool.shovel_iron", kind: Tool, num: 17, name: "Iron shovel"),
+    (key: "weapon.sword_copper", kind: Weapon, num: 1, name: "Copper sword"),
+    (key: "weapon.sword_steel", kind: Weapon, num: 2, name: "Steel sword"),
+    (key: "weapon.cinderbrand", kind: Weapon, num: 3, name: "Cinderbrand"),
+    (key: "weapon.winterglass", kind: Weapon, num: 4, name: "Winterglass"),
+    (key: "weapon.kinetic_maul", kind: Weapon, num: 5, name: "Kinetic maul"),
+    (key: "tool.chisel", kind: Tool, num: 21, name: "Chisel"),
+]

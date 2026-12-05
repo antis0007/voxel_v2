@@ -51,10 +51,19 @@ pub fn roll(seed: u32, p: IVec3, salt: u64) -> u32 {
 /// Applies every roll whose interval ended by `now`, at most `limit` of them.
 /// Returns true when the stage changed.
 pub fn advance(plot: &mut Plot, crop: &Crop, seed: u32, p: IVec3, now: u64, c: Conditions, limit: u32) -> bool {
+    advance_scaled(plot, crop, seed, p, now, c, limit, 1000)
+}
+
+/// `advance` with the roll chance scaled by `scale_per_mille` (soil fertility;
+/// 1000 leaves it unchanged). Integer maths keeps rolls identical across runs.
+#[allow(clippy::too_many_arguments)]
+pub fn advance_scaled(plot: &mut Plot, crop: &Crop, seed: u32, p: IVec3, now: u64, c: Conditions, limit: u32,
+    scale_per_mille: u32) -> bool {
     let due = u32::try_from(now.saturating_sub(plot.planted) / u64::from(crop.roll_ticks.max(1)))
         .unwrap_or(u32::MAX);
     let before = plot.stage;
-    let chance = chance(crop, c);
+    let base = chance(crop, c);
+    let chance = if base == 0 { 0 } else { (base * scale_per_mille / 1000).clamp(1, 1000) };
     // A mature crop keeps the interval it ripened in; a zero chance consumes intervals without rolling.
     if plot.stage >= crop.mature() {
         return false;

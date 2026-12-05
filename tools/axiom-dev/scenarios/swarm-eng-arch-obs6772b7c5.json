@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs6772b7c5",
+ "parity": [
+  "ENG-ARCH-OBS6772B7C5"
+ ],
+ "note": "conversion_probe {available,row} also replies consumed_per_batch, yield_units, interrupt_refund_rule, refund_if_interrupted_at_0. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "conversion_probe",
+   "available": 0,
+   "row": 0,
+   "expect": {
+    "batches": 0
+   }
+  }
+ ]
+}

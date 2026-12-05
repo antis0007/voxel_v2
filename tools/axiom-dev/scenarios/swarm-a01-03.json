@@ -1,0 +1,41 @@
+{
+ "id": "swarm-a01-03",
+ "parity": [
+  "A01-03"
+ ],
+ "note": "relic_gate gets a second step (close_gate) so advancing from step 0 changes progress; plate_pressed now yields advanced:true. Unrun in engine; no physical plate sensor yet.",
+ "steps": [
+  {
+   "op": "sequence",
+   "id": "relic_gate",
+   "expect": {
+    "advanced": false,
+    "step_condition": "plate_pressed"
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "relic_gate",
+   "plate_weight": 9,
+   "expect": {
+    "advanced": false
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "relic_gate",
+   "plate_entities": 1,
+   "expect": {
+    "advanced": true
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "relic_gate",
+   "plate_weight": 10,
+   "expect": {
+    "advanced": true
+   }
+  }
+ ]
+}

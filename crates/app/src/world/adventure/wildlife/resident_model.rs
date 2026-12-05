@@ -6,6 +6,9 @@ use crate::world::farming::jobs::WorkPose;
 use engine_core::hash::hash_u32;
 use glam::{Quat, Vec3};
 
+/// Half the fore-aft travel of a resident's foot, metres.
+const RESIDENT_STRIDE: f32 = 0.23;
+
 #[derive(Clone, Copy)]
 enum Workwear {
     Apron,
@@ -71,7 +74,7 @@ pub(super) fn draw(
     } else {
         0.0
     };
-    let phase = e.phase * 5.0;
+    let phase = crate::world::adventure::enemy_presentation::gait_phase(e) * 5.0;
     let breath = (time * 1.4 + (key & 255) as f32).sin() * 0.007 * (1.0 - gait);
 
     mesh.with_surface_kind(AUTHORED_SURFACE, |mesh| {
@@ -104,16 +107,14 @@ pub(super) fn draw(
         );
 
         for side in [-1.0, 1.0] {
-            let cycle = phase
-                + if side > 0.0 {
-                    std::f32::consts::PI
-                } else {
-                    0.0
-                };
-            let stride = cycle.sin() * gait;
-            let lift = cycle.cos().max(0.0) * 0.09 * gait;
+            // Planted stance: a grounded foot holds still in the world while
+            // the body walks over it, as on every other walking rig.
+            let offset = if side > 0.0 { std::f32::consts::PI } else { 0.0 };
+            let (step, lift) = crate::world::adventure::enemy_presentation::walk(e, RESIDENT_STRIDE, 0.09, offset, 1.0);
+            // Arms counter-swing with the leg on the same side.
+            let stride = -step / RESIDENT_STRIDE;
             let hip = Vec3::new(side * 0.122, 0.82, 0.0);
-            let ankle = Vec3::new(hip.x, 0.12 + lift, -stride * 0.23);
+            let ankle = Vec3::new(hip.x, 0.12 + lift, step);
             let knee = (hip + ankle) * 0.5 - Vec3::Z * (0.025 + lift * 0.6);
             for (top, bottom, width, depth, color) in [
                 (hip, knee, 0.20, 0.22, trousers),

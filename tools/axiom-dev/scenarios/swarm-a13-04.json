@@ -1,0 +1,27 @@
+{
+ "id": "swarm-a13-04",
+ "parity": [
+  "A13-04"
+ ],
+ "note": "Washer mode 8 water electrolysis: wash water -> 1 hydrogen (res 29), 32kW, oxygen vents unstored. Compiles; untested in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "energy": 5000,
+    "mode": 8,
+    "water": 1000
+   },
+   "ticks": 200,
+   "expect": {
+    "end.out.Hydrogen": 64
+   }
+  }
+ ]
+}

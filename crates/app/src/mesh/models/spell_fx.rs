@@ -133,9 +133,14 @@ impl Model {
 
     fn impact_stroke(&mut self, a: Vec3, b: Vec3, normal: Vec3, width: f32, color: [f32; 3], glow: f32) {
         let across = normal.cross(b - a).normalize_or_zero() * width;
+        let mark = self.mark();
         for facing in [normal, -normal] {
             self.triangle([a - across, b - across, b + across], facing, color, glow);
             self.triangle([a - across, b + across, a + across], facing, color, glow);
+        }
+        for vertex in &mut self.vertices[mark..] {
+            let offset = Vec3::from_array(vertex.pos) * self.scale - a;
+            vertex.surface[1] = if offset.dot(across) > 0.0 { 6.0 } else { 4.0 };
         }
     }
 }

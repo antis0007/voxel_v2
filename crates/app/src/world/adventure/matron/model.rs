@@ -39,11 +39,13 @@ pub(in crate::world::adventure) fn model(e: &Enemy, m: &mut Model, time: f32) {
     let jump = if kind == Some(Action::Stamp) { 0.4 * p.wind } else { 0.0 };
     let core = o + Vec3::Y * (0.95 + jump - drop + breath * 0.03);
     let at = |v: Vec3| core + body_q * v;
-    // Root legs: three per side, knuckled high, with splayed root toes.
+    // Root legs: three per side, knuckled high, with splayed root toes. The
+    // stride phase is blended between steps like the drawn body.
+    let drawn = crate::world::adventure::enemy_presentation::gait_phase(e);
     for side in [-1.0f32, 1.0] {
         for i in 0..3 {
             let z = i as f32 * 0.55 - 0.55;
-            let gait = (e.phase * 5.0 + i as f32 * 2.1 + side).sin();
+            let gait = (drawn * 5.0 + i as f32 * 2.1 + side).sin();
             let hip = at(Vec3::new(side * 0.6, -0.15, z));
             let foot = o + Vec3::new(side * 1.25, 0.04, z * 1.1 + gait * 0.14);
             let knee = Vec3::new((hip.x + foot.x) * 0.5 + side * 0.15, hip.y + 0.15 + gait.max(0.0) * 0.12, (hip.z + foot.z) * 0.5);

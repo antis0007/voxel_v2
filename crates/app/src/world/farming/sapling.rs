@@ -17,7 +17,7 @@ const APPLE_PER_MILLION: u64 = 10_000;
 
 /// The sapling or vines a broken leaf cell drops, if its positional roll wins.
 pub fn leaf_drop(seed: u32, metres: f32, p: IVec3, block: B) -> Option<Item> {
-    if !matches!(block, B::Leaves | B::PineLeaves) {
+    if !matches!(block, B::Leaves | B::PineLeaves | B::PalmLeaves) {
         return None;
     }
     let volume = f64::from(metres).powi(3);
@@ -28,7 +28,13 @@ pub fn leaf_drop(seed: u32, metres: f32, p: IVec3, block: B) -> Option<Item> {
     } else if roll < threshold(SAPLING_PER_MILLION) + threshold(VINES_PER_MILLION) {
         Some(Item::Block(B::Vines))
     } else if block == B::Leaves
-        && roll < threshold(SAPLING_PER_MILLION) + threshold(VINES_PER_MILLION) + threshold(APPLE_PER_MILLION)
+        && roll < threshold(SAPLING_PER_MILLION) + threshold(VINES_PER_MILLION) + threshold(APPLE_PER_MILLION) * 2
+        && (roll < threshold(SAPLING_PER_MILLION) + threshold(VINES_PER_MILLION) + threshold(APPLE_PER_MILLION) || {
+            // Shared genetics evaluator: a dominant high-yield allele doubles the apple chance.
+            let gene_seed = u64::from(seed) ^ (p.x as u64) << 8 ^ (p.y as u64) << 24 ^ (p.z as u64) << 40;
+            let ambient = engine_content::genetics::Ambient { temp_c: 20, humidity_per_mille: 500, light: 15, flower: false };
+            engine_content::genetics::yield_bonus_for(gene_seed, &ambient) > 0
+        })
     {
         Some(Item::Block(B::Apple))
     } else {
@@ -118,15 +124,40 @@ pub fn tree_edits(seed: u32, p: IVec3, shape: TreeShape, metres: f32, get: impl 
     Some(edits)
 }
 
+/// Dormant switch: trunk height follows the seed-derived `tree_height` locus when true.
+const TREE_GENETICS: bool = false;
+
 /// Grows the mature sapling at `p` into a tree. False while blocked or the dirty list lacks room.
 pub fn grow(world: &mut World, p: IVec3, crop: &Crop, room: usize, changed: &mut Vec<IVec3>) -> bool {
-    let Some(shape) = crop.tree else { return false };
+    let Some(mut shape) = crop.tree else { return false };
+    if TREE_GENETICS || world.rules.systems.enabled("tree_genetics") {
+        let seed = u64::from(world.seed) ^ (p.x as u64) << 8 ^ (p.y as u64) << 24 ^ (p.z as u64) << 40;
+        let ambient = engine_content::genetics::Ambient { temp_c: 20, humidity_per_mille: 500, light: 15, flower: false };
+        let per_mille = match engine_content::genetics::trait_value_for(seed, "tree_height", &ambient) {
+            Some(3) => 1300.0,
+            Some(1) => 750.0,
+            _ => 1000.0,
+        };
+        shape.trunk_metres *= per_mille / 1000.0;
+    }
     let metres = world.voxel_scale.meters();
     let Some(edits) = tree_edits(world.seed, p, shape, metres, |q| world.get(q)) else { return false };
     if edits.len() > room {
         return false;
     }
-    world.set_many_committed(&edits, |q, _, _| changed.push(q));
+    let managed = crop.crop == B::Sapling
+        && super::known(world, p - IVec3::Y) == Some(super::BED)
+        && world.farming.orchard.has_room();
+    let mut grown = Vec::new();
+    world.set_many_committed(&edits, |q, _, block| {
+        changed.push(q);
+        if managed {
+            grown.push((q, block));
+        }
+    });
+    if managed && grown.first() == Some(&(p, B::Log)) {
+        world.farming.orchard.record(p, grown);
+    }
     if let Some((row, _)) = shape.fruit.and_then(super::table::grafted) {
         let now = world.farming.clock;
         for &(q, b) in &edits {
@@ -165,7 +196,7 @@ mod tests {
             modified_bounds: None,
             structural_bounds: None,
             blocks,
-            light: Box::new([0; 32 * 32 * 32]),
+            light: Default::default(),
             torches: HashSet::new(),
         }));
         w

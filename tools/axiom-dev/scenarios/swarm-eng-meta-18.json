@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-meta-18",
+ "parity": [
+  "ENG-META-18"
+ ],
+ "note": "profile_probe count=4: per-record save_one writes 4, rewrite skips (0), fresh dirs reload 4, legacy file migrates 4 and is renamed.",
+ "steps": [
+  {
+   "op": "profile_probe",
+   "count": 4,
+   "expect": {
+    "count": 4,
+    "written": 4,
+    "rewritten": 0,
+    "loaded_ok": 4,
+    "migrated": 4,
+    "legacy_renamed": true,
+    "error": ""
+   }
+  }
+ ]
+}

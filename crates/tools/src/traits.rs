@@ -57,6 +57,8 @@ pub enum Stacking {
     PerPart,
     /// One stack if a head-role part qualifies; other parts are ignored.
     HeadOnly,
+    /// One stack only when two or more parts exist and every part qualifies.
+    Synergy,
 }
 
 /// Effect vocabulary the game systems implement; which materials get one is data.
@@ -75,6 +77,7 @@ pub enum TraitEffect {
     Lightweight,
     Tempered,
     Bouncy,
+    Resonant,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,21 +102,18 @@ pub fn material_traits<'a>(rules: &'a [TraitRule], props: &MaterialProps) -> Vec
 
 /// Traits of an assembly from its parts' roles and materials, in rule order.
 pub fn assemble_traits(rules: &[TraitRule], parts: &[(PartRole, &MaterialProps)]) -> Vec<AppliedTrait> {
-    let mut out = Vec::new();
-    for rule in rules {
-        let qualifying = parts.iter().filter(|(role, props)| {
+    engine_core::modifiers::resolve_rules(rules, parts, |rule, parts| {
+        let count = parts.iter().filter(|(role, props)| {
             (rule.stacking != Stacking::HeadOnly || *role == PartRole::Head) && rule.when.holds(props)
-        });
-        let count = qualifying.count();
-        let stacks = match rule.stacking {
-            Stacking::Once | Stacking::HeadOnly => u8::from(count > 0),
-            Stacking::PerPart => count.min(usize::from(u8::MAX)) as u8,
-        };
-        if stacks > 0 {
-            out.push(AppliedTrait { effect: rule.effect, stacks });
+        }).count();
+        match rule.stacking {
+            Stacking::Once | Stacking::HeadOnly => usize::from(u8::from(count > 0)),
+            Stacking::PerPart => count.min(usize::from(u8::MAX)),
+            Stacking::Synergy => usize::from(u8::from(parts.len() >= 2 && count == parts.len())),
         }
-    }
-    out
+    })
+    .map(|(rule, stacks)| AppliedTrait { effect: rule.effect, stacks: stacks as u8 })
+    .collect()
 }
 
 /// Table errors: an effect ruled twice, empty groups, non-finite limits.

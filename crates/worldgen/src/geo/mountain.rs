@@ -25,28 +25,20 @@ pub(crate) struct HistoryRecord {
 }
 
 pub(super) fn weather(grid: &Grid, h: &mut [f64], fixed: &[bool], rain: &[f64], erodibility: f64, damage: Option<&[f64]>) -> Option<HistoryRecord> {
-    let started = std::time::Instant::now();
     let before = damage.map(|_| h.to_vec());
     let pairs = pairs(grid, fixed);
-    let setup_ms = started.elapsed().as_secs_f64() * 1000.0;
     let mut delta = vec![0.0; h.len()];
     let mut exposed = if damage.is_some() { vec![0.0; h.len()] } else { Vec::new() };
     let mut transported = 0.0;
     let mut exported = 0.0;
     let mut incised = 0.0;
-    let (mut transport_ms, mut route_ms, mut incision_ms) = (0.0, 0.0, 0.0);
     for _ in 0..CYCLES {
-        let phase = std::time::Instant::now();
         for _ in 0..TALUS_PASSES {
             let (moved, lost) = transport_pairs(&pairs, h, fixed, CRITICAL_SLOPE, &mut delta, damage, &exposed);
             transported += moved;
             exported += lost;
         }
-        transport_ms += phase.elapsed().as_secs_f64() * 1000.0;
-        let phase = std::time::Instant::now();
         let flow = erosion::route_compact(grid, h, fixed, rain);
-        route_ms += phase.elapsed().as_secs_f64() * 1000.0;
-        let phase = std::time::Instant::now();
         // Receivers are solved first: the implicit stream-power step stays
         // downhill even where contributing area and incision become large.
         for &cell in &flow.order {
@@ -68,7 +60,6 @@ pub(super) fn weather(grid: &Grid, h: &mut [f64], fixed: &[bool], rain: &[f64], 
             incised += cut;
             if damage.is_some() { exposed[i] += cut; }
         }
-        incision_ms += phase.elapsed().as_secs_f64() * 1000.0;
     }
     let cell_area = grid.cell_m * grid.cell_m;
     let history = damage.zip(before).map(|(damage, before)| HistoryRecord {
@@ -80,9 +71,8 @@ pub(super) fn weather(grid: &Grid, h: &mut [f64], fixed: &[bool], rain: &[f64], 
         boundary_export_m3: exported * cell_area,
         fluvial_removal_m3: incised * cell_area,
     });
-    eprintln!("[worldgen] mountain_erosion cycles={CYCLES} transport_m3={:.1} boundary_export_m3={:.1} fluvial_removal_m3={:.1} ms={:.1}",
-        transported * cell_area, exported * cell_area, incised * cell_area, started.elapsed().as_secs_f64() * 1000.0);
-    eprintln!("[worldgen] mountain_profile pairs={} setup_ms={setup_ms:.1} transport_ms={transport_ms:.1} route_ms={route_ms:.1} incision_ms={incision_ms:.1}", pairs.len());
+    eprintln!("[worldgen] mountain_erosion cycles={CYCLES} pairs={} transport_m3={:.1} boundary_export_m3={:.1} fluvial_removal_m3={:.1}",
+        pairs.len(), transported * cell_area, exported * cell_area, incised * cell_area);
     history
 }
 

@@ -5,9 +5,24 @@
 //! measured GPU time while playing (the frame time when the adapter has no GPU
 //! timestamps, as on many integrated GPUs) and, after several slow seconds, turns down
 //! one setting at a time, cheapest visual loss first, with a pause between steps
-//! so each one can take effect. It never turns anything back up on its own: a
-//! setting that came back would just bring the slowdown with it. The player can
+//! so each one can take effect. By default it never turns anything back up on its
+//! own: a setting that came back would just bring the slowdown with it. The opt-in
+//! restore preference undoes the newest step after a long calm stretch, and stops
+//! for the session if that step has to be taken again soon. The player can
 //! still raise anything in Settings, and can switch the governor off there.
+//!
+//! Low-spec performance contract (proposal; nothing here activates a preset):
+//! - Integrated-GPU candidate: `low_spec::weak()` / the minimum preset values, with
+//!   every budget (resolution scale, passes, view distance) visible and overridable
+//!   in Settings; Reset Graphics returns to the TERRAIN_PRESETS default. No VRAM
+//!   size is assumed; budgets come from the adapter's reported limits.
+//! - Simulation is never cut by a budget: only render resolution, passes and view.
+//! - Evidence: the same build and the same recorded route (perf route) on each
+//!   device, reporting p95/p99 frame time, hitch count (frames over HITCH_MS),
+//!   edit-to-visible latency and peak GPU/CPU memory.
+//! - Results from the 4090 and the Radeon 780M are kept separate; a 4090 result
+//!   is never evidence for the 780M. Defaults change only after the 780M-01
+//!   baseline exists, and no FPS target is claimed before that.
 use crate::render::RenderDistanceSettings;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,6 +47,19 @@ const SHORT_HORIZON_M: u32 = 2_048;
 /// horizon. The full range takes about 5 s on the development desktop and longer
 /// on a 4-core laptop; past this, play starts and the horizon appears when published.
 const HORIZON_WAIT_S: f32 = 2.0;
+/// GPU terrain memory per square chunk of streamed radius, in MiB: about five
+/// vertical chunk layers per column on hills at about 1 MiB per resident mesh.
+/// Measured 2026-11-16 (hills seed 74, orbit, 1080p), mean near chunks missing:
+/// 8 chunks at 512 MiB 123, 5 at 512 MiB 40, 4 at 384 MiB 22, but 6 at 1 GiB 8
+/// and 4 at 640 MiB 4, the level of an unlimited budget (8 chunks at 5.9 GiB: 6).
+const MIB_PER_SQUARE_CHUNK: f32 = 5.0;
+/// Chunks streamed past the view radius (the streamer's grace ring). They hold
+/// memory too, and at a short view they are most of it.
+const GRACE_CHUNKS: f32 = 2.0;
+/// Seconds terrain must stay deferred at a full budget before the view shrinks.
+const MEMORY_FULL_FOR_S: f32 = 4.0;
+/// The memory steps never shorten the view below this many chunks.
+const MEMORY_FLOOR_CHUNKS: i32 = 4;
 static HORIZON_WAIT_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 static AUTO: AtomicBool = AtomicBool::new(true);
@@ -51,6 +79,71 @@ pub fn set_auto_enabled(on: bool) {
     AUTO.store(on, Ordering::Relaxed);
 }
 
+/// Opt-in: also cut CPU-side work (water ripples) when frames are CPU-bound.
+static CPU_CUTS: AtomicBool = AtomicBool::new(false);
+const RIPPLE_CUT_LIMIT: usize = 4_096;
+
+/// Mirror of the governor's one-shot ripple cut, for read-only probes.
+static RIPPLES_CUT_SEEN: AtomicBool = AtomicBool::new(false);
+
+pub fn ripples_cut_seen() -> bool {
+    RIPPLES_CUT_SEEN.load(Ordering::Relaxed)
+}
+
+pub fn cpu_cuts_enabled() -> bool {
+    CPU_CUTS.load(Ordering::Relaxed)
+}
+
+pub fn set_cpu_cuts_enabled(on: bool) {
+    CPU_CUTS.store(on, Ordering::Relaxed);
+}
+
+/// Opt-in: undo automatic steps one at a time once frames stay fast. Off by
+/// default, so the old "until restart" behaviour is unchanged.
+static RESTORE: AtomicBool = AtomicBool::new(false);
+/// Consecutive calm frames before one step is undone (also the gap between undos).
+const RESTORE_CALM_FRAMES: u32 = 1_800;
+/// A restored step taken again within this many frames stops restoring for the session.
+const RESTORE_LOCK_FRAMES: u32 = 3_600;
+/// A calm frame is under this share of the slow threshold.
+const RESTORE_CALM_FRACTION: f32 = 0.7;
+
+pub fn restore_enabled() -> bool {
+    RESTORE.load(Ordering::Relaxed)
+}
+
+pub fn set_restore_enabled(on: bool) {
+    RESTORE.store(on, Ordering::Relaxed);
+}
+
+/// A step the governor took, with the settings it replaced.
+#[derive(Clone, Copy, Debug)]
+pub struct Applied {
+    pub step: Step,
+    view: RenderDistanceSettings,
+    horizon_m: u32,
+}
+
+impl Applied {
+    /// Put back what the step changed, if the player has not changed it since.
+    pub fn undo(self, view: &mut RenderDistanceSettings) {
+        use crate::render as r;
+        match self.step {
+            Step::ShorterHorizon if r::horizon_range_m() == SHORT_HORIZON_M => r::set_horizon_range_m(self.horizon_m),
+            Step::ShorterView | Step::ShortestView if view.view_distance_chunks < self.view.view_distance_chunks => {
+                let fit = memory_fit_chunks(r::gpu_residency_status().limit_mib);
+                *view = self.view;
+                if view.view_distance_chunks > fit {
+                    fit_view(view, fit);
+                }
+            }
+            Step::NoClouds if !r::clouds_enabled() && r::clouds_chosen() => r::set_clouds_enabled(true),
+            Step::FewerRipples => crate::fluid::ripples::set_column_limit(crate::fluid::ripples::MAX_COLUMNS),
+            _ => {}
+        }
+    }
+}
+
 /// One notch down, in the order they are taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -65,6 +158,13 @@ pub enum Step {
     NoShadows,
     /// Far horizon range down to `SHORT_HORIZON_M`.
     ShorterHorizon,
+    /// View radius down to what the GPU terrain memory limit can hold, so a
+    /// small card shows a shorter view instead of holes in it.
+    FitMemory,
+    /// Terrain stayed deferred with the budget full: a quarter off the view.
+    MemoryFull,
+    /// Lower the water ripple column limit when frames are CPU-bound.
+    FewerRipples,
 }
 
 impl Step {
@@ -84,12 +184,27 @@ impl Step {
             Step::Resolution(70) => "Frame rate was low: drawing at 70% resolution.",
             Step::Resolution(60) => "Frame rate was low: drawing at 60% resolution.",
             Step::Resolution(_) => "Frame rate was low: drawing at 50% resolution.",
+            // With restoring on, clouds can come back before a restart.
+            Step::NoClouds if restore_enabled() => "Frame rate was low: clouds are off for now.",
             Step::NoClouds => "Frame rate was low: clouds are off until restart.",
             Step::ShorterView => "Frame rate was low: view distance was shortened.",
             Step::NoBounceLight => "Frame rate was low: bounce lighting is now off.",
             Step::ShortestView => "Frame rate was low: view distance is now at its minimum.",
             Step::NoShadows => "Frame rate was low: shadows are off until restart.",
             Step::ShorterHorizon => "Frame rate was low: far horizon shortened to 2 km.",
+            Step::FitMemory => "Video memory limit: view distance shortened to fit.",
+            Step::MemoryFull => "Video memory full: view distance shortened.",
+            Step::FewerRipples => "Frame rate was low: fewer water ripples for now.",
+        }
+    }
+
+    /// What to tell the player when the step is undone.
+    pub fn restore_notice(self) -> &'static str {
+        match self {
+            Step::NoClouds => "Frame rate recovered: clouds are back on.",
+            Step::ShorterHorizon => "Frame rate recovered: far horizon restored.",
+            Step::FewerRipples => "Frame rate recovered: water ripples restored.",
+            _ => "Frame rate recovered: view distance restored.",
         }
     }
 
@@ -120,6 +235,12 @@ impl Step {
             Step::ShorterHorizon => shorter_horizon(r::horizon_range_m())
                 .map(r::set_horizon_range_m)
                 .is_some(),
+            Step::FitMemory => fit_view(view, memory_fit_chunks(r::gpu_residency_status().limit_mib)),
+            Step::MemoryFull => shorten(view, MEMORY_FLOOR_CHUNKS),
+            Step::FewerRipples if crate::fluid::ripples::column_limit() > RIPPLE_CUT_LIMIT => {
+                crate::fluid::ripples::set_column_limit(RIPPLE_CUT_LIMIT);
+                true
+            }
             _ => false,
         }
     }
@@ -137,6 +258,22 @@ fn shorten(view: &mut RenderDistanceSettings, floor: i32) -> bool {
     true
 }
 
+/// Largest view radius, in chunks, whose terrain fits `limit_mib` of GPU memory.
+pub fn memory_fit_chunks(limit_mib: usize) -> i32 {
+    let radius = (limit_mib as f32 / (std::f32::consts::PI * MIB_PER_SQUARE_CHUNK)).sqrt() - GRACE_CHUNKS;
+    (radius.floor() as i32).max(MEMORY_FLOOR_CHUNKS)
+}
+
+/// Shorten the view to `fit` chunks if it is longer.
+fn fit_view(view: &mut RenderDistanceSettings, fit: i32) -> bool {
+    if view.view_distance_chunks <= fit {
+        return false;
+    }
+    view.view_distance_chunks = fit;
+    view.lod_start_chunks = view.lod_start_chunks.clamp(2, (fit - 1).max(2));
+    true
+}
+
 /// The range the horizon step sets, if it is shorter than `current`.
 fn shorter_horizon(current: u32) -> Option<u32> {
     (current > SHORT_HORIZON_M).then_some(SHORT_HORIZON_M)
@@ -150,6 +287,19 @@ pub struct Governor {
     next: usize,
     /// Last renderer frame fed through the timestamp-free path.
     last_frame_id: u64,
+    /// Seconds terrain has stayed deferred with the GPU budget full.
+    memory_full_for: f32,
+    /// Consecutive calm frames, for restoring.
+    calm_frames: u32,
+    /// Steps taken, newest last, for restoring.
+    applied: Vec<Applied>,
+    /// Last restored step and frames since.
+    restored: Option<(Step, u32)>,
+    /// Restoring stopped for the session after a restored step came back.
+    restore_locked: bool,
+    /// Seconds of smoothed CPU-bound slowness, for the ripple cut.
+    cpu_slow_for: f32,
+    ripples_cut: bool,
 }
 
 impl Governor {
@@ -158,6 +308,40 @@ impl Governor {
         self.smoothed_ms = 0.0;
         self.slow_for = 0.0;
         self.settle = SETTLE_S;
+        self.memory_full_for = 0.0;
+    }
+
+    /// Memory steps, checked before frame time: a view the terrain budget
+    /// cannot hold leaves holes however fast the GPU is. Session-only like the
+    /// other steps; the player's saved distance is kept (see `record_cut`).
+    fn memory(&mut self, dt_s: f32, playing: bool) -> Option<Step> {
+        if !playing || !auto_enabled() {
+            self.memory_full_for = 0.0;
+            return None;
+        }
+        let status = crate::render::gpu_residency_status();
+        let view = crate::render::render_distance_settings().view_distance_chunks;
+        // Predicted from the limit alone, so it need not wait for a settled trend.
+        if view > memory_fit_chunks(status.limit_mib) {
+            self.memory_full_for = 0.0;
+            return Some(Step::FitMemory);
+        }
+        if self.settle > 0.0 {
+            self.memory_full_for = 0.0;
+            return None;
+        }
+        let full = status.deferred > 0 && status.resident_mib * 10 >= status.limit_mib * 9;
+        if !full || view <= MEMORY_FLOOR_CHUNKS {
+            self.memory_full_for = 0.0;
+            return None;
+        }
+        self.memory_full_for += dt_s.min(0.1);
+        if self.memory_full_for < MEMORY_FULL_FOR_S {
+            return None;
+        }
+        self.memory_full_for = 0.0;
+        self.settle = SETTLE_S;
+        Some(Step::MemoryFull)
     }
 
     /// Feed one frame. Returns the step to take now, if any. `playing` is false in
@@ -165,6 +349,7 @@ impl Governor {
     pub fn frame(&mut self, frame_ms: f32, dt_s: f32, playing: bool) -> Option<Step> {
         if !playing || !auto_enabled() || !frame_ms.is_finite() || frame_ms >= HITCH_MS {
             self.slow_for = 0.0;
+            self.calm_frames = 0;
             return None;
         }
         let k = (dt_s / SMOOTHING_S).clamp(0.0, 1.0);
@@ -173,6 +358,10 @@ impl Governor {
         } else {
             self.smoothed_ms + (frame_ms - self.smoothed_ms) * k
         };
+        self.calm_frames = if self.smoothed_ms < SLOW_MS * RESTORE_CALM_FRACTION { self.calm_frames.saturating_add(1) } else { 0 };
+        if let Some((_, since)) = self.restored.as_mut() {
+            *since = since.saturating_add(1);
+        }
         if self.settle > 0.0 {
             self.settle -= dt_s;
             self.slow_for = 0.0;
@@ -196,6 +385,9 @@ impl Governor {
     /// Adapt from fresh GPU measurements of the current configuration, or from
     /// GPU-bound frame times when the adapter has no timestamps.
     pub fn gpu_frame(&mut self, stats: crate::render::RenderFrameStats, dt_s: f32, playing: bool) -> Option<Step> {
+        if let Some(step) = self.memory(dt_s, playing) {
+            return Some(step);
+        }
         if !stats.gpu_timestamps_supported {
             return self.untimed_frame(stats, dt_s, playing);
         }
@@ -226,9 +418,30 @@ impl Governor {
         if !frame_ms.is_finite() || frame_ms - gpu_wait_ms > CPU_BOUND_MS {
             // Left out of the trend rather than resetting it, so an occasional
             // streaming spike does not restart a GPU-bound slow stretch.
-            return None;
+            return self.cpu_bound_frame(frame_ms, dt_s, playing);
         }
         self.frame(frame_ms, dt_s.min(0.1), playing)
+    }
+
+    /// A CPU-bound frame: after `SLOW_FOR_S` of them, offer the ripple cut once.
+    /// Does nothing unless `cpu_cuts_enabled()`.
+    fn cpu_bound_frame(&mut self, frame_ms: f32, dt_s: f32, playing: bool) -> Option<Step> {
+        if !playing || !auto_enabled() || !cpu_cuts_enabled() || self.ripples_cut || !frame_ms.is_finite() || frame_ms >= HITCH_MS {
+            self.cpu_slow_for = 0.0;
+            return None;
+        }
+        if frame_ms <= SLOW_MS {
+            self.cpu_slow_for = 0.0;
+            return None;
+        }
+        self.cpu_slow_for += dt_s.min(0.1);
+        if self.cpu_slow_for < SLOW_FOR_S {
+            return None;
+        }
+        self.cpu_slow_for = 0.0;
+        self.ripples_cut = true;
+        RIPPLES_CUT_SEEN.store(true, Ordering::Relaxed);
+        Some(Step::FewerRipples)
     }
 
     /// The next step at once, when the one just returned changed nothing.
@@ -241,6 +454,35 @@ impl Governor {
     /// Steps still available.
     pub fn remaining(&self) -> usize {
         Step::ORDER.len().saturating_sub(self.next)
+    }
+
+    /// Note a step that changed something, with the settings it replaced. A
+    /// restored step that comes back soon stops restoring for the session.
+    pub fn note_applied(&mut self, step: Step, view: RenderDistanceSettings, horizon_m: u32) {
+        if !Step::ORDER.contains(&step) && step != Step::FewerRipples {
+            return;
+        }
+        if self.restored.is_some_and(|(s, since)| s == step && since < RESTORE_LOCK_FRAMES) {
+            self.restore_locked = true;
+        }
+        self.applied.push(Applied { step, view, horizon_m });
+        self.calm_frames = 0;
+    }
+
+    /// The newest step to undo now, after `RESTORE_CALM_FRAMES` calm frames in a
+    /// row; at most one per that many frames. None unless restoring is switched on.
+    pub fn take_restore(&mut self) -> Option<Applied> {
+        if !restore_enabled() || !auto_enabled() || self.restore_locked || self.calm_frames < RESTORE_CALM_FRAMES {
+            return None;
+        }
+        let undo = self.applied.pop()?;
+        self.calm_frames = 0;
+        self.settle = SETTLE_S;
+        self.restored = Some((undo.step, 0));
+        if let Some(index) = Step::ORDER.iter().position(|s| *s == undo.step) {
+            self.next = self.next.min(index);
+        }
+        Some(undo)
     }
 }
 

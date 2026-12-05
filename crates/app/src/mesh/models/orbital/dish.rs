@@ -31,7 +31,7 @@ pub(super) fn build(mesh:&mut Model,w:&World,day:&DayNightCycle,viewer:Vec3) {
     }
     if let Some(target)=orbital::radio::orbital_target(w,day) {
         mesh.rotate_since(bowl,pivot,Quat::from_rotation_arc(Vec3::Y,(target-pivot).normalize()));
-    } else if let Some(site)=r.target.and_then(|cell|orbital::site(w.seed,cell)) {
+    } else if let Some(site)=r.target.and_then(|cell|orbital::site_for(w.sample_config(),cell)) {
         let height=orbital::hold_height(&w.sample_config(),&w.orbital,site);
         let target=orbital::crown_position(site,height);
         mesh.rotate_since(bowl,pivot,Quat::from_rotation_arc(Vec3::Y,(target-pivot).normalize()));

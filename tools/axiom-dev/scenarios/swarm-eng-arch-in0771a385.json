@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in0771a385",
+ "parity": [
+  "ENG-ARCH-IN0771A385"
+ ],
+ "note": "sim_thread_probe gains read-only stage_diverge (flags, 10 stage names, last digests, first diverging stage tick/name/digests). Default off. FrameSteps 1 vs 4 diff not measured",
+ "steps": [
+  {
+   "op": "sim_thread_probe",
+   "expect": {
+    "stage_diverge.stage_count": 10,
+    "stage_diverge.stages": {
+     "has": "cellular"
+    },
+    "stage_diverge.enabled": false,
+    "stage_diverge.determinism_diff": false
+   }
+  }
+ ]
+}

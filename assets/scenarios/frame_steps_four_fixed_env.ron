@@ -1,0 +1,26 @@
+// Fixed environment quota, comparison run: frame_steps_four.ron with
+// FixedEnvQuota on. TraceMatches prints first_diverge plus an env_quota line
+// (events per tick, budget cuts); budget_cuts must stay 0 in this mode.
+// The path must be the saved summary of the frame_steps_one_fixed_env run.
+// StepCountedResidency matches the reference run, so source_deferrals agree.
+Scenario(
+    name: "frame_steps_four_fixed_env",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedEnvQuota(on: true),
+        StepCountedResidency(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_fixed_env.ron")),
+    ],
+)

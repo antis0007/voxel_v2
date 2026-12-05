@@ -149,7 +149,7 @@ pub fn frame(player: &mut Player, world: &mut World, elapsed: f32,
             let y = world.terrain_height_at(x, z);
             let support_y = y.div_euclid(32) * 32 + 31;
             Mutex::new(Route {cap: IVec3::new(x, support_y + 1, z), last_stage: -1})
-        }).lock().unwrap();
+        }).lock().unwrap_or_else(|p| p.into_inner());
         let stage = (t / 6.0) as i32;
         if state.last_stage != stage {
             let cap = state.cap;
@@ -203,6 +203,82 @@ pub fn frame(player: &mut Player, world: &mut World, elapsed: f32,
         player.pos += offset / scale;
         player.yaw += yaw;
         player.pitch += pitch;
+    }
+}
+
+pub(crate) fn workshop_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| option("VOXEL_WORKSHOP_REVIEW"))
+}
+
+/// Dense local lights and timed effects on a generated benchmark world.
+pub(crate) fn workshop(player: &mut Player, world: &mut World, elapsed: f32,
+    dirty_blocks: &mut std::collections::HashSet<IVec3>,
+    dirty_chunks: &mut std::collections::HashSet<IVec3>) {
+    static GROUND: OnceLock<i32> = OnceLock::new();
+    static MOTION: OnceLock<bool> = OnceLock::new();
+    static PULSE: Mutex<i32> = Mutex::new(-1);
+    let scale = world.voxel_scale.meters();
+    let cell = |metres: f32| (metres / scale).round() as i32;
+    let ground = *GROUND.get_or_init(|| {
+        let ground = world.terrain_height_at(0, 0) + 1;
+        let mut edits = Vec::new();
+        for z in cell(-10.0)..=cell(4.0) {
+            for x in cell(-5.0)..=cell(5.0) {
+                edits.push((IVec3::new(x, ground, z), BlockId::StoneBricks));
+                for y in 1..=cell(4.0) {
+                    let wall = x.abs() == cell(5.0) || z == cell(-10.0);
+                    let beam = y == cell(4.0) && z.rem_euclid(cell(2.0)) < cell(0.5).max(1);
+                    let torch = y == 1 && x.abs() == cell(4.0) && z > cell(-10.0)
+                        && z <= cell(2.0) && z.rem_euclid(cell(2.0)) == 0;
+                    let block = if torch { BlockId::Torch }
+                        else if wall && y <= cell(3.0) { BlockId::StoneBricks }
+                        else if beam { BlockId::Log } else { BlockId::Air };
+                    edits.push((IVec3::new(x, ground + y, z), block));
+                }
+            }
+        }
+        world.set_many(&edits);
+        for &(position, _) in &edits {
+            crate::world::mark_chunk_and_neighbors_dirty(dirty_chunks, position);
+        }
+        for z in cell(-5.0)..cell(-3.0) {
+            for x in cell(0.0)..cell(3.0) {
+                let water = IVec3::new(x, ground, z);
+                world.set(water - IVec3::Y, BlockId::StoneBricks);
+                world.set_water_volume(water, 8);
+                dirty_blocks.insert(water);
+                crate::world::mark_chunk_and_neighbors_dirty(dirty_chunks, water - IVec3::Y);
+            }
+        }
+        eprintln!("[workshop-review] scale_m={scale} ground={ground} torches=12");
+        ground
+    });
+    let motion = *MOTION.get_or_init(|| option("VOXEL_WORKSHOP_REVIEW_MOTION"));
+    let turn = if motion { (elapsed * 0.77).sin() } else { 0.0 };
+    player.pos = Vec3::new(turn * 0.9 / scale, (ground + 1) as f32, 2.5 / scale);
+    player.yaw = turn * 0.25;
+    player.pitch = -0.09;
+
+    let mut last = PULSE.lock().unwrap_or_else(|e| e.into_inner());
+    let pulse = (elapsed * 2.0).floor() as i32;
+    if *last == pulse { return; }
+    if motion && *last / 12 != pulse / 12 {
+        let edit = IVec3::new(cell(-5.0), ground + cell(1.5), cell(-4.0));
+        let block = if pulse / 12 % 2 == 0 { BlockId::StoneBricks } else { BlockId::Air };
+        world.set(edit, block);
+        dirty_blocks.insert(edit);
+        crate::world::mark_chunk_and_neighbors_dirty(dirty_chunks, edit);
+    }
+    *last = pulse;
+    use crate::world::industry::{SPECIES, STEAM};
+    let span = cell(1.0);
+    let steam = (cell(-2.0), ground + 1, cell(-4.0), span);
+    let mass = world.industry.air.entry(steam).or_insert([0; SPECIES]);
+    mass[STEAM] = mass[STEAM].max(240);
+    if pulse.rem_euclid(6) == 0 {
+        let impact = Vec3::new(1.25, (ground + 1) as f32 * scale + 0.02, -3.8);
+        world.adventure.preview_spell_contact("water", impact + Vec3::Y * 2.4, Vec3::NEG_Y);
     }
 }
 

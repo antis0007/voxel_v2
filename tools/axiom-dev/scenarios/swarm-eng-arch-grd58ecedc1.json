@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-grd58ecedc1",
+ "parity": [
+  "ENG-ARCH-GRD58ECEDC1"
+ ],
+ "note": "Machine table reload reads --asset-dev-dir launch flag (parsed once, OnceLock) instead of the VOXEL_ASSET_DEV_DIR env var; older env reads untouched. Compiles only; not measured.",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "machines",
+   "expect": {
+    "accepted": false
+   }
+  }
+ ]
+}

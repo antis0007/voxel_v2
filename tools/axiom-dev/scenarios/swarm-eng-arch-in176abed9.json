@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in176abed9",
+ "parity": [
+  "ENG-ARCH-IN176ABED9"
+ ],
+ "note": "terrain_cost_split with front_to_back=true then checks reply front_to_back.live is true; the toggle is flipped back off and checked false.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "front_to_back": true,
+   "frames": 1,
+   "expect": {
+    "front_to_back.live": true
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "front_to_back": false,
+   "frames": 1,
+   "expect": {
+    "front_to_back.live": false
+   }
+  }
+ ]
+}

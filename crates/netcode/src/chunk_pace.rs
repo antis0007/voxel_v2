@@ -39,6 +39,9 @@ impl ChunkPace {
         self.samples = self.samples.saturating_add(1);
     }
 
+    /// Current average nanoseconds per chunk (read-only).
+    pub fn ns_per_chunk(&self) -> f64 { self.ns_per_chunk }
+
     /// Chunks per send interval that fit `budget_ns` of integration time.
     pub fn desired(&self, budget_ns: u64) -> f32 {
         ((budget_ns as f64 / self.ns_per_chunk) as f32).clamp(MIN_RATE, MAX_BATCH as f32)
@@ -76,12 +79,40 @@ impl ChunkSender {
         count
     }
 
+    /// Read-only: (desired per interval, batches unacknowledged, max unacknowledged).
+    pub fn snapshot(&self) -> (f32, u32, u32) { (self.desired, self.unacked, self.max_unacked) }
+
     /// The client finished a batch and asks for `desired` chunks per interval.
     pub fn acknowledge(&mut self, desired: f32) {
         self.unacked = self.unacked.saturating_sub(1);
         self.max_unacked = 10;
         self.desired = if desired.is_finite() { desired.clamp(MIN_RATE, MAX_BATCH as f32) } else { MIN_RATE };
     }
+}
+
+/// How many chunks one peer may have in flight (design ENG-NET-13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowRule {
+    pub base: u32,
+    pub max: u32,
+    pub total_cap: u32,
+}
+
+impl Default for WindowRule {
+    /// Stop-and-wait: one chunk in flight.
+    fn default() -> Self { Self { base: 1, max: 1, total_cap: 1 } }
+}
+
+/// Window per peer: `total_cap / peers` within `base..=max`, then capped by the client's
+/// requested batch when it is positive and finite. Pure; no clock.
+pub fn window(rule: &WindowRule, peers: u32, desired: f32) -> u32 {
+    let max = rule.max.max(1);
+    let base = rule.base.clamp(1, max);
+    let mut w = (rule.total_cap / peers.max(1)).clamp(base, max);
+    if desired.is_finite() && desired >= 1.0 {
+        w = w.min(desired as u32).max(base);
+    }
+    w
 }
 
 #[cfg(test)]

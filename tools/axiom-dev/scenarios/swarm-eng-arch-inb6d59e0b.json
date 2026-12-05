@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-inb6d59e0b",
+ "parity": [
+  "ENG-ARCH-INB6D59E0B"
+ ],
+ "note": "headless_observe MeasureStep: asserts step_time.quota_on is false by default (weak_sim_quota pref off) and steps ran; caps not reachable via ops.",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "step_ticks": 20,
+   "expect": {
+    "step_time.quota_on": false,
+    "step_time.steps": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

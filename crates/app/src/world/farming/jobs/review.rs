@@ -175,7 +175,7 @@ impl Run {
                     ensure!(planks.count == 0, "Fixture stockpile rejected planks");
                     let blueprint =
                         crate::world::blueprint::Blueprint::filled(IVec3::new(2, 1, 1), B::Planks)
-                            .unwrap();
+                            .ok_or_else(|| anyhow::anyhow!("fixture blueprint size invalid"))?;
                     let orders = super::queue_blueprint(world, &blueprint, build_origin(chest))
                         .map_err(anyhow::Error::msg)?;
                     ensure!(orders == 2, "Could not queue both blueprint cells");

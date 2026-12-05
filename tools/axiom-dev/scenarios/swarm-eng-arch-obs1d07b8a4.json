@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs1d07b8a4",
+ "parity": [
+  "ENG-ARCH-OBS1D07B8A4"
+ ],
+ "note": "New read-only op orbital_chart_budget {on?} replies deterministic, mode, samples_per_step, evaluated, deferred. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "orbital_chart_budget",
+   "on": true,
+   "expect": {
+    "deterministic": true,
+    "mode": "fixed",
+    "samples_per_step": 8
+   }
+  }
+ ]
+}

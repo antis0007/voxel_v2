@@ -143,13 +143,146 @@ pub(super) fn save_if_changed(path: &Path, profiles: &Profiles, previous: Option
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
+    write_atomic(path, &bytes)?;
+    Ok(mark)
+}
+
+/// Appearances live in a sidecar next to the friends file, so the friends file layout is unchanged.
+pub fn appearance_path(world_root: &Path) -> PathBuf {
+    world_root.join("friends_appearance.ron")
+}
+
+/// Missing or damaged sidecar loads as empty; every record is clamped to the catalogue.
+pub fn load_appearances(path: &Path) -> BTreeMap<String, super::appearance::Appearance> {
+    let cat = super::appearance::PartCatalog::bundled();
+    let Ok(file) = std::fs::File::open(path) else { return BTreeMap::new() };
+    let mut bytes = Vec::new();
+    if file.take(MAX_PROFILE_BYTES as u64 + 1).read_to_end(&mut bytes).is_err() || bytes.len() > MAX_PROFILE_BYTES {
+        return BTreeMap::new();
+    }
+    let map: BTreeMap<String, super::appearance::Appearance> = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| ron::from_str(s).ok())
+        .unwrap_or_default();
+    map.into_iter().filter(|(k, _)| valid_key(k)).take(MAX_PROFILES).map(|(k, a)| (k, a.validate(&cat))).collect()
+}
+
+pub fn set_appearance(path: &Path, key: &str, appearance: super::appearance::Appearance) -> Result<()> {
+    ensure!(valid_key(key), "invalid player profile entry");
+    let mut map = load_appearances(path);
+    ensure!(map.contains_key(key) || map.len() < MAX_PROFILES, "player registry limit");
+    map.insert(key.to_owned(), appearance.validate(&super::appearance::PartCatalog::bundled()));
+    write_atomic(path, ron::to_string(&map)?.as_bytes())
+}
+
+/// Temp file, sync, rename: a crash leaves the old or the new file, never a partial one.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
     let temporary = path.with_extension(format!("vxp.{}.tmp", std::process::id()));
     let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&temporary)?;
-    file.write_all(&bytes)?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     std::fs::rename(&temporary, path)?;
-    Ok(mark)
+    Ok(())
+}
+
+/// Keyed store limit (the legacy single file stays at `MAX_PROFILES`).
+pub const MAX_KEYED: usize = 100_000;
+const RECORD_VERSION: u8 = 2;
+
+/// One atomic file per profile key under `<world>/profiles/<shard>/`.
+pub struct ProfileDir {
+    pub root: PathBuf,
+    pub marks: std::collections::HashMap<String, u64>,
+}
+
+/// First two hex digits of the key's FNV-1a hash: 256 shards.
+pub(super) fn shard_of(key: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in key.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+    }
+    format!("{:02x}", h & 0xff)
+}
+
+pub(super) fn record_path(root: &Path, key: &str) -> Result<PathBuf> {
+    ensure!(valid_key(key), "invalid player profile entry");
+    Ok(root.join("profiles").join(shard_of(key)).join(format!("{}.vxp", key.replace(':', "_"))))
+}
+
+impl ProfileDir {
+    pub fn new(root: &Path) -> Self {
+        Self { root: root.to_path_buf(), marks: Default::default() }
+    }
+
+    /// Counts `.vxp` records across the 256 shard folders.
+    pub fn count_records(&self) -> usize {
+        (0..256u32)
+            .filter_map(|s| std::fs::read_dir(self.root.join("profiles").join(format!("{s:02x}"))).ok())
+            .flat_map(|d| d.flatten())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "vxp"))
+            .count()
+    }
+
+    /// A missing record is `None`; a damaged one is set aside and also `None`.
+    pub fn load_one(&mut self, key: &str) -> Result<(Option<Vec<u8>>, Option<String>)> {
+        let path = record_path(&self.root, key)?;
+        let mut bytes = Vec::new();
+        match std::fs::File::open(&path) {
+            Ok(f) => f.take(MAX_PROFILE_BYTES as u64 + 4096).read_to_end(&mut bytes).map(|_| ())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        }
+        let parsed = (|| -> Result<Vec<u8>> {
+            ensure!(bytes.len() > MAGIC.len() && bytes[MAGIC.len()] == RECORD_VERSION, "bad record version");
+            bytes[MAGIC.len()] = VERSION;
+            decode(&bytes)?.remove(key).context("record key mismatch")
+        })();
+        match parsed {
+            Ok(entry) => {
+                let mut one = Profiles::new();
+                one.insert(key.to_owned(), entry.clone());
+                self.marks.insert(key.to_owned(), checksum(&one)?);
+                Ok((Some(entry), None))
+            }
+            Err(error) => {
+                let moved = std::fs::rename(&path, path.with_extension("vxp.damaged")).is_ok();
+                Ok((None, Some(format!("player record {}: {error:#}{}", path.display(), if moved { "; kept as .damaged" } else { "" }))))
+            }
+        }
+    }
+
+    /// Writes one record only when its checksum changed.
+    pub fn save_one(&mut self, key: &str, entry: &[u8]) -> Result<bool> {
+        let path = record_path(&self.root, key)?;
+        let mut one = Profiles::new();
+        one.insert(key.to_owned(), entry.to_vec());
+        let mark = checksum(&one)?;
+        if self.marks.get(key) == Some(&mark) {
+            return Ok(false);
+        }
+        let mut bytes = encode_checked(&one, mark)?;
+        bytes[MAGIC.len()] = RECORD_VERSION;
+        write_atomic(&path, &bytes)?;
+        self.marks.insert(key.to_owned(), mark);
+        Ok(true)
+    }
+
+    /// Splits a legacy file into records, then renames it to `.migrated` (never deleted).
+    pub fn migrate_legacy(&mut self, legacy: &Path) -> Result<usize> {
+        if !legacy.exists() {
+            return Ok(0);
+        }
+        let profiles = load(legacy)?;
+        for (key, entry) in &profiles {
+            self.save_one(key, entry)?;
+        }
+        std::fs::rename(legacy, legacy.with_extension("vxp.migrated"))?;
+        Ok(profiles.len())
+    }
 }
 
 /// Loads the registry; a damaged file is set aside so the next save cannot overwrite it.
@@ -162,6 +295,76 @@ pub fn load_or_set_aside(path: &Path) -> (Profiles, Option<String>) {
             let note = format!("player file {}: {error:#}{}", path.display(), if moved { "; kept as .damaged" } else { "" });
             (Profiles::new(), Some(note))
         }
+    }
+}
+
+/// Dev-engine probe: round-trips `count` records (max 16) through a scratch ProfileDir and a legacy migration.
+pub fn probe(count: usize) -> serde_json::Value {
+    let count = count.min(16);
+    let root = std::env::temp_dir().join(format!("voxel-profile-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let run = || -> Result<serde_json::Value> {
+        let mut dir = ProfileDir::new(&root);
+        let (mut written, mut rewritten, mut loaded_ok) = (0usize, 0usize, 0usize);
+        let mut legacy_set = Profiles::new();
+        for i in 0..count {
+            let key = format!("{:032x}", i as u128 + 1);
+            let entry = vec![i as u8; 8 + i];
+            legacy_set.insert(key.clone(), entry.clone());
+            written += usize::from(dir.save_one(&key, &entry)?);
+            rewritten += usize::from(dir.save_one(&key, &entry)?);
+            let mut fresh = ProfileDir::new(&root);
+            if fresh.load_one(&key)?.0.as_deref() == Some(entry.as_slice()) {
+                loaded_ok += 1;
+            }
+        }
+        let records_on_disk = dir.count_records();
+        let legacy = path_for(&root);
+        save_if_changed(&legacy, &legacy_set, None)?;
+        let mut migrated_dir = ProfileDir::new(&root.join("migrated"));
+        let migrated = migrated_dir.migrate_legacy(&legacy)?;
+        let migrated_on_disk = migrated_dir.count_records();
+        // Host look sidecar: store one look per key, reload as a rejoining host would,
+        // and check an out-of-catalogue look is clamped to the default.
+        let looks_path = appearance_path(&root.join("looks"));
+        let mut looks_stored = 0usize;
+        for i in 0..count {
+            let key = format!("{:032x}", i as u128 + 1);
+            let look = super::appearance::Appearance { primary: i as u8, ..Default::default() };
+            set_appearance(&looks_path, &key, look)?;
+            looks_stored += 1;
+        }
+        let looks_restored = load_appearances(&looks_path).len();
+        let wild = super::appearance::Appearance { head: 255, body: 255, accessory: 255, primary: 255, secondary: 255 };
+        set_appearance(&looks_path, &format!("{:032x}", 1u128), wild)?;
+        let clamped = load_appearances(&looks_path).get(&format!("{:032x}", 1u128)).copied();
+        let looks_clamped = clamped == Some(wild.validate(&super::appearance::PartCatalog::bundled()));
+        Ok(serde_json::json!({
+            "written": written, "rewritten": rewritten, "loaded_ok": loaded_ok, "records_on_disk": records_on_disk,
+            "migrated_on_disk": migrated_on_disk,
+            "migration_complete": migrated == count && migrated_on_disk == count,
+            "legacy_kept": legacy.with_extension("vxp.migrated").exists(),
+            "all_ok": migrated == count && migrated_on_disk == count && looks_clamped,
+            "migrated": migrated, "legacy_renamed": !legacy.exists(),
+            "legacy_archived": !legacy.exists() && legacy.with_extension("vxp.migrated").exists(),
+            "looks_stored": looks_stored, "looks_restored": looks_restored,
+            "looks_roundtrip": looks_restored == looks_stored,
+            "rewrite_skipped": rewritten == 0,
+            "write_complete": written == count && loaded_ok == count && records_on_disk == count,
+            "everything_ok": written == count && loaded_ok == count && records_on_disk == count && rewritten == 0
+                && migrated == count && migrated_on_disk == count && looks_restored == looks_stored && looks_clamped,
+            "looks_clamped": looks_clamped, "looks_file": looks_path.exists(),
+        }))
+    };
+    let result = run();
+    let _ = std::fs::remove_dir_all(&root);
+    match result {
+        Ok(mut v) => {
+            v["count"] = count.into();
+            v["error"] = "".into();
+            v
+        }
+        Err(e) => serde_json::json!({"count": count, "error": format!("{e:#}")}),
     }
 }
 

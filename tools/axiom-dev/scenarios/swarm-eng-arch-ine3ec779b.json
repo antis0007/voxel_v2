@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-ine3ec779b",
+ "parity": [
+  "ENG-ARCH-INE3EC779B"
+ ],
+ "note": "fine_governor_probe 60 steps: governed fine step stays deterministic, no narrowings, no truncated ticks, radius stays 24.",
+ "steps": [
+  {
+   "op": "fine_governor_probe",
+   "steps": 60,
+   "expect": {
+    "final_radius_m": 24,
+    "narrowings": 0,
+    "truncated_ticks": 0,
+    "deterministic": true
+   }
+  }
+ ]
+}

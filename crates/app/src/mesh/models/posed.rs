@@ -27,6 +27,9 @@ pub struct Placement {
     pub translation: Vec3,
     /// Metres per output unit, the scene model's `scale`.
     pub scale: f32,
+    /// Replaces every posed vertex's `ao_strength`; 0 keeps the pool value.
+    /// Celestial meshes carry their per-frame eclipse here.
+    pub ao_strength: f32,
 }
 
 #[derive(Default)]
@@ -91,25 +94,31 @@ pub(super) fn intern(key: u64, build: impl FnOnce() -> Vec<Vertex3>) -> (u32, u3
 }
 
 pub(super) fn place(mesh: &mut Model, range: (u32, u32), rotation: Quat, translation: Vec3) {
-    let scale = mesh.scale;
+    place_shaded(mesh, range, rotation, translation, 0.0);
+}
+
+/// `place` that also sets each placed vertex's `ao_strength` (0 keeps the pool's).
+pub(super) fn place_shaded(mesh: &mut Model, range: (u32, u32), rotation: Quat, translation: Vec3, ao_strength: f32) {
+    let placement = Placement { first: range.0, count: range.1, rotation, translation, scale: mesh.scale, ao_strength };
     if RECORDING.get() {
-        FRAME.with(|frame| {
-            frame.borrow_mut().push(Placement { first: range.0, count: range.1, rotation, translation, scale })
-        });
+        FRAME.with(|frame| frame.borrow_mut().push(placement));
         return;
     }
     LIBRARY.with(|library| {
         let library = library.borrow();
         let source = &library.pool[range.0 as usize..(range.0 + range.1) as usize];
-        mesh.vertices.extend(source.iter().map(|v| pose(v, rotation, translation, scale)));
+        mesh.vertices.extend(source.iter().map(|v| pose(v, &placement)));
     });
 }
 
 /// The CPU form of `cs_pose` in `posed_assets.wgsl`.
-pub fn pose(v: &Vertex3, rotation: Quat, translation: Vec3, scale: f32) -> Vertex3 {
+pub fn pose(v: &Vertex3, p: &Placement) -> Vertex3 {
     let mut out = *v;
-    out.pos = ((translation + rotation * Vec3::from_array(v.pos)) / scale).to_array();
-    out.normal = (rotation * Vec3::from_array(v.normal)).to_array();
+    out.pos = ((p.translation + p.rotation * Vec3::from_array(v.pos)) / p.scale).to_array();
+    out.normal = (p.rotation * Vec3::from_array(v.normal)).to_array();
+    if p.ao_strength != 0.0 {
+        out.ao_strength = p.ao_strength;
+    }
     out
 }
 

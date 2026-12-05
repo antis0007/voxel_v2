@@ -1,0 +1,68 @@
+{
+ "id": "swarm-b-bm-09",
+ "parity": [
+  "B-BM-09"
+ ],
+ "note": "Place tower, enable magic, emp_probe with chemical override: raw gives no bonus; corrosive gives drain_bonus 5; 600 gives concentrated drain_bonus 15.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "magic": true,
+    "automation": true
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "TransmissionTower"
+  },
+  {
+   "op": "emp_probe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "chemical": 0,
+   "expect": {
+    "found": true,
+    "drain_bonus": 0,
+    "drain_per_tick": 40
+   }
+  },
+  {
+   "op": "emp_probe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "chemical": 100,
+   "expect": {
+    "reagent": "corrosive",
+    "drain_bonus": 5,
+    "radius": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "emp_probe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "chemical": 600,
+   "expect": {
+    "reagent": "concentrated",
+    "drain_bonus": 15
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-l043",
+ "parity": [
+  "L043"
+ ],
+ "note": "rider_probe on fresh world: no riders, found false, rider_count 0 (accessor reachable; riders cannot be placed via ops).",
+ "steps": [
+  {
+   "op": "rider_probe",
+   "expect": {
+    "found": false,
+    "rider_count": 0
+   }
+  }
+ ]
+}

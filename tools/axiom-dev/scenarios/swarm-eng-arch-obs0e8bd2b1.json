@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs0e8bd2b1",
+ "parity": [
+  "ENG-ARCH-OBS0E8BD2B1"
+ ],
+ "note": "Added read-only op routing_probe{mode,exhaust[6]} -> mode, accepts[6], passes via routing::duct_probe. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "routing_probe",
+   "mode": 3,
+   "exhaust": [
+    0,
+    0,
+    0,
+    5,
+    0,
+    0
+   ],
+   "expect": {
+    "passes": true
+   }
+  }
+ ]
+}

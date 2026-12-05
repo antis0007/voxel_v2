@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs68610901",
+ "parity": [
+  "ENG-ARCH-OBS68610901"
+ ],
+ "note": "script_probe {src?} also returns max_run_ticks, reach_cells, max_src_bytes, max_actions_per_tick. Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "script_probe",
+   "expect": {
+    "limits_loaded": true,
+    "max_installed": {
+     "ge": 0
+    },
+    "installed": 0
+   }
+  }
+ ]
+}

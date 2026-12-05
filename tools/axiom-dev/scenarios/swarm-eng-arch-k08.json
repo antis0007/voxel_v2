@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-k08",
+ "parity": [
+  "ENG-ARCH-K08"
+ ],
+ "note": "Steps 120 ticks after spawning an enemy; checks replay determinism stays intact (draw-only gait blend, no observable effect headless).",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true
+   }
+  }
+ ]
+}

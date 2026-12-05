@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsfc8048b8",
+ "parity": [
+  "ENG-ARCH-OBSFC8048B8"
+ ],
+ "note": "wildlife_probe replies regrowing (regrow map len) and regrowth_enabled (system default is on); scenario corrected to assert regrowing>=0. Not measured.",
+ "steps": [
+  {
+   "op": "wildlife_probe",
+   "expect": {
+    "regrowing": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

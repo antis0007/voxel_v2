@@ -119,7 +119,11 @@ fn material(p: &Painter, r: Rect, strength: f32, kind: f32) {
 }
 
 struct PrismResources {
-    pipeline: wgpu::RenderPipeline,
+    /// Built at install, or on first draw with the `--defer-pipelines` launch flag.
+    pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
+    shader: crate::render::pipeline_cache::LazyShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
     buffer: wgpu::Buffer,
     bind: wgpu::BindGroup,
     stride: u32,
@@ -241,26 +245,52 @@ pub fn install(
             }),
         }],
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Obsidian prism edge lighting"),
-        source: wgpu::ShaderSource::Wgsl(crate::shader_sources::UI_PRISM_SHADER.into()),
-    });
+    // Compiles here unless --defer-shader-modules; then on first build (prewarm or draw).
+    let shader = crate::render::pipeline_cache::LazyShaderModule::new(
+        device,
+        "Obsidian prism edge lighting",
+        crate::shader_sources::UI_PRISM_SHADER,
+    );
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Prism lighting"),
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Prism panel edges"),
-        layout: Some(&pipeline_layout),
+    let pipeline = std::sync::OnceLock::new();
+    let (owned_device, owned_layout, owned_shader) = (device.clone(), pipeline_layout.clone(), shader.clone());
+    crate::render::pipeline_cache::eager(&pipeline, LABEL, move || {
+        build(&owned_device, &owned_layout, owned_shader.get(&owned_device), format)
+    });
+    renderer.callback_resources.insert(PrismResources {
+        pipeline,
+        shader,
+        pipeline_layout,
+        format,
+        buffer,
+        bind,
+        stride,
+    });
+}
+
+const LABEL: &str = "Prism panel edges";
+
+fn build(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(LABEL),
+        layout: Some(pipeline_layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vs_main"),
             buffers: &[],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
@@ -274,27 +304,26 @@ pub fn install(
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,
-    });
-    renderer.callback_resources.insert(PrismResources {
-        pipeline,
-        buffer,
-        bind,
-        stride,
-    });
+    })
 }
 
 impl CallbackTrait for PrismCallback {
     fn prepare(
         &self,
-        _: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _: &ScreenDescriptor,
         _: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let r = resources
-            .get::<PrismResources>()
-            .expect("Prism lighting installed");
+        let Some(r) = resources.get::<PrismResources>() else {
+            return Vec::new();
+        };
+        r.pipeline.get_or_init(|| {
+            crate::render::pipeline_cache::timed(LABEL, true, || {
+                build(device, &r.pipeline_layout, r.shader.get(device), r.format)
+            })
+        });
         queue.write_buffer(
             &r.buffer,
             (self.index * r.stride) as u64,
@@ -308,10 +337,10 @@ impl CallbackTrait for PrismCallback {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
-        let r = resources
-            .get::<PrismResources>()
-            .expect("Prism lighting installed");
-        pass.set_pipeline(&r.pipeline);
+        let Some((r, pipeline)) = resources.get::<PrismResources>().and_then(|r| Some((r, r.pipeline.get()?))) else {
+            return;
+        };
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &r.bind, &[self.index * r.stride]);
         pass.draw(0..3, 0..1);
     }

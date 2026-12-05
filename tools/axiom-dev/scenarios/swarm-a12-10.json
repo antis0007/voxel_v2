@@ -1,0 +1,28 @@
+{
+ "id": "swarm-a12-10",
+ "parity": [
+  "A12-10"
+ ],
+ "note": "A full Pump with no outlet pipes should report status 'Pipes blocked: no room downstream'.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Pump",
+   "set": {
+    "energy": 5000,
+    "water": 100000
+   },
+   "ticks": 20,
+   "expect": {
+    "end.status": {
+     "has": "blocked"
+    }
+   }
+  }
+ ]
+}

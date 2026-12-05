@@ -43,7 +43,7 @@ pub(super) fn section(ui: &mut egui::Ui, ed: &mut Editor, library: &Library, ben
         let masks = if library.mask_of(rev_id).is_some() { "Masks Made" } else { "Masks Needed" };
         let start = ui.add_enabled(bench && production.available(&bill), egui::Button::new("Start Lot")).on_hover_text(format!("{masks}\n{tip}"));
         if start.clicked() {
-            *action = UiAction::Chip(Action::StartLot { revision: rev_id, lab: ed.fab_lab.clone() });
+            *action = UiAction::chip(Action::StartLot { revision: rev_id, lab: ed.fab_lab.clone() });
         }
     });
     for lot in library.lots.iter().rev().filter(|l| revs.iter().any(|r| r.id == l.revision)).take(6) {

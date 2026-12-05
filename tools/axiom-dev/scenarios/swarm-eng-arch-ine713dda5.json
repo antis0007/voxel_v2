@@ -1,0 +1,39 @@
+{
+ "id": "swarm-eng-arch-ine713dda5",
+ "parity": [
+  "ENG-ARCH-INE713DDA5"
+ ],
+ "note": "planet_terrain_probe gains fault_recess_ab: same-grid recess off/on A/B (riser, drainage, low-hill riser, recess samples, identical). Default off. Owner must measure deltas; NOT measured here.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 740,
+   "radius_m": 64,
+   "step_m": 4,
+   "x": 0,
+   "z": 0,
+   "fault_recess_ab": true,
+   "expect": {
+    "fault_recess_ab.applies": true,
+    "fault_recess_ab.off.fault_recess_samples": 0,
+    "fault_recess_ab.on.fault_recess_samples": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 700,
+   "radius_m": 64,
+   "step_m": 4,
+   "x": 0,
+   "z": 0,
+   "fault_recess_ab": true,
+   "expect": {
+    "fault_recess_ab.applies": false
+   }
+  }
+ ]
+}

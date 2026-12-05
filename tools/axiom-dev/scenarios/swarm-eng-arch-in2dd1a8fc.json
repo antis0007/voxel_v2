@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in2dd1a8fc",
+ "parity": [
+  "ENG-ARCH-IN2DD1A8FC"
+ ],
+ "note": "Runs generate_workers scenario (1/2/4 workers); fails on any digest mismatch across worker counts or generate check failure",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "scenario": "generate_workers",
+   "expect": {
+    "failures": []
+   }
+  }
+ ]
+}

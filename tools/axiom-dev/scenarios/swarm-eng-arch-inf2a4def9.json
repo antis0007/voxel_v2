@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inf2a4def9",
+ "parity": [
+  "ENG-ARCH-INF2A4DEF9"
+ ],
+ "note": "Check::WorkIs pins exact work counters; budget_exhausted_work pins bodies/thermal=0. Compiles only; scenario not run, totals NOT measured; owner pins measured cells/steps.",
+ "steps": [
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "work.thermal_cells": {
+     "ge": 0
+    },
+    "work.bodies_stepped": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

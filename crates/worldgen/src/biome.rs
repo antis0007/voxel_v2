@@ -3,12 +3,13 @@
 //! product of how well every field suits it and borders fall where the fields change.
 use crate::landscape::{Biome, TectonicSample, sample_tectonics};
 use crate::{WorldSampleConfig, smoothstep};
-use engine_content::biomes::{Axis, BiomeTable, FamilyDef, Open, Substrate, biome_table};
+use engine_content::biomes::{Axis, BiomeTable, FamilyDef, Open, Substrate, VariantDef, biome_table};
 
 
 
 /// First generator whose biomes come from these weights.
 pub mod report;
+pub mod variant_flora;
 
 pub const BIOME_WEIGHTS_GENERATOR: u32 = engine_voxel::RECOVERED_SYSTEMS_GENERATOR;
 fn family(name: &str) -> Biome {
@@ -115,5 +116,59 @@ pub(crate) fn weights_at(cfg: &WorldSampleConfig, wx: f32, wz: f32, f: Fields) -
     let tect = sample_tectonics(wx, wz, cfg.seed, cfg.generator_version);
     let (volcanic, carbonate) = substrate(&tect);
     weights(biome_table(), &Fields { volcanic, carbonate, ..f })
+}
+
+/// Edge of the square cell that shares one variant roll, in metres.
+pub const VARIANT_CELL_M: f32 = 64.0;
+const VARIANT_SALT: u32 = 0x5b17_a647;
+
+/// Score of one variant against the plain family (weight 1): its `weight` scaled by its
+/// own tolerance curves.
+fn variant_score(v: &VariantDef, f: &Fields) -> f32 {
+    let d2 = distance_sq(v.temperature.as_ref(), f.temperature)
+        + distance_sq(v.moisture.as_ref(), f.moisture)
+        + distance_sq(v.elevation.as_ref(), f.height)
+        + distance_sq(v.slope.as_ref(), f.slope);
+    v.weight * (-d2).exp()
+}
+
+/// The sub-biome id for `family` at `(wx, wz)`, or `None` for the plain family. Below
+/// `BIOME_VARIANTS_GENERATOR` this is always `None`, so older worlds keep their families.
+/// One seeded roll per 64 m cell picks among the plain family and its variants by score.
+pub fn variant_at<'a>(
+    table: &'a BiomeTable,
+    generator_version: u32,
+    seed: u32,
+    family_biome: Biome,
+    wx: f32,
+    wz: f32,
+    f: &Fields,
+) -> Option<&'a str> {
+    if generator_version < engine_voxel::BIOME_VARIANTS_GENERATOR {
+        return None;
+    }
+    let def = table.families.iter().find(|d| family(&d.name) == family_biome)?;
+    if def.variants.is_empty() {
+        return None;
+    }
+    let total: f32 = 1.0 + def.variants.iter().map(|v| variant_score(v, f)).sum::<f32>();
+    let cx = (wx / VARIANT_CELL_M).floor() as i32;
+    let cz = (wz / VARIANT_CELL_M).floor() as i32;
+    let mut roll = crate::hash2(cx, cz, seed ^ VARIANT_SALT) * total - 1.0;
+    if roll < 0.0 {
+        return None;
+    }
+    for v in &def.variants {
+        roll -= variant_score(v, f);
+        if roll < 0.0 {
+            return Some(v.id.as_str());
+        }
+    }
+    None
+}
+
+/// Number of placeable biomes: every family plus every variant.
+pub fn biome_count(table: &BiomeTable) -> usize {
+    table.families.iter().map(|d| 1 + d.variants.len()).sum()
 }
 

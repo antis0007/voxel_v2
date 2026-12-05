@@ -43,6 +43,16 @@ pub(super) fn emit_conforming_face(
         origin.as_vec3() + center,
         ao.iter().sum::<f32>() * 0.25,
     ));
+    // Unsplit (interior) edges meet smaller greedy quads at T-junctions; push
+    // them out a sliver in-plane so no sky pinholes open. Chunk-edge vertices
+    // only slide along their own border line, so cross-chunk matching holds.
+    let dirs: [Vec3; 4] = std::array::from_fn(|k| {
+        (IVec3::from_array(corners[(k + 1) % 4]) - IVec3::from_array(corners[k]))
+            .as_vec3()
+            .normalize_or_zero()
+    });
+    let outward = |k: usize| if steps[k] == 1 { dirs[(k + 3) % 4] } else { Vec3::ZERO };
+    let seal = if top_inset == 0.0 && !chunk.manyfold_shell { super::T_JUNCTION_SEAL } else { 0.0 };
     let ring_start = mesh.vertices.len() as u32;
     for edge in 0..4 {
         let start = IVec3::from_array(corners[edge]);
@@ -51,7 +61,10 @@ pub(super) fn emit_conforming_face(
         for i in 0..steps[edge] {
             // Integer construction matches the adjacent chunk's exact position;
             // interpolating large world-space float endpoints can round differently.
-            let position = (origin + start + increment * i).as_vec3();
+            let mut position = (origin + start + increment * i).as_vec3();
+            if i == 0 {
+                position += (outward(edge) + outward((edge + 3) % 4)) * seal;
+            }
             let t = i as f32 / steps[edge] as f32;
             mesh.vertices.push(vertex(
                 position,

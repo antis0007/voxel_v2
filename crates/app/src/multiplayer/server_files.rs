@@ -49,9 +49,43 @@ pub fn load(dir: &Path) -> Loaded {
 /// Writes both files, creating the directory if needed.
 pub fn save(dir: &Path, settings: &ServerSettings, access: &AccessList) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(SETTINGS_FILE), settings.to_text())?;
-    std::fs::write(dir.join(ACCESS_FILE), access.to_text())?;
+    crate::world::storage::atomic_write(&dir.join(SETTINGS_FILE), settings.to_text().as_bytes())?;
+    crate::world::storage::atomic_write(&dir.join(ACCESS_FILE), access.to_text().as_bytes())?;
     Ok(())
+}
+
+/// Dev probe: saves a marked settings/access pair into a scratch directory, reloads
+/// it, and reports what is on disk. Touches no live save files.
+pub(crate) fn observe_round_trip(max_players: usize, pvp: bool) -> serde_json::Value {
+    let dir = std::env::temp_dir().join("voxel-server-files-probe");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut settings = ServerSettings::default();
+    settings.max_players = max_players.clamp(1, 1000);
+    settings.pvp = pvp;
+    let mut access = AccessList::default();
+    let _ = access.ban("ProbeName", "probe");
+    let saved = save(&dir, &settings, &access);
+    let loaded = load(&dir);
+    let size = |name: &str| std::fs::metadata(dir.join(name)).map(|m| m.len()).unwrap_or(0);
+    let stray = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().filter(|e| e.file_name() != SETTINGS_FILE && e.file_name() != ACCESS_FILE).count())
+        .unwrap_or(0);
+    let out = serde_json::json!({
+        "saved_ok": saved.is_ok(),
+        "error": saved.err().map(|e| e.to_string()),
+        "settings_present": dir.join(SETTINGS_FILE).is_file(),
+        "access_present": dir.join(ACCESS_FILE).is_file(),
+        "settings_bytes": size(SETTINGS_FILE),
+        "access_bytes": size(ACCESS_FILE),
+        "stray_files": stray,
+        "round_trip_equal": loaded.settings == settings,
+        "max_players": loaded.settings.max_players,
+        "pvp": loaded.settings.pvp,
+        "banned": loaded.access.ban_reason("probename") == Some("probe"),
+        "warnings": loaded.warnings.len(),
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    out
 }
 
 #[cfg(test)]

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a14-019",
+ "parity": [
+  "A14-019"
+ ],
+ "note": "inventory_probe reports accessory_slots from the equipment slot schema is > 0 (configurable accessory slots exist).",
+ "steps": [
+  {
+   "op": "inventory_probe",
+   "alias": "",
+   "expect": {
+    "accessory_slots": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

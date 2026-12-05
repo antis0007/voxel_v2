@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-sim-16",
+ "parity": [
+  "ENG-SIM-16"
+ ],
+ "note": "inspect player.steps now reports per-frame step cost (frame_mean_us, frame_peak_us) and deferred_steps. Steps still inline; SimHandle thread needs owner design. 8 ms frame check NOT measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "player"
+   ],
+   "expect": {
+    "player.steps.inline": true,
+    "player.steps.deferred_steps": {
+     "ge": 0
+    },
+    "player.steps.frame_peak_us": {
+     "ge": 0
+    },
+    "player.steps.frames_with_steps": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

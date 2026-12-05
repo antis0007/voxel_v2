@@ -419,6 +419,9 @@ fn balcony(c: &Complex, r: &Room, rx: f32, rz: f32, fy: f32, v: f32) -> Option<B
 }
 
 pub fn corridor(c: &Complex, k: &Corr, m: Vec3, v: f32) -> B {
+    if let Some(b) = super::climb::block(c, k, m, v) {
+        return b;
+    }
     let b = corridor_body(c, k, m, v);
     let fy = m.y - k.floor_at(m.x, m.z);
     if c.version < ruin::VERSION || fy < -v || fy >= 1.0 {

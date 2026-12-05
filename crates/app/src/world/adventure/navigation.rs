@@ -1,5 +1,6 @@
 //! Cached, bounded best-first routes through the current voxel collision world.
 use super::*;
+use glam::IVec2;
 
 #[derive(Default)]
 pub(super) struct Navigation {
@@ -18,7 +19,7 @@ pub(super) fn safe_floor(world: &World, p: Vec3) -> bool {
 /// Search radius around the start, in metres.
 const REACH: f32 = 18.0;
 
-/// Blocks read during one route search, kept in a dense cube around the start.
+/// Blocks read during one route search, kept in lazy pages around the start.
 ///
 /// A search tests several thousand overlapping bodies. Each body covers a few
 /// cells at one-metre voxels and over a hundred at quarter-metre voxels, and a
@@ -32,7 +33,7 @@ struct Cells<'a> {
     origin: IVec3,
     size: i32,
     /// 0 is unread, otherwise the block id plus one.
-    blocks: std::cell::RefCell<Vec<u16>>,
+    blocks: std::cell::RefCell<Vec<Option<Box<[u16]>>>>,
 }
 
 impl<'a> Cells<'a> {
@@ -47,7 +48,7 @@ impl<'a> Cells<'a> {
             scale,
             origin: (start / scale).floor().as_ivec3() - IVec3::splat(half),
             size: half * 2,
-            // Allocated on the first read: a straight-line route reads few cells.
+            // Only touched pages allocate voxel storage; short routes stay small.
             blocks: std::cell::RefCell::new(Vec::new()),
         }
     }
@@ -57,11 +58,17 @@ impl<'a> Cells<'a> {
         if d.cmplt(IVec3::ZERO).any() || d.cmpge(IVec3::splat(self.size)).any() {
             return self.world.get(p);
         }
+        // Preserve dense indexing without zeroing the entire search cube for
+        // every route (over 11 MB at quarter-metre voxels).
+        const PAGE_CELLS: usize = 4096;
+        let index = ((d.y * self.size + d.z) * self.size + d.x) as usize;
         let mut blocks = self.blocks.borrow_mut();
         if blocks.is_empty() {
-            *blocks = vec![0; (self.size as usize).pow(3)];
+            blocks.resize_with((self.size as usize).pow(3).div_ceil(PAGE_CELLS), || None);
         }
-        let slot = &mut blocks[((d.y * self.size + d.z) * self.size + d.x) as usize];
+        let page = blocks[index / PAGE_CELLS]
+            .get_or_insert_with(|| vec![0; PAGE_CELLS].into_boxed_slice());
+        let slot = &mut page[index % PAGE_CELLS];
         if *slot == 0 {
             *slot = self.world.get(p) as u16 + 1;
         }
@@ -101,6 +108,172 @@ impl<'a> Cells<'a> {
     }
 }
 
+/// Shared flow field switch; off unless AXIOM_NAV_FLOW is set.
+fn flow_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("AXIOM_NAV_FLOW").is_some())
+}
+
+const FLOW_HALF: i32 = 32;
+const FLOW_EXPANSIONS: usize = 2048;
+const FLOW_MAX_AGE: f32 = 1.0;
+
+thread_local! {
+    static FLOW: std::cell::RefCell<FlowCache> = std::cell::RefCell::new(FlowCache::default());
+}
+
+/// One breadth-first cost lattice (XZ, one metre cells) around a goal. Every
+/// chaser of that goal reads a step direction without its own search.
+#[derive(Default)]
+pub(super) struct FlowCache {
+    goal: Vec3,
+    kind: u32,
+    age: f32,
+    valid: bool,
+    samples: u32,
+    prev_samples: u32,
+    /// 0..4 = step toward the goal (+x, -x, +z, -z); 255 = unreached.
+    dir: Vec<u8>,
+    floor_y: Vec<f32>,
+    /// Cells whose stored step passed the edit re-check since the last build.
+    verified: Vec<bool>,
+}
+
+const STEPS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+impl FlowCache {
+    fn index(&self, c: IVec2) -> Option<usize> {
+        let s = FLOW_HALF * 2;
+        let (x, z) = (c.x + FLOW_HALF, c.y + FLOW_HALF);
+        (x >= 0 && z >= 0 && x < s && z < s).then(|| (z * s + x) as usize)
+    }
+
+    fn build(&mut self, world: &World, goal: Vec3, kind: u32) {
+        let s = (FLOW_HALF * 2) as usize;
+        self.dir.clear();
+        self.dir.resize(s * s, 255);
+        self.floor_y.clear();
+        self.floor_y.resize(s * s, 0.0);
+        self.verified.clear();
+        self.verified.resize(s * s, false);
+        self.goal = goal;
+        self.kind = kind;
+        self.age = 0.0;
+        self.prev_samples = self.samples;
+        self.samples = 0;
+        self.valid = true;
+        let gc = IVec2::new(goal.x.floor() as i32, goal.z.floor() as i32);
+        let cells = Cells::new(world, goal);
+        let center = |c: IVec2, y: f32| Vec3::new(c.x as f32 + 0.5, y, c.y as f32 + 0.5);
+        let mut queue = std::collections::VecDeque::new();
+        if let Some(i) = self.index(IVec2::ZERO) {
+            self.dir[i] = 4;
+            self.floor_y[i] = goal.y;
+            queue.push_back(IVec2::ZERO);
+        }
+        let mut expanded = 0;
+        while let Some(c) = queue.pop_front() {
+            expanded += 1;
+            if expanded > FLOW_EXPANSIONS {
+                break;
+            }
+            let Some(ci) = self.index(c) else { continue };
+            let pc = if c == IVec2::ZERO { goal } else { center(c + gc, self.floor_y[ci]) };
+            for (k, (dx, dz)) in STEPS.iter().enumerate() {
+                let n = c + IVec2::new(*dx, *dz);
+                let Some(ni) = self.index(n) else { continue };
+                if self.dir[ni] != 255 {
+                    continue;
+                }
+                for dy in [0.0, 1.0, -1.0] {
+                    let pn = center(n + gc, pc.y + dy);
+                    if cells.edge(pn, pc, kind) {
+                        // Step from n back to c is the opposite of k.
+                        self.dir[ni] = (k ^ 1) as u8;
+                        self.floor_y[ni] = pn.y;
+                        queue.push_back(n);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Horizontal unit direction toward `goal` from `pos`, or None when the
+    /// position lies outside the lattice or was not reached.
+    pub(super) fn sample(&mut self, world: &World, goal: Vec3, pos: Vec3, kind: u32, dt: f32) -> Option<Vec3> {
+        // Every chaser samples once per tick, so scale dt by the estimated callers
+        // (last cycle's samples * dt / max age); otherwise N actors age it N times fast.
+        self.samples += 1;
+        let callers = ((self.prev_samples as f32 * dt / FLOW_MAX_AGE).ceil() as u32).max(1);
+        self.age += dt / callers as f32;
+        // Edit storms: after an invalidation, rebuild at most every 0.2 s; callers
+        // fall back to their own route search meanwhile.
+        // A moved goal is throttled the same way, so a fleeing target cannot force
+        // a full lattice rebuild every tick.
+        let moved = (goal - self.goal).length_squared() > 6.25;
+        if self.valid != moved && self.kind == kind && self.age < 0.2 && self.samples > 0 {
+            return None;
+        }
+        if !self.valid || self.kind != kind || self.age > FLOW_MAX_AGE || (goal - self.goal).length_squared() > 6.25 {
+            self.build(world, goal, kind);
+        }
+        let rel = IVec2::new(pos.x.floor() as i32 - self.goal.x.floor() as i32, pos.z.floor() as i32 - self.goal.z.floor() as i32);
+        let d = *self.dir.get(self.index(rel)?)?;
+        let (dx, dz) = *STEPS.get(d as usize)?;
+        // Edit invalidation: re-check the one stored step; a blocked step (block
+        // placed or removed since the build) forces a rebuild on the next call.
+        // Each cell's step is verified once per build (edits show up by the next
+        // rebuild, at most FLOW_MAX_AGE later), so 1,000 chasers do not each
+        // rebuild a block cache per tick.
+        if d < 4 && !self.verified.get(self.index(rel)?).copied().unwrap_or(true) {
+            let ri = self.index(rel)?;
+            let nrel = rel + IVec2::new(dx, dz);
+            if let Some(ni) = self.index(nrel) {
+                let gc = IVec2::new(self.goal.x.floor() as i32, self.goal.z.floor() as i32);
+                let at = |c: IVec2, y: f32| Vec3::new((c.x + gc.x) as f32 + 0.5, y, (c.y + gc.y) as f32 + 0.5);
+                let (a, b) = (at(rel, self.floor_y[ri]), at(nrel, self.floor_y[ni]));
+                if !Cells::new(world, a).edge(a, b, kind) {
+                    self.valid = false;
+                    // Never hand out the stale step; caller falls back to its own route.
+                    return None;
+                }
+            }
+            if let Some(v) = self.verified.get_mut(ri) {
+                *v = true;
+            }
+        }
+        Some(Vec3::new(dx as f32, 0.0, dz as f32))
+    }
+}
+
+impl super::Adventure {
+    /// Read-only navigation state for the dev engine.
+    pub fn nav_observe(&self, world: &World) -> serde_json::Value {
+        let rows: Vec<serde_json::Value> = self
+            .enemies
+            .iter()
+            .take(16)
+            .map(|e| {
+                let n = &e.navigation;
+                serde_json::json!({
+                    "route_len": n.route.len(),
+                    "goal": [n.goal.x, n.goal.y, n.goal.z],
+                    "refresh": n.refresh,
+                    "goal_safe_floor": safe_floor(world, n.goal),
+                    "next": n.route.first().map(|p| [p.x, p.y, p.z]),
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "enemy_count": self.enemies.len(),
+            "flow_enabled": flow_enabled(),
+            "reach_m": REACH,
+            "routes": rows,
+        })
+    }
+}
+
 impl Navigation {
     pub fn heading(
         &mut self,
@@ -112,6 +285,11 @@ impl Navigation {
         slot: u32,
         budget: &mut usize,
     ) -> Vec3 {
+        if flow_enabled() {
+            if let Some(d) = FLOW.with(|f| f.borrow_mut().sample(world, goal, pos, kind, dt)) {
+                return d;
+            }
+        }
         self.refresh -= dt;
         if (goal - self.goal).length_squared() > 6.25 {
             self.route.clear();
@@ -139,6 +317,9 @@ impl Navigation {
 }
 
 fn route(world: &World, start: Vec3, goal: Vec3, kind: u32) -> Vec<Vec3> {
+    // A route cares about the local obstacle. A long-range direct sweep used
+    // to pull cold terrain into the gameplay thread far beyond the search box.
+    let goal = start + (goal - start).clamp_length_max(REACH);
     let cells = Cells::new(world, start);
     if cells.edge(start, goal, kind) {
         return vec![goal];
@@ -156,15 +337,35 @@ fn route(world: &World, start: Vec3, goal: Vec3, kind: u32) -> Vec<Vec3> {
         closed: false,
     }];
     let heuristic = |p: Vec3| (p - goal).length();
+    // Total-order key of an f32 cost, so heap order matches `total_cmp`.
+    let order_key = |f: f32| {
+        let b = f.to_bits();
+        if b >> 31 == 1 { !b } else { b | 0x8000_0000 }
+    };
+    // Cells of 0.2 m: any node within the 0.2 m merge radius is in a neighbour cell.
+    let cell_of = |p: Vec3| {
+        (
+            (p.x / 0.2).floor() as i32,
+            (p.y / 0.2).floor() as i32,
+            (p.z / 0.2).floor() as i32,
+        )
+    };
+    let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<usize>> =
+        std::collections::HashMap::new();
+    grid.entry(cell_of(start)).or_default().push(0);
+    let mut heap = std::collections::BinaryHeap::new();
+    heap.push(std::cmp::Reverse((order_key(heuristic(start)), 0usize)));
     let mut best = 0;
     for _ in 0..96 {
-        let Some(index) = (0..nodes.len())
-            .filter(|&i| !nodes[i].closed)
-            .min_by(|&a, &b| {
-                (nodes[a].cost + heuristic(nodes[a].p))
-                    .total_cmp(&(nodes[b].cost + heuristic(nodes[b].p)))
-            })
-        else {
+        let index = loop {
+            let Some(std::cmp::Reverse((key, i))) = heap.pop() else {
+                break None;
+            };
+            if !nodes[i].closed && key == order_key(nodes[i].cost + heuristic(nodes[i].p)) {
+                break Some(i);
+            }
+        };
+        let Some(index) = index else {
             break;
         };
         nodes[index].closed = true;
@@ -211,13 +412,39 @@ fn route(world: &World, start: Vec3, goal: Vec3, kind: u32) -> Vec<Vec3> {
                 continue;
             }
             let cost = nodes[index].cost + (q - p).length();
-            if let Some(existing) = nodes.iter().position(|n| (n.p - q).length_squared() < 0.04) {
+            let (cx, cy, cz) = cell_of(q);
+            let mut existing = None;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(list) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                            for &i in list {
+                                if (nodes[i].p - q).length_squared() < 0.04
+                                    && existing.map_or(true, |e| i < e)
+                                {
+                                    existing = Some(i);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(existing) = existing {
                 if cost < nodes[existing].cost {
                     nodes[existing].cost = cost;
                     nodes[existing].parent = index;
                     nodes[existing].closed = false;
+                    heap.push(std::cmp::Reverse((
+                        order_key(cost + heuristic(nodes[existing].p)),
+                        existing,
+                    )));
                 }
             } else {
+                grid.entry((cx, cy, cz)).or_default().push(nodes.len());
+                heap.push(std::cmp::Reverse((
+                    order_key(cost + heuristic(q)),
+                    nodes.len(),
+                )));
                 nodes.push(Node {
                     p: q,
                     parent: index,
@@ -236,6 +463,9 @@ fn route(world: &World, start: Vec3, goal: Vec3, kind: u32) -> Vec<Vec3> {
 }
 
 pub(super) fn up_at(world: &World, pos: Vec3) -> Vec3 {
+    if world.world_type != crate::world::WorldType::Manyfold {
+        return Vec3::Y;
+    }
     let g = engine_worldgen::manyfold::acceleration_for(world.generator_version, pos);
     (-g).try_normalize().unwrap_or(Vec3::Y)
 }

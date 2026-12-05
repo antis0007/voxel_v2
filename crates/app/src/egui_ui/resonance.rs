@@ -4,7 +4,7 @@ use crate::world::{adventure::resonance::{Action, BOONS, State}, factory};
 use egui::{RichText, Ui};
 
 pub(super) fn draw(ui: &mut Ui, run: &State, bench: bool, action: &mut UiAction) {
-    let mut send = |command| *action = UiAction::Factory(factory::Action::Resonance(command));
+    let mut send = |command| *action = UiAction::factory(factory::Action::Resonance(command));
     ui.heading("Expeditions");
     ui.label(RichText::new(format!("Resonator {} / 5  ·  {} expeditions banked", run.calibration, run.completed)).color(style::MUTED));
     if !run.active {

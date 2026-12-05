@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-inc23a1a4e",
+ "parity": [
+  "ENG-ARCH-INC23A1A4E"
+ ],
+ "note": "tune orbital_pass_repeat_check twice over 8 calls: two launches give the same digest/counters (same true, first.digest equals second.digest, budget_mode set).",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "orbital_pass_unit_budget": true
+   }
+  },
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "orbital_pass_repeat_check": 8
+   },
+   "expect": {
+    "same": true,
+    "calls": 8
+   }
+  }
+ ]
+}

@@ -49,7 +49,9 @@ export function send(requests, { timeoutMs = 120_000, exe, cwd = root, signal } 
     let timer;
     const arm = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => { child.kill(); reject(new Error(`factory lab timed out after ${replies.length}/${requests.length} replies`)); }, timeoutMs);
+      // The replies so far travel with the error, as they do when the engine closes: the caller fails the one
+      // scenario that hung and runs the rest. Without them a single stuck op left every landed row unproven.
+      timer = setTimeout(() => { child.kill(); reject(Object.assign(new Error(`factory lab timed out after ${replies.length}/${requests.length} replies`), { replies: [...replies], hung: Math.round(timeoutMs / 1000) })); }, timeoutMs);
     };
     arm();
     child.stdout.on("data", chunk => {
@@ -70,7 +72,7 @@ export function send(requests, { timeoutMs = 120_000, exe, cwd = root, signal } 
     child.on("close", () => {
       clearTimeout(timer);
       replies.length === requests.length ? resolve(replies)
-        : reject(new Error(`factory lab closed after ${replies.length}/${requests.length} replies`));
+        : reject(Object.assign(new Error(`factory lab closed after ${replies.length}/${requests.length} replies`), { replies }));
     });
     child.stdin.on("error", error => { clearTimeout(timer); reject(error); });
     child.stdin.end(requests.map(request => JSON.stringify(request)).join("\n") + "\n");
@@ -134,22 +136,48 @@ export function loadScenarios(filter = () => true, cwd = root) {
 
 /** Runs scenarios in one process. Result rows: {id, file, parity, pass, fail:[[step, path, test, want, got]]}. */
 export async function runScenarios(scenarios, options) {
+  const results = new Map(scenarios.map(s => [s.id, { id: s.id, file: s.file, parity: s.parity ?? [], pass: true, fail: [] }]));
+  // An op that panics closes the engine. That used to reject the whole run, so one bad scenario kept every
+  // other row unproven on every pass. Now the scenario that was running fails and the rest run in a new process.
+  for (let rest = scenarios, deaths = 0; rest.length;) {
+    const done = await runBatch(rest, results, options);
+    if (done >= rest.length) break;
+    if (++deaths > 8) throw new Error(`factory lab closed in ${deaths} scenarios; last was ${rest[done].id}`);
+    rest = rest.slice(done + 1);
+  }
+  for (const result of results.values()) result.pass = result.fail.length === 0;
+  return [...results.values()];
+}
+
+/** Runs scenarios in one engine process; returns how many completed (the index of the one the engine died in). */
+async function runBatch(scenarios, results, options) {
   const requests = [];
   const plan = [];
-  for (const scenario of scenarios) {
+  scenarios.forEach((scenario, order) => {
     requests.push({ op: "reset" });
-    plan.push(null);
+    plan.push({ order });
     scenario.steps.forEach((step, index) => {
       const { expect, ok, note, ...request } = step;
       requests.push(request);
-      plan.push({ scenario, index, expect, ok: ok ?? true });
+      plan.push({ order, scenario, index, expect, ok: ok ?? true });
     });
+  });
+  let replies, died = scenarios.length;
+  try { replies = await send(requests, options); }
+  catch (error) {
+    if (!Array.isArray(error.replies) || error.replies.length >= requests.length) throw error;
+    replies = error.replies;
+    const at = plan[replies.length];
+    died = at.order;
+    // No reply at all means the engine never started (a table that does not load): that is not this scenario's fault.
+    if (!replies.length) throw error;
+    const result = results.get(scenarios[died].id);
+    result.fail = [[at.index ?? 0, "engine", "eq", "a reply", `the engine ${error.hung ? `gave no reply for ${error.hung} s` : "closed"} on op ${JSON.stringify(requests[replies.length]).slice(0, 160)}`]];
+    replies = replies.slice(0, plan.findIndex(p => p.order === died));
   }
-  const replies = await send(requests, options);
-  const results = new Map(scenarios.map(s => [s.id, { id: s.id, file: s.file, parity: s.parity ?? [], pass: true, fail: [] }]));
   replies.forEach((reply, i) => {
     const step = plan[i];
-    if (!step) {
+    if (!step.scenario) {
       if (!reply.ok) throw new Error("Factory lab could not reset before the scenario: " + (reply.error ?? "unknown error"));
       return;
     }
@@ -162,6 +190,5 @@ export async function runScenarios(scenarios, options) {
       if (seen) (result.seen ??= {})[step.index] = seen;
     }
   });
-  for (const result of results.values()) result.pass = result.fail.length === 0;
-  return [...results.values()];
+  return died;
 }

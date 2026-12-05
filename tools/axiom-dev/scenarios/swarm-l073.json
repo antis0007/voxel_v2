@@ -1,0 +1,24 @@
+{
+ "id": "swarm-l073",
+ "parity": [
+  "L073"
+ ],
+ "note": "Assembles an iron sword via tool_workshop_probe; checks it builds with 2+ parts. Reply has no trait fields, so Resonant and the 1.25x hit are not observed.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "schema": "sword",
+   "materials": [
+    "iron",
+    "iron",
+    "iron"
+   ],
+   "expect": {
+    "built.ok": true,
+    "built.part_count": {
+     "ge": 2
+    }
+   }
+  }
+ ]
+}

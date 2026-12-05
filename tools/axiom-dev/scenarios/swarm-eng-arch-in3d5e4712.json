@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in3d5e4712",
+ "parity": [
+  "ENG-ARCH-IN3D5E4712"
+ ],
+ "note": "startup op adds bootstrap_rows (per-group ms sorted by name), threads_asked, thread_cap, available_parallelism for the 1v4 comparison. Cold/warm 1v4 timings NOT measured here",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "available_parallelism": {
+     "ge": 1
+    },
+    "thread_cap": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

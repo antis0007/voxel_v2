@@ -1,0 +1,5 @@
+[
+    (id: "chaos_island_guardian", spacing_cells: 24, min_alt: 120, radius: 12, hash_salt: 620,
+     research_op: 0, research_needed: 20, guardian_kind: "guardian",
+     hint_ids: ["guardian_lead"], reward_item: "UnstableShard"),
+]

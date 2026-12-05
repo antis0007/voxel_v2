@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::epaint::Shadow;
 use egui::{Align2, Color32, FontId, Id, Painter, Pos2, Rect, Stroke, pos2, vec2};
 use engine_core::cube_sphere::{Face, Projection, atlas};
-use engine_worldgen::planetary::{DriftFrame, DriftTexel};
+use engine_worldgen::planetary::{DriftFrame, DriftTexel, HistoryEvent};
 
 use super::super::themes::Palette;
 use super::{
@@ -21,6 +21,8 @@ const HISTORY_SECONDS: f64 = 12.0;
 const LAG_MYR: f64 = 4.5;
 /// Playback speed changes settle over about this long.
 const RATE_SECONDS: f64 = 0.6;
+/// Time to brake from the maximum playback speed into the final snapshot.
+const ARRIVAL_SECONDS: f64 = 0.6;
 pub(super) const HANDOFF_SECONDS: f32 = 2.0;
 /// Sea/land colour band, metres either side of sea level: a coast that moves
 /// between frames slides instead of flipping whole texels.
@@ -85,6 +87,7 @@ pub(super) fn frame<'a>(
         let latest = f64::from(last.myr);
         let dt = (now - clock.at).clamp(0.0, 0.1);
         let base_rate = f64::from(first.duration_myr) / HISTORY_SECONDS;
+        let max_rate = base_rate * 1.5;
         // Frames arrive in lumps; pace playback on the producer's smoothed
         // rate, not on the distance to the newest frame, or it surges and
         // stops with every arrival.
@@ -104,13 +107,17 @@ pub(super) fn frame<'a>(
             // Steer gently toward the lag, and ease to rest on the newest frame
             // if the producer pauses.
             clock.producer * (0.5 + 0.5 * gap / LAG_MYR) * (gap / 1.5).clamp(0.0, 1.0)
-        }.min(base_rate * 1.5);
+        }.min(max_rate);
         clock.rate += (target - clock.rate) * (dt / RATE_SECONDS).min(1.0);
         // Keep a little unpublished playback headroom while snapshots are
         // arriving. Bound the approach speed so the coast eases to a stop
         // during a slow solve instead of hitting the newest snapshot hard.
         let rate = if complete {
-            clock.rate.max(0.0)
+            // Limit speed to what can brake over the remaining distance.
+            // The square-root profile reaches the endpoint in finite time.
+            let braking = max_rate / ARRIVAL_SECONDS;
+            let arrival_rate = (2.0 * braking * gap.max(0.0)).sqrt();
+            clock.rate.clamp(0.0, arrival_rate)
         } else {
             clock.rate.clamp(0.0, gap.max(0.0) / RATE_SECONDS)
         };
@@ -137,12 +144,19 @@ pub(super) fn motion(world: u64, frame: Frame<'_>) -> Option<Arc<motion::Motion>
     if dissolve() {
         return None;
     }
-    motion::of(world, frame.from, frame.to, &margin_colours())
+    motion::of(world, frame.frames, frame.from, frame.to, &margin_colours())
 }
 
 fn dissolve() -> bool {
     static DISSOLVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DISSOLVE.get_or_init(|| std::env::var_os("VOXEL_GEOLOGY_DISSOLVE").is_some_and(|v| v == "1"))
+}
+
+/// `VOXEL_GEOLOGY_COARSE=1` shades history on the coarse field grid and
+/// ignores the fine relief, for A/B captures.
+pub(super) fn coarse() -> bool {
+    static COARSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *COARSE.get_or_init(|| std::env::var_os("VOXEL_GEOLOGY_COARSE").is_some_and(|v| v == "1"))
 }
 
 /// Captures only: hold the history clock at `myr`.
@@ -155,43 +169,105 @@ fn margin_colours() -> [[f32; 3]; 3] {
     MARGINS.map(|(rgb, _)| surface::linear(rgb.map(|v| f32::from(v) / 255.0)))
 }
 
-pub(super) fn surface(world: u64, frame: &DriftFrame) -> Option<Arc<Surface>> {
-    let key = world.rotate_left(17) ^ 0x6c4a_7d17_940e_f000 ^ u64::from(frame.myr);
+/// One history frame's map. `baked_seams` paints the plate seams into it at
+/// texel pitch; carried playback leaves them out, because the shader draws
+/// them at screen resolution and a baked copy would ghost under that line.
+pub(super) fn surface(world: u64, frame: &DriftFrame, baked_seams: bool) -> Option<Arc<Surface>> {
+    let key = world.rotate_left(17) ^ 0x6c4a_7d17_940e_f000 ^ u64::from(frame.myr)
+        ^ if baked_seams { 0 } else { 1 << 40 };
     surface::history_cached(key, || {
         let probe_t = std::time::Instant::now(); // PROBE
         let palette = AtlasPalette::new();
         let colours = margin_colours();
-        let n = frame.n;
-        let mut texels: Vec<Texel> = frame
-            .texels
+        // Shade on the fine relief grid when the frame has one: coasts and
+        // relief at simulation-node pitch, slow fields interpolated.
+        let fine = fine_texels(frame);
+        let (n, source) = fine.as_ref().map_or((frame.n, frame.texels.as_slice()), |(n, t)| (*n, t.as_slice()));
+        let mut texels: Vec<Texel> = source
             .iter()
             .enumerate()
             .map(|(i, t)| {
                 let latitude = Projection::Tangent.to_sphere(Face::ALL[i / (n * n)],
                     surface::grid(i % n, n), surface::grid(i / n % n, n)).y.abs() as f32;
-                shade(&palette, &colours, frame.budget.is_some(), t, latitude, COAST_M)
+                shade(&palette, &colours, frame.budget.is_some(), t, latitude, COAST_M, baked_seams)
             })
             .collect();
-        let plates: Vec<u16> = frame.texels.iter().map(|t| t.plate).collect();
-        let stress: Vec<[f32; 3]> = frame.texels.iter().map(|t| t.stress).collect();
-        // Keep a boundary field at both endpoints. The shader carries and
-        // blends these fields through the snapshot boundary.
-        seams(n, &mut texels, &plates, &stress, &colours);
+        if baked_seams {
+            let plates: Vec<u16> = source.iter().map(|t| t.plate).collect();
+            let stress: Vec<[f32; 3]> = source.iter().map(|t| t.stress).collect();
+            seams(n, &mut texels, &plates, &stress, &colours);
+        }
         eprintln!("[geology-probe] surface n={} {:.2} ms", n, probe_t.elapsed().as_secs_f64() * 1e3); // PROBE
         Some(Surface {
             key,
-            n: frame.n,
+            n,
             texels,
             radius_km: atlas::RADIUS_M as f32 * 0.001,
         })
     })
 }
 
+/// Coarse texel nearest to fine sample `i`, for fields the fine layer lacks.
+pub(super) fn coarse_of(i: usize, fine_n: usize, n: usize) -> usize {
+    let step = (fine_n - 1) / (n - 1).max(1);
+    let (face, z, x) = (i / (fine_n * fine_n), i / fine_n % fine_n, i % fine_n);
+    let near = |v: usize| ((v + step / 2) / step).min(n - 1);
+    (face * n + near(z)) * n + near(x)
+}
+
+/// The frame's texels on its fine relief grid, or `None` without one: height
+/// and plate are exact, the slower fields are bilinear between coarse texels.
+fn fine_texels(frame: &DriftFrame) -> Option<(usize, Vec<DriftTexel>)> {
+    let fine = frame.fine.as_ref().filter(|_| !coarse())?;
+    let (n, fine_n) = (frame.n, fine.n);
+    if n < 2 || fine_n < n || (fine_n - 1) % (n - 1) != 0 || frame.texels.len() != 6 * n * n
+        || fine.height_q.len() != 6 * fine_n * fine_n || fine.plate.len() != fine.height_q.len()
+    {
+        return None;
+    }
+    let step = ((fine_n - 1) / (n - 1)) as f32;
+    let texels = (0..6 * fine_n * fine_n).map(|i| {
+        let (face, z, x) = (i / (fine_n * fine_n), i / fine_n % fine_n, i % fine_n);
+        let axis = |v: usize| {
+            let c = v as f32 / step;
+            let lo = (c.floor() as usize).min(n - 2);
+            (lo, c - lo as f32)
+        };
+        let ((x0, tx), (z0, tz)) = (axis(x), axis(z));
+        let at = |dz: usize, dx: usize| &frame.texels[(face * n + z0 + dz) * n + x0 + dx];
+        let w = [(1.0 - tx) * (1.0 - tz), tx * (1.0 - tz), (1.0 - tx) * tz, tx * tz];
+        let corners = [at(0, 0), at(0, 1), at(1, 0), at(1, 1)];
+        let mix = |f: &dyn Fn(&DriftTexel) -> f32| corners.iter().zip(w).map(|(t, w)| f(t) * w).sum::<f32>();
+        let mut t = frame.texels[coarse_of(i, fine_n, n)];
+        t.stress = std::array::from_fn(|k| mix(&|t| t.stress[k]));
+        t.continental_km = mix(&|t| t.continental_km);
+        t.ocean_age_myr = mix(&|t| t.ocean_age_myr);
+        t.sediment_m = mix(&|t| t.sediment_m);
+        t.runoff_m2 = mix(&|t| t.runoff_m2);
+        t.rupture_m = mix(&|t| t.rupture_m);
+        t.eruption_m = mix(&|t| t.eruption_m);
+        t.weathered_myr = mix(&|t| t.weathered_myr);
+        if corners.iter().all(|t| t.climate.is_some()) {
+            t.climate = Some(std::array::from_fn(|k| mix(&|t| t.climate.map_or(0.0, |c| c[k]))));
+        }
+        if corners.iter().all(|t| t.winter_c.is_some()) {
+            t.winter_c = Some(mix(&|t| t.winter_c.unwrap_or(0.0)));
+        }
+        if let Some(climate) = fine.climate(i) {
+            t.climate = Some(climate);
+        }
+        t.height_m = fine.height_m(i);
+        t.plate = u16::from(fine.plate[i]);
+        t
+    }).collect();
+    Some((fine_n, texels))
+}
+
 /// One history texel's display colour. `coast_m` > 0 blends sea and land over
 /// that height band, so a shoreline that moves between samples slides instead
 /// of flipping whole texels.
 fn shade(palette: &AtlasPalette, colours: &[[f32; 3]; 3], budget: bool, t: &DriftTexel,
-    latitude: f32, coast_m: f32) -> Texel
+    latitude: f32, coast_m: f32, baked_seams: bool) -> Texel
 {
     let height_km = t.height_m * 0.001;
     let sea_ice = if height_km < 0.0 { super::sphere::sea_ice_cover(t.winter_c.unwrap_or(0.0)) } else { 0.0 };
@@ -246,6 +322,9 @@ fn shade(palette: &AtlasPalette, colours: &[[f32; 3]; 3], budget: bool, t: &Drif
     let opacity = if t.climate.is_some() { (sum * 0.16).min(0.14) }
         else if budget { (sum * 0.30).min(0.26) }
         else { (sum * 0.45).min(0.38) };
+    // The shader's screen-resolution seams already mark the margin; a texel
+    // wash under them only smudges the ground.
+    let opacity = if baked_seams { opacity } else { opacity * 0.25 };
     let rgb = std::array::from_fn(|c| {
         let tint = (0..3).map(|i| colours[i][c] * weight[i]).sum::<f32>();
         base[c] * (1.0 - opacity) + tint * opacity / sum.max(0.001)
@@ -406,18 +485,32 @@ pub(super) fn caption(p: &Painter, area: Rect, centre: Pos2, radius: f32, frame:
         line.push(pos2(head, y_at(sea)));
         p.add(egui::Shape::line(line, Stroke::new(1.5, COOL.gamma_multiply(0.9))));
     }
-    // Dated events as ticks along the top edge; recent ones stand taller.
-    for f in frame.frames.iter().take_while(|f| f32::from(f.myr) <= now + 3.0) {
-        for e in &f.events {
-            let at = e.myr as f32;
-            if at > now {
-                continue;
-            }
-            let recent = 1.0 - ((now - at) / history_events::WINDOW_MYR as f32).clamp(0.0, 1.0);
-            let colour = if e.eruption { ERUPTION } else { QUAKE };
-            let x = x_at(at);
+    // Notable dated events along the top edge, the strongest per few pixels:
+    // every retained event as a tick fills the track solid. Recent ones stand
+    // taller; eruptions are dots, quakes ticks.
+    let floors = notable(frame.frames);
+    let cell = 6.0;
+    let mut cells: Vec<Option<(f32, HistoryEvent)>> = vec![None; (chart.width() / cell) as usize + 1];
+    for e in frame.frames.iter().take_while(|f| f32::from(f.myr) <= now + 3.0).flat_map(|f| &f.events) {
+        let weight = significance(e, floors);
+        if e.myr as f32 > now || weight <= 0.0 {
+            continue;
+        }
+        let slot = &mut cells[((x_at(e.myr as f32) - chart.left()) / cell) as usize];
+        if slot.is_none_or(|(w, _)| weight > w) {
+            *slot = Some((weight, *e));
+        }
+    }
+    for (weight, e) in cells.into_iter().flatten() {
+        let at = e.myr as f32;
+        let recent = 1.0 - ((now - at) / history_events::WINDOW_MYR as f32).clamp(0.0, 1.0);
+        let alpha = (0.35 + 0.65 * recent) * weight;
+        let x = x_at(at);
+        if e.eruption {
+            p.circle_filled(pos2(x, chart.top() + 3.5), 1.6 + 0.8 * recent, ERUPTION.gamma_multiply(alpha));
+        } else {
             p.line_segment([pos2(x, chart.top() + 1.0), pos2(x, chart.top() + 4.0 + 5.0 * recent)],
-                Stroke::new(1.0, colour.gamma_multiply(0.45 + 0.55 * recent)));
+                Stroke::new(1.0, QUAKE.gamma_multiply(alpha)));
         }
     }
     // Playhead.
@@ -465,15 +558,45 @@ pub(super) fn caption(p: &Painter, area: Rect, centre: Pos2, radius: f32, frame:
     }
 }
 
+/// Displacement each kind must reach to count as notable: the 85th percentile
+/// of the history's quakes and the 70th of its eruptions. The generator keeps
+/// the strongest few events of every plate interval, so over hundreds of
+/// intervals the unfiltered record is a continuous rain.
+fn notable(frames: &[Arc<DriftFrame>]) -> [f32; 2] {
+    let floor = |eruption: bool, quantile: f32| {
+        let mut m: Vec<f32> = frames.iter().flat_map(|f| &f.events)
+            .filter(|e| e.eruption == eruption).map(|e| e.metres.abs()).collect();
+        if m.is_empty() {
+            return 0.0;
+        }
+        let k = ((m.len() - 1) as f32 * quantile) as usize;
+        *m.select_nth_unstable_by(k, f32::total_cmp).1
+    };
+    [floor(false, 0.85), floor(true, 0.70)]
+}
+
+/// 0 below the notable floor, easing to 1 just above it, so an event near the
+/// floor fades instead of blinking while the history (and the floor) grows.
+fn significance(e: &HistoryEvent, floors: [f32; 2]) -> f32 {
+    let floor = floors[usize::from(e.eruption)];
+    if floor <= 0.0 {
+        return 1.0;
+    }
+    let t = ((e.metres.abs() / floor - 0.8) / 0.4).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Sparse dated events share the globe's camera and clock. Their onset is the
 /// simulated threshold crossing; each plays out over `WINDOW_MYR` of model time.
 /// Eruptions glow and throw a shock ring; quakes ripple twice.
 pub(super) fn events(p: &Painter, centre: Pos2, radius: f32, frame: Frame<'_>, pose: &super::globe_gpu::Pose) {
     let myr = f64::from(frame.myr());
     let scale = (radius / 300.0).clamp(0.6, 1.6);
+    let floors = notable(frame.frames);
     for event in frame.event_frames.iter().flat_map(|f| &f.events) {
         let age = myr - event.myr;
-        if !(0.0..history_events::WINDOW_MYR).contains(&age) {
+        let weight = significance(event, floors);
+        if !(0.0..history_events::WINDOW_MYR).contains(&age) || weight <= 0.0 {
             continue;
         }
         let at = pose.rotation * glam::Vec3::from_array(event.direction);
@@ -481,7 +604,7 @@ pub(super) fn events(p: &Painter, centre: Pos2, radius: f32, frame: Frame<'_>, p
             continue;
         }
         let life = (age / history_events::WINDOW_MYR) as f32;
-        let fade = ((at.z - 0.08) * 4.0).min(1.0) * (1.0 - life).powi(2);
+        let fade = ((at.z - 0.08) * 4.0).min(1.0) * (1.0 - life).powi(2) * weight;
         // Foreshortened toward the limb, so a pulse lies on the surface.
         let squash = at.z.clamp(0.25, 1.0);
         let point = centre + vec2(at.x, -at.y) * radius;

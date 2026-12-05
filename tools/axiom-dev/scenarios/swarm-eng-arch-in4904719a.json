@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in4904719a",
+ "parity": [
+  "ENG-ARCH-IN4904719A"
+ ],
+ "note": "Stationary reuse run_verdict (flag_off/insufficient/reuse_effective/blocked_by_reason/no_reuse) + verdict_check in cadence report. Flag off unchanged. Perf NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "indirect_cadence.stationary_reuse.verdict_check.ok": true,
+    "indirect_cadence.stationary_reuse.run_verdict": "flag_off"
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-grd5bc81c7b",
+ "parity": [
+  "ENG-ARCH-GRD5BC81C7B"
+ ],
+ "note": "shadow_stats replies headless with an empty ring: frames 0 and no whole/staged/patched draws.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "expect": {
+    "frames": 0,
+    "whole_draws": 0,
+    "staged_draws": 0,
+    "patched_draws": 0
+   }
+  }
+ ]
+}

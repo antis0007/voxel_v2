@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-grdf1c70223",
+ "parity": [
+  "ENG-ARCH-GRDF1C70223"
+ ],
+ "note": "Env read already replaced by --upload-budget-kb flag; fixed stale inspect label upload_budget_source env->flag. Owner must measure budget bytes/deferred with flag; NOT measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.upload_budget_source": "flag",
+    "culling.upload_budget_bytes": 0
+   }
+  }
+ ]
+}

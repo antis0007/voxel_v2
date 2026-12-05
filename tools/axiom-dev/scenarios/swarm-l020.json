@@ -1,0 +1,32 @@
+{
+ "id": "swarm-l020",
+ "parity": [
+  "L020"
+ ],
+ "note": "body_probe spawns kind contraption at origin with 1 cell; expects spawned non-null and bodies.0.kind==contraption (avoids config index assumption).",
+ "steps": [
+  {
+   "op": "body_probe",
+   "kind": "contraption",
+   "origin": [
+    0,
+    40,
+    0
+   ],
+   "cells": [
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "ticks": 1,
+   "expect": {
+    "bodies.0.kind": "contraption",
+    "count": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

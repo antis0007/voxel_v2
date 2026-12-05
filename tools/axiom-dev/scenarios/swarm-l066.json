@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l066",
+ "parity": [
+  "L066"
+ ],
+ "note": "Moved tool-widget gating from TOOL_WIDGETS const to needs_tool field in drones.ron; can_run reads table. Compiles; not run in game.",
+ "steps": [
+  {
+   "op": "drone",
+   "class": "Robot",
+   "expect": {
+    "class_count": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

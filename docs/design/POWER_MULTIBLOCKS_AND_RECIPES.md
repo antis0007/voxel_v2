@@ -63,6 +63,9 @@ temperature is simulated: it climbs while fuelled and falls when not.
 **Coke oven.** A 3 × 3 × 3 shell of 26 coke oven bricks with the **coke oven
 door** in the middle of one wall, middle course. Charged with coal, it heats to
 about 1000 °C and bakes 1 coal → 1 coke + 0.25 creosote oil every 10 s.
+Wood carbonization produces 1 charcoal and 0.125 creosote from 1 cordwood
+every 8 s once the hearth reaches 500 °C. The [Coker factory workflow](../reviews/COKER_FACTORY_REFERENCE.md)
+describes orchard feed, piping and the large-factory review.
 
 **Blast furnace.** 3 wide × 4 tall × 3 deep, 35 blast bricks, with the
 **tuyere** in the middle of one wall on the second course. Coke both heats it

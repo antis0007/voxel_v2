@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsd84699dc",
+ "parity": [
+  "ENG-ARCH-OBSD84699DC"
+ ],
+ "note": "emote_state (no request fields) now also returns hand_pose{enabled,elapsed_ticks}; default enabled=false. Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "emote_state",
+   "expect": {
+    "hand_pose.enabled": false
+   }
+  }
+ ]
+}

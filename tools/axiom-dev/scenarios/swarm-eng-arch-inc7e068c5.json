@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-inc7e068c5",
+ "parity": [
+  "ENG-ARCH-INC7E068C5"
+ ],
+ "note": "Sets live min_proj_px to 2 via cull, checks terrain_screen_cull.min_proj_px, then sets 0 and checks ab.prev_min_proj_px is 2 and ab.changes is at least 1.",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 0,
+   "min_proj_px": 2,
+   "expect": {
+    "terrain_screen_cull.min_proj_px": 2
+   }
+  },
+  {
+   "op": "cull",
+   "revision": 0,
+   "min_proj_px": 0,
+   "expect": {
+    "terrain_screen_cull.ab.prev_min_proj_px": 2,
+    "terrain_screen_cull.ab.changes": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

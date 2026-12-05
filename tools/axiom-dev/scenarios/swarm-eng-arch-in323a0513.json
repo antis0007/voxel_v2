@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in323a0513",
+ "parity": [
+  "ENG-ARCH-IN323A0513"
+ ],
+ "note": "Planet terrain probe with explicit seed (forces Planet world) and bed_incision_ab; checks the A/B applies and that the on-run incises at least one column.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "radius_m": 512,
+   "step_m": 16,
+   "x": 0,
+   "z": 0,
+   "bed_incision_ab": true,
+   "expect": {
+    "bed_incision_ab.applies": true,
+    "bed_incision_ab.on.incised_columns": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

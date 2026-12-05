@@ -11,13 +11,24 @@ mod woodland;
 mod conifer;
 mod relict;
 mod stands;
+pub(crate) mod roots;
 pub(crate) mod rainforest;
 mod old_growth;
-mod habitats;
+pub(super) mod habitats;
 pub use habitats::WOODLAND_HABITAT_PREVIEW;
 use stands::age as stand_age;
 #[cfg(test)]
 mod species_tests;
+/// Dormant: every tree keeps a visible, tapered bole below a lifted crown
+/// (`trunk` fixes in this module). Claimed in docs/worldgen/GENERATOR_GATES.md.
+pub const TRUNK_GATE: u32 = engine_voxel::TRUNK_FORMS_GENERATOR;
+
+/// Listed, not `>=`: 715 and other dormant lines above 713 fork from 702 and
+/// must not pick this up. Widen to `>=` when the gate becomes the default.
+pub fn uses_trunk_forms(version: u32) -> bool {
+    // 715 (soil profiles) is built on 713 and keeps its trunk fixes.
+    version == TRUNK_GATE || version == engine_voxel::SOIL_PROFILES_GENERATOR
+}
 pub(crate) use forms::TreeForm;
 
 pub(super) fn profile(cfg: &WorldSampleConfig, tree: &mut TreeProfile) {
@@ -63,6 +74,7 @@ pub(super) fn profile_from_landscape(cfg: &WorldSampleConfig, tree: &mut TreePro
 
 fn profile_at_site(cfg: &WorldSampleConfig, tree: &mut TreeProfile, climate: landscape::Landscape) {
     let age = stand_age(cfg, tree);
+    let age = if habitats::watershed(cfg) { habitats::cohort(cfg, tree, age) } else { age };
     let species = hash2(
         tree.cell_x.div_euclid(3),
         tree.cell_z.div_euclid(3),

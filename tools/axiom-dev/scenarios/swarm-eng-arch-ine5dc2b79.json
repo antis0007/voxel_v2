@@ -1,0 +1,41 @@
+{
+ "id": "swarm-eng-arch-ine5dc2b79",
+ "parity": [
+  "ENG-ARCH-INE5DC2B79"
+ ],
+ "note": "Dip-joint notch gate tally (benches/in_band/tall/cut/riser_max) in TerrainProbe and dip_joints_ab reply; terrain unchanged. Owner must measure drainage/riser/break-of-slope deltas; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 737,
+   "x": 4850,
+   "z": 4350,
+   "dip_joints_ab": true,
+   "expect": {
+    "dip_joints_ab.applies": true,
+    "dip_joints_ab.off.dip_notch.in_band": 0,
+    "dip_joints_ab.on.dip_notch.in_band": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 740,
+   "x": 4850,
+   "z": 4350,
+   "dip_joints_ab": true,
+   "expect": {
+    "dip_joints_ab.off.dip_notch.cut": 0,
+    "dip_joints_ab.on.dip_notch.benches": {
+     "gt": 0
+    },
+    "dip_joints_ab.on.dip_notch.cut": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -11,7 +11,8 @@ use crate::world::inventory::{CRAFT_SLOTS, CraftingRecipe, Item, SlotAddr, Survi
 use crate::world::recipe_index::{self as index, Choices, Entry, Group, Plan, Station};
 use crate::world::technology;
 use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
-use std::collections::{HashMap, HashSet};
+use crate::world::factory::autocraft;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -27,6 +28,56 @@ pub(crate) fn publish_study(ctx: &egui::Context, view: StudyView) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(STUDY_VIEW), view));
 }
 
+const GUIDE_ROWS: &str = "guidebook_page_rows";
+const GUIDE_STATUS_ROW: &str = "guidebook_status_row";
+const GUIDE_LAST_SCROLL: &str = "guidebook_last_scroll";
+const GUIDE_PAGES_OPEN: &str = "guidebook_pages_open";
+type GuideRows = Arc<Vec<(String, String, bool)>>;
+
+/// Publishes the guide page list; does nothing while the switch is off.
+pub(crate) fn publish_guide(
+    ctx: &egui::Context,
+    state: &crate::world::guidebook::GuidebookState,
+    status: Option<&str>,
+) {
+    if !crate::world::guidebook::tab_enabled() { return }
+    let rows: GuideRows = Arc::new(crate::world::guidebook::page_rows(state));
+    let marked = status.and_then(|s| crate::world::guidebook::status_row(state, s));
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(GUIDE_ROWS), rows);
+        d.insert_temp(egui::Id::new(GUIDE_STATUS_ROW), marked);
+    });
+}
+
+fn guide_pages(ui: &mut egui::Ui, rows: &[(String, String, bool)], marked: Option<usize>) {
+    let scroll_id = egui::Id::new(GUIDE_LAST_SCROLL);
+    let last = ui.ctx().data(|d| d.get_temp::<Option<usize>>(scroll_id)).flatten();
+    let scroll_to = if marked != last {
+        ui.ctx().data_mut(|d| d.insert_temp(scroll_id, marked));
+        marked
+    } else {
+        None
+    };
+    egui::ScrollArea::vertical().id_salt("guidebook_pages").show(ui, |ui| {
+        for (i, (title, body, unlocked)) in rows.iter().enumerate() {
+            let heading = if marked == Some(i) {
+                format!("Explains this machine: {title}")
+            } else {
+                title.clone()
+            };
+            let resp = egui::CollapsingHeader::new(heading)
+                .id_salt(("guidebook_page", i))
+                .show(ui, |ui| {
+                    if *unlocked { ui.label(body.as_str()); }
+                    else { ui.label(RichText::new(body.as_str()).color(MUTED)); }
+                });
+            if scroll_to == Some(i) {
+                resp.header_response.scroll_to_me(Some(egui::Align::Center));
+            }
+        }
+    });
+}
+
 pub(super) fn take_study(ctx: &egui::Context) -> Option<(Lesson, bool, bool)> {
     ctx.data_mut(|d| d.remove_temp::<Option<(Lesson, bool, bool)>>(egui::Id::new(STUDY_REQUEST))).flatten()
 }
@@ -38,6 +89,21 @@ pub(super) fn study(ui: &mut egui::Ui) {
             ui.label("Thunder Charge → Connected water → Storm Surge");
             ui.label("Storm Surge · Tier III");
         });
+        // Eldritch tab stays hidden until the conduction topic has been observed.
+        ui.collapsing("Eldritch", |ui| {
+            ui.label("Unlocked by observing charge spread through connected water.");
+            let known = Lesson::ALL.iter().filter(|l| l.learned(view.lessons, view.horticulture)).count();
+            ui.label(format!("Topics learned: {known} of {}", Lesson::ALL.len()));
+            for l in Lesson::ALL.iter().filter(|l| l.learned(view.lessons, view.horticulture)) {
+                ui.label(format!("· {}", l.title()));
+                ui.label(RichText::new(l.detail()).color(MUTED));
+            }
+            if known == 0 {
+                ui.weak("Study a topic at a bookcase to list it here.");
+            }
+        });
+    } else {
+        ui.weak("More research tabs unlock as you observe topics.");
     }
     egui::CollapsingHeader::new(format!("Bookcase study · {} XP", view.xp))
         .id_salt("bookcase_study")
@@ -115,7 +181,33 @@ pub(crate) fn close_magic_guide(ctx: &egui::Context) {
 
 fn portal_guide(ui: &mut egui::Ui) {
     use crate::world::BlockId as B;
-    egui::CollapsingHeader::new("Portals").show(ui, |ui| {
+    egui::CollapsingHeader::new("Dimension Routes").show(ui, |ui| {
+        egui::Grid::new("dimension_routes").spacing([12.0, 6.0]).show(ui, |ui| {
+            for (destination, gate, site) in [
+                ("Lightless", B::LightlessShaft, "Rock cover · 24 m"),
+                ("Gilded Cave", B::GildedGate, "Surface worlds"),
+                ("Highfold", B::HighfoldGate, "Open sky · 48 m"),
+                ("Gloaming", B::GloamingGate, "12 logs · Within 6 m"),
+            ] {
+                ui.strong(destination);
+                let item = Item::Block(gate);
+                if ui.button(item.name()).clicked() { request(ui.ctx(), item, false); }
+                ui.label(site);
+                ui.end_row();
+            }
+            for (destination, route) in [
+                ("Hell", "Basalt frame · Spark or ruined gate"),
+                ("Hall", "Hills · Departure arch"),
+                ("Manyfold", "Hall · Manyfold arch · Wardens 2/2"),
+                ("Nether", "Hall · Nether arch · Wardens 2/2"),
+                ("Crystal Link", "Matching crystal frames · Attunement"),
+            ] {
+                ui.strong(destination);
+                ui.label(route);
+                ui.end_row();
+            }
+        });
+        ui.separator();
         let mut hell = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("portal_guide_hell"))).unwrap_or(true);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut hell, true, "Hell");
@@ -215,7 +307,10 @@ fn smeltery_structure(ui: &mut egui::Ui) {
 }
 /// The inventory page's ghost: a grid recipe shown without its ingredients.
 const GHOST: &str = "survival_ghost_recipe";
-pub(super) const SIDEBAR_WIDTH: f32 = 364.0;
+/// Narrowest item list beside the survival container, in slot pitches.
+pub(super) const SIDEBAR_MIN_CELLS: f32 = 6.0;
+/// Widest item list; wider screens keep the window centred instead.
+pub(super) const SIDEBAR_MAX_CELLS: f32 = 14.0;
 const GROUP: &str = "jei_group";
 
 /// Search metadata is immutable; only craftable filtering depends on inventory.
@@ -263,6 +358,7 @@ pub(super) fn take_request(ctx: &egui::Context) -> bool {
         ctx.data_mut(|d| {
             d.insert_temp(egui::Id::new(OPEN), true);
             d.insert_temp(egui::Id::new(GUIDE_OPEN), false);
+            d.insert_temp(egui::Id::new(GUIDE_PAGES_OPEN), false);
         });
         return true;
     }
@@ -271,11 +367,10 @@ pub(super) fn take_request(ctx: &egui::Context) -> bool {
 
 /// The same catalogue stays beside the crafting grid, `height` tall. Browsing
 /// never crafts or creates items; ingredient transfer remains the recipe [+].
-pub(super) fn sidebar(ui: &mut egui::Ui, survival: &SurvivalInventory, bench: bool, height: f32, size: i32) {
+pub(super) fn sidebar(ui: &mut egui::Ui, survival: &SurvivalInventory, bench: bool, height: f32, width: f32, cell: f32, size: i32) {
     let ctx = ui.ctx().clone();
     let heading_top = ui.cursor().top();
     ui.label(RichText::new("Items").color(PAPER));
-    let height = (height - (ui.cursor().top() - heading_top)).max(80.0);
     let mut query = ctx.data_mut(|d| {
         d.get_temp::<String>(egui::Id::new(QUERY))
             .unwrap_or_default()
@@ -286,16 +381,16 @@ pub(super) fn sidebar(ui: &mut egui::Ui, survival: &SurvivalInventory, bench: bo
     let mut nav = None;
     let ready_id = egui::Id::new("jei_ready_only");
     let mut ready = ctx.data_mut(|d| d.get_temp::<bool>(ready_id).unwrap_or(false));
-    ui.set_width(SIDEBAR_WIDTH);
-    search_row(ui, &mut query, SIDEBAR_WIDTH);
-    let tabs_top = ui.cursor().top();
+    ui.set_width(width);
+    search_row(ui, &mut query, width);
+    ui.add_space(4.0);
     pins::draw(ui, survival, bench, size, &mut nav);
-    group_tabs(ui, SIDEBAR_WIDTH);
-    let tabs_h = ui.cursor().top() - tabs_top;
+    group_tabs(ui, width, (cell * 0.8).clamp(32.0, 52.0));
+    ui.add_space(4.0);
     let items = filtered_items(&ctx, &query, survival, bench, ready);
-    // The page header, group tabs and search row take the rest of the container's height.
-    let grid_h = (height - 64.0 - tabs_h).max(96.0);
-    paged_items(ui, "inventory_jei", &items, SIDEBAR_WIDTH, grid_h, selected, false, &mut nav, survival, |ui| {
+    // The grid takes whatever height the heading, search row and tabs leave.
+    let grid_h = (height - (ui.cursor().top() - heading_top)).max(cell * 2.0);
+    item_grid(ui, "inventory_jei", &items, width, grid_h, Some(cell), selected, &mut nav, survival, |ui| {
         ui.toggle_value(&mut ready, "Ready").on_hover_text("Craftable Now");
         super::inventory::search::summary(ui, survival);
     });
@@ -356,6 +451,63 @@ fn ready_items(ctx: &egui::Context, survival: &SurvivalInventory, bench: bool, s
     set
 }
 
+/// Autocraft rows from the grid recipes the book lists; first recipe per output wins.
+fn plan_rows(bench: bool) -> Vec<autocraft::Row> {
+    let mut rows: Vec<autocraft::Row> = Vec::new();
+    for recipe in all_recipes().iter().filter(|r| bench || !r.needs_bench()) {
+        let item = recipe.output.item.name().to_string();
+        if rows.iter().any(|r| r.item == item) {
+            continue;
+        }
+        let inputs = recipe.ingredients.iter().map(|&(i, n)| (i.name().to_string(), n)).collect();
+        rows.push(autocraft::Row { item, inputs, yield_: recipe.output.count, ticks: 1, machine: String::new() });
+    }
+    rows
+}
+
+/// One-line plan for one `item` over carried stock (switch `VOXEL_RECIPE_PLAN_LINE=1`).
+fn plan_line_for(survival: &SurvivalInventory, bench: bool, item: Item) -> String {
+    let mut stock = BTreeMap::<String, u32>::new();
+    for stack in survival.hotbar.iter().chain(&survival.pack).chain(&survival.craft_grid)
+        .chain(std::iter::once(&survival.cursor)).flatten()
+    {
+        let n = stock.entry(stack.item.name().to_string()).or_default();
+        *n = n.saturating_add(stack.count);
+    }
+    plan_line(&plan_rows(bench), &stock, item.name())
+}
+
+/// `Plan: 2 Steps`, or what blocks it: `Missing: 3 Iron Ingot`.
+fn plan_line(rows: &[autocraft::Row], stock: &BTreeMap<String, u32>, item: &str) -> String {
+    match autocraft::plan_checked(rows, stock, item, 1) {
+        Ok(plan) => match plan.steps.len() {
+            1 => "Plan: 1 Step".to_string(),
+            n => format!("Plan: {n} Steps"),
+        },
+        Err(autocraft::PlanErr::Missing(name, n)) => format!("Missing: {n} {name}"),
+        Err(autocraft::PlanErr::Cycle(_)) => "Plan: Recipe Loop".to_string(),
+        Err(autocraft::PlanErr::TooDeep) => "Plan: Chain Too Long".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod plan_line_tests {
+    use super::*;
+
+    fn row(item: &str, inputs: &[(&str, u32)]) -> autocraft::Row {
+        autocraft::Row { item: item.into(), inputs: inputs.iter().map(|&(i, n)| (i.into(), n)).collect(), yield_: 1, ticks: 1, machine: String::new() }
+    }
+
+    #[test]
+    fn missing_base_input_names_it() {
+        let rows = vec![row("Plank", &[("Log", 1)]), row("Stick", &[("Plank", 2)])];
+        let mut stock = BTreeMap::new();
+        assert_eq!(plan_line(&rows, &stock, "Stick"), "Missing: 2 Log");
+        stock.insert("Log".to_string(), 2);
+        assert_eq!(plan_line(&rows, &stock, "Stick"), "Plan: 2 Steps");
+    }
+}
+
 type TreeKey = (u64, bool, Item, u32, Choices, i32);
 
 /// The Tree tab's plan, rebuilt only when stock, target, amount or choices change.
@@ -383,21 +535,22 @@ fn tree_plan(ctx: &egui::Context, survival: &SurvivalInventory, bench: bool, ite
 }
 
 /// One icon tab per catalogue group, plus All; a click on the open tab clears it.
-fn group_tabs(ui: &mut egui::Ui, width: f32) {
+fn group_tabs(ui: &mut egui::Ui, width: f32, size: f32) {
     let id = egui::Id::new(GROUP);
     let mut group = ui.ctx().data(|d| d.get_temp::<Option<Group>>(id)).flatten();
     ui.horizontal_wrapped(|ui| {
         ui.set_max_width(width);
-        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
-        if ui.selectable_label(group.is_none(), RichText::new("All").size(13.0)).clicked() {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        let all = egui::Button::selectable(group.is_none(), RichText::new("All").size(13.0)).min_size(vec2(size, size));
+        if ui.add(all).clicked() {
             group = None;
         }
         for g in Group::ALL {
             let on = group == Some(g);
             // Same frame as the page tabs; 32 px inside so sheet sprites draw at 2x.
-            let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
             super::inventory::screen::tab(ui.painter(), rect, 1.0, on);
-            draw_item_icon(ui.painter(), rect.shrink(2.0), g.icon());
+            draw_item_icon(ui.painter(), rect.shrink(size / 9.0), g.icon());
             if resp.on_hover_text(g.name()).clicked() {
                 group = if on { None } else { Some(g) };
             }
@@ -406,79 +559,100 @@ fn group_tabs(ui: &mut egui::Ui, width: f32) {
     ui.ctx().data_mut(|d| d.insert_temp(id, group));
 }
 
-/// JEI's item list: a fixed grid that pages instead of scrolling. `header`
-/// draws on the left of the `< n / m >` row; the wheel over the grid turns
-/// pages. `dots` marks items the player carries.
+/// The item list: a grid of whole cells that scrolls by rows. `header` draws
+/// on the left of the count row. `cell` is the slot pitch in points (the
+/// container's 18-unit pitch on the survival page); `None` keeps the compact
+/// browser cell. `dots` marks items the player carries.
 #[allow(clippy::too_many_arguments)]
-fn paged_items(
+fn item_grid(
     ui: &mut egui::Ui,
     id: &str,
     items: &Arc<Vec<Item>>,
     width: f32,
     height: f32,
+    cell: Option<f32>,
     selected: Option<Item>,
-    dots: bool,
     nav: &mut Option<Nav>,
     survival: &SurvivalInventory,
     header: impl FnOnce(&mut egui::Ui),
 ) {
-    // Sprites paint at whole texels, so the icon area holds a whole multiple of
-    // 16 px item sprites and of 14 px block sprites (drawn at 0.86 of it); a
-    // fixed 36 pt cell drew both at one texel per pixel at 1 ppp.
+    // Sprites paint at whole texels, so the default icon area holds a whole
+    // multiple of 16 px item sprites and of 14 px block sprites (drawn at 0.86).
     let ppp = ui.ctx().pixels_per_point();
-    let px = (31.0 * ppp / 16.3).round().max(1.0) * 16.3 / ppp / 0.86;
-    let pitch = px + 4.0;
-    let cols = ((width + 4.0) / pitch).floor().max(1.0) as usize;
-    let rows = ((height + 4.0) / pitch).floor().max(1.0) as usize;
-    let per_page = cols * rows;
-    let pages = items.len().div_ceil(per_page).max(1);
-    let page_id = egui::Id::new((id, "page"));
-    let mut page = ui.ctx().data(|d| d.get_temp::<usize>(page_id)).unwrap_or(0).min(pages - 1);
+    let (px, gap) = match cell {
+        Some(pitch) => {
+            let gap = (pitch / 18.0).max(2.0);
+            (pitch - gap, gap)
+        }
+        None => ((31.0 * ppp / 16.3).round().max(1.0) * 16.3 / ppp / 0.86, 4.0),
+    };
+    let pitch = px + gap;
+    let scroll = ui.spacing().scroll;
+    let bar = scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin;
+    let cols = ((width - bar + gap) / pitch).floor().max(1.0) as usize;
+    let rows = items.len().div_ceil(cols);
+    // New results start at the top; a stock change with the same list keeps the place.
     let signature_id = egui::Id::new((id, "results"));
     let previous = ui.ctx().data(|d| d.get_temp::<Arc<Vec<Item>>>(signature_id));
+    let mut reset = false;
     if previous.as_ref().is_none_or(|old| !Arc::ptr_eq(old, items)) {
-        if previous.as_deref() != Some(items.as_ref()) {
-            page = 0;
-        }
+        reset = previous.as_deref() != Some(items.as_ref());
         ui.ctx().data_mut(|d| d.insert_temp(signature_id, Arc::clone(items)));
     }
+    let head_top = ui.cursor().top();
     ui.horizontal(|ui| {
         ui.set_width(width);
         header(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(page + 1 < pages, egui::Button::new(">").small()).clicked() {
-                page += 1;
-            }
-            ui.label(RichText::new(format!("{} / {pages}", page + 1)).size(13.0).color(MUTED));
-            if ui.add_enabled(page > 0, egui::Button::new("<").small()).clicked() {
-                page -= 1;
+            ui.label(RichText::new(items.len().to_string()).size(13.0).color(MUTED))
+                .on_hover_text("Items Listed");
+        });
+    });
+    let height = (height - (ui.cursor().top() - head_top)).max(pitch);
+    if items.is_empty() {
+        let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        ui.painter().text(r.left_top() + vec2(4.0, 4.0), Align2::LEFT_TOP, "No Matches", FontId::proportional(14.0), MUTED);
+        return;
+    }
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt((id, "scroll"))
+        .min_scrolled_height(height)
+        .max_height(height)
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+    if reset {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    let carried: HashSet<_> = survival.hotbar.iter()
+        .chain(&survival.pack)
+        .chain(&survival.craft_grid)
+        .chain(&survival.equipment)
+        .chain([&survival.cursor, &survival.offhand])
+        .flatten()
+        .filter(|stack| stack.count > 0)
+        .map(|stack| stack.item)
+        .collect();
+    ui.scope(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
+        area.show_rows(ui, px, rows, |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    for &item in items.iter().skip(row * cols).take(cols) {
+                        let edge = (selected == Some(item)).then_some(AMBER);
+                        let r = item_cell(ui, item, None, px, edge, nav, survival);
+                        let partial = matches!(item, Item::Resource(i)
+                            if survival.resource_remainders.get(i as usize).is_some_and(|&n| n > 0));
+                        if carried.contains(&item) || partial {
+                            let dot = (px / 9.0).max(4.0);
+                            let at = r.rect.left_top() + vec2(2.0, 2.0);
+                            ui.painter().rect_filled(egui::Rect::from_min_size(at, vec2(dot, dot)), 0, JADE);
+                        }
+                    }
+                });
             }
         });
     });
-    let (grid, _) = ui.allocate_exact_size(vec2(width, rows as f32 * pitch), Sense::hover());
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(grid));
-    if items.is_empty() { child.label(RichText::new("No Matches").color(MUTED)); }
-    egui::Grid::new((id, "grid")).spacing([4.0, 4.0]).min_col_width(px).show(&mut child, |ui| {
-        for (k, &item) in items.iter().skip(page * per_page).take(per_page).enumerate() {
-            let edge = (selected == Some(item)).then_some(AMBER);
-            let r = item_cell(ui, item, None, px, edge, nav, survival);
-            if dots && stock_of(survival, item) > 0.0 {
-                ui.painter().rect_filled(egui::Rect::from_min_size(r.rect.left_top() + vec2(2.0, 2.0), vec2(4.0, 4.0)), 0, JADE);
-            }
-            if (k + 1) % cols == 0 {
-                ui.end_row();
-            }
-        }
-    });
-    if ui.rect_contains_pointer(grid) {
-        let wheel = ui.input(|i| i.smooth_scroll_delta().y);
-        if wheel < 0.0 && page + 1 < pages {
-            page += 1;
-        } else if wheel > 0.0 && page > 0 {
-            page -= 1;
-        }
-    }
-    ui.ctx().data_mut(|d| d.insert_temp(page_id, page));
 }
 
 pub(super) fn detail_window(ctx: &egui::Context, survival: &mut SurvivalInventory, bench: bool, size: i32) {
@@ -575,12 +749,16 @@ fn item_cell(
     let resp = resp.on_hover_ui(|ui| {
         ui.label(RichText::new(item.name()).color(PAPER).size(14.0));
         super::description_copy::item(ui, item);
-        ui.weak(if pins::contains(ui.ctx(), item) { "[A] Unpin" } else { "[A] Pin" });
+        ui.horizontal(|ui| {
+            ui.weak("[R] Recipe");
+            ui.weak("[U] Uses");
+            ui.weak(if pins::contains(ui.ctx(), item) { "[A] Unpin" } else { "[A] Pin" });
+        });
         if ui.input(|i| i.modifiers.shift) {
             ui.label(
                 RichText::new(format!(
                     "Carried {}x",
-                    amount_text(stock_of(survival, item))
+                    amount_text(pins::held_target(survival, item))
                 ))
                 .size(13.0)
                 .color(MUTED),
@@ -821,13 +999,14 @@ fn recipe_card(
                         let reachable = bench || !recipe.needs_bench();
                         if response.clicked() {
                             if reachable {
-                                let _ = survival.craft_selected_recipe(grid, ui.input(|i| i.modifiers.shift), bench);
+                                let target = ui.input(|i| super::inventory::craft_output(i.modifiers));
+                                let _ = survival.craft_selected_recipe_with_output(grid, target, bench);
                             }
                         } else if output_nav.is_some() {
                             *nav = output_nav;
                         }
                         response.on_hover_text(if reachable {
-                            "[LMB] Craft · [Shift]+[LMB] Craft Max · [RMB] Uses"
+                            "[LMB] Craft · [Ctrl]/[Cmd]+[LMB] One batch to inventory · [Shift]+[LMB] Craft Max · [RMB] Uses"
                         } else { "Workbench Required" });
                     } else if output_nav.is_some() {
                         *nav = output_nav;
@@ -841,6 +1020,11 @@ fn recipe_card(
                     let available = recipe.ingredients.iter()
                         .map(|&(item, n)| survival.count_item(item) / n.max(1)).min().unwrap_or(0);
                     let reachable = bench || !recipe.needs_bench();
+                    if ui.add_enabled(reachable && available > 0, egui::Button::new("Craft to Inventory"))
+                        .on_hover_text("One batch · [Ctrl] / [Cmd] + Click").clicked() {
+                        let _ = survival.craft_selected_recipe_with_output(
+                            grid, crate::world::inventory::CraftOutput::Inventory, bench);
+                    }
                     if ui.add_enabled(reachable && available > 0, egui::Button::new("Craft Max"))
                         .on_hover_text(format!("Output → Inventory · Limit: {} Batches", crate::world::inventory::MAX_SELECTED_BATCHES)).clicked() {
                         let _ = survival.craft_selected_recipe(grid, true, bench);
@@ -968,14 +1152,29 @@ fn draw_mode(
     size: i32,
 ) -> bool {
     if catalogue {
-        let mut open = guide_open(ui.ctx());
+        let open = guide_open(ui.ctx());
+        let rows = crate::world::guidebook::tab_enabled()
+            .then(|| ui.ctx().data(|d| d.get_temp::<GuideRows>(egui::Id::new(GUIDE_ROWS))))
+            .flatten();
+        let pages_open = rows.is_some()
+            && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(GUIDE_PAGES_OPEN)).unwrap_or(false));
+        let mut view: u8 = if open { 1 } else if pages_open { 2 } else { 0 };
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut open, false, "Recipes");
-            ui.selectable_value(&mut open, true, "Field Guide");
+            ui.selectable_value(&mut view, 0, "Recipes");
+            ui.selectable_value(&mut view, 1, "Field Guide");
+            if rows.is_some() { ui.selectable_value(&mut view, 2, "Guide"); }
         });
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(GUIDE_OPEN), open));
-        if open {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(GUIDE_OPEN), view == 1);
+            d.insert_temp(egui::Id::new(GUIDE_PAGES_OPEN), view == 2);
+        });
+        if view == 1 {
             super::magic_guide::draw(ui, size);
+            return false;
+        }
+        if let (2, Some(rows)) = (view, rows.as_ref()) {
+            let marked = ui.ctx().data(|d| d.get_temp::<Option<usize>>(egui::Id::new(GUIDE_STATUS_ROW))).flatten();
+            guide_pages(ui, rows, marked);
             return false;
         }
     }
@@ -984,15 +1183,7 @@ fn draw_mode(
     let selected = ctx
         .data_mut(|d| d.get_temp::<Option<Item>>(get(SELECTED)))
         .flatten();
-    // Portal notes only belong on the pages of items a portal frame uses.
-    {
-        use crate::world::BlockId as B;
-        let portal_item = matches!(selected, Some(Item::Block(B::Basalt | B::Crystal | B::Bookcase)));
-        let portal_query = ctx.data(|d| d.get_temp::<String>(get(QUERY))).is_some_and(|q| q.to_lowercase().contains("portal"));
-        if portal_item || portal_query {
-            portal_guide(ui);
-        }
-    }
+    portal_guide(ui);
     let tab = ctx.data_mut(|d| d.get_temp::<u8>(get(TAB)).unwrap_or(0));
     let goal_view = ctx.data(|d| d.get_temp::<bool>(get(GOAL_VIEW)).unwrap_or(false));
     let mut query = ctx.data_mut(|d| d.get_temp::<String>(get(QUERY)).unwrap_or_default());
@@ -1046,6 +1237,9 @@ fn draw_mode(
                     );
                 });
             });
+            if crate::dev_switches::is("VOXEL_RECIPE_PLAN_LINE", "1") {
+                ui.label(RichText::new(plan_line_for(survival, bench, item)).size(13.0).color(MUTED));
+            }
             let made = index::producing_at(item, size);
             let used = index::using_at(item, size);
             ui.horizontal_wrapped(|ui| {
@@ -1062,6 +1256,41 @@ fn draw_mode(
             if item == Item::Block(crate::world::BlockId::SmelteryController) {
                 smeltery_structure(ui);
             }
+            if crate::world::chisel::shapes_enabled() {
+                let shapes = crate::world::chisel::shapes_for(item.name());
+                if shapes.len() > 1 {
+                    ui.label(RichText::new(format!("Shapes: {} · {}", shapes.len(), shapes.join(", "))).size(13.0).color(MUTED));
+                }
+            }
+            if crate::world::factory::chips::sequence::list_enabled() {
+                egui::CollapsingHeader::new("Sequences")
+                    .id_salt("utility_sequences")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        for (id, steps) in crate::world::factory::chips::sequence::rows() {
+                            ui.label(RichText::new(id.replace('_', " ")).strong().size(13.0));
+                            for (action, cost, cond) in steps.iter().take(12) {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}, cost {}, needs {}",
+                                        action.replace('_', " "),
+                                        cost,
+                                        cond.replace('_', " "),
+                                    ))
+                                    .size(12.0)
+                                    .color(MUTED),
+                                );
+                            }
+                            if steps.len() > 12 {
+                                ui.label(
+                                    RichText::new(format!("{} more", steps.len() - 12))
+                                        .size(12.0)
+                                        .color(MUTED),
+                                );
+                            }
+                        }
+                    });
+            }
             egui::ScrollArea::vertical()
                 .id_salt(("jei_detail", tab))
                 .max_height(height - 40.0)
@@ -1076,8 +1305,12 @@ fn draw_mode(
                                     .color(MUTED),
                             );
                         }
-                        for e in list.iter() {
-                            staged |= recipe_card(ui, e, item, survival, bench, &mut nav);
+                        for (row, e) in list.iter().enumerate() {
+                            // Variants can share a recipe name. Scope every
+                            // card, including its pattern grid and controls.
+                            staged |= ui.push_id(("recipe_card", tab, item, row), |ui| {
+                                recipe_card(ui, e, item, survival, bench, &mut nav)
+                            }).inner;
                         }
                     }
                     _ => {
@@ -1156,17 +1389,20 @@ fn draw_mode(
                     }
                 });
         });
-        // Right: item list, paged as in JEI. Search sits beneath it.
+        // Right: the scrolling item list under its search row.
         if catalogue {
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(list_w);
                 search_row(ui, &mut query, list_w);
                 let tabs_top = ui.cursor().top();
-                group_tabs(ui, list_w);
+                group_tabs(ui, list_w, 36.0);
                 let tabs_h = ui.cursor().top() - tabs_top;
                 let items = filtered_items(&ctx, &query, survival, bench, false);
-                paged_items(ui, "jei", &items, list_w, height - 24.0 - tabs_h, selected, true, &mut nav, survival, |ui| {
+                // The inventory's slot pitch, so both item lists read at one scale.
+                let cell = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("inventory_unit")))
+                    .map(|unit| super::inventory::screen::SLOT * unit);
+                item_grid(ui, "jei", &items, list_w, height - 24.0 - tabs_h, cell, selected, &mut nav, survival, |ui| {
                     ui.label(RichText::new("Items").size(13.0).color(AMBER));
                     super::inventory::search::summary(ui, survival);
                 });

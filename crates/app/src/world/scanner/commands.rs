@@ -45,6 +45,7 @@ pub fn apply(world: &mut World, anchor: IVec3, eye_m: Vec3, action: Action) -> R
         }
         Action::Withdraw(item, n, source) => {
             let subset: Vec<_> = found.into_iter().filter(|c| source.is_none_or(|p| c.pos == p)).collect();
+            ensure!(source.is_none() || !subset.is_empty(), "Container unavailable");
             withdraw(world, &subset, item, n)
         }
         Action::QuickDeposit => deposit(world, &found, Reach::Existing),

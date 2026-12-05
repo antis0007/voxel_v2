@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obsb46c1112",
+ "parity": [
+  "ENG-ARCH-OBSB46C1112"
+ ],
+ "note": "activity_state reply gains chunks_truncated (more than 16 active chunks). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "activity_state",
+   "expect": {
+    "chunks_truncated": false,
+    "overflow_regions": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

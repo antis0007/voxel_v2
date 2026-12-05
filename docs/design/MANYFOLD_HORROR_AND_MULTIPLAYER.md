@@ -2,6 +2,8 @@
 
 Date: 2026-10-29. Lore direction and implementation requirements; encounters below are not shipped features.
 
+2026-11-16: The owner requested a fresh dimension design with ULTRAKILL-inspired surreal spaces. See the [Manyfold redesign](MANYFOLD_REDESIGN_20261116.md) and [engineering handoff](MANYFOLD_REBUILD_HANDOFF_20261116.md). The earlier lore and shared-world requirements below remain reference material; the tube is no longer the proposed universal geography.
+
 Extend the Manyfold as a place players can inhabit, investigate, fear, and change. Its streets belong to the history of the Anchor. Its impossible connections obey discoverable rules. Expeditions should leave behind opened roads, rescued residents, damaged machinery, and useful discoveries that survive the session.
 
 Use this brief for the horror and spatial content in the supplied Manyfold and Webway prompts. Keep the existing engine, progression, art direction, controls, and multiplayer authority. Implement bounded expeditions through the current milestone process in [decision 0039](../decisions/0039-axiom-expansion-briefs.md). This brief does not replace the engine roadmap or authorize a new networking stack.

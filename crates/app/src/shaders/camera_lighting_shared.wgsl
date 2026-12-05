@@ -20,6 +20,7 @@ struct Camera {
     ray_right : vec4<f32>,
     ray_up : vec4<f32>,
     previous_camera_pos : vec4<f32>,
+    // w flags: bit 0 skips shadows, bit 1 limits indirect to metal, bit 2 uses low-cost clouds.
     scene_seed : vec4<u32>,
     // x: smoothed resident detail handoff radius in metres; negative means
     // no override. y: sea level. z: full-detail (LOD 0) ring radius.
@@ -29,6 +30,7 @@ struct Camera {
     // xyz: render origin in voxels; chunk vertices are drawn relative to it.
     render_origin: vec4<i32>,
     // xyz: eye minus the render origin in metres, less the view matrix residual.
+    // w: astral portal destination mood, 1 for chamber, -1 for passage, 0 for inherited.
     eye_from_origin: vec4<f32>,
     planet: array<vec4<f32>, 8>,
     // Portal destination views keep dot(xyz, eye-relative position) + w >= 0.
@@ -38,9 +40,13 @@ struct Camera {
     // [1].xyz: undo per chart metre on x and z; [0].w near, [1].w far radius;
     // [2]: eye chart x, z on its face, face index. Zero far radius: off.
     planet_flat: array<vec4<f32>, 3>,
-    // Rows taking an eye direction to the star system's fixed axes (planet::sky_axes). Zero: identity.
+    // xyz rows take an eye direction to the star system's fixed axes. Zero xyz: identity.
+    // Row 0 w: orbital cloud readiness in [0,1], negative when the handoff is disabled.
     sky_axes: array<vec4<f32>, 3>,
     terrain_arrival: TerrainArrival,
+    // Main view: plane equation in eye-relative metres. Mirrored view:
+    // xyz is the primary eye relative to the mirror eye, w = 1.
+    reflection_plane: vec4<f32>,
 };
 
 // Star and galaxy lookup direction, fixed in space while the planet turns.
@@ -55,6 +61,23 @@ fn portal_view() -> bool {
 }
 
 @group(0) @binding(0) var<uniform> cam : Camera;
+
+// Normal-incidence conductor reflectance from LabPBR's copper N and K.
+const COPPER_F0: vec3<f32> = vec3<f32>(0.926, 0.721, 0.504);
+
+fn reflection_normal_encode(normal: vec3<f32>) -> vec2<f32> {
+    let oct = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
+    let fold = (1.0 - abs(oct.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), oct.xy >= vec2<f32>(0.0));
+    return select(oct.xy, fold, oct.z < 0.0);
+}
+
+fn reflection_normal_decode(packed: vec2<f32>) -> vec3<f32> {
+    var normal = vec3<f32>(packed, 1.0 - abs(packed.x) - abs(packed.y));
+    let correction = max(-normal.z, 0.0);
+    normal.x += select(correction, -correction, normal.x >= 0.0);
+    normal.y += select(correction, -correction, normal.y >= 0.0);
+    return normalize(normal);
+}
 
 fn planet_basis(face: u32) -> mat3x3<f32> {
     switch face {
@@ -147,6 +170,17 @@ struct Lighting {
     // Sunless-realm light rig (world.rs LightingState::realm): [0] on, cavern,
     // grotto; [1] fill; [2] air rgb + range; [3..9) glow pools; [9..11) shaft.
     realm: array<vec4<f32>,12>,
+    local_light_meta: vec4<u32>,
+    bounce_positions: array<vec4<f32>, 12>,
+    bounce_radiance: array<vec4<f32>, 12>,
+    torch_grid_origin: vec4<f32>,
+    effects: vec4<u32>,
+    torch_grid_masks: array<vec4<u32>, 128>,
+    fire_style: array<vec4<f32>, 5>,
+    fire_temperatures: array<vec4<f32>, 16>,
+    // Biome cloud palette: [0] occluded-mass tint rgb + amount, [1] sunlit
+    // tint rgb + amount (render.rs LightingUniform::cloud_palette).
+    cloud_palette: array<vec4<f32>, 2>,
 };
 
 @group(1) @binding(0) var<uniform> light : Lighting;

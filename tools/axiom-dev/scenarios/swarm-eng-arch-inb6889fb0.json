@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-inb6889fb0",
+ "parity": [
+  "ENG-ARCH-INB6889FB0"
+ ],
+ "note": "--env-sim-quota: headless EnvSimQuota step (restored after run), env_sim_quota line in TraceMatches report, 1/4-step scenario pair. CPU ms and trace match NOT measured.",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "env_sim_quota": 256,
+   "expect": {
+    "env_sim_quota": 256,
+    "env_sim_quota_schedule_ab.quota": 256,
+    "env_sim_quota_schedule_ab.far_odd_solves": 0,
+    "env_sim_quota_schedule_ab.repeat_same": true
+   }
+  },
+  {
+   "op": "granular_quota",
+   "env_sim_quota": 0,
+   "expect": {
+    "env_sim_quota": 0
+   }
+  }
+ ]
+}

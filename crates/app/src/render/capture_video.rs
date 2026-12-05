@@ -52,7 +52,10 @@ fn quoted(value: &str) -> String {
 }
 impl Control {
     fn save(&self) {
-        let r = self.receipt.lock().unwrap();
+        let Ok(r) = self.receipt.lock() else {
+            eprintln!("[capture-video] receipt lock poisoned; receipt skipped");
+            return;
+        };
         let optional = |v: Option<u64>| v.map(|n| n.to_string()).unwrap_or_else(|| "null".into());
         let body = format!(
             "{{\n  \"codec\":\"h264_nvenc\",\"pixel_format\":\"yuv420p\",\"source\":\"native_rgba_readback\",\n  \"width\":{},\"height\":{},\"fps\":{},\n  \"first_index\":{},\"last_index\":{},\"unique_frames\":{},\"repeated_frames\":{},\"late_frames\":{},\n  \"exit_code\":{},\"finalized\":{},\"error\":{}\n}}\n",
@@ -60,25 +63,36 @@ impl Control {
             r.exit.map(|n| n.to_string()).unwrap_or_else(|| "null".into()),r.finalized,
             r.error.as_deref().map(quoted).unwrap_or_else(|| "null".into()));
         drop(r);
-        if let Err(e) = std::fs::write(self.path.parent().unwrap().join("capture-video.json"), body)
-        {
+        let Some(dir) = self.path.parent() else {
+            eprintln!("[capture-video] receipt skipped: no parent dir");
+            return;
+        };
+        if let Err(e) = std::fs::write(dir.join("capture-video.json"), body) {
             eprintln!("[capture-video] receipt failed: {e}");
         }
     }
     fn fail(&self, error: String) {
         self.aborted.store(true, Ordering::Release);
         {
-            let mut r = self.receipt.lock().unwrap();
+            let mut r = match self.receipt.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
             if r.error.is_none() {
                 r.error = Some(error);
             }
             r.finalized = false;
         }
-        let mut child = self.child.lock().unwrap();
+        let mut child = match self.child.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
         if let Some(child) = child.as_mut() {
             let _ = child.kill(); // Only this recorder's child, never another encoder.
             if let Ok(Some(status)) = child.try_wait() {
-                self.receipt.lock().unwrap().exit = status.code();
+                if let Ok(mut r) = self.receipt.lock() {
+                    r.exit = status.code();
+                }
             }
         }
         drop(child);
@@ -164,7 +178,10 @@ impl VideoWriter {
     }
     fn start(&mut self, job: &EncodeJob) -> std::io::Result<()> {
         {
-            let mut receipt = self.control.receipt.lock().unwrap();
+            let mut receipt = match self.control.receipt.lock() {
+                Ok(r) => r,
+                Err(poisoned) => poisoned.into_inner(),
+            };
             receipt.width = job.width;
             receipt.height = job.height;
         }
@@ -173,7 +190,10 @@ impl VideoWriter {
                 "yuv420p requires even native dimensions",
             ));
         }
-        let fps = self.control.receipt.lock().unwrap().fps;
+        let fps = match self.control.receipt.lock() {
+            Ok(r) => r.fps,
+            Err(poisoned) => poisoned.into_inner().fps,
+        };
         let stderr = std::fs::File::create(self.control.path.with_extension("ffmpeg.log"))?;
         let mut command = Command::new("ffmpeg");
         command
@@ -225,7 +245,11 @@ impl VideoWriter {
         let mut child = command.spawn()?;
         self.stdin = child.stdin.take();
         {
-            let mut slot = self.control.child.lock().unwrap();
+            let mut slot = self
+                .control
+                .child
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if self.control.aborted.load(Ordering::Acquire) {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -235,7 +259,11 @@ impl VideoWriter {
             }
             *slot = Some(child);
         }
-        let mut receipt = self.control.receipt.lock().unwrap();
+        let mut receipt = self
+            .control
+            .receipt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         receipt.width = job.width;
         receipt.height = job.height;
         Ok(())
@@ -253,11 +281,19 @@ impl VideoWriter {
             return;
         }
         let (last, fps) = {
-            let r = self.control.receipt.lock().unwrap();
+            let r = self
+                .control
+                .receipt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             (r.last, r.fps)
         };
         let Some(repeats) = repeats_before(last, index) else {
-            self.control.receipt.lock().unwrap().late += 1;
+            self.control
+                .receipt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .late += 1;
             return;
         };
         // Corrupt/unrelated shot counters must not write hours of repeated data.
@@ -270,7 +306,7 @@ impl VideoWriter {
             if self.stdin.is_none() {
                 self.start(&job)?;
             }
-            let r = self.control.receipt.lock().unwrap();
+            let r = self.control.receipt.lock().unwrap_or_else(|p| p.into_inner());
             if (job.width, job.height) != (r.width, r.height)
                 || job.rgba.len() != job.width as usize * job.height as usize * 4
             {
@@ -279,18 +315,24 @@ impl VideoWriter {
                 ));
             }
             drop(r);
-            let stdin = self.stdin.as_mut().unwrap();
+            let Some(stdin) = self.stdin.as_mut() else {
+                return Err(std::io::Error::other("encoder stdin unavailable"));
+            };
             if let Some(previous) = &self.last {
                 for _ in 0..repeats {
                     if self.control.aborted.load(Ordering::Acquire) {
                         return Err(std::io::Error::other("recording aborted"));
                     }
                     stdin.write_all(&previous.rgba)?;
-                    self.control.receipt.lock().unwrap().repeated += 1;
+                    self.control
+                        .receipt
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .repeated += 1;
                 }
             }
             stdin.write_all(&job.rgba)?;
-            let mut r = self.control.receipt.lock().unwrap();
+            let mut r = self.control.receipt.lock().unwrap_or_else(|p| p.into_inner());
             if r.first.is_none() {
                 r.first = Some(index);
             }
@@ -317,7 +359,12 @@ impl VideoWriter {
     }
     pub(super) fn finish(&mut self, deadline: Instant) -> bool {
         if self.closed {
-            return self.control.receipt.lock().unwrap().finalized;
+            return self
+                .control
+                .receipt
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .finalized;
         }
         self.closed = true;
         CLOSED.store(true, Ordering::Release);
@@ -328,7 +375,7 @@ impl VideoWriter {
                 .control
                 .child
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|p| p.into_inner())
                 .as_mut()
                 .map(|c| c.try_wait());
             match result {
@@ -351,7 +398,7 @@ impl VideoWriter {
             }
         }
         {
-            let mut r = self.control.receipt.lock().unwrap();
+            let mut r = self.control.receipt.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(status) = exit {
                 r.exit = status.code();
                 if !status.success() && r.error.is_none() {
@@ -367,7 +414,7 @@ impl VideoWriter {
             super::write_png(last);
         }
         self.control.save();
-        let r = self.control.receipt.lock().unwrap();
+        let r = self.control.receipt.lock().unwrap_or_else(|p| p.into_inner());
         println!(
             "[capture-video] finalized={} unique={} repeated={} first={:?} last={:?} path={}",
             r.finalized,

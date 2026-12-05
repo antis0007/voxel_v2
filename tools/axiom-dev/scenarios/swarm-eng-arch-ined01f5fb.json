@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-ined01f5fb",
+ "parity": [
+  "ENG-ARCH-INED01F5FB"
+ ],
+ "note": "wand_draw with budget 0 reports unlimited and not cut short; then budget 5 reports not unlimited and budget 5. This covers only the draw budget, not VOXEL_WAND_CAST_BUDGET, which no op can set.",
+ "steps": [
+  {
+   "op": "wand_draw",
+   "budget": 0,
+   "expect": {
+    "unlimited": true,
+    "cut_short": false,
+    "budget_set": true
+   }
+  },
+  {
+   "op": "wand_draw",
+   "budget": 5,
+   "expect": {
+    "unlimited": false,
+    "budget": 5,
+    "cut_short": false
+   }
+  },
+  {
+   "op": "wand_draw",
+   "budget": 0,
+   "expect": {
+    "unlimited": true
+   }
+  }
+ ]
+}

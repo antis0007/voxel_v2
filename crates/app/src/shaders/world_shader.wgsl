@@ -17,14 +17,6 @@
 // combined group so the renderer stays within WGPU's four-bind-group limit.
 @group(1) @binding(1) var held_kit_atlas: texture_2d<f32>;
 
-// One bit per voxel in a window around the camera. origin.w is the edge
-// length; zero means the window has not been uploaded yet.
-struct TorchBlockage {
-    origin: vec4<i32>,
-    words: array<u32>,
-};
-@group(1) @binding(2) var<storage, read> torch_block: TorchBlockage;
-
 struct VsIn {
     @location(0) pos         : vec3<f32>,
     @location(1) color       : vec3<f32>,
@@ -61,7 +53,7 @@ fn world_planet_position(p: vec3<f32>, in: VsIn) -> vec3<f32> {
 }
 
 struct VsOut {
-    @builtin(position) pos        : vec4<f32>,
+    @invariant @builtin(position) pos        : vec4<f32>,
     @location(0)       base_color : vec3<f32>,
     @location(1)       relative_pos : vec3<f32>,
     // Absolute voxels, except face-local on a planet face (see vs_main).
@@ -112,6 +104,11 @@ fn frame_rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 // Integrated-GPU shading tier (render::lean_shading). Desktop pipelines keep
 // the default, so every lean branch is folded away there.
 override LEAN_SHADING: bool = false;
+// Dev profiling switches (VOXEL_TERRAIN_SKIP); all false means no change.
+override SKIP_TORCHES: bool = false;
+override SKIP_FOG: bool = false;
+override SKIP_AMBIENT: bool = false;
+override SKIP_MATERIALS: bool = false;
 override TERRAIN_BACKSTOP: bool = false;
 // Same-binary cave-water comparison; enabled during ordinary play.
 override CAVE_WATER_FAST: bool = true;
@@ -147,9 +144,7 @@ fn terrain_bayer4(cell: vec2<f32>) -> f32 {
 
 // Terrain, furniture and lichen share 20 texels/metre (5 cm pixels).
 const PIXEL_RES: f32 = 20.0;
-// Crystal facets span this many texels per side: a deliberate wider feature on
-// the shared lattice, not a second grid.
-const CRYSTAL_FACET_TEXELS: f32 = 8.0;
+const HEDRON_CUT_FLAG: u32 = 128u;
 
 fn texel_centre(uv: vec2<f32>) -> vec2<f32> {
     return (floor(uv * PIXEL_RES) + vec2<f32>(0.5)) / PIXEL_RES;
@@ -196,30 +191,59 @@ fn terrain_pixel_footprint(dx: vec3<f32>, dy: vec3<f32>) -> f32 {
     return sqrt(max(0.5 * (a + c + discriminant), 1e-12));
 }
 
+// Natural terrain faces near the generated surface store `face * 4 + slope`
+// in the vertex normal (mesh/macro_normal.rs, FACE_SCALE): the generator's
+// smoothed slope rides along at no vertex cost. Unit and model-fade normals
+// are no longer than 2. The face is constant across a quad, so the packing
+// survives interpolation and is decoded per fragment.
+const MACRO_FACE_SCALE: f32 = 4.0;
+
+fn terrain_has_macro_normal(n: vec3<f32>) -> bool {
+    return dot(n, n) > 6.25;
+}
+
+// Vertex stage: pass a packed normal through untouched, else make it unit.
+fn terrain_vertex_normal(n: vec3<f32>) -> vec3<f32> {
+    if terrain_has_macro_normal(n) { return n; }
+    return terrain_safe_unit3(n, vec3<f32>(0.0, 1.0, 0.0));
+}
+
+// Face normal alone, for paths that rotate it (bent planet charts).
+fn terrain_face_normal(n: vec3<f32>) -> vec3<f32> {
+    if terrain_has_macro_normal(n) { return round(n / MACRO_FACE_SCALE); }
+    return n;
+}
+
+// Voxel stairs read as crisp faces while a voxel spans a few pixels. Below
+// that, lit treads and dark risers alias into contour bands, so shade with
+// the slope they average to. `voxel_px` is pixels across one voxel.
+fn terrain_macro_weight(n: vec3<f32>, voxel_px: f32) -> f32 {
+    if !terrain_has_macro_normal(n) { return 0.0; }
+    return 1.0 - smoothstep(1.5, 4.0, voxel_px);
+}
+
+fn terrain_macro_slope(n: vec3<f32>) -> vec3<f32> {
+    let face = round(n / MACRO_FACE_SCALE);
+    return terrain_safe_unit3(n - face * MACRO_FACE_SCALE, face);
+}
+
+fn terrain_unpack_normal(n: vec3<f32>, voxel_px: f32) -> vec3<f32> {
+    if !terrain_has_macro_normal(n) { return terrain_safe_unit3(n, vec3<f32>(0.0, 1.0, 0.0)); }
+    let face = round(n / MACRO_FACE_SCALE);
+    let w = terrain_macro_weight(n, voxel_px);
+    return terrain_safe_unit3(mix(face, terrain_macro_slope(n), w), face);
+}
+
+// Corner occlusion of sub-pixel stairs, replaced by its mean over a step: one
+// darkened riser foot per tread, so it deepens with the slope's rise per run.
+fn terrain_stair_mean_ao(slope: vec3<f32>) -> f32 {
+    let ny = clamp(slope.y, 0.2, 1.0);
+    let rise = sqrt(max(1.0 - ny * ny, 0.0)) / ny;
+    return 1.0 - 0.30 * rise / (1.0 + rise);
+}
+
 fn terrain_is_backdrop(ao: f32) -> bool {
     return ao < 0.0 && ao > -1.5;
-}
-
-// Distant voxel columns (render/horizon_columns.rs) tag their vertices with
-// ao -1.25, still inside the backdrop range. Every other backdrop mesh uses -1.
-fn terrain_is_column(ao: f32) -> bool {
-    return ao < -1.125 && ao > -1.375;
-}
-
-// Must match the 64 m band in horizon_columns.rs `BANDS`.
-const HORIZON_COLUMN_M: f32 = 64.0;
-
-// Per-column value step for distant voxel columns. Natural backdrop materials
-// replace vertex colour with their own palette, so a long coast of equal
-// columns shaded as one flat stripe. Each column takes one of five value
-// steps (a pixel-art ramp, not continuous noise), keyed by its world column
-// index. Walls sit on column boundaries, so the sample steps half a metre
-// back along the normal into the column that owns the face.
-fn horizon_column_value(metres: vec3<f32>, normal: vec3<f32>) -> f32 {
-    let inside = metres - normal * 0.5;
-    let cell = floor(inside.xz / HORIZON_COLUMN_M);
-    let step_index = floor(surface_hash(cell + vec2<f32>(41.0, 113.0)) * 5.0);
-    return 1.0 + (min(step_index, 4.0) - 2.0) * 0.045;
 }
 
 // Exact edit proxies retain resident optics and AO: tag = -2 - source AO.
@@ -329,6 +353,61 @@ fn terrain_dither(pixel: vec2<u32>) -> u32 {
         | ((x & 4u) >> 1u) | ((y & 4u) >> 2u);
 }
 
+// Sward cards (mesh/turf_relief.rs): upright tuft-family quads standing in
+// rows over a grass top. `surface.x = -(1 + rise)` marks one, `rise` being
+// the height above the card's foot in metres, and `surface.y` is the stand
+// height in metres at this point of the row. The vertex stage settles both
+// with range, so the fragment reads them as drawn.
+const SWARD_NEAR_M: f32 = 14.0;
+const SWARD_FAR_M: f32 = 30.0;
+
+fn sward_card(kind: i32, surface_x: f32) -> bool {
+    return kind == 34 && surface_x < -0.5;
+}
+
+// Blade height 0..1 of the world texel under `p` (voxels), as a share of the
+// stand. An 8x8 ordered matrix, so every height is equally common and evenly
+// spread; each 8-texel block slides the matrix by its own offset so the
+// lattice never lines up across a field. A blade is one texel wide: the
+// column of a card that stands on that texel.
+fn sward_blade(p: vec3<f32>) -> f32 {
+    let texel = vec2<i32>(floor(p.xz * cam.world_params.x * PIXEL_RES));
+    let h = terrain_cell_hash(vec2<i32>(texel.x >> 3u, texel.y >> 3u));
+    let slide = vec2<i32>(i32(h * 8.0), i32(fract(h * 61.0) * 8.0));
+    return (f32(terrain_dither(bitcast<vec2<u32>>(texel + slide))) + 0.5) / 64.0;
+}
+
+// Share of a card's texels that carry no blade. With every texel bladed a row
+// was a solid jagged wall: from above a dark line, from the side boxes where
+// rows cross. The matrix spreads the bare texels evenly, so a row is a comb.
+const SWARD_BARE: f32 = 0.35;
+
+// Texel rows the blade on the world texel under `p` stands tall, in a stand
+// of `stand_m`, 0 on a bare texel. Whole rows: a blade is a stack of square
+// world texels.
+fn sward_rows(p: vec3<f32>, stand_m: f32) -> f32 {
+    let b = sward_blade(p);
+    if b < SWARD_BARE { return 0.0; }
+    return floor(stand_m * mix(0.25, 1.0, (b - SWARD_BARE) / (1.0 - SWARD_BARE)) * PIXEL_RES + 0.5);
+}
+
+// Whether a card is open at `p`, `rise_m` above its foot. Colour, depth
+// prepass and every other pass that draws the cards share it.
+fn sward_gap(p: vec3<f32>, rise_m: f32, stand_m: f32) -> bool {
+    return floor(rise_m * PIXEL_RES) >= sward_rows(p, stand_m);
+}
+
+// Whether the blade under `p` has gone to a sliver: one texel row of it spans
+// under about a pixel of screen, because the card is seen nearly edge-on from
+// above or is sinking into the floor with range. `rise_px` is fwidth of the
+// card's rise in metres. Each blade thins out at its own point, so a looked-
+// down lawn loses its cards blade by blade instead of keeping hairlines.
+fn sward_sliver(p: vec3<f32>, rise_px: f32) -> bool {
+    let texel = vec2<i32>(floor(p.xz * cam.world_params.x * PIXEL_RES));
+    let row_px = 1.0 / (PIXEL_RES * max(rise_px, 1e-7));
+    return row_px < mix(0.7, 1.7, terrain_cell_hash(texel + vec2<i32>(4111, 977)));
+}
+
 fn terrain_backdrop_column_hidden(world_xz: vec2<f32>, scale: f32) -> bool {
     if cam.resident_coverage.header.w == 0 { return true; }
     // Keep the parent at exposed edges only. Drawing it across a whole
@@ -373,29 +452,82 @@ fn terrain_coverage_for_family(family: u32) -> vec4<f32> {
         select(0.0, 1.0, family == 4u));
 }
 
-fn water_vertex_point(xz: vec2<f32>, t: f32, footprint: f32) -> vec3<f32> {
-    let wave = water_surface_packets(xz, t, footprint);
+struct WaterRippleTile {
+    // xy: minimum chart cell; z: live tile flag.
+    origin_active: vec4<i32>,
+    surface: array<vec2<f32>, 4096>,
+}
+
+@group(3) @binding(10) var<storage, read> water_ripples: WaterRippleTile;
+
+fn water_ripple_height(local: vec2<i32>, top: i32) -> f32 {
+    if any(local < vec2<i32>(0)) || any(local >= vec2<i32>(64)) { return 0.0; }
+    let sample = water_ripples.surface[u32(local.y * 64 + local.x)];
+    return select(0.0, sample.x, sample.y == f32(top));
+}
+
+// Reconstruct the height and its negative gradient from cell centres. Match
+// the surface elevation so a splash cannot animate another pool above it.
+fn water_ripple_sample(voxel_xz: vec2<f32>, top: i32) -> vec3<f32> {
+    if water_ripples.origin_active.z == 0 { return vec3<f32>(0.0); }
+    let p = voxel_xz - vec2<f32>(water_ripples.origin_active.xy) - 0.5;
+    let fade = smoothstep(0.0, 2.5, min(min(p.x, p.y), 63.0 - max(p.x, p.y)));
+    if fade <= 0.0 { return vec3<f32>(0.0); }
+    let corner = vec2<i32>(floor(p));
+    let f = fract(p);
+    let a = water_ripple_height(corner, top);
+    let b = water_ripple_height(corner + vec2<i32>(1, 0), top);
+    let c = water_ripple_height(corner + vec2<i32>(0, 1), top);
+    let d = water_ripple_height(corner + vec2<i32>(1, 1), top);
+    let slope = vec2<f32>(mix(a - b, c - d, f.y), mix(a - c, b - d, f.x));
+    return vec3<f32>(slope, mix(mix(a, b, f.x), mix(c, d, f.x), f.y)) * fade;
+}
+
+fn water_ripple_displacement(voxel_xz: vec2<f32>, top: i32) -> f32 {
+    if water_ripples.origin_active.z == 0 { return 0.0; }
+    // Match the two-voxel lattice used by the shared open-water mesh.
+    let grid = voxel_xz * 0.5;
+    let corner = floor(grid) * 2.0;
+    let f = fract(grid);
+    let a = water_ripple_sample(corner, top).z;
+    if all(f == vec2<f32>(0.0)) { return a; }
+    // Lattice edges need only two samples; keep the exact same interpolation
+    // as interior vertices so shoreline and open-water meshes stay joined.
+    if f.x == 0.0 {
+        return mix(a, water_ripple_sample(corner + vec2<f32>(0.0, 2.0), top).z, f.y);
+    }
+    let b = water_ripple_sample(corner + vec2<f32>(2.0, 0.0), top).z;
+    if f.y == 0.0 { return mix(a, b, f.x); }
+    let c = water_ripple_sample(corner + vec2<f32>(0.0, 2.0), top).z;
+    let d = water_ripple_sample(corner + vec2<f32>(2.0, 2.0), top).z;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+fn water_vertex_point(xz: vec2<f32>, t: f32, footprint: f32, energy: vec2<f32>) -> vec3<f32> {
+    var wave = vec4<f32>(0.0);
+    if energy.x > 0.0 { wave = water_surface_packets(xz, t, footprint) * energy.x; }
+    if energy.y > 0.0 { wave += ocean_swell_packets(xz, t, footprint) * energy.y; }
     return vec3<f32>(-wave.x * 1.45, wave.z, -wave.y * 1.45);
 }
 
 // Bilinear evaluation on the 2-voxel lattice guarantees that 1x1 shoreline
 // quads, 2x2 open-water quads, and chunk-boundary vertices share identical
 // linear edges without T-junction cracks under 3D wave displacement.
-fn eval_water_vertex_wave(voxel_xz: vec2<f32>, scale: f32, t: f32) -> vec3<f32> {
+fn eval_water_vertex_wave(voxel_xz: vec2<f32>, scale: f32, t: f32, energy: vec2<f32>) -> vec3<f32> {
     let grid = voxel_xz * 0.5;
     let cell = floor(grid);
     let f = fract(grid);
     let step = 2.0 * scale;
     let p00 = cell * step;
-    let w00 = water_vertex_point(p00, t, step);
+    let w00 = water_vertex_point(p00, t, step, energy);
     if f.x == 0.0 && f.y == 0.0 { return w00; }
     if f.x == 0.0 {
-        return mix(w00, water_vertex_point(p00 + vec2<f32>(0.0, step), t, step), f.y);
+        return mix(w00, water_vertex_point(p00 + vec2<f32>(0.0, step), t, step, energy), f.y);
     }
-    let w10 = water_vertex_point(p00 + vec2<f32>(step, 0.0), t, step);
+    let w10 = water_vertex_point(p00 + vec2<f32>(step, 0.0), t, step, energy);
     if f.y == 0.0 { return mix(w00, w10, f.x); }
-    let w01 = water_vertex_point(p00 + vec2<f32>(0.0, step), t, step);
-    let w11 = water_vertex_point(p00 + vec2<f32>(step, step), t, step);
+    let w01 = water_vertex_point(p00 + vec2<f32>(0.0, step), t, step, energy);
+    let w11 = water_vertex_point(p00 + vec2<f32>(step, step), t, step, energy);
     return mix(mix(w00, w10, f.x), mix(w01, w11, f.x), f.y);
 }
 
@@ -415,20 +547,374 @@ fn world_face_anchor(face: u32) -> i32 {
     return i32(round(f32(face) * cam.planet[0].z * cam.world_params.y));
 }
 
+// Mirrors of `SETTLE_SECONDS` and `SETTLE_SPECULAR` in `mesh/water_motion.rs`.
+const SNOW_SETTLE_SECONDS: f32 = 2.4;
+const SNOW_SETTLE_SPECULAR: f32 = 0.04;
+
+// A snow slab laid moments ago carries `-(2 + clock it settled at)` where its
+// specular was. Returns 0 as it lands, 1 once settled; a clock that ran
+// backwards counts as settled so the slab can never stay hidden.
+fn snow_settle(packed: f32) -> f32 {
+    let age = light.torch_meta.y + 2.0 + packed;
+    return select(clamp(age / SNOW_SETTLE_SECONDS, 0.0, 1.0), 1.0, age < 0.0);
+}
+
+// Order in which two-texel flecks of settling snow appear, 0..1. A coarse
+// term lets neighbouring flecks arrive together, so cover closes in drifts.
+fn snow_fleck_order(texel: vec2<f32>) -> f32 {
+    let c = vec2<i32>(floor(texel * 0.5));
+    let fine = terrain_cell_hash(c);
+    let drift = terrain_cell_hash(vec2<i32>(c.x >> 2u, c.y >> 2u) + vec2<i32>(131, -57));
+    return fine * 0.62 + drift * 0.38;
+}
+
+fn terrain_cell_hash(c: vec2<i32>) -> f32 {
+    var h = (u32(c.x) * 0x9e3779b9u) ^ (u32(c.y) * 0x85ebca6bu);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = h ^ (h >> 12u);
+    return f32(h & 0xffffu) / 65536.0;
+}
+
+// Surface, material and finish outputs shared by the general vertex path and
+// the plain-terrain fast path, so both resolve materials identically.
+fn vs_surface_tail(in: VsIn, base: VsOut, packed_torch_fuel: bool, torch_uv: vec2<f32>,
+    resident_water: bool, water_shore: f32, geometry_kind: f32, camera_relative: bool,
+    reflected_flame: bool, pattern_face: u32, surface_key: f32, world_base: vec3<f32>,
+    liquid_current: bool, wave_exposure: vec2<f32>, vertex_relative: vec3<f32>, local: vec3<f32>,
+    is_torch_fuel: bool, torch_phase: f32, is_spark: bool, flame_c: f32) -> VsOut {
+    var out = base;
+    out.surface    = in.surface;
+    if packed_torch_fuel { out.surface.y = torch_uv.y; }
+    if resident_water { out.surface.w = 8.0 + water_shore; }
+    if geometry_kind != 8.0 && geometry_kind != 40.0 && in.surface.w >= 256.0
+        && terrain_has_resident_metadata(in.ao_strength) {
+        let packed = in.surface.w - 256.0;
+        let crown = floor(packed / 256.0);
+        out.surface.w = 4.0 + (packed - 256.0 * crown) / 255.0;
+        // Non-water terrain shares the unused sky interpolator.
+        out.water_optics.y = crown / 255.0;
+    }
+    out.surface.z = geometry_kind;
+    out.material_family = u32(geometry_kind);
+    let transition = u32(in.draw_offset.w) >> 1u;
+    out.camera_relative = select(0u, 1u, camera_relative && !reflected_flame) | (pattern_face << 1u) | (transition << 4u);
+    // Model range fade (Model::fade_since): normal length 2 - coverage. Decoded
+    // per vertex, before interpolation shortens it, into the arrival bits so
+    // the fragment stage drops pixels with the chunk-arrival dither.
+    let fade_length = length(in.normal);
+    if !camera_relative && (out.camera_relative >> 12u) == 0u && fade_length > 1.004
+        && !terrain_has_macro_normal(in.normal) {
+        let coverage = clamp(2.0 - fade_length, 0.0, 1.0);
+        out.camera_relative |= (1u + u32(round(coverage * 64.0))) << 12u;
+    }
+    out.ao_strength = in.ao_strength;
+    // Resolve IDs at vertices; interpolate colors/finish, never material IDs.
+    let far_terrain=in.ao_strength<0.0 && in.ao_strength> -1.5 && surface_key==0.0;
+    let key=u32(round(max(select(surface_key,in.surface.w,far_terrain),0.0)));
+    // The capped face is a grass renderer variant; preserve its configured
+    // tint/response and stable block key while the draw diagnostic reports 36.
+    let block_key=key/64u;
+    // A sward card is the grass block's own family: same tint and climate.
+    let sward = geometry_kind == 34.0 && in.surface.x < -0.5;
+    let leaf_fringe = geometry_kind == 34.0 && block_key != 0u && !sward;
+    let family=select(select(key%64u, 1u, geometry_kind == 36.0 || sward), 6u, leaf_fringe);
+    // Resident crown corners pack six density steps above the original specular.
+    var surface_specular = in.surface.y;
+    if geometry_kind == 9.0 && in.surface.y < -1.0 {
+        surface_specular = SNOW_SETTLE_SPECULAR;
+        out.surface.y = SNOW_SETTLE_SPECULAR;
+        // Flecks close over the first two thirds; the slab is whole while it
+        // finishes thickening. `water_optics.z` is free on everything but liquid.
+        out.water_optics.z = 1.0 - smoothstep(0.0, 0.66, snow_settle(in.surface.y));
+    }
+    if geometry_kind == 6.0 && in.surface.y <= -2.0 {
+        let packed = -in.surface.y;
+        let band = floor(packed * 0.5);
+        out.surface.y = 2.0 + foliage_vertex_density(in.surface.y);
+        surface_specular = packed - band * 2.0;
+    }
+    // Packed voxel keys carry a stable block ID; authored models use bare families.
+    // Keep architectural voxel families distinct from rigid model finishes 54..58.
+    let architecture = block_key > 0u && family >= 54u && family <= 58u;
+    let creature = block_key == 0u && geometry_kind == 39.0 && in.surface.w >= 69.0 && in.surface.w <= 72.0;
+    out.material_family = select(select(u32(geometry_kind), family + 10u, architecture), u32(max(in.surface.w,0.0)), creature);
+    // Keep the cut marker flat across each triangle.
+    if geometry_kind == 22.0 && in.surface.w == 1.0 {
+        out.material_family |= HEDRON_CUT_FLAG;
+    }
+    out.material_family |= (min(block_key, 0xffffffu) << 8u);
+    out.terrain_weights = terrain_coverage_for_family(family);
+    out.climate = vec2<f32>(0.5);
+    if dot(out.terrain_weights, vec4<f32>(1.0)) > 0.0 || family == 6u || family == 16u { out.climate = terrain_surface_climate(world_base, 0.0); }
+    out.gravel_coverage = select(0.0, 1.0, family == 33u);
+    out.model_uv = select(vec2<f32>(0.0), in.surface.xy,
+        creature || family == 57u || family == 58u || family == 59u || family == 60u || family == 62u || family == 63u
+        || (camera_relative && (family == 54u || family == 55u)));
+    if geometry_kind == 8.0 { out.model_uv = wave_exposure; }
+    // Weather quads reserve normal.xy for local profile coordinates.
+    if geometry_kind == 40.0 && in.surface.y == 7.0 {
+        out.model_uv = in.normal.xy;
+        out.normal = terrain_safe_unit3(-vertex_relative, vec3<f32>(0.0, 1.0, 0.0));
+    }
+    var tint=light.material_tints[family];
+    var properties=light.material_properties[family];
+    if block_key>0u {
+        let individual=min(63u+block_key,255u);
+        let t=light.material_tints[individual];
+        let p=light.material_properties[individual];
+        tint=vec4<f32>(tint.rgb*t.rgb,select(tint.w,t.w,t.w>=0.0));
+        properties=vec4<f32>(select(properties.x,p.x,p.x>=0.0),properties.yzw*p.yzw);
+    }
+    let default_roughness=select(select(in.surface.x,0.17,geometry_kind==8.0),0.95,sward);
+    tint.w=select(default_roughness,tint.w,tint.w>=0.0 || geometry_kind==8.0);
+    // Palette reflectance is the dielectric parameter (0.5 -> F0 0.04).
+    // An unset palette stores -1 and the mesh channel is the previous
+    // empirical specular gain. 0.04, the old fixed dielectric Fresnel,
+    // maps to reflectance 0.5; larger authored gains stay ordered.
+    // Orbital meshes reserve surface.y > 1.5 for distant-object coverage.
+    let orbital_mesh = (in.surface.y == 2.0 || in.surface.y == 3.0) && (geometry_kind == 40.0 || geometry_kind == 41.0 || geometry_kind == 61.0);
+    let impact_stroke = geometry_kind == 40.0 && in.surface.y >= 4.0 && in.surface.y <= 6.0;
+    let gas_flow = (geometry_kind == 43.0 || geometry_kind == 44.0) && in.surface.y >= 64.0;
+    let specular_channel = select(surface_specular, select(0.42, 0.48, geometry_kind == 10.0),
+        orbital_mesh || liquid_current || impact_stroke || gas_flow);
+    let mesh_specular = select(clamp(specular_channel, 0.0, 1.0), 0.0, geometry_kind == 34.0);
+    let mesh_reflectance = clamp(0.5 * sqrt(mesh_specular / 0.04), 0.0, 1.0);
+    // Stone/basalt's mesh gains predate physical reflectance. Unset rock uses
+    // the studio's dielectric default; resolved family/individual overrides win.
+    let default_reflectance = select(mesh_reflectance, 0.5, family == 3u);
+    properties.x=select(default_reflectance, properties.x, properties.x>=0.0);
+    out.material_tint=tint;
+    out.material_props=properties;
+    if !camera_relative && in.surface.w < 0.0 && in.surface.y <= -1024.0 {
+        let packed = i32(-1024.0 - in.surface.y);
+        let offset = vec3<i32>(packed & 15, (packed >> 4) & 15, packed >> 8) - vec3<i32>(8);
+        let owner = cam.render_origin.xyz + vec3<i32>(floor(local)) + offset;
+        if placed_torch_extinguished(owner) {
+            out.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0);
+        }
+    }
+    if is_torch_fuel { out.model_uv.x = torch_phase; }
+    if is_torch_fuel || is_spark { out.model_uv.y = flame_c; }
+    if is_spark {
+        let corner=(u32(round(in.ao_strength*8.0))-1u)%4u;
+        out.water_optics.z=select(-1.0,1.0,corner==1u || corner==2u);
+        out.water_optics.w=select(-1.0,1.0,corner>=2u);
+    }
+    return out;
+}
+
+// Static voxel terrain: no viewmodel, fire, water, tufts, embers, cover or
+// backdrop. The general path keeps every value of its long prelude live into
+// the material tail; skipping it took an Intel UHD 770 terrain pass from 37.7
+// to 32.3 ms at 1.8M triangles. Every output equals the general path's
+// (captures matched within run-to-run noise).
+fn vs_plain_terrain(in: VsIn, geometry_kind: f32) -> VsOut {
+    var out: VsOut;
+    let scale = max(cam.world_params.x, 1e-6);
+    let surface_key = in.surface.z;
+    let bent = (u32(in.draw_offset.w) & 1u) != 0u;
+    let chart_offset = select(in.draw_offset.xyz, vec3<f32>(in.axis_x.w, in.axis_y.w, in.axis_z.w), bent);
+    let local = in.pos + chart_offset;
+    let absolute = vec3<f32>(cam.render_origin.xyz) + local;
+    let pattern_face = world_planet_face(absolute.x * scale);
+    let face_anchor = world_face_anchor(pattern_face);
+    let pattern = select(vec3<f32>(f32(cam.render_origin.x - face_anchor), f32(cam.render_origin.y),
+        f32(cam.render_origin.z)) + local, absolute, face_anchor == 0);
+    out.water_optics = vec4<f32>(10.0, 1.0, 0.0, 0.0);
+    let world_base = absolute * scale;
+    var vertex_relative = local * scale - cam.eye_from_origin.xyz;
+    if bent {
+        let delta = in.pos - clamp(in.pos, vec3<f32>(0.0), vec3<f32>(32.0));
+        let metres = world_planet_position(in.pos, in)
+            + in.axis_x.xyz * delta.x + in.axis_y.xyz * delta.y + in.axis_z.xyz * delta.z;
+        vertex_relative = metres - cam.eye_from_origin.xyz;
+    }
+    out.pos = cam.view_proj * vec4<f32>(vertex_relative, 1.0);
+    out.base_color = terrain_srgb_to_linear(in.color);
+    out.relative_pos = vertex_relative;
+    out.voxel_pos = pattern;
+    out.normal = terrain_vertex_normal(in.normal);
+    out.frame = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if bent {
+        let fx = terrain_safe_unit3(in.axis_x.xyz, vec3<f32>(1.0, 0.0, 0.0));
+        let fy = terrain_safe_unit3(in.axis_y.xyz, vec3<f32>(0.0, 1.0, 0.0));
+        let fz = terrain_safe_unit3(in.axis_z.xyz, vec3<f32>(0.0, 0.0, 1.0));
+        let face_n = terrain_face_normal(in.normal);
+        out.normal = normalize(fx * face_n.x + fy * face_n.y + fz * face_n.z);
+        out.frame = normalize(frame_quat(fx, fy, fz));
+    }
+    return vs_surface_tail(in, out, false, in.surface.xy, false, 0.0, geometry_kind, false, false,
+        pattern_face, surface_key, world_base, false, vec2<f32>(1.0), vertex_relative, local,
+        false, 0.0, false, light.fire_style[3].z);
+}
+
+// `ao_strength` at and above this is the ground of a foreign body
+// (planet/ground_mesh.rs). Sun visibility 0..1 rides above BODY_GROUND_SUN; the
+// gap keeps a value extrapolated at a triangle edge inside the lane.
+const BODY_GROUND_LANE: f32 = 8.0;
+const BODY_GROUND_SUN: f32 = 10.0;
+
+// Metres of hummock height at body-fixed `uv` metres.
+fn body_relief(uv: vec2<f32>) -> f32 {
+    return mood_noise3(vec3<f32>(uv / 1.7, 3.0)) * 0.22 + mood_noise3(vec3<f32>(uv / 7.0, 9.0)) * 0.9;
+}
+
+// Wraps a texel index so a pattern keyed on it repeats every 4096 texels and
+// survives the 256 m origin step of `uv` (ground_mesh.rs UV_CELL_M).
+fn body_wrap(t: vec2<f32>) -> vec2<f32> {
+    return t - 4096.0 * floor(t / 4096.0);
+}
+
+// Brightness of bowl craters too small for the mesh, at body-fixed `p` metres:
+// a dark floor inside a pale rim. Drawn as tone, not as a tilted normal: the
+// shader has no body-fixed tangent to aim a slope with.
+fn body_craterlets(p: vec2<f32>) -> f32 {
+    let cell_m = 3.0;
+    let cell = floor(p / cell_m);
+    var tone = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let c = cell + vec2<f32>(f32(i), f32(j));
+            let roll = mood_hash31(vec3<f32>(c, 17.0));
+            if roll > 0.4 { continue; }
+            let centre = (c + vec2<f32>(mood_hash31(vec3<f32>(c, 23.0)), mood_hash31(vec3<f32>(c, 29.0)))) * cell_m;
+            let r = 0.22 + 0.9 * roll * roll / 0.16;
+            let x = length(p - centre) / r;
+            if x >= 1.3 { continue; }
+            tone += select(0.07 * (1.0 - abs(x - 1.05) / 0.25), -0.09 * (1.0 - x * x), x < 0.8) * step(0.0, 1.3 - x);
+        }
+    }
+    return clamp(tone, -0.12, 0.09);
+}
+
+// Airless regolith under the vacuum sun. `uv` is body-fixed metres, so the
+// pixel pattern stays on the ground while the body turns under the chart.
+fn body_ground(base: vec3<f32>, vertex_normal: vec3<f32>, relative_pos: vec3<f32>, view_ray: vec3<f32>,
+               uv: vec2<f32>, uv_packed: f32, sun_visibility: f32) -> vec3<f32> {
+    let hell = cam.planet[0].w > 1.5;
+    let sun = normalize(select(cam.planet[5].xyz, light.sun_dir_intensity.xyz, hell));
+    // Boulders ride the lane with 128 added to the packed origin (ground_mesh.rs ROCK_FLAG).
+    let rock = uv_packed >= 128.0;
+    let uv_origin = select(uv_packed, uv_packed - 128.0, rock);
+    // Metres of ground per pixel; each layer fades before its texels alias.
+    let footprint = max(length(dpdx(uv)), length(dpdy(uv)));
+    // `uv` is metres from a 256 m cell corner (ground_mesh.rs UV_CELL_M), small
+    // enough to difference per pixel; the cell rides in `uv_origin`.
+    let origin_cells = vec2<f32>(floor(uv_origin) - 32.0, round(fract(uv_origin) * 64.0) - 32.0);
+    let origin = origin_cells * 256.0;
+    // One texel size for every layer near the eye, as on home terrain.
+    let texel = floor(uv * PIXEL_RES);
+    let near = 1.0 - smoothstep(0.5, 1.2, footprint * PIXEL_RES);
+    let q = select(uv, (texel + vec2<f32>(0.5)) / PIXEL_RES, near > 0.0);
+    let body_uv = uv + origin;
+    let body_q = q + origin;
+    var tone = 1.0;
+    // Grain: one roll per texel, with sparse dark and pale specks.
+    let grain = mood_hash31(vec3<f32>(body_wrap(texel + origin_cells * (256.0 * PIXEL_RES)), 3.0));
+    tone += ((grain - 0.5) * 0.09 + select(0.0, -0.15, grain > 0.965) + select(0.0, 0.09, grain < 0.02)) * near;
+    // Clumps and drifts: smooth noise read at texel centres, so it stays pixel art up close.
+    var scale = 0.45;
+    var amount = 0.12;
+    for (var i = 0; i < 3; i++) {
+        let fade = 1.0 - smoothstep(0.25, 0.6, footprint / scale);
+        if fade > 0.0 {
+            tone += (mood_noise3(vec3<f32>(body_q / scale, 7.0 + f32(i) * 4.0)) - 0.5) * amount * fade;
+        }
+        scale *= 6.2;
+        amount *= 0.8;
+    }
+    if !rock {
+        // Pebbles: at most one per half-metre cell, a few texels across.
+        let pebble_cell = floor(body_q / 0.5);
+        let pebble = mood_hash31(vec3<f32>(pebble_cell, 31.0));
+        if pebble < 0.2 && near > 0.0 {
+            let centre = (pebble_cell + vec2<f32>(0.2) + 0.6 * vec2<f32>(mood_hash31(vec3<f32>(pebble_cell, 37.0)),
+                mood_hash31(vec3<f32>(pebble_cell, 41.0)))) * 0.5;
+            let d = abs(body_q - centre);
+            let size = 0.025 + 0.2 * pebble;
+            if max(d.x, d.y) < size { tone += select(-0.2, 0.13, pebble < 0.04) * near; }
+        }
+        let crater_fade = 1.0 - smoothstep(0.08, 0.3, footprint);
+        if crater_fade > 0.0 { tone += body_craterlets(body_q) * crater_fade; }
+    }
+    // Smooth hummocks tilt the normal; the mesh carries everything larger.
+    // Faded by distance, not by the pixel footprint: the footprint is a screen
+    // derivative and differs from one grazing triangle to the next.
+    let bump_fade = 1.0 - smoothstep(20.0, 80.0, length(relative_pos));
+    // Hummocks tilt the normal by a slope measured in body metres. The tilt is
+    // applied in a basis built from the normal alone: a tangent frame from
+    // screen derivatives broke on single triangle columns at grazing angles
+    // and drew them as straight streaks. The noise is isotropic, so which way
+    // the basis turns about the normal does not show.
+    let relief = body_relief(body_uv);
+    let slope = vec2<f32>(body_relief(body_uv + vec2<f32>(0.15, 0.0)) - relief,
+        body_relief(body_uv + vec2<f32>(0.0, 0.15)) - relief) * (bump_fade / 0.15);
+    let k = 1.0 / (1.0 + max(vertex_normal.z, -0.999));
+    let tangent = vec3<f32>(1.0 - vertex_normal.x * vertex_normal.x * k, -vertex_normal.x * vertex_normal.y * k, -vertex_normal.x);
+    let bitangent = vec3<f32>(-vertex_normal.x * vertex_normal.y * k, 1.0 - vertex_normal.y * vertex_normal.y * k, -vertex_normal.y);
+    let n = normalize(vertex_normal - tangent * slope.x - bitangent * slope.y);
+    // Review views share the terrain's numbers: 11 baked sun visibility,
+    // 18 unlit albedo, 20 mesh normal, 21 shading normal.
+    let debug_view = i32(render_debug_view());
+    if debug_view == 11 { return vec3<f32>(sun_visibility); }
+    if debug_view == 18 { return base * max(tone, 0.2); }
+    if debug_view == 20 { return vertex_normal * 0.5 + 0.5; }
+    if debug_view == 21 { return n * 0.5 + 0.5; }
+    let mu0 = max(dot(n, sun), 0.0);
+    let mu = max(dot(n, -view_ray), 0.02);
+    // Lommel-Seeliger with a little Lambert, as the sky disc of the same body.
+    let terminator = smoothstep(-0.03, 0.05, dot(vertex_normal, sun));
+    // Dust brightens toward the point opposite the sun.
+    let surge = 1.0 + 0.3 * pow(max(dot(-view_ray, sun), 0.0), 24.0);
+    let direct = (0.45 * mu0 / (mu0 + mu) + 1.0 * mu0) * surge * terminator * sun_visibility;
+    // Home hangs straight down the chart; its lit face fills the night side.
+    let home = select(0.05 * (0.5 + 0.5 * sun.y) * max(-n.y, 0.0), 0.0, hell);
+    // Sunlit ground all around throws light back into shadows; on the night side only stars are left.
+    let bounce = 0.09 * smoothstep(-0.55, 0.15, dot(vertex_normal, sun)) * (0.6 + 0.4 * max(dot(n, vertex_normal), 0.0));
+    let light_in = vec3<f32>(1.0, 0.985, 0.96) * (direct + bounce) + vec3<f32>(0.55, 0.70, 1.0) * home + vec3<f32>(0.010, 0.011, 0.014);
+    return base * max(tone, 0.2) * 2.2 * light_in;
+}
+
 @vertex
 fn vs_main(in: VsIn) -> VsOut {
     var out: VsOut;
+    {
+        let key = in.surface.z;
+        let kind = f32(u32(round(max(key, 0.0))) % 64u);
+        let planet_bent = (u32(in.draw_offset.w) & 1u) != 0u || cam.planet[0].w <= 0.5;
+        if key < CAMERA_RELATIVE_FLAG && in.surface.w >= 0.0
+            && in.ao_strength >= 0.0 && in.ao_strength < 4.0 && planet_bent
+            && kind != 8.0 && kind != 10.0 && kind != 34.0 && kind != 40.0 && kind != 42.0
+            && !(kind == 9.0 && in.surface.y < -1.0) {
+            return vs_plain_terrain(terrain_material_vertex(in), kind);
+        }
+    }
     let scale     = max(cam.world_params.x, 1e-6);
     // Viewmodel vertices carry CAMERA_RELATIVE_FLAG on top of kind + 64 * block.
     let camera_relative = in.surface.z >= CAMERA_RELATIVE_FLAG;
     let surface_key = select(in.surface.z, in.surface.z - CAMERA_RELATIVE_FLAG, camera_relative);
     let geometry_kind=f32(u32(round(max(surface_key,0.0)))%64u);
+    let is_torch_fuel = in.surface.w < 0.0 && in.surface.w > -3.5;
+    let packed_torch_fuel = !camera_relative && is_torch_fuel && in.surface.y <= -1024.0;
+    var torch_uv = in.surface.xy;
+    if packed_torch_fuel {
+        // Decode per vertex BEFORE interpolation: owner cell boundaries are
+        // discontinuous integers, flame coordinates are continuous fractions.
+        torch_uv.y = (fract(-1024.0 - in.surface.y) - 0.05) * (4.0 / 0.9) - 2.0;
+    }
     // `local` is origin-relative chart voxels. A bent chunk keeps that offset
     // in the axis `.w` lanes; `offset.xyz` is metres and must not be added here.
     // Viewmodel vertices are camera-relative already and take no offset.
     let bent = !camera_relative && (u32(in.draw_offset.w) & 1u) != 0u;
     let chart_offset = select(in.draw_offset.xyz, vec3<f32>(in.axis_x.w, in.axis_y.w, in.axis_z.w), bent);
     let local = select(in.pos + chart_offset, in.pos, camera_relative);
+    var torch_phase = 0.0;
+    if packed_torch_fuel {
+        let owner_word = i32(-1024.0 - in.surface.y);
+        let owner_delta = vec3<i32>(owner_word & 15, (owner_word >> 4) & 15, owner_word >> 8) - vec3<i32>(8);
+        let owner = cam.render_origin.xyz + vec3<i32>(floor(local)) + owner_delta;
+        torch_phase = fire_lane(owner.x ^ (owner.y * 31), owner.z) * 7.3;
+    }
     // Phases and patterns read the absolute voxel position, bit-identical to
     // the raw vertex position while the origin is zero.
     let absolute = select(vec3<f32>(cam.render_origin.xyz) + local, in.pos, camera_relative);
@@ -443,29 +929,55 @@ fn vs_main(in: VsIn) -> VsOut {
     // `disp` in voxels, `disp_m` in metres.
     var disp = vec3<f32>(0.0);
     var disp_m = vec3<f32>(0.0);
-    if geometry_kind == 34.0 {
-        disp = tuft_wind_offset(pattern, in.surface.y, scale, light.torch_meta.y,
+    if geometry_kind == 42.0 && in.surface.w >= 3.0 {
+        let phase = fract(in.surface.w);
+        let h = in.surface.y;
+        let flow = ember_rising_flow(phase, h * in.surface.x, light.torch_meta.y) - 0.5;
+        let amplitude = select(vec2<f32>(0.46, 0.39) * h * h,
+            vec2<f32>(0.22, 0.18) * smoothstep(0.20, 0.93, h) * in.surface.x,
+            in.surface.w >= 4.0);
+        disp.x += flow.x * amplitude.x;
+        disp.z += flow.y * amplitude.y;
+    }
+    // Range fade of a sward card, 0 near to 1 at the end of its range.
+    var sward_fade = -1.0;
+    if geometry_kind == 34.0 && in.surface.x < -0.5 {
+        // The stand settles into the floor with distance, before its texels
+        // go subpixel. Past the range a card is a line under the block top:
+        // no area, so no fragment runs.
+        sward_fade = smoothstep(SWARD_NEAR_M, SWARD_FAR_M,
+            length(local.xz * scale - cam.eye_from_origin.xz));
+        disp.y = -((-in.surface.x - 1.0) * sward_fade
+            + select(0.0, 0.06, sward_fade >= 1.0)) / scale;
+    } else if geometry_kind == 34.0 {
+        let wind_position = select(pattern, absolute, surface_key >= 64.0);
+        disp = tuft_wind_offset(wind_position, in.surface.y, scale, light.torch_meta.y,
             local_surface_wind());
     }
     // Embers carry surface.w = -4; flame sway must not move them.
     let is_spark = in.surface.w < -3.5 && in.surface.w > -4.5;
+    var flame_c = light.fire_style[3].z;
+    if is_torch_fuel || is_spark { flame_c = fire_temperature_at(absolute * scale, camera_relative); }
+    let fire_heat_response = fire_temperature_response(flame_c);
     if in.surface.w < -1.5 && !is_spark && geometry_kind != 34.0 {
-        // The base stays on its mount and the tip moves most. The wave travels
-        // up the flame (the tip lags the base) so it licks rather than wobbling
-        // as one block. The phase is continuous in position: the old floor()
-        // seed moved each voxel as a cube.
         let lift = flame_lift(in.surface.w);
-        let sway = lift * lift;
-        let phase = select(dot(pattern, vec3<f32>(0.73, 1.17, 0.41)), 0.0, camera_relative);
-        let flame_time = light.torch_meta.y;
-        let wave = sin(flame_time * 6.7 - lift * 2.6 + phase);
-        let flutter = sin(flame_time * 10.9 - lift * 3.4 + phase * 1.7);
-        // Tip travel is about 3 cm on a 35 cm flame: visible at 1280 px width.
-        disp.x += (0.034 * wave + 0.012 * flutter) * sway / scale;
-        disp.z += (0.022 * sin(flame_time * 5.3 - lift * 2.0 + phase * 0.8)
-            + 0.008 * flutter) * sway / scale;
-        // The flame shortens a little on each flick.
-        disp.y -= 0.012 * sway * (0.5 + 0.5 * wave) / scale;
+        let t = light.torch_meta.y * light.fire_style[1].x * mix(0.65, 1.3, fire_heat_response) + torch_phase;
+        // Continuous spatial phase avoids cracks where connected roots cross an axis.
+        // Each height slice moves together. Per-vertex lateral phase used to
+        // fold adjacent faces over one another, producing depth flicker.
+        let phase = 0.0;
+        let wave = lift * 8.5 - t * 5.2 + phase;
+        let pulse = 0.96 + 0.07 * sin(t * 3.1) + 0.03 * sin(t * 5.7);
+        let attachment = smoothstep(0.0, 0.85, lift);
+        let curl = vec2<f32>(sin(wave) + 0.35 * sin(wave * 1.73 + 1.4),
+            cos(wave * 0.83 + 2.1) + 0.30 * sin(wave * 1.41));
+        let movement = vec3<f32>(curl.x * 0.032 * attachment,
+            (pulse - 1.0) * max(lift * 0.35 - 0.030, 0.0),
+            curl.y * 0.029 * attachment);
+        let size = vec3<f32>(torch_uv.x * 0.08 * (light.fire_style[0].y - 1.0),
+            max(lift * 0.35 - 0.030, 0.0) * (light.fire_style[0].x * mix(0.50, 1.12, fire_heat_response) - 1.0),
+            torch_uv.y * 0.08 * (light.fire_style[0].y - 1.0));
+        disp += (movement * vec3<f32>(light.fire_style[0].w, 1.0, light.fire_style[0].w) + size) * select(1.0, 0.42, camera_relative) / scale;
     }
     if is_spark {
         // An ember is a crossed pair of quads. Its corner comes from ao_strength
@@ -477,51 +989,71 @@ fn vs_main(in: VsIn) -> VsOut {
         let corner = corner_id - quad_kind * 4.0;
         let cx = select(-1.0, 1.0, corner == 1.0 || corner == 2.0);
         let cy = select(-1.0, 1.0, corner >= 2.0);
-        let half = 0.008 / scale;
+        let spark_scale = select(1.0, in.surface.y, camera_relative);
+        let half = 0.006 * spark_scale / scale;
         let rest = select(
             vec3<f32>(cx * half, cy * half, 0.0),
             vec3<f32>(0.0, cy * half, cx * half),
             quad_kind > 0.5,
         );
         let seed = in.surface.x;
-        let flame_time = light.torch_meta.y;
+        let flame_time = light.torch_meta.y + torch_phase;
         let life = fract(flame_time * (0.35 + 0.25 * seed) + seed * 3.0);
         let grow = smoothstep(0.0, 0.2, life) * (1.0 - smoothstep(0.55, 1.0, life));
-        let drift = vec3<f32>(sin(flame_time * 1.7 + seed * 17.0), 0.0, cos(flame_time * 1.3 + seed * 11.0))
-            * (0.02 * life);
-        // Spawned near the tip, so the rise carries the ember out of the flame.
-        // Inside the shell the tip points at the axis, not world up.
-        var rise = vec3<f32>(0.0, 0.24 * life, 0.0);
-        if light.fog_color_density.w > 2.0 {
+        let curl = life * (1.0 + life) * (0.025 + seed * 0.035);
+        let drift = vec3<f32>(sin(life * 5.5 + seed * 17.0), 0.0, cos(life * 4.3 + seed * 11.0)) * curl;
+        let travel = (0.26 + seed * 0.19) * life * (1.25 - 0.25 * life);
+        // Inside the shell, embers rise toward the axis along with the flame.
+        var rise = vec3<f32>(0.0, travel, 0.0);
+        if !camera_relative && light.fog_color_density.w > 2.0 {
             let radial = vec3<f32>(absolute.x, absolute.y - light.fog_color_density.w / scale, 0.0);
             if dot(radial, radial) > 1.0 {
-                rise = -normalize(radial) * 0.24 * life;
+                rise = -normalize(radial) * travel;
             }
         }
-        disp = (drift + rise) / scale + rest * (grow - 1.0);
+        // Slight elongation at birth, shrinking to a small coal as it cools.
+        let shape = vec3<f32>(0.65 + seed * 0.45, 1.6 - life * 0.7, 0.65 + seed * 0.45);
+        disp = (drift + rise) * spark_scale / scale + rest * (shape * grow - vec3<f32>(select(1.0, 0.0, camera_relative)));
     }
     out.water_optics = vec4<f32>(10.0, 1.0, 0.0, 0.0);
+    if geometry_kind == 9.0 && in.surface.y < -1.0 {
+        // Settling snow thickens from a film. Only the slab's top is above its
+        // voxel row, so the floor stays seated on the block below.
+        let settle = snow_settle(in.surface.y);
+        let rise = mix(0.10, 1.0, 1.0 - (1.0 - settle) * (1.0 - settle));
+        disp.y -= fract(local.y) * (1.0 - rise);
+    }
     let liquid_current = (geometry_kind == 8.0 || geometry_kind == 10.0) && in.surface.y >= 8388608.0;
     if liquid_current {
         // Decode before interpolation: packed integer bits cannot interpolate.
-        let packed = in.surface.y - 8388608.0;
+        // Word: 2 bits slide class, 7 bits step, 7 bits per current axis.
+        let word = in.surface.y - 8388608.0;
+        let pace = floor(word / 2097152.0);
+        let packed = word - pace * 2097152.0;
         let step = floor(packed / 16384.0);
         let rest = packed - step * 16384.0;
         let x = floor(rest / 128.0);
         let signed_flow = (vec2<f32>(x, rest - x * 128.0) - vec2<f32>(64.0)) / 63.0;
         out.water_optics = vec4<f32>(out.water_optics.xy, signed_flow * abs(signed_flow) * 2.5);
         if geometry_kind == 8.0 {
-            let interval = max(0.08 * scale, 1.0 / 30.0);
+            // The slide lasts as long as this chunk's meshes have been taking
+            // to arrive (`WATER_PACE_SECONDS`, mirrored from water_motion.rs),
+            // never less than one simulation step, so the surface is still
+            // travelling when the next mesh takes over.
+            let pace_seconds = select(select(select(0.0, 0.06, pace >= 1.0), 0.10, pace >= 2.0), 0.16, pace >= 3.0);
+            let interval = max(max(0.08 * scale, 1.0 / 30.0), pace_seconds);
             // Linear travel keeps consecutive level updates from repeatedly
             // braking the surface. The upload clock still bounds the step.
             let blend = clamp((light.torch_meta.y - in.surface.x) / interval, 0.0, 1.0);
-            disp.y += (step - 127.0) / 127.0 * (1.0 - blend);
+            disp.y += (step - 63.0) / 63.0 * (1.0 - blend);
         }
     }
     // surface.w = 8 + depth*64 + 4096*pinned + 8192*shore + 16384*direction + sky/2.
     // Water steps pin the mesh, while solid contact supplies the foam.
     var water_pinned = 0.0;
     var water_shore = 0.0;
+    // 1 on a level-drop corner (shore code without the pin bit, water_drop_foam).
+    var water_drop = 0.0;
     var breaker_direction = 0u;
     let resident_water = geometry_kind == 8.0 && in.surface.w >= 8.0 && terrain_has_resident_metadata(in.ao_strength);
     if resident_water {
@@ -533,18 +1065,35 @@ fn vs_main(in: VsIn) -> VsOut {
         water_pinned = floor(k / 4096.0);
         out.water_optics = vec4<f32>((k - 4096.0 * water_pinned) / 64.0,
             clamp(fract(in.surface.w)*2.0,0.006,1.0), out.water_optics.zw);
+        // A drop corner is held as before; only its foam differs.
+        water_drop = water_shore * (1.0 - water_pinned);
+        water_pinned = max(water_pinned, water_drop);
     }
     let model_pos = absolute + disp;
     // Absolute metres before the metre displacements: ownership, coverage and
     // distance tests stay in the frame they were tuned in.
     let world_base = model_pos * scale;
     let horiz_dist = length((world_base - cam.camera_pos.xyz).xz);
+    let water_surface_side = geometry_kind == 8.0 && abs(in.normal.y) < 0.5
+        && (in.ao_strength > 1.25 || in.ao_strength < -3.25);
+    // Fetch is sampled from the streamed bed once per water vertex and
+    // interpolated across the surface. The two channels are wind and swell.
+    var wave_exposure = vec2<f32>(1.0);
+    let water_marine = water_marine_weight(world_base.y, scale);
+    if geometry_kind == 8.0 && (in.normal.y > 0.5 || water_surface_side) && horiz_dist < 2400.0
+        && horizon_detail_on()
+        && horizon_detail_edge(world_base.xz, HORIZON_DETAIL_LEVELS - 1) < 1.0 {
+        let depth = select(in.surface.w * 16.0, out.water_optics.x, resident_water);
+        let sky = select(1.0, out.water_optics.y, resident_water);
+        if sky > 0.12 && length(out.water_optics.zw) < 0.38 {
+            let exposure = water_terrain_exposure(world_base, depth, water_marine);
+            wave_exposure = mix(exposure, vec2<f32>(1.0), smoothstep(1400.0, 2400.0, horiz_dist));
+        }
+    }
     // A side wall's surface-level vertices ride the same waves as the top face
     // they share a corner with, so the two never split apart. The mesher flags
     // them (ao_strength 1.5). A y-based test cannot tell a full cell's top edge
     // (integer y) from its dry floor edge, which left wall tops flat under moving water.
-    let water_surface_side = geometry_kind == 8.0 && abs(in.normal.y) < 0.5
-        && (in.ao_strength > 1.25 || in.ao_strength < -3.25);
     if geometry_kind == 8.0 && (in.normal.y > 0.5 || water_surface_side) && terrain_has_resident_metadata(in.ao_strength) {
         // Linear shoaling: wave height grows as the bed shallows, then the
         // displacement is damped in the last few centimetres of run-up so the
@@ -563,31 +1112,42 @@ fn vs_main(in: VsIn) -> VsOut {
         // Corners that touch a bank, wall or step stay put in all three axes, so
         // the surface meets its neighbours exactly instead of sliding off them.
         let pin = 1.0 - water_pinned;
-        let marine = water_marine_weight(world_base.y, scale);
+        if pin > 0.0 && water_ripples.origin_active.z != 0 {
+            let top = i32(floor(absolute.y - 0.0001));
+            let wave = water_ripple_displacement(absolute.xz, top) * scale;
+            disp_m.y += max(wave, -depth * 0.45) * pin * smoothstep(0.015, 0.14, depth);
+        }
+        let marine = water_marine;
         let current = smoothstep(0.035, 0.38, length(out.water_optics.zw));
-        let wind = smoothstep(0.20, 0.82, out.water_optics.y)
-            * mix(0.50, 1.0, marine) * (1.0 - current)
-            * smoothstep(0.0, 7.0, length(local_surface_wind()));
-        if dist_atten > 0.0 && pin > 0.0 && surf_fade > 0.0 && wind > 0.0 {
+        let outdoor = smoothstep(0.20, 0.82, out.water_optics.y) * (1.0 - current);
+        let wind_speed = smoothstep(0.0, 7.0, length(local_surface_wind()));
+        let wind = outdoor * mix(0.18, 1.0, marine) * wind_speed * wave_exposure.x;
+        let swell = ocean_swell_energy(depth, wind_speed, outdoor, marine) * wave_exposure.y;
+        if dist_atten > 0.0 && pin > 0.0 && surf_fade > 0.0 && outdoor > 0.0
+            && (wind > 0.0 || swell > 0.0 || (breaker_direction != 0u && marine > 0.0)) {
             let owner_weight = terrain_water_ownership_weight(world_base.xz, scale);
             if owner_weight > 0.0 {
-                let wave_xz = pattern.xz + disp.xz;
-                let wave_disp = eval_water_vertex_wave(wave_xz, scale, light.torch_meta.y);
+                let amplitude = dist_atten * pin * owner_weight;
                 // Wave displacement is already in metres. Only its amplitude
                 // fades to zero at the shared source surface; no terrain sink.
-                disp_m += wave_disp * (shoal * surf_fade * dist_atten * pin * owner_weight * wind);
-                let breaker_energy = water_breaker_band(depth) * dist_atten * pin * owner_weight * wind;
-                if breaker_direction != 0u && breaker_energy > 0.0 {
-                    let breaker = water_breaker(wave_xz * scale, depth, light.torch_meta.y);
+                if wind > 0.0 || swell > 0.0 {
+                    let wave_disp = eval_water_vertex_wave(pattern.xz + disp.xz, scale, light.torch_meta.y,
+                        vec2<f32>(wind, swell));
+                    disp_m += wave_disp * (shoal * surf_fade * amplitude);
+                }
+                if breaker_direction != 0u && marine > 0.0 {
+                    let surf = water_breaker_band(depth) * outdoor * marine * mix(0.26, 1.0, wind_speed) * wave_exposure.y;
+                    let breaker = water_breaker(pattern.xz * scale, depth, light.torch_meta.y);
                     let crest = water_breaker_crest(breaker.x) * breaker.y;
                     let shoreward = array<vec2<f32>, 4>(
                         vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 0.0),
                         vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0),
                     )[min(breaker_direction - 1u, 3u)];
+                    let breaker_energy = surf * amplitude * water_surf_exposure(shoreward);
                     // Lift the crest, then throw its lip into the shallows.
-                    let plunge = smoothstep(0.43, 0.61, breaker.x);
-                    disp_m.y += crest * min(depth * 0.64, 0.36) * breaker_energy;
-                    let roll = shoreward * (min(depth * 0.8, 0.38) * crest * plunge * breaker_energy);
+                    let plunge = smoothstep(0.38, 0.56, breaker.x);
+                    disp_m.y += crest * min(depth * 0.62, 0.58) * breaker_energy;
+                    let roll = shoreward * (min(depth * 0.68, 0.42) * crest * plunge * breaker_energy);
                     disp_m += vec3<f32>(roll.x, 0.0, roll.y);
                 }
             }
@@ -628,7 +1188,10 @@ fn vs_main(in: VsIn) -> VsOut {
     // Origin-frame vertices meet the eye in small exact numbers. Viewmodel
     // vertices (CAMERA_RELATIVE_FLAG) are already camera-relative.
     let origin_relative = (local + disp) * scale + disp_m - cam.eye_from_origin.xyz;
+    let reflected_flame = camera_relative && portal_view()
+        && cam.reflection_plane.w == 1.0 && in.surface.w < -1.5;
     var vertex_relative = select(origin_relative, world_pos, camera_relative);
+    if reflected_flame { vertex_relative += cam.reflection_plane.xyz; }
     var planet_face = 0u;
     var planet_coord = world_pos;
     // ao >= 4 is the tangent-chart celestial layer (skyhooks, stations, meteors).
@@ -663,6 +1226,10 @@ fn vs_main(in: VsIn) -> VsOut {
         let coord = (origin_on_face + local + disp) * scale + disp_m;
         vertex_relative = planet_project(face, coord);
     }
+    // Foreign-body ground (planet/ground_mesh.rs) arrives as eye-relative
+    // metres. The body sweeps through the chart at orbital speed, where an
+    // absolute f32 position quantises to centimetres that change every frame.
+    if !camera_relative && in.ao_strength >= BODY_GROUND_LANE { vertex_relative = in.pos; }
     out.pos        = cam.view_proj * vec4<f32>(vertex_relative, 1.0);
     // Separate exact fallback/resident depth without splitting shared world edges.
     // Per-face normal insets opened sky pinholes on fine voxel silhouettes.
@@ -690,7 +1257,7 @@ fn vs_main(in: VsIn) -> VsOut {
     // moving it halfway toward 1 is monotonic, so the pieces still sort against
     // each other, but they now win the depth test against anything beyond a few
     // centimetres of the lens.
-    if camera_relative {
+    if camera_relative && !reflected_flame {
         // Fixed 72-degree vertical viewmodel projection, independent of sprint
         // FOV. Keep aspect and world camera roll; depth remains monotonic.
         let forward=terrain_safe_unit3(cam.camera_forward.xyz, vec3<f32>(0.0,0.0,-1.0));
@@ -710,13 +1277,14 @@ fn vs_main(in: VsIn) -> VsOut {
     out.base_color = terrain_srgb_to_linear(in.color);
     out.relative_pos = vertex_relative;
     out.voxel_pos  = pattern;
-    out.normal     = terrain_safe_unit3(in.normal, vec3<f32>(0.0, 1.0, 0.0));
+    out.normal     = terrain_vertex_normal(in.normal);
     out.frame      = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     if bent {
         let fx = terrain_safe_unit3(in.axis_x.xyz, vec3<f32>(1.0, 0.0, 0.0));
         let fy = terrain_safe_unit3(in.axis_y.xyz, vec3<f32>(0.0, 1.0, 0.0));
         let fz = terrain_safe_unit3(in.axis_z.xyz, vec3<f32>(0.0, 0.0, 1.0));
-        out.normal = normalize(fx * in.normal.x + fy * in.normal.y + fz * in.normal.z);
+        let face_n = terrain_face_normal(in.normal);
+        out.normal = normalize(fx * face_n.x + fy * face_n.y + fz * face_n.z);
         out.frame = normalize(frame_quat(fx, fy, fz));
     } else if cover {
         // Step back into the face on its +x/+z border: the projection clamps
@@ -727,89 +1295,41 @@ fn vs_main(in: VsIn) -> VsOut {
         let north = normalize((planet_project(planet_face, planet_coord + vec3<f32>(0.0, 0.0, sz)) - vertex_relative) * sz);
         let east = normalize((planet_project(planet_face, planet_coord + vec3<f32>(sx, 0.0, 0.0)) - vertex_relative) * sx);
         let up = normalize(cross(north,east));
-        out.normal = normalize(east * in.normal.x + up * in.normal.y + north * in.normal.z);
+        let face_n = terrain_face_normal(in.normal);
+        out.normal = normalize(east * face_n.x + up * face_n.y + north * face_n.z);
         if in.ao_strength < -1.5 {
             out.frame = normalize(frame_quat(east, up, north));
         }
     }
-    out.surface    = in.surface;
-    if resident_water { out.surface.w = 8.0 + water_shore; }
-    out.surface.z = geometry_kind;
-    out.material_family = u32(geometry_kind);
-    let transition = u32(in.draw_offset.w) >> 1u;
-    out.camera_relative = select(0u, 1u, camera_relative) | (pattern_face << 1u) | (transition << 4u);
-    // Model range fade (Model::fade_since): normal length 2 - coverage. Decoded
-    // per vertex, before interpolation shortens it, into the arrival bits so
-    // the fragment stage drops pixels with the chunk-arrival dither.
-    let fade_length = length(in.normal);
-    if !camera_relative && (out.camera_relative >> 12u) == 0u && fade_length > 1.004 {
-        let coverage = clamp(2.0 - fade_length, 0.0, 1.0);
-        out.camera_relative |= (1u + u32(round(coverage * 64.0))) << 12u;
+    var finished = vs_surface_tail(in, out, packed_torch_fuel, torch_uv, resident_water, water_shore + water_drop,
+        geometry_kind, camera_relative, reflected_flame, pattern_face, surface_key, world_base,
+        liquid_current, wave_exposure, vertex_relative, local, is_torch_fuel, torch_phase, is_spark, flame_c);
+    if sward_fade >= 0.0 {
+        finished.surface.x = -1.0 + (in.surface.x + 1.0) * (1.0 - sward_fade);
+        finished.surface.y = in.surface.y * (1.0 - sward_fade);
     }
-    out.ao_strength = in.ao_strength;
-    // Resolve IDs at vertices; interpolate colors/finish, never material IDs.
-    let far_terrain=in.ao_strength<0.0 && in.ao_strength> -1.5 && surface_key==0.0;
-    let key=u32(round(max(select(surface_key,in.surface.w,far_terrain),0.0)));
-    // The capped face is a grass renderer variant; preserve its configured
-    // tint/response and stable block key while the draw diagnostic reports 36.
-    let family=select(key%64u, 1u, geometry_kind == 36.0);
-    let block_key=key/64u;
-    // Packed voxel keys carry a stable block ID; authored models use bare families.
-    // Keep architectural voxel families distinct from rigid model finishes 54..58.
-    let architecture = block_key > 0u && family >= 54u && family <= 58u;
-    let creature = block_key == 0u && geometry_kind == 39.0 && in.surface.w >= 69.0 && in.surface.w <= 72.0;
-    out.material_family = select(select(u32(geometry_kind), family + 10u, architecture), u32(max(in.surface.w,0.0)), creature);
-    out.material_family |= (min(block_key, 0xffffffu) << 8u);
-    out.terrain_weights = terrain_coverage_for_family(family);
-    out.climate = vec2<f32>(0.5);
-    if out.terrain_weights.x > 0.0 || family == 6u { out.climate = terrain_surface_climate(world_base, 0.0); }
-    out.gravel_coverage = select(0.0, 1.0, family == 33u);
-    out.model_uv = select(vec2<f32>(0.0), in.surface.xy,
-        creature || family == 57u || family == 58u || family == 59u || family == 60u || family == 62u || family == 63u
-        || (camera_relative && (family == 54u || family == 55u)));
-    var tint=light.material_tints[family];
-    var properties=light.material_properties[family];
-    if block_key>0u {
-        let individual=min(63u+block_key,255u);
-        let t=light.material_tints[individual];
-        let p=light.material_properties[individual];
-        tint=vec4<f32>(tint.rgb*t.rgb,select(tint.w,t.w,t.w>=0.0));
-        properties=vec4<f32>(select(properties.x,p.x,p.x>=0.0),properties.yzw*p.yzw);
-    }
-    let default_roughness=select(in.surface.x,0.17,geometry_kind==8.0);
-    tint.w=select(default_roughness,tint.w,tint.w>=0.0);
-    // Palette reflectance is the dielectric parameter (0.5 -> F0 0.04).
-    // An unset palette stores -1 and the mesh channel is the previous
-    // empirical specular gain. 0.04, the old fixed dielectric Fresnel,
-    // maps to reflectance 0.5; larger authored gains stay ordered.
-    // Orbital meshes reserve surface.y > 1.5 for distant-object coverage.
-    let orbital_mesh = (in.surface.y == 2.0 || in.surface.y == 3.0) && (geometry_kind == 40.0 || geometry_kind == 41.0 || geometry_kind == 61.0);
-    let specular_channel = select(in.surface.y, select(0.42, 0.48, geometry_kind == 10.0),
-        orbital_mesh || liquid_current);
-    let mesh_specular = select(clamp(specular_channel, 0.0, 1.0), 0.0, geometry_kind == 34.0);
-    let mesh_reflectance = clamp(0.5 * sqrt(mesh_specular / 0.04), 0.0, 1.0);
-    // Stone/basalt's mesh gains predate physical reflectance. Unset rock uses
-    // the studio's dielectric default; resolved family/individual overrides win.
-    let default_reflectance = select(mesh_reflectance, 0.5, family == 3u);
-    properties.x=select(default_reflectance, properties.x, properties.x>=0.0);
-    out.material_tint=tint;
-    out.material_props=properties;
-    if !camera_relative && in.surface.w < 0.0 && in.surface.y <= -1024.0 {
-        let packed = i32(-1024.0 - in.surface.y);
-        let offset = vec3<i32>(packed & 15, (packed >> 4) & 15, packed >> 8) - vec3<i32>(8);
-        let owner = cam.render_origin.xyz + vec3<i32>(floor(local)) + offset;
-        if placed_torch_extinguished(owner) {
-            out.pos = vec4<f32>(2.0, 2.0, 0.5, 1.0);
-        }
-    }
-    return out;
+    return finished;
 }
 
-// Word offsets in `torch_block.words`, sized for the largest window
-// (render/torch_occlusion.rs `MAX_DIM`): voxel bits, one bit per 4-voxel
-// block, then the sorted extinguished cell list.
-const TORCH_COARSE_WORD = 192u * 192u * 192u / 32u;
-const TORCH_EXTINGUISHED_WORD = TORCH_COARSE_WORD + 48u * 48u * 48u / 32u;
+
+fn fire_temperature_response(c: f32) -> f32 {
+    let thermal = clamp((c-light.fire_style[3].x)/max(1.0,light.fire_style[3].y-light.fire_style[3].x),0.0,1.0);
+    return mix(0.67,thermal,light.fire_style[2].w);
+}
+fn fire_temperature_at(world_m: vec3<f32>, held: bool) -> f32 {
+    if held { return light.fire_style[3].w; }
+    var result = light.fire_style[3].z;
+    var nearest = 1.0;
+    let count = min(u32(light.torch_meta.x),64u);
+    let candidates = torch_candidates(world_m,count);
+    for(var i=0u;i<count;i+=1u) {
+        if (candidates[i>>5u] & (1u<<(i&31u))) == 0u { continue; }
+        if (light.local_light_meta[i>>5u] & (1u<<(i&31u))) == 0u { continue; }
+        let d = world_m-light.torch_positions[i].xyz;
+        if dot(d,d)<nearest { nearest=dot(d,d); result=light.fire_temperatures[i>>2u][i&3u]; }
+    }
+    return result;
+}
 
 fn placed_torch_extinguished(cell: vec3<i32>) -> bool {
     const header = TORCH_EXTINGUISHED_WORD;
@@ -956,6 +1476,8 @@ fn terrain_rock_facet_coverage(ao: f32, kind: i32, rock_coverage: f32) -> f32 {
 fn terrain_directional_specular(n: vec3<f32>, macro_n: vec3<f32>,
     v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f32>,
     ao: f32, kind: i32, rock_coverage: f32) -> vec3<f32> {
+    // Lean: skip the multi-face rock facet lobe and use the single smooth lobe.
+    if LEAN_SHADING { return terrain_specular(n, v, l, roughness, f0); }
     let coverage = terrain_rock_facet_coverage(ao, kind, rock_coverage);
     if coverage <= 0.0 { return terrain_specular(n, v, l, roughness, f0); }
     let facets = terrain_axis_facet_specular(macro_n, v, l, roughness, f0);
@@ -1014,6 +1536,20 @@ fn terrain_directional_diffuse(n: vec3<f32>, macro_n: vec3<f32>,
     let facets = terrain_axis_facet_diffuse(macro_n, v, l, roughness, oren_weight);
     if coverage >= 1.0 { return facets; }
     return mix(terrain_diffuse_lobe(n, v, l, roughness, oren_weight), facets, coverage);
+}
+
+fn surface_directional_diffuse(n: vec3<f32>, macro_n: vec3<f32>,
+    v: vec3<f32>, l: vec3<f32>, roughness: f32, oren_weight: f32,
+    ao: f32, kind: i32, rock_coverage: f32, horizon: f32, foliage: bool) -> f32 {
+    // Wrapped leaf lighting and the terrain lobe are mutually exclusive.
+    // A terrain face outside the geometric horizon has no direct diffuse.
+    if foliage {
+        let wrap = saturate1((dot(n, l) + 0.08) / 1.08);
+        return wrap * mix(0.50, 1.0, smoothstep(0.16, 0.72, wrap));
+    }
+    if horizon <= 0.0 { return 0.0; }
+    return terrain_directional_diffuse(n, macro_n, v, l, roughness, oren_weight,
+        ao, kind, rock_coverage) * horizon;
 }
 
 // Conservative geometric specular AA, operating on alpha^2 = r^4.
@@ -1155,7 +1691,7 @@ fn sample_sun_shadow(receiver: vec3<f32>, linear_depth: f32, ndotl: f32, world_d
         // Do not spend a full PCF kernel on an imperceptibly small tail.
         // Its omitted weight retains the initialized unshadowed fallback.
         if weight > 1e-4 {
-            let bias = c.base_bias + (1.0 - clamp(ndotl, 0.0, 1.0)) * c.slope_bias;
+            let bias = (c.base_bias + (1.0 - clamp(ndotl, 0.0, 1.0)) * c.slope_bias) ;
             let sampled = pcf_shadow(uv, proj.z, bias, radius, i,
                 shadow_receiver_gradient(c.light_view_proj, world_dx, world_dy));
             visibility += weight * (sampled - 1.0);
@@ -1186,6 +1722,12 @@ fn slab_segment_length(ro: vec3<f32>, rd: vec3<f32>, seg_len: f32,
 
 // Integral exp(-k*max(y-base,0)) ds along a straight segment, in world metres.
 // Splitting at the layer base prevents overflow for cameras below the layer.
+/// Sky radiance just above the horizon in the azimuth of a downward ray.
+fn terrain_skyline_raw(view_dir: vec3<f32>) -> vec3<f32> {
+    let up_dir = normalize(vec3<f32>(view_dir.x, 0.012, view_dir.z));
+    return max(atmosphere_color(up_dir), vec3<f32>(0.0));
+}
+
 fn terrain_height_integral(y_start: f32, y_end: f32, length_m: f32,
     base: f32, falloff: f32) -> f32 {
     let distance_m = max(length_m, 0.0);
@@ -1220,6 +1762,9 @@ fn cloud_fog_amount(view_dir: vec3<f32>, seg_len: f32) -> f32 {
     if coverage <= 0.0 {
         return 0.0;
     }
+    if seg_len <= 220.0 * scale {
+        return 0.0;
+    }
 
     // Use cloud_layer_bounds() — the single source of truth for cloud heights.
     // Previous code hardcoded mix(900, 2200, ...) * scale which disagreed with
@@ -1239,8 +1784,14 @@ fn cloud_fog_amount(view_dir: vec3<f32>, seg_len: f32) -> f32 {
     let low_span  = max(b.low_top - b.low_base, 1.0);
     let high_span = max(b.high_top - b.high_base, 1.0);
 
-    let low_optical  = (low_len / low_span) * coverage * density * (1.28 + storm * 0.52);
-    let high_optical = (high_len / high_span) * cirrus * 0.18;
+    // This veil stands in for cloud the viewer looks along from below. From
+    // above a deck the drawn clouds are separate puffs with clear ground
+    // between them; an even veil over that ground greyed the whole surface
+    // and made the handoff to the orbital globe a visible jump.
+    let below_low  = 1.0 - smoothstep(b.low_base, b.low_top, cam.camera_pos.y);
+    let below_high = 1.0 - smoothstep(b.high_base, b.high_top, cam.camera_pos.y);
+    let low_optical  = (low_len / low_span) * coverage * density * (1.28 + storm * 0.52) * below_low;
+    let high_optical = (high_len / high_span) * cirrus * 0.18 * below_high;
 
     let low_t  = 1.0 - exp(-low_optical * 1.24);
     let high_t = 1.0 - exp(-high_optical * 0.92);
@@ -1305,6 +1856,15 @@ fn shadow_field_at_world(world_xz: vec2<f32>) -> vec4<f32> {
     return max(field, vec4<f32>(0.0));
 }
 
+// CLOUD_ADVECTION_SPEED_SCALE in cloud_shader.wgsl.
+const WEATHER_ADVECTION_SCALE: f32 = 1.65;
+// Weather over a ground point: the clipmap is stored in the low deck's drifted
+// frame, so the rain and cloud cover read here are the ones drawn overhead.
+fn ground_weather_field(world_xz: vec2<f32>) -> vec4<f32> {
+    let wind = light.weather_globals[0].zw * light.weather_globals[0].x * light.weather_globals[0].y;
+    return shadow_field_at_world(world_xz + wind * (8.0 * WEATHER_ADVECTION_SCALE));
+}
+
 fn project_shadow_world_xz(world_pos: vec3<f32>, light_dir: vec3<f32>, cloud_height: f32) -> vec2<f32> {
     let t = max((cloud_height - world_pos.y) / max(light_dir.y, 1e-4), 0.0);
     return world_pos.xz + light_dir.xz * min(t, light.weather_clip_regions[2].z);
@@ -1322,9 +1882,11 @@ fn sample_shared_cloud_shadow_transmittance(world_pos: vec3<f32>, light_dir: vec
     let wind = light.weather_globals[0].zw * light.weather_globals[0].x * light.weather_globals[0].y;
     // Project and advect each layer independently, matching the visible field.
     // A single unadvected average height left the terrain's shadows behind.
-    let low = shadow_field_at_world(project_shadow_world_xz(world_pos, light_dir, low_center) + wind * 8.0).x;
-    let mid = shadow_field_at_world(project_shadow_world_xz(world_pos, light_dir, mid_center) + wind * 6.65).y;
-    let high = shadow_field_at_world(project_shadow_world_xz(world_pos, light_dir, high_center) + wind * 12.0).z;
+    // The same per-layer speeds as cloud_layer_speed_mult in cloud_shader.wgsl,
+    // shared 1.65 scale included: without it a shadow slid off its cloud.
+    let low = shadow_field_at_world(project_shadow_world_xz(world_pos, light_dir, low_center) + wind * (8.0 * WEATHER_ADVECTION_SCALE)).x;
+    let mid = shadow_field_at_world(project_shadow_world_xz(world_pos, light_dir, mid_center) + wind * (6.65 * WEATHER_ADVECTION_SCALE)).y;
+    let high = shadow_field_at_world(project_shadow_world_xz(world_pos, light_dir, high_center) + wind * (12.0 * WEATHER_ADVECTION_SCALE)).z;
     let optical_depth = max(low, 0.0) + max(mid, 0.0) + max(high, 0.0);
     let transmittance = exp(-min(optical_depth / max(light_dir.y, 0.15), 80.0));
     return mix(1.0, transmittance, smoothstep(0.02, 0.08, light_dir.y));
@@ -1353,109 +1915,16 @@ fn torch_light_flicker(seed: vec3<f32>, time: f32) -> f32 {
     return clamp(0.96 + sway * 0.05 + flutter * 0.03, 0.88, 1.04);
 }
 
-// `d` is a voxel relative to the window origin.
-fn blockage_solid(d: vec3<i32>) -> bool {
-    let dim = torch_block.origin.w;
-    if any(d < vec3<i32>(0)) || any(d >= vec3<i32>(dim)) { return false; }
-    let span = u32(dim);
-    let i = u32(d.x) + span * (u32(d.z) + span * u32(d.y));
-    return (torch_block.words[i >> 5u] & (1u << (i & 31u))) != 0u;
-}
-
-// `b` is a 4-voxel block relative to the window origin. Blocks outside the
-// window hold nothing.
-fn blockage_block(b: vec3<i32>) -> bool {
-    let dim = torch_block.origin.w / 4;
-    if any(b < vec3<i32>(0)) || any(b >= vec3<i32>(dim)) { return false; }
-    let span = u32(dim);
-    let i = u32(b.x) + span * (u32(b.z) + span * u32(b.y));
-    return (torch_block.words[TORCH_COARSE_WORD + (i >> 5u)] & (1u << (i & 31u))) != 0u;
-}
-
-fn axis_step(rd: f32, origin: f32, map: i32) -> vec3<f32> {
-    if rd > 1e-6 {
-        let inv = 1.0 / rd;
-        return vec3<f32>(1.0, (f32(map) + 1.0 - origin) * inv, inv);
-    }
-    if rd < -1e-6 {
-        let inv = 1.0 / rd;
-        return vec3<f32>(-1.0, (f32(map) - origin) * inv, -inv);
-    }
-    return vec3<f32>(0.0, 1e30, 1e30);
-}
-
-// Same cells as render/torch_occlusion.rs `blocked`: skip the air cell in front
-// of the face and the flame's own cell. An opaque voxel on the way stops the ray.
-// A 4-voxel block with no opaque voxel is crossed in one step, so a ray through
-// open air costs a quarter of the reads.
-fn ray_hits_opaque(from_w: vec3<f32>, to_w: vec3<f32>) -> bool {
-    if torch_block.origin.w <= 0 { return false; }
-    // Window-local voxels. The origin is whole, so the subtraction is exact and
-    // the cells are unchanged; the block exit below needs the small magnitudes.
-    let window = vec3<f32>(torch_block.origin.xyz);
-    let from_v = from_w - window;
-    let to_v = to_w - window;
-    let delta = to_v - from_v;
-    let len = length(delta);
-    if len < 0.5 { return false; }
-    let rd = delta / len;
-    var map = vec3<i32>(floor(from_v));
-    let end = vec3<i32>(floor(to_v));
-    if all(map == end) { return false; }
-    let sx = axis_step(rd.x, from_v.x, map.x);
-    let sy = axis_step(rd.y, from_v.y, map.y);
-    let sz = axis_step(rd.z, from_v.z, map.z);
-    var tmax = vec3<f32>(sx.y, sy.y, sz.y);
-    let step = vec3<i32>(i32(sx.x), i32(sy.x), i32(sz.x));
-    let tdelta = vec3<f32>(sx.z, sy.z, sz.z);
-    let ahead = vec3<f32>(rd > vec3<f32>(0.0)) * 4.0;
-    var first = true;
-    var occupied = vec3<i32>(-1073741824);
-    // 160 steps: torch_occlusion.rs `STEPS`. The walk ends at `len` first
-    // unless the light is far in voxels, as at 0.25 m.
-    for (var i = 0; i < 160; i++) {
-        if all(map == end) { return false; }
-        let block = map >> vec3<u32>(2u);
-        if any(block != occupied) {
-            if blockage_block(block) {
-                occupied = block;
-            } else {
-                // Leave through the nearest far face of this clear block.
-                let face = vec3<f32>(block * 4) + ahead;
-                var leave = 1e30;
-                if abs(rd.x) > 1e-6 { leave = min(leave, (face.x - from_v.x) / rd.x); }
-                if abs(rd.y) > 1e-6 { leave = min(leave, (face.y - from_v.y) / rd.y); }
-                if abs(rd.z) > 1e-6 { leave = min(leave, (face.z - from_v.z) / rd.z); }
-                leave += 1e-3;
-                if leave >= len { return false; }
-                map = vec3<i32>(floor(from_v + rd * leave));
-                tmax = vec3<f32>(axis_step(rd.x, from_v.x, map.x).y,
-                    axis_step(rd.y, from_v.y, map.y).y, axis_step(rd.z, from_v.z, map.z).y);
-                first = false;
-                continue;
-            }
-        }
-        if !first && blockage_solid(map) { return true; }
-        first = false;
-        if tmax.x <= tmax.y && tmax.x <= tmax.z {
-            if tmax.x > len { return false; }
-            map.x += step.x;
-            tmax.x += tdelta.x;
-        } else if tmax.y <= tmax.z {
-            if tmax.y > len { return false; }
-            map.y += step.y;
-            tmax.y += tdelta.y;
-        } else {
-            if tmax.z > len { return false; }
-            map.z += step.z;
-            tmax.z += tdelta.z;
-        }
-    }
-    return false;
+// Stable per-pixel noise in [0,1) (interleaved gradient noise): spatial only,
+// so a still camera sees no shimmer. `salt` decorrelates lights in one pixel.
+fn torch_pixel_noise(pixel: vec2<f32>, salt: f32) -> f32 {
+    let p = floor(pixel) + vec2<f32>(salt * 5.588238, salt * 2.718281);
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 // `frame` maps voxel axes to the render axes `geom_n` is in.
-fn torch_reach(from_m: vec3<f32>, to_m: vec3<f32>, geom_n_render: vec3<f32>, frame: vec4<f32>) -> f32 {
+// `pixel` is the fragment coordinate, `salt` a per-light constant.
+fn torch_reach(from_m: vec3<f32>, to_m: vec3<f32>, geom_n_render: vec3<f32>, frame: vec4<f32>, allow_far: bool, footprint: f32, pixel: vec2<f32>, salt: f32) -> f32 {
     let geom_n = frame_rotate(vec4<f32>(-frame.xyz, frame.w), geom_n_render);
     let inv = cam.world_params.y;
     let to_v = to_m * inv;
@@ -1465,11 +1934,56 @@ fn torch_reach(from_m: vec3<f32>, to_m: vec3<f32>, geom_n_render: vec3<f32>, fra
     // Sample the flame rather than sliding the receiver around corners.
     // Receiver offsets leaked light and drew curved lobes beside block edges.
     let flame_half_height = vec3<f32>(0.0, 0.12 * inv, 0.0);
-    var visibility = 0.0;
-    if !ray_hits_opaque(from_v, to_v) { visibility += 0.5; }
-    if !ray_hits_opaque(from_v, to_v + flame_half_height) { visibility += 0.25; }
-    if !ray_hits_opaque(from_v, to_v - flame_half_height) { visibility += 0.25; }
-    return visibility;
+    let penumbra = 1.0 - smoothstep(0.12, 0.26, footprint);
+    if penumbra <= 0.0 {
+        return select(1.0, 0.0, ray_hits_opaque(from_v, to_v, allow_far));
+    }
+    // Three rays only where a pixel resolves the soft edge (under ~2 cm per
+    // pixel, a fraction of a texel). Elsewhere one ray to a point on the flame
+    // with a triangular per-pixel offset: the same 1/4,1/2,1/4 mean as the three
+    // rays, so the edge dithers soft instead of banding and stays as bright on
+    // average. The handover band dissolves per pixel, so it draws no ring.
+    let n0 = torch_pixel_noise(pixel, salt);
+    let n1 = torch_pixel_noise(pixel + vec2<f32>(37.0, 17.0), salt + 0.5);
+    let single = smoothstep(0.015, 0.03, footprint);
+    if n0 < single {
+        // n0 / single is uniform again inside the chosen pixels.
+        let jitter = (n0 / max(single, 1e-4) + n1 - 1.0) * penumbra;
+        return select(1.0, 0.0, ray_hits_opaque(from_v, to_v + flame_half_height * jitter, allow_far));
+    }
+    // Cast the flame's two ends first. When they agree the pixel is outside
+    // the shadow edge and the centre ray is skipped. The rays converge on the
+    // receiver, so only a thin bar close to the flame could hide the centre
+    // alone; that case reads brighter, never darker.
+    let top = !ray_hits_opaque(from_v, to_v + flame_half_height, allow_far);
+    let bottom = !ray_hits_opaque(from_v, to_v - flame_half_height, allow_far);
+    if top == bottom {
+        return select(0.0, 1.0, top);
+    }
+    let centre = select(1.0, 0.0, ray_hits_opaque(from_v, to_v, allow_far));
+    // One end is lit, so the three-ray mean is 0.25 + centre * 0.5.
+    return mix(centre, 0.25 + centre * 0.5, penumbra);
+}
+
+fn torch_candidates(world_pos: vec3<f32>, count: u32) -> vec2<u32> {
+    if count == 0u { return vec2<u32>(0u); }
+    if light.torch_grid_origin.w > 0.0 {
+        let tile = floor((world_pos - light.torch_grid_origin.xyz) / 8.0);
+        if all(tile >= vec3<f32>(0.0)) && all(tile < vec3<f32>(8.0, 4.0, 8.0)) {
+            let cell = vec3<u32>(tile);
+            let index = cell.x + 8u * (cell.y + 4u * cell.z);
+            let packed = light.torch_grid_masks[index >> 1u];
+            return select(packed.xy, packed.zw, (index & 1u) != 0u);
+        }
+    }
+    var mask = vec2<u32>(0u);
+    for (var group = 0u; group * 8u < count; group += 1u) {
+        if any(world_pos < light.torch_group_bounds[group * 2u].xyz)
+            || any(world_pos > light.torch_group_bounds[group * 2u + 1u].xyz) { continue; }
+        let bits = (1u << min(8u, count - group * 8u)) - 1u;
+        mask[group >> 2u] |= bits << ((group & 3u) * 8u);
+    }
+    return mask;
 }
 
 fn eval_torch_light(
@@ -1501,6 +2015,7 @@ fn eval_torch_light(
     let flame_axis = frame_rotate(frame, vec3<f32>(0.0, 0.12, 0.0));
     let source_variance = 0.0144 / (dist2 + 0.0144);
     let flame_roughness = clamp(sqrt(roughness * roughness + source_variance), 0.045, 1.0);
+    let lean_spec_w = select(1.0, 1.0 - smoothstep(0.65, 0.78, flame_roughness), LEAN_SHADING && metallic < 0.05);
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
     for (var sample = 0; sample < 3; sample += 1) {
@@ -1511,7 +2026,9 @@ fn eval_torch_light(
         let h = terrain_safe_unit3(to_eye + direction, n);
         let energy = (vec3<f32>(1.0) - terrain_fresnel(f0, dot(to_eye, h))) * (1.0 - metallic);
         diffuse += energy * (select(no_l, wrapped, foliage) * 0.318309886 * weight);
-        specular += terrain_specular(n, to_eye, direction, flame_roughness, f0) * weight;
+        if lean_spec_w > 0.0 {
+            specular += terrain_specular(n, to_eye, direction, flame_roughness, f0) * (weight * lean_spec_w);
+        }
     }
     return TorchLightSample(
         radiance * diffuse,
@@ -1520,51 +2037,166 @@ fn eval_torch_light(
     );
 }
 
+// Each sample of the finite flame carries its own visible energy. Its
+// cross-section faces the receiver and stays upright in the voxel frame.
+fn eval_flame(
+    source: vec4<f32>, power: vec4<f32>, world_pos: vec3<f32>,
+    n: vec3<f32>, view: vec3<f32>, normal_voxel: vec3<f32>, frame: vec4<f32>,
+    roughness: f32, f0: vec3<f32>, metallic: f32, foliage: bool,
+    moving: bool, trace_visibility: bool, optical_receiver: bool,
+) -> TorchLightSample {
+    let delta = source.xyz - world_pos;
+    let d2 = dot(delta, delta);
+    let radius2 = source.w * source.w;
+    let zero = vec3<f32>(0.0);
+    if d2 >= radius2 || power.w <= 0.0 {
+        return TorchLightSample(zero, zero, zero);
+    }
+    // Fade smoothly to one ray once the flame subtends a small angle.
+    let extent = 1.0 - smoothstep(2.25, 12.25, d2);
+    let lateral = terrain_safe_unit3(vec3<f32>(delta.z, 0.0, -delta.x), vec3<f32>(1.0, 0.0, 0.0));
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    let inv = cam.world_params.y;
+    let from_voxel = world_pos * inv + normal_voxel * 0.035;
+    let cutoff = max(1.0 - (d2 / radius2) * (d2 / radius2), 0.0);
+    let seed = select(source.xyz * 0.23, zero, moving);
+    let flutter = torch_light_flicker(seed + vec3<f32>(0.0, 1.7, 0.0), light.torch_meta.y);
+    let radiance = power.rgb * (power.w * cutoff * cutoff * flutter);
+    // Integrate the small area represented by each quadrature node.
+    let r = min(sqrt(roughness * roughness + 0.0012 / (d2 + 0.0012)), 1.0);
+    let lean_spec_w = select(1.0, 1.0 - smoothstep(0.65, 0.78, r), LEAN_SHADING && metallic < 0.05);
+    var diffuse = zero;
+    var specular = zero;
+    let samples = select(1u, 4u, extent > 0.0);
+    for (var i = 0u; i < samples; i += 1u) {
+        var offset = zero;
+        var weight = 1.0 - 0.6 * extent;
+        if i != 0u {
+            weight = 0.2 * extent;
+            switch i {
+                case 1u: { offset = up * 0.11; }
+                case 2u: { offset = lateral * 0.053 - up * 0.055; }
+                default: { offset = -lateral * 0.053 - up * 0.055; }
+            }
+        }
+        let ray = delta + offset;
+        let direction = frame_rotate(frame, terrain_safe_unit3(ray, normal_voxel));
+        let ndotl = dot(n, direction);
+        let cosine = max(select(ndotl, (ndotl + 0.35) / 1.35, foliage), 0.0);
+        if cosine <= 0.0 { continue; }
+        var transmission=vec3<f32>(1.0);
+        if trace_visibility {
+            var measured=vec4<f32>(1,1,1,0);
+            if optical_receiver {
+                measured=optical_light_transmission(from_voxel,(source.xyz+offset)*inv,cam.world_params.x);
+            }
+            if measured.a>0.0 { transmission=measured.rgb; }
+            else if ray_hits_opaque(from_voxel,(source.xyz+offset)*inv,!moving) { continue; }
+        }
+        let h = terrain_safe_unit3(view + direction, n);
+        let energy = (vec3<f32>(1.0) - terrain_fresnel(f0, dot(view, h))) * (1.0 - metallic);
+        let transport = weight / (1.0 + 0.14 * dot(ray, ray));
+        diffuse += energy * transmission * (cosine * 0.318309886 * transport);
+        if ndotl > 0.0 && lean_spec_w > 0.0 {
+            specular += terrain_specular(n, view, direction, r, f0) * (transmission * transport * lean_spec_w);
+        }
+    }
+    // The hand and haft pick up a little reflected firelight on the side
+    // facing away from the flame. World surfaces use voxel bounce instead.
+    var fill = zero;
+    if !trace_visibility {
+        fill = radiance * (vec3<f32>(1.0) - f0) * ((1.0 - metallic) * 0.045 / (1.0 + 0.14 * d2));
+    }
+    return TorchLightSample(radiance * diffuse, fill, radiance * specular);
+}
+
+fn eval_voxel_bounce(world_pos: vec3<f32>, normal_voxel: vec3<f32>, minimum: f32) -> vec3<f32> {
+    let count = min(light.local_light_meta.w, 12u);
+    let inv = cam.world_params.y;
+    let from_voxel = world_pos * inv + normal_voxel * 0.035;
+    var result = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i += 1u) {
+        let donor = light.bounce_positions[i];
+        let radiance = light.bounce_radiance[i];
+        let delta = donor.xyz - world_pos;
+        let d2 = dot(delta, delta);
+        if d2 >= 25.0 || d2 <= 1e-8 { continue; }
+        let receiver = dot(normal_voxel, delta);
+        if receiver <= 0.0 { continue; }
+        let code = u32(radiance.w);
+        let emitter = delta[code >> 1u] * select(-1.0, 1.0, (code & 1u) != 0u);
+        if emitter <= 0.0 { continue; }
+        let range = min((25.0 - d2) * 0.071, 1.0);
+        // Projected area over distance, regularized by the patch's own area.
+        let transfer = receiver * emitter * donor.w * range * range
+            / (d2 * (0.318309886 * donor.w + d2));
+        let contribution = radiance.rgb * transfer;
+        if max(contribution.r, max(contribution.g, contribution.b)) < minimum { continue; }
+        if !ray_hits_opaque(from_voxel, donor.xyz * inv, true) {
+            result += contribution;
+        }
+    }
+    return result;
+}
+
 // ============================================================
 // FRAGMENT SHADER
 // ============================================================
 
 // Procedural surface filters receive their footprint from fs_main. There are
 // no implicit derivatives here, so material branches remain valid WGSL.
-fn surface_hash(p: vec2<f32>) -> f32 {
-    let cell = vec2<i32>(floor(p));
-    var h = (bitcast<u32>(cell.x) * 0x9e3779b9u)
-        ^ (bitcast<u32>(cell.y) * 0x85ebca6bu) ^ cam.scene_seed.x;
-    h = (h ^ (h >> 16u)) * 0x7feb352du;
-    h = (h ^ (h >> 15u)) * 0x846ca68bu;
-    return f32((h ^ (h >> 16u)) >> 8u) * (1.0 / 16777216.0);
-}
-
-fn surface_noise_grad(p: vec2<f32>) -> vec3<f32> {
-    let cell = floor(p);
-    let f = fract(p);
-    // Quintic reconstruction is C2 at cell boundaries. The analytic gradient
-    // matches the scalar field exactly, including at negative coordinates.
-    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let dw = 30.0 * f * f * (f - 1.0) * (f - 1.0);
-    let a = surface_hash(cell);
-    let b = surface_hash(cell + vec2<f32>(1.0, 0.0));
-    let c = surface_hash(cell + vec2<f32>(0.0, 1.0));
-    let d = surface_hash(cell + vec2<f32>(1.0));
-    let k1 = b - a;
-    let k2 = c - a;
-    let k3 = a - b - c + d;
-    let value = a + k1 * w.x + k2 * w.y + k3 * w.x * w.y;
-    let gradient = dw * vec2<f32>(k1 + k3 * w.y, k2 + k3 * w.x);
-    return vec3<f32>(value, gradient);
-}
-
-fn surface_noise(p: vec2<f32>) -> f32 {
-    return surface_noise_grad(p).x;
-}
-
 // Octave clamping, not an exact integral of the complete shader. A noise cell
 // keeps full contrast down to about three pixels across and reaches its
 // statistical mean near one pixel. The old 5-to-2 pixel window erased the 5 cm
 // lattice a few metres out, flattening nearby walls and floors. Fixed
 // wavelengths never change with camera distance.
 fn surface_detail_weight(footprint_in_cells: f32) -> f32 {
-    return 1.0 - smoothstep(0.30, 0.90, max(footprint_in_cells, 0.0));
+    if SKIP_MATERIALS { return 0.0; }
+    // Opt-in cheap far detail: the same smooth fade, ended at half the footprint.
+    let lo = 0.30;
+    let hi = 0.90;
+    return 1.0 - smoothstep(lo, hi, max(footprint_in_cells, 0.0));
+}
+
+const GLOAMING_MOSS: u32 = 272u;
+const GLOAMING_LOG: u32 = 273u;
+const GLOAMING_LEAVES: u32 = 274u;
+
+// RGB is the material modulation, alpha is the moss's sparse foxfire.
+fn gloaming_finish(block: u32, p: vec3<f32>, n: vec3<f32>, fp: f32) -> vec4<f32> {
+    if block == GLOAMING_LOG {
+        let end_grain = abs(n.y) > 0.5;
+        let uv = select(vec2<f32>(p.x + p.z, p.y), p.xz, end_grain);
+        let pitch = select(vec2<f32>(5.0, 0.28), vec2<f32>(3.8), end_grain);
+        let grain = surface_noise_filtered(uv * pitch, fp * pitch.x);
+        let ribs = surface_noise_filtered(uv * pitch * 0.22 + vec2<f32>(31.0, 7.0), fp * pitch.x * 0.22);
+        let tint = mix(vec3<f32>(0.48, 0.60, 0.80), vec3<f32>(1.36, 1.09, 0.95), ribs);
+        return vec4<f32>(tint * mix(0.66, 1.31, grain), 0.0);
+    }
+    if block == GLOAMING_LEAVES {
+        let crown = vec2<f32>(p.x + 0.53 * p.y, p.z - 0.43 * p.y);
+        let clusters = surface_noise_filtered(crown * 0.42, fp * 0.42);
+        let leaflets = surface_noise_filtered(crown * 5.4 + vec2<f32>(9.1, 3.3), fp * 5.4);
+        let color = mix(vec3<f32>(0.69, 0.69, 1.06), vec3<f32>(1.44, 1.31, 0.99), clusters);
+        return vec4<f32>(color * mix(0.75, 1.24, leaflets), 0.0);
+    }
+    let moss = surface_noise_filtered(p.xz * 0.74, fp * 0.74);
+    let turf = mix(vec3<f32>(0.58, 0.82, 1.13), vec3<f32>(0.91, 1.29, 1.22), moss);
+    let specks = surface_noise_filtered(p.xz * 7.0 + vec2<f32>(25.0, 11.0), fp * 7.0);
+    let glow = smoothstep(0.71, 0.91, specks) * smoothstep(0.64, 0.82, moss) * max(n.y, 0.0);
+    return vec4<f32>(turf, glow);
+}
+
+fn highfold_strata(p: vec3<f32>, n: vec3<f32>, fp: f32) -> vec3<f32> {
+    // Continuous sediment layers wrap around each island and filter out at
+    // distance. Fracture-scale variation breaks up the horizontal bands.
+    let sediment = surface_noise_filtered(p.xz * 0.073, fp * 0.073);
+    let altitude = p.y + sediment * 3.4;
+    let band = sin(altitude * 1.9) * surface_detail_weight(fp * 0.61);
+    let mineral = surface_noise_filtered(vec2<f32>((p.x + p.z) * 0.13, altitude * 0.48), fp * 0.48);
+    let color = mix(vec3<f32>(0.66, 0.80, 1.04), vec3<f32>(1.33, 1.15, 0.93),
+        clamp(0.5 + 0.23 * band + 0.41 * (mineral - 0.5), 0.0, 1.0));
+    return mix(color, vec3<f32>(1.0), smoothstep(0.24, 0.88, abs(n.y)));
 }
 
 // Box-filtered periodic mortar. Its integral retains thin-joint coverage
@@ -1577,33 +2209,6 @@ fn surface_periodic_band(coordinate: f32, period: f32, width: f32, footprint: f3
     let a = floor(lo / period) * width + min(fract(lo / period) * period, width);
     let b = floor(hi / period) * width + min(fract(hi / period) * period, width);
     return clamp((b - a) / span, 0.0, 1.0);
-}
-
-// Leaf clump value at one lattice scale, mean near 1. `t` is in lattice cells.
-fn leaf_clump_value(t: vec2<f32>, pine: f32, salt: f32) -> f32 {
-    let tex = floor(t);
-    let cell = floor(t / 3.0);
-    let id = surface_hash(cell + vec2<f32>(41.0, -13.0 + salt));
-    let centre = cell * 3.0 + vec2<f32>(1.5) + (vec2<f32>(
-        surface_hash(cell + vec2<f32>(7.0, 3.0 + salt)),
-        surface_hash(cell + vec2<f32>(-2.0, 29.0 + salt))) - 0.5) * 1.4;
-    let d = length((tex + 0.5 - centre) * vec2<f32>(1.0, 1.25));
-    let gap = step(1.75 - pine * 0.35, d) * step(0.22, id);
-    let rim = step(0.0, tex.y + 0.5 - centre.y) * step(0.8, d) * (1.0 - gap);
-    var v = 0.90 + surface_hash(tex + vec2<f32>(5.0, 17.0 + salt)) * 0.12 + (id - 0.5) * 0.16;
-    v = mix(v, 0.46, gap);
-    v = mix(v, v * 1.14, rim);
-    return v / 0.93;
-}
-
-// Whether a leaf lattice layer is drawn at this texel. Hand-over between layers
-// is an ordered grid, not a blend: each lattice cell switches whole at its
-// world-anchored Bayer threshold (like the chunk arrival dither), so crowns never
-// pass through a blurred mean. The window holds until a cell nears one screen
-// pixel (2.2 -> 1.05 px per cell); `offset` decorrelates the layers' grids.
-fn leaf_layer_on(t: vec2<f32>, footprint_in_cells: f32, offset: vec2<f32>) -> bool {
-    let weight = 1.0 - smoothstep(0.45, 0.95, footprint_in_cells);
-    return terrain_bayer4(floor(t) + offset) < weight;
 }
 
 fn surface_noise_filtered(p: vec2<f32>, footprint_in_cells: f32) -> f32 {
@@ -1702,6 +2307,46 @@ fn horizon_detail_lod(footprint_m: f32) -> f32 {
     return log2(max(footprint_m * 1.5, 1e-3) / horizon_detail_params.w);
 }
 
+// Trace incoming energy across progressively larger bands of the cached bed.
+// Accumulated openness prevents open water beyond a bank from counting as
+// fetch. Swell also loses energy crossing submerged bars before the beach.
+fn water_upwind_fetch(p: vec3<f32>, heading: vec2<f32>, reach: f32, swell: bool) -> f32 {
+    var transmission = 1.0;
+    var fetch = 0.0;
+    var previous = 0.0;
+    for (var i = 0u; i < 4u; i += 1u) {
+        let distance = reach * exp2(f32(i) - 3.0);
+        let sample_pos = p.xz - heading * distance;
+        let bed = horizon_detail_sample(sample_pos, horizon_detail_lod(distance * 0.26));
+        let depth = p.y - bed.value.x;
+        let clearance = select(smoothstep(-0.45, 0.55, depth), smoothstep(-0.4, 2.7, depth), swell);
+        transmission *= mix(1.0, clearance, bed.weight);
+        fetch += (distance - previous) * transmission;
+        previous = distance;
+        if transmission < 0.01 { break; }
+    }
+    return clamp(fetch / reach, 0.0, 1.0);
+}
+
+fn water_terrain_exposure(p: vec3<f32>, depth: f32, marine: f32) -> vec2<f32> {
+    let wind = local_surface_wind();
+    let wind_speed = length(wind);
+    var chop = 1.0;
+    if wind_speed > 0.01 {
+        let heading = wind / wind_speed;
+        let range = mix(128.0, 320.0, marine);
+        let fetch = water_upwind_fetch(p, heading, range, false);
+        chop = mix(0.075, 1.0, sqrt(fetch));
+    }
+    var swell = 1.0;
+    if marine > 0.0 && depth < 40.0 {
+        let fetch = water_upwind_fetch(p, OCEAN_SWELL_DIRECTION, 640.0, true);
+        swell = mix(0.13, 1.0, sqrt(fetch));
+        swell = mix(swell, 1.0, smoothstep(18.0, 40.0, depth));
+    }
+    return vec2<f32>(chop, swell);
+}
+
 fn horizon_detail_normal(value: vec4<f32>) -> vec3<f32> {
     let xz = value.yz;
     return normalize(vec3<f32>(xz.x, sqrt(max(1.0 - dot(xz, xz), 0.0)), xz.y));
@@ -1771,7 +2416,8 @@ fn surface_relief(
     footprint_m: f32,
     strength: f32,
 ) -> vec3<f32> {
-    let drift = vec2<f32>(world_m.y * 0.37, -world_m.y * 0.29);
+    let drift_rate = vec2<f32>(0.37, -0.29);
+    let drift = world_m.y * drift_rate;
     let coarse = surface_noise_grad_filtered(
         world_m.xz / 0.58 + drift,
         footprint_m / 0.58,
@@ -1781,7 +2427,8 @@ fn surface_relief(
         footprint_m / 0.17,
     );
     let gradient2 = coarse.yz * 0.060 + fine.yz * 0.012;
-    let gradient = vec3<f32>(gradient2.x, 0.0, gradient2.y);
+    let gy = dot(coarse.yz * 0.060, drift_rate * 0.58) - dot(fine.yz * 0.012, drift_rate * (1.6 * 0.17));
+    let gradient = vec3<f32>(gradient2.x, gy, gradient2.y);
     let tangent_gradient = gradient - n * dot(n, gradient);
     return terrain_safe_unit3(n - tangent_gradient * strength, n);
 }
@@ -1829,9 +2476,9 @@ fn natural_face_uv(q: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
 // on their parent cell, which is what turns per-texel noise into readable
 // forms. Tunables (in texels): GRASS_TUFT_TEXELS, SOIL_CLOD_TEXELS,
 // GRAVEL_STONE_TEXELS, ROCK_PLANE_TEXELS.
-const GRASS_TUFT_TEXELS: f32 = 4.0;
+const GRASS_TUFT_TEXELS: f32 = 6.0;
 const SOIL_CLOD_TEXELS: f32 = 4.0;
-const GRAVEL_STONE_TEXELS: f32 = 3.0;
+const GRAVEL_STONE_TEXELS: f32 = 5.0;
 const ROCK_PLANE_TEXELS: f32 = 9.0;
 // Shallowest turf fringe on a grass block side, in texels from the block top.
 // Each column adds 0-4 more, and a few drop 3 further. About 0.55 of a
@@ -1905,9 +2552,12 @@ fn gravel_surface(base: vec3<f32>, q: vec3<f32>, normal: vec3<f32>, fp: f32) -> 
     // Quiet mineral washes carry the bank; individual pebbles are subordinate.
     // This is pigment variation, not a second shoreline/sediment simulation.
     let wash = surface_noise_filtered(q.xz / 18.0 + q.y * vec2<f32>(0.017, 0.023), fp * 0.07);
-    let mineral = mix(base * vec3<f32>(0.84, 0.86, 0.82), vec3<f32>(0.16, 0.145, 0.105),
-        0.20 + wash * 0.25);
-    let mean = mineral * 0.80;
+    // Scree and bar gravel are broken from the rock beside them, so the bank
+    // keeps nearly the parent rock's value; the old 0.2-0.45 pull to dark umber
+    // and two further darkenings left gravel a third of the stone's albedo.
+    let mineral = mix(base * vec3<f32>(0.96, 0.97, 0.94), vec3<f32>(0.20, 0.185, 0.15),
+        0.08 + wash * 0.14);
+    let mean = mineral * 0.92;
     if shape_w <= 0.0 { return mean; }
     let c = shape_cells(t, GRAVEL_STONE_TEXELS, vec2<f32>(211.0, -67.0));
     let texel_w = surface_detail_weight(fp * PIXEL_RES);
@@ -1927,10 +2577,10 @@ fn gravel_surface(base: vec3<f32>, q: vec3<f32>, normal: vec3<f32>, fp: f32) -> 
     // fines. Actual surface normals carry most of the directional lighting;
     // the painted value step is subordinate to the terrain's larger forms.
     let lit = dot(off / radius, vec2<f32>(-0.6, 0.8));
-    let value = (0.82 + fract(c.id * 5.3) * 0.22) * (1.0 + lit * 0.10);
-    let fines = mineral * (0.68 + fleck * 0.05);
+    let value = (0.86 + fract(c.id * 5.3) * 0.20) * (1.0 + lit * 0.24 * texel_w);
+    let fines = mineral * (0.80 + fleck * 0.04);
     let crevice = step(reach, 1.55) * (1.0 - stone);
-    let detailed = mix(fines * (1.0 - crevice * 0.10), mineral * mix(vec3<f32>(1.0), tone, 0.55) * (value + fleck * 0.04), stone);
+    let detailed = mix(fines * (1.0 - crevice * 0.12), mineral * mix(vec3<f32>(1.0), tone, 0.55) * (value + fleck * 0.04), stone);
     natural_tilt = natural_tilt_from(normal, -c.to_seed / max(radius, 1.0) * 0.16 * stone * shape_w);
     // Water-worn pebbles are smoother and glint; the fines between them are dry and matte.
     let pebble_finish = vec3<f32>(0.58 + fract(c.id * 3.1) * 0.14, 1.35, 0.0);
@@ -1947,18 +2597,24 @@ fn soil_surface(earth: vec3<f32>, q: vec3<f32>, normal: vec3<f32>, fp: f32) -> v
     let c = shape_cells(t, SOIL_CLOD_TEXELS, vec2<f32>(13.0, 71.0));
     let texel_w = surface_detail_weight(fp * PIXEL_RES);
     let grain = (surface_hash(floor(t) + vec2<f32>(9.0, -3.0)) - 0.5) * texel_w;
-    var col = earth * (0.84 + c.id * 0.30 + grain * 0.07);
+    // Damp dark passages and dry pale ones a couple of metres across carry the
+    // ground; a flat random value per clod read as camouflage.
+    let drift = surface_noise_filtered(q.xz / 2.3 + q.y * vec2<f32>(0.31, 0.17) + vec2<f32>(41.0, -9.0), fp / 2.3);
+    let ground = earth * mix(vec3<f32>(0.78, 0.76, 0.79), vec3<f32>(1.13, 1.10, 1.02), smoothstep(0.28, 0.74, drift));
+    // Each clod is a small rounded form: lit on one shoulder, shaded on the other.
+    let shoulder = clamp(dot(c.to_seed, vec2<f32>(-0.6, 0.8)) / SOIL_CLOD_TEXELS, -0.5, 0.5);
+    var col = ground * (0.92 + c.id * 0.13 + grain * 0.06) * (1.0 + shoulder * 0.26 * texel_w);
     // Seams between clods, broken so they never outline every clod.
     let seam = step(c.d2 - c.d1, 0.6) * step(0.45, surface_hash(floor(t / 2.0) + vec2<f32>(5.0, 17.0))) * texel_w;
-    col *= 1.0 - seam * 0.20;
+    col *= 1.0 - seam * 0.26;
     // Pebbles sit a step paler than their soil; a fixed grey read as white
     // specks across every dirt bank and beach terrace.
     let pebble = step(0.95, c.id) * step(c.d1, 1.7);
-    let pebble_tone = mix(earth * 1.45, vec3<f32>(0.42, 0.40, 0.37), 0.35);
+    let pebble_tone = mix(ground * 1.40, vec3<f32>(0.42, 0.40, 0.37), 0.35);
     col = mix(col, pebble_tone * (0.92 + grain * 0.1), pebble);
     natural_tilt = natural_tilt_from(normal,
         -c.to_seed / SOIL_CLOD_TEXELS * mix(0.16, 0.34, pebble) * (1.0 - seam) * shape_w);
-    return mix(earth, col, shape_w);
+    return mix(ground, col, shape_w);
 }
 
 // Rock: broad mineral planes ~45 cm across, each tilted a little so it catches
@@ -2019,41 +2675,85 @@ fn rock_surface(rock: vec3<f32>, q: vec3<f32>, normal: vec3<f32>, fp: f32) -> ve
     return mix(rock, col, shape_w);
 }
 
-// Grass top: short blade tufts on a quieter matted floor. Each tuft is 3-6
-// texels across with a lean direction: texels on the lean side are lit tips,
-// the far side is the root, and texels just behind it fall in its shade.
-// `turf` is the field colour already carrying climate and broad patchiness.
+// Grass top. `turf` is the field colour already carrying climate, moisture and
+// broad patchiness; this function only adds structure around it, and every
+// layer is centred on 1.0 so the eye still averages to `turf` at any distance.
+// Three scales, each faded by its own footprint before it can alias:
+//   tussocks: half-metre and metre-and-a-half clumps, soft, to the horizon;
+//   tufts:    GRASS_TUFT_TEXELS shape cells, a lit crown leaning one way over
+//             a shaded base;
+//   blades:   one-texel strokes along the tuft's lean, only while a texel
+//             spans a few pixels. Below that they read as static, not grass.
 // Blossoms are meshed above the soil by the support-owned ground-detail pass.
-fn grass_top(turf: vec3<f32>, q: vec3<f32>, fp: f32, dry: f32) -> vec3<f32> {
-    let t = q.xz * PIXEL_RES;
-    let shape_w = surface_detail_weight(fp * PIXEL_RES / GRASS_TUFT_TEXELS);
-    if shape_w <= 0.0 { return turf * 0.90; }
+struct GrassTuft {
+    crown: f32,       // 1 at the tuft centre, 0 at its rim and outside it
+    lean: vec2<f32>,  // lean direction in the texel plane
+    side: f32,        // -1 on the shaded side of the tuft, +1 on the lit side
+    blade: f32,       // 1 on a blade texel
+    rise: f32,        // 0 at a blade's root, 1 at its tip
+}
+
+fn grass_tuft(t: vec2<f32>) -> GrassTuft {
     let c = shape_cells(t, GRASS_TUFT_TEXELS, vec2<f32>(31.0, -17.0));
-    let texel_w = surface_detail_weight(fp * PIXEL_RES);
-    let a = c.id * 6.2831853;
+    // Eight lean directions: a blade is a straight run of texels, and
+    // off-axis runs break into stair-steps that read as noise.
+    let a = floor(c.id * 8.0) * 0.7853982;
     let lean = vec2<f32>(cos(a), sin(a));
-    let r = 1.3 + fract(c.id * 7.31) * 1.4;
+    let r = 2.6 + fract(c.id * 7.31) * 1.8;
+    let crown = saturate1(1.0 - (c.d1 * c.d1) / (r * r));
     let along = dot(c.to_seed, lean);
     let across = dot(c.to_seed, vec2<f32>(-lean.y, lean.x));
-    let edge_width = max(fp * PIXEL_RES, 0.65);
-    let in_tuft = 1.0 - smoothstep(r - edge_width, r + edge_width, c.d1);
-    // Blade columns inside a tuft: a run of texels across the lean is on.
-    let blade = mix(0.68, step(0.32, surface_hash(vec2<f32>(floor(across + 0.5), c.id * 977.0))), texel_w);
-    let rise = saturate1(along / r * 0.5 + 0.5);
-    let quiet = (surface_hash(floor(t) + vec2<f32>(-13.0, 29.0)) - 0.5) * texel_w;
-    var value = 0.87 + quiet * 0.018;
-    // Variation is pigment/root occlusion, not a painted directional highlight.
-    // Live direct and local lights illuminate the material-shaped normal below.
-    value = mix(value, mix(0.89, 0.98, blade), in_tuft);
-    // Separate connected roots and blades around the existing distant tone.
-    // More independent texel noise would sharpen grain, not the tuft shapes.
-    value = 0.90 + (value - 0.90) * 1.55;
-    var col = turf * value;
-    let dry_tip = dry * in_tuft * blade * smoothstep(0.45, 0.75, rise);
-    col = mix(col, turf * vec3<f32>(1.20, 1.10, 0.62), dry_tip * 0.75);
-    // Flowers are supported mesh geometry; never bright confetti on flat soil.
-    natural_tilt = vec3<f32>(lean.x, 0.0, lean.y) * 0.05 * in_tuft * shape_w;
-    return mix(turf * 0.90, col, shape_w);
+    let side = clamp(along / r, -1.0, 1.0);
+    // About two columns in three across the lean carry a blade of its own
+    // length; the rest show the tuft body between strokes.
+    let column = vec2<f32>(floor(across + 0.5), c.id * 977.0);
+    let has_blade = step(0.34, surface_hash(column));
+    let reach = (0.35 + surface_hash(column + vec2<f32>(5.0, 19.0)) * 0.65) * r;
+    let on_blade = has_blade * step(-r * 0.6, along) * step(along, reach) * step(0.05, crown);
+    let rise = saturate1((along + r * 0.6) / max(reach + r * 0.6, 1.0));
+    return GrassTuft(crown, lean, side, on_blade, rise);
+}
+
+fn grass_top(turf: vec3<f32>, q: vec3<f32>, fp: f32, dry: f32, p_m: vec2<f32>) -> vec3<f32> {
+    // Tussocks: two soft octaves in metres, filtered by footprint, so far
+    // fields settle to the meadow tone instead of shimmering.
+    let tus = (surface_noise_filtered(p_m / 0.55 + vec2<f32>(11.0, -5.0), fp / 0.55) - 0.5) * 0.6
+        + (surface_noise_filtered(p_m / 1.60 + vec2<f32>(-29.0, 17.0), fp / 1.60) - 0.5) * 0.4;
+    // Raised clumps catch light and lean warm; hollows are cooler and deeper.
+    var value = 1.0 + tus * 0.42;
+    var hue = vec3<f32>(1.0 + tus * 0.10, 1.0 + tus * 0.03, 1.0 - tus * 0.16);
+    // Sward drift: a lawn is not one green. Over several metres it wanders
+    // between sunny yellow-green and deep cool green, in broad soft masses
+    // that hold to the horizon, so the field has colour shapes larger than a
+    // block. Mean-centred like every other layer.
+    let drift = (surface_noise_filtered(p_m / 4.3 + vec2<f32>(53.0, 7.0), fp / 4.3) - 0.5) * 0.6
+        + (surface_noise_filtered(p_m / 11.0 + vec2<f32>(-13.0, 41.0), fp / 11.0) - 0.5) * 0.4;
+    value += drift * 0.46;
+    hue *= vec3<f32>(1.0 + drift * 0.30, 1.0 + drift * 0.06, 1.0 - drift * 0.34);
+    let shape_w = surface_detail_weight(fp * PIXEL_RES / GRASS_TUFT_TEXELS);
+    var tilt = vec2<f32>(0.0);
+    var tip = 0.0;
+    if shape_w > 0.0 {
+        let g = grass_tuft(q.xz * PIXEL_RES);
+        // Crown over base. The 0.45 offset is about the mean crown over a cell,
+        // so the tuft pattern brightens and darkens about the field, not below it.
+        let tuft = (g.crown - 0.45) * 0.40 + g.side * g.crown * 0.13;
+        // Blades fade in only once a texel spans about three pixels.
+        let blade_w = surface_detail_weight(fp * PIXEL_RES * 2.5) * shape_w;
+        let blade = g.blade * ((g.rise - 0.35) * 0.46) - (1.0 - g.blade) * g.crown * 0.12;
+        value += tuft * shape_w + blade * blade_w;
+        tip = g.blade * smoothstep(0.55, 1.0, g.rise) * blade_w;
+        tilt = g.lean * g.crown * mix(0.05, 0.10, blade_w) * shape_w;
+    }
+    // Tips go a touch yellower; dry grass straws at the tips and on crowns.
+    hue *= mix(vec3<f32>(1.0), vec3<f32>(1.05, 1.03, 0.86), tip);
+    let straw = dry * saturate1(tip + smoothstep(0.0, 0.3, tus) * 0.5);
+    // Meadow green is muted in nature: pull a fifth of the way to grey so the
+    // field never reads as lime paint, then apply the structure.
+    let field = mix(vec3<f32>(dot(turf, vec3<f32>(0.2126, 0.7152, 0.0722))), turf, 0.80) * mix(vec3<f32>(0.66, 0.82, 0.70), vec3<f32>(0.86, 0.92, 0.80), saturate1(dry * dry));
+    let col = field * hue * max(value, 0.55);
+    natural_tilt = vec3<f32>(tilt.x, 0.0, tilt.y);
+    return mix(col, col * vec3<f32>(1.22, 1.08, 0.64), straw * 0.6);
 }
 
 // Grass block side: soil with an irregular turf fringe 7-14 texels deep along
@@ -2063,11 +2763,16 @@ fn grass_top(turf: vec3<f32>, q: vec3<f32>, fp: f32, dry: f32) -> vec3<f32> {
 fn grass_side(soil_col: vec3<f32>, turf: vec3<f32>, p: vec3<f32>, q: vec3<f32>, normal: vec3<f32>, fp: f32) -> vec3<f32> {
     if normal.y < -0.5 { return soil_col; }
     let scale = cam.world_params.x;
-    let top_m = (floor(p.y) + 1.0) * scale;
+    // The pixel row along a side face's top edge interpolates to about one
+    // pixel past the block top; floor(p.y) then picked the block above and
+    // painted its bottom soil row as a pale seam under every turf edge. Bias
+    // the block lookup down by up to 1.5 pixels so that row keeps its own turf.
+    let block_y = floor(p.y - min(1.5 * fp / max(scale, 1e-4), 0.05));
+    let top_m = (block_y + 1.0) * scale;
     let row = floor(max(top_m - q.y, 0.0) * PIXEL_RES);
     let col_i = floor(natural_face_uv(q, normal).x * PIXEL_RES);
-    var depth = GRASS_FRINGE_TEXELS + floor(surface_hash(vec2<f32>(floor(col_i / 2.0), floor(p.y)) + vec2<f32>(7.0, 3.0)) * 5.0);
-    depth += step(0.86, surface_hash(vec2<f32>(col_i, floor(p.y)) + vec2<f32>(-29.0, 11.0))) * 3.0;
+    var depth = GRASS_FRINGE_TEXELS + floor(surface_hash(vec2<f32>(floor(col_i / 2.0), block_y) + vec2<f32>(7.0, 3.0)) * 5.0);
+    depth += step(0.86, surface_hash(vec2<f32>(col_i, block_y) + vec2<f32>(-29.0, 11.0))) * 3.0;
     let texel_w = surface_detail_weight(fp * PIXEL_RES);
     let fringe = step(row, depth - 0.5);
     let lip = step(depth - 1.5, row) * fringe;
@@ -2076,15 +2781,24 @@ fn grass_side(soil_col: vec3<f32>, turf: vec3<f32>, p: vec3<f32>, q: vec3<f32>, 
     // Soil texels: grain, 2x2 pebbles and clods, and the turf lip's shadow
     // on the first soil rows. Mean stays near the soil colour.
     let clod_cell = floor(vec2<f32>(col_i, row) / 2.0);
-    let clod = surface_hash(clod_cell + vec2<f32>(13.0, floor(p.y) * 7.0));
+    let clod = surface_hash(clod_cell + vec2<f32>(13.0, block_y * 7.0));
     let pebble = step(0.91, clod);
     let dark_clod = step(clod, 0.07);
     var soil_v = 0.91 + surface_hash(vec2<f32>(col_i, row) + vec2<f32>(3.0, -71.0)) * 0.16;
-    soil_v *= 1.0 - step(depth - 0.5, row) * step(row, depth + 1.5) * 0.22;
+    soil_v *= 1.0 - step(depth - 0.5, row) * step(row, depth + 2.5) * 0.34;
     var soil_tex = soil_col * soil_v;
     soil_tex = mix(soil_tex, mix(soil_col, vec3<f32>(dot(soil_col, vec3<f32>(0.33))), 0.55) * 1.28, pebble);
     soil_tex = mix(soil_tex, soil_col * vec3<f32>(0.66, 0.60, 0.56), dark_clod);
-    var col = mix(soil_tex, turf * (0.90 + surface_hash(vec2<f32>(col_i, row)) * 0.12) * (1.0 - lip * 0.18), fringe);
+    // Hanging blades: each two-texel column is one strand with its own tone,
+    // lit where it bends over the block edge and darker toward its tip, so
+    // the fringe reads as grass falling over soil, not a painted band.
+    let strand = surface_hash(vec2<f32>(floor(col_i / 2.0), block_y * 3.0) + vec2<f32>(17.0, 59.0));
+    let hang = saturate1(row / max(depth - 1.0, 1.0));
+    let side_field = mix(vec3<f32>(dot(turf, vec3<f32>(0.2126, 0.7152, 0.0722))), turf, 0.80) * vec3<f32>(0.70, 0.84, 0.72);
+    let blade_tone = mix(1.16, 0.70, hang) * (0.84 + strand * 0.30)
+        * (0.95 + surface_hash(vec2<f32>(col_i, row)) * 0.10);
+    let blade_hue = mix(vec3<f32>(1.06, 1.03, 0.84), vec3<f32>(0.94, 1.0, 1.06), hang);
+    var col = mix(soil_tex, side_field * blade_hue * blade_tone, fringe);
     col = mix(col, soil_col * vec3<f32>(0.72, 0.66, 0.60), root * (1.0 - fringe));
     // Keep the fringe's mean coverage (about 11 of 20 rows) when texels blur.
     let mean = mix(soil_col, turf, clamp(0.55 / scale, 0.0, 1.0));
@@ -2094,6 +2808,203 @@ fn grass_side(soil_col: vec3<f32>, turf: vec3<f32>, p: vec3<f32>, q: vec3<f32>, 
 
 // Keep the overhead pattern on gentle terrain. Blend in vertical projections
 // on steep faces, where an XZ sample can smear up the whole cliff.
+// Sublime distance, after John Martin. Far ground is modelled, not flat: flutes
+// run down the steep faces, broad buttresses divide them and bedding shows on
+// the cliffs. Each band fades before the pixel footprint reaches it, so the
+// forms never shimmer, and the result is one continuous function of world
+// position across resident terrain and the distant mesh.
+// Structural height of the bedding in metres: constant along a bed. Beds were
+// laid level and then folded, so strata dip across a mountain (typically 25
+// degrees) instead of following its contours. Repeats `geo::strata::fold` of
+// the world generator constant for constant; change both together.
+fn bedding_height(p: vec3<f32>) -> f32 {
+    return p.y + 240.0 * sin(p.x / 610.0 + 1.3 * sin(p.z / 940.0))
+        + 80.0 * sin(p.z / 270.0 + p.x / 390.0 + 2.0)
+        + 14.0 * sin(p.x / 61.0 - p.z / 83.0);
+}
+
+// Beds along a structural height, as `geo::strata::bed` lays them. x is the
+// formation's resistance, 0 for a dark recessive unit and 1 for a pale massive
+// one; y is 1 on the thin parting between two beds. Thickness is uneven
+// because the height is stretched along itself: formations run 4 to 32 m.
+fn bedding_bands(s: f32, fp_m: f32) -> vec2<f32> {
+    let t = s + 8.0 * sin(s / 19.0) + 3.0 * sin(s / 7.3 + 1.7);
+    let f = t / 17.0;
+    let unit = floor(f);
+    let edge = clamp(fp_m / 17.0, 0.10, 0.5);
+    let value = mix(fract(unit * 0.618034 + 0.31), fract((unit + 1.0) * 0.618034 + 0.31),
+        smoothstep(1.0 - edge, 1.0, f - unit));
+    // A recessive parting takes the edge of some beds, soft-edged.
+    let b = t / 6.0;
+    let contact = floor(b + 0.5);
+    let d = abs(b - contact);
+    let soft = max(fp_m / 6.0, 0.08);
+    let parting = (1.0 - smoothstep(0.13, 0.13 + soft, d))
+        * step(0.42, fract(contact * 0.754878 + 0.11));
+    return vec2<f32>(value, parting * (1.0 - smoothstep(2.0, 7.0, fp_m)));
+}
+
+// `s` is `bedding_height` at the shaded point; the ledges follow it.
+fn martin_relief_height(p: vec3<f32>, slope: f32, fp_m: f32, s: f32) -> f32 {
+    let w_flute = 1.0 - smoothstep(14.0, 48.0, fp_m);
+    let w_buttress = 1.0 - smoothstep(50.0, 170.0, fp_m);
+    let w_bed = 1.0 - smoothstep(2.5, 9.0, fp_m);
+    let a = mood_noise3(p * vec3<f32>(1.0 / 58.0, 1.0 / 300.0, 1.0 / 58.0));
+    let b = mood_noise3(p * vec3<f32>(1.0 / 210.0, 1.0 / 620.0, 1.0 / 210.0) + vec3<f32>(17.3, 4.1, 9.7));
+    let flute = 1.0 - abs(2.0 * a - 1.0);
+    let buttress = 1.0 - abs(2.0 * b - 1.0);
+    let steep = smoothstep(0.30, 0.75, slope);
+    let bed = 0.5 + 0.5 * sin(s / 7.5 + b * 6.0 + a * 2.5);
+    return slope * (flute * flute * 0.55 * w_flute + buttress * 1.0 * w_buttress)
+        + steep * bed * 0.16 * w_bed;
+}
+
+// The ground under trees, after forest-floor photographs: nothing there is
+// lawn. Shed leaves or needles lie in overlapping pieces a few texels across,
+// darker in the gaps between them; twigs lie over the litter; moss gathers in
+// cushions where it is damp. Broadleaf woods are russet and ochre, conifer
+// woods a rust needle duff with far more moss, rainforest a dark wet mould
+// with large pale leaves on it. `canopy` is the crown cover overhead, so the
+// floor changes at the drip line and open glades keep their grass.
+fn forest_floor(turf: vec3<f32>, p: vec3<f32>, fp: f32, canopy: f32, climate: vec2<f32>) -> vec3<f32> {
+    let heat = climate.x;
+    let wet = climate.y;
+    let needle = 1.0 - smoothstep(0.27, 0.40, heat);
+    let rain = smoothstep(0.52, 0.60, heat) * smoothstep(0.62, 0.78, wet) * (1.0 - needle);
+    let spread = surface_noise_filtered(p.xz / 3.4 + vec2<f32>(19.0, -43.0), fp / 3.4) * 0.62
+        + surface_noise_filtered(p.xz / 0.85 + vec2<f32>(-7.0, 27.0), fp / 0.85) * 0.38;
+    let cover = canopy * smoothstep(0.24, 0.50, spread + canopy * 0.30);
+    var dark = mix(vec3<f32>(0.058, 0.036, 0.020), vec3<f32>(0.050, 0.030, 0.019), needle);
+    var mid = mix(vec3<f32>(0.150, 0.082, 0.034), vec3<f32>(0.118, 0.058, 0.028), needle);
+    var pale = mix(vec3<f32>(0.265, 0.180, 0.062), vec3<f32>(0.170, 0.090, 0.040), needle);
+    dark = mix(dark, vec3<f32>(0.030, 0.021, 0.015), rain);
+    mid = mix(mid, vec3<f32>(0.075, 0.046, 0.026), rain);
+    pale = mix(pale, vec3<f32>(0.190, 0.150, 0.070), rain);
+    // Mild, moist coast woods: the floor under redwoods is a deep red duff of
+    // shed sprays, not brown leaves, with carpets of sorrel on it.
+    let mild = smoothstep(0.38, 0.42, heat) * (1.0 - smoothstep(0.47, 0.50, heat));
+    let redwood = mild * smoothstep(0.50, 0.58, wet) * (1.0 - smoothstep(0.70, 0.76, wet));
+    // Cool and saturated: cloud forest and wet karst, where moss takes
+    // everything and what litter shows is black and sodden.
+    let cloud_wood = (1.0 - needle) * smoothstep(0.72, 0.80, wet) * (1.0 - smoothstep(0.46, 0.52, heat));
+    dark = mix(dark, vec3<f32>(0.060, 0.024, 0.015), redwood);
+    mid = mix(mid, vec3<f32>(0.172, 0.060, 0.028), redwood);
+    pale = mix(pale, vec3<f32>(0.270, 0.105, 0.045), redwood);
+    dark = mix(dark, vec3<f32>(0.022, 0.018, 0.014), cloud_wood);
+    mid = mix(mid, vec3<f32>(0.058, 0.040, 0.024), cloud_wood);
+    pale = mix(pale, vec3<f32>(0.120, 0.095, 0.050), cloud_wood);
+    var litter = mix(dark, mid, 0.55);
+    let shape_w = surface_detail_weight(fp * PIXEL_RES / 4.0);
+    if shape_w > 0.0 {
+        let texel_w = surface_detail_weight(fp * PIXEL_RES);
+        let t = p.xz * PIXEL_RES;
+        // Leaves are larger in the rainforest; needles lie as short strokes.
+        // A real leaf is one or two texels here, so the litter is a fine
+        // broken crumb of many tones. Four-texel pieces read as paving.
+        let size = mix(mix(mix(2.2, 1.5, needle), 3.4, rain), 1.6, redwood);
+        let c = shape_cells(t, size, vec2<f32>(87.0, 13.0));
+        let tone = fract(c.id * 7.13);
+        var piece = mix(dark, mid, smoothstep(0.10, 0.52, tone));
+        piece = mix(piece, pale, smoothstep(0.80, 0.90, tone));
+        // Litter lies in drifts: deep and pale and dry where it has blown
+        // together, thin and dark and damp over the roots between.
+        let drift = surface_noise_filtered(p.xz / 1.15 + vec2<f32>(-61.0, 23.0), fp / 1.15) * 0.60
+            + surface_noise_filtered(p.xz / 0.31 + vec2<f32>(15.0, 88.0), fp / 0.31) * 0.40;
+        let heap = smoothstep(0.34, 0.68, drift);
+        piece *= mix(vec3<f32>(0.58, 0.60, 0.66), vec3<f32>(1.26, 1.17, 1.00), heap);
+        // The gap where two pieces meet is the damp shadow underneath.
+        let gap = (1.0 - smoothstep(0.20, 0.75, c.d2 - c.d1)) * texel_w * mix(1.0, 0.45, heap);
+        // Broken, so leaves overlap in places instead of each being outlined.
+        let broken = step(0.42, surface_hash(floor(t / 3.0) + vec2<f32>(9.0, 77.0)));
+        piece = mix(piece, dark * 0.78, gap * 0.50 * broken);
+        // A midrib of one texel on the larger pale leaves.
+        let a = floor(c.id * 8.0) * 0.7853982;
+        let rib = step(abs(dot(c.to_seed, vec2<f32>(-sin(a), cos(a)))), 0.5) * step(0.86, tone) * step(3.0, size) * texel_w;
+        // Scattered whole leaves lie on top of the crumb, each a small pointed
+        // oval in one fresh tone with a darker edge under its lifted side.
+        let top = shape_cells(t, mix(7.0, 9.0, rain), vec2<f32>(41.0, -73.0));
+        let la = top.id * 6.2831853;
+        let ld = vec2<f32>(cos(la), sin(la));
+        let lx = dot(top.to_seed, ld);
+        let ly = dot(top.to_seed, vec2<f32>(-ld.y, ld.x));
+        let half = mix(1.9, 2.9, rain);
+        let oval = lx * lx / (half * half) + ly * ly / 1.15;
+        let leaf_on = step(oval, 1.0) * step(0.38, fract(top.id * 4.7)) * (1.0 - needle) * (1.0 - redwood) * texel_w;
+        let leaf_tone = mix(mix(mid, pale, 0.75), pale * vec3<f32>(1.18, 0.92, 0.62), fract(top.id * 11.3));
+        let under = step(oval, 1.9) * step(1.0, oval) * step(0.0, ly) * step(0.38, fract(top.id * 4.7)) * (1.0 - needle) * (1.0 - redwood) * texel_w;
+        piece = mix(piece, dark * 0.70, under * 0.55);
+        piece = mix(piece, leaf_tone * (1.0 - 0.16 * step(abs(ly), 0.5)), leaf_on);
+        piece *= 1.0 - rib * 0.22;
+        // Fallen twigs: dark one-texel strokes a hand or two long.
+        let w = shape_cells(t, 17.0, vec2<f32>(-31.0, 59.0));
+        let ta = w.id * 6.2831853;
+        let dir = vec2<f32>(cos(ta), sin(ta));
+        let along = dot(w.to_seed, dir);
+        let across = dot(w.to_seed, vec2<f32>(-dir.y, dir.x)) + sin(along * 0.6 + w.id * 9.0) * 0.6;
+        let twig = step(abs(across), 0.55) * step(abs(along), 3.0 + fract(w.id * 5.7) * 4.5)
+            * step(0.55, fract(w.id * 3.3)) * texel_w;
+        piece = mix(piece, vec3<f32>(0.040, 0.027, 0.018), twig * 0.85);
+        litter = mix(litter, piece, shape_w);
+    }
+    var col = mix(turf, litter, cover);
+    // Moss cushions: soft-edged, bright where the light reaches, mottled within.
+    // Ground cover that grows on the litter, by wood.
+    // Redwood: sorrel, a low carpet of three-lobed leaves in fresh green,
+    // each leaf a few texels with a dark notch at its centre.
+    if redwood > 0.01 {
+        let bed = surface_noise_filtered(p.xz / 2.3 + vec2<f32>(-29.0, 71.0), fp / 2.3) * 0.65
+            + surface_noise_filtered(p.xz / 0.6 + vec2<f32>(8.0, -14.0), fp / 0.6) * 0.35;
+        let sorrel_cover = smoothstep(0.50, 0.58, bed) * redwood * canopy;
+        var sorrel = vec3<f32>(0.070, 0.190, 0.045);
+        let leaf_w = surface_detail_weight(fp * PIXEL_RES / 3.0);
+        if leaf_w > 0.0 {
+            let s = shape_cells(p.xz * PIXEL_RES, 3.0, vec2<f32>(5.0, 131.0));
+            let lobe = smoothstep(0.15, 1.2, s.d2 - s.d1);
+            let notch = 1.0 - smoothstep(0.0, 0.8, s.d1);
+            let fresh = mix(vec3<f32>(0.035, 0.105, 0.030), mix(vec3<f32>(0.075, 0.200, 0.045), vec3<f32>(0.125, 0.290, 0.060), fract(s.id * 5.3)), lobe);
+            sorrel = mix(sorrel, fresh * (1.0 - notch * 0.35), leaf_w);
+        }
+        col = mix(col, sorrel, sorrel_cover * 0.94);
+    }
+    // Boreal: where the needle duff is dry and open, reindeer lichen lies in
+    // pale grey-green crusts, crumbly at the texel.
+    if needle > 0.01 {
+        let crust = surface_noise_filtered(p.xz / 1.9 + vec2<f32>(77.0, 33.0), fp / 1.9) * 0.60
+            + surface_noise_filtered(p.xz / 0.5 + vec2<f32>(-41.0, 12.0), fp / 0.5) * 0.40;
+        let lichen_cover = smoothstep(0.58, 0.66, crust) * needle * canopy * (1.0 - wet * 0.45);
+        var lichen = vec3<f32>(0.300, 0.330, 0.250);
+        let crumb_w = surface_detail_weight(fp * PIXEL_RES / 2.0);
+        if crumb_w > 0.0 {
+            let k = shape_cells(p.xz * PIXEL_RES, 2.0, vec2<f32>(63.0, -7.0));
+            let puff = mix(vec3<f32>(0.215, 0.245, 0.185), vec3<f32>(0.430, 0.455, 0.365), fract(k.id * 9.1));
+            lichen = mix(lichen, puff * (1.0 - 0.30 * (1.0 - smoothstep(0.2, 0.8, k.d2 - k.d1))), crumb_w);
+        }
+        col = mix(col, lichen, lichen_cover * 0.90);
+    }
+    let damp = saturate1(0.25 + wet * 0.75 + needle * 0.45 + cloud_wood * 1.1);
+    let cushion = surface_noise_filtered(p.xz / 1.55 + vec2<f32>(53.0, 9.0), fp / 1.55) * 0.70
+        + surface_noise_filtered(p.xz / 0.42 + vec2<f32>(-11.0, -67.0), fp / 0.42) * 0.30;
+    let moss_cover = smoothstep(0.66 - damp * 0.20, 0.74 - damp * 0.20, cushion) * canopy;
+    let mottle = surface_noise_filtered(p.xz / 0.16 + vec2<f32>(3.0, 3.0), fp / 0.16);
+    // A cushion is domed: bright crown, dark skirt where it meets the litter.
+    let dome = smoothstep(0.66 - damp * 0.20, 0.90 - damp * 0.20, cushion);
+    var moss = mix(vec3<f32>(0.050, 0.105, 0.022), vec3<f32>(0.150, 0.235, 0.040), smoothstep(0.30, 0.75, mottle));
+    // Boreal feather moss is a yellower, paler green than woodland cushions.
+    moss = mix(moss, moss * vec3<f32>(1.25, 1.08, 0.90), needle);
+    moss *= mix(0.62, 1.22, dome);
+    // Lingonberry and bilberry grow through the boreal moss: dark leathery
+    // leaves a texel across, and here and there a red berry.
+    let berry_w = surface_detail_weight(fp * PIXEL_RES) * needle * moss_cover;
+    if berry_w > 0.0 {
+        let bt = floor(p.xz * PIXEL_RES);
+        let shrub = smoothstep(0.52, 0.66, surface_noise_filtered(p.xz / 0.7 + vec2<f32>(21.0, 55.0), fp / 0.7));
+        let pick = surface_hash(bt + vec2<f32>(-17.0, 91.0));
+        moss = mix(moss, vec3<f32>(0.028, 0.070, 0.026), step(0.72, pick) * shrub * berry_w);
+        moss = mix(moss, vec3<f32>(0.420, 0.030, 0.035), step(0.975, pick) * shrub * berry_w);
+    }
+    return mix(col, moss, moss_cover * 0.92);
+}
+
 fn backdrop_projection_weights(normal: vec3<f32>) -> vec3<f32> {
     let axes = max(abs(normal) - vec3<f32>(0.45), vec3<f32>(0.0));
     let weights = axes * axes;
@@ -2129,7 +3040,10 @@ fn backdrop_coverage(w: vec4<f32>, p_m: vec3<f32>, fp_m: f32, w_fw: vec4<f32>,
     let total = dot(w, vec4<f32>(1.0));
     if total <= 1e-5 { return w; }
     let present = step(vec4<f32>(1e-4), w);
-    let detail = surface_detail_weight(fp_m / 29.0);
+    // In a wide view the material masses carry the composition. Fade the
+    // per-material noise before it breaks those masses into little islands,
+    // then use the already interpolated terrain coverage directly.
+    let detail = 1.0 - smoothstep(0.8, 3.5, fp_m);
     if dot(present, vec4<f32>(1.0)) <= 1.0 || detail <= 0.0 { return w; }
     var h = vec4<f32>(0.0);
     for (var i = 0; i < 4; i += 1) {
@@ -2192,10 +3106,12 @@ fn natural_surface_blended(
         let vigor = clamp(0.5
             + (surface_noise_filtered(q.xz / 310.0 + vec2<f32>(7.0, -3.0), fp / 310.0) - 0.5) * 1.1
             + (surface_noise_filtered(q.xz / 105.0 + vec2<f32>(-19.0, 41.0), fp / 105.0) - 0.5) * 0.55, 0.0, 1.0);
-        // Reference meadow: related olive/sage masses, with color accents left
-        // to living flowers. This is linear reflectance, not a display grade.
-        let meadow = mix(mix(vec3<f32>(0.060, 0.105, 0.052), vec3<f32>(0.150, 0.167, 0.081), 1.0 - wet),
-            vec3<f32>(0.130, 0.151, 0.084), (1.0 - forest) * mottle * 0.42);
+        // Meadow swatches in linear light. Large green and straw patches read
+        // across the valley using the same coordinates as the close turf.
+        let damp_meadow = mix(vec3<f32>(0.024, 0.100, 0.068), vec3<f32>(0.062, 0.190, 0.060), vigor);
+        let dry_meadow = mix(vec3<f32>(0.072, 0.165, 0.046), vec3<f32>(0.343, 0.300, 0.095),
+            smoothstep(0.40, 0.60, mottle));
+        let meadow = mix(damp_meadow, dry_meadow, 1.0 - smoothstep(0.25, 0.63, wet));
         // Broad moisture and exposure differences should read across a valley,
         // with warm dry grass and darker green in sheltered, vigorous stands.
         let base_turf = mix(meadow, sand, arid * 0.18)
@@ -2239,6 +3155,7 @@ fn natural_surface_blended(
         turf_color = mix(turf_color, vec3<f32>(0.30, 0.43, 0.25) * 0.70, marsh * up * 0.34 * (1.0 - coastal_dune));
         let heather = cool * (1.0 - forest) * smoothstep(0.62, 0.82, mottle);
         turf_color = mix(turf_color, vec3<f32>(0.42, 0.32, 0.40), heather * up * 0.16);
+        var biome_owned = 0.0;
         if cam.scene_seed.y >= 10u {
             // Biome floors. Weights mirror the classify_landscape thresholds in
             // landscape.rs on the same heat/wet fields, softened into ecotones.
@@ -2276,13 +3193,18 @@ fn natural_surface_blended(
             var tundra_col = mix(vec3<f32>(0.165, 0.160, 0.100), vec3<f32>(0.210, 0.120, 0.050), smoothstep(0.55, 0.75, floor_patch) * 0.75);
             tundra_col = mix(tundra_col, vec3<f32>(0.28, 0.29, 0.26), speck * 0.8);
             // Heath: straw grass with heather in broad purple-brown runs and dark wet hollows.
-            var heath_col = mix(vec3<f32>(0.190, 0.165, 0.075), vec3<f32>(0.190, 0.090, 0.150), smoothstep(0.48, 0.66, mottle) * 0.85);
+            // Heather out of flower is a brown-mauve, not purple paint, and it
+            // grows in ragged-edged runs: the broad field is broken by a finer
+            // one so a run has a shape instead of a soft blot.
+            let heather_run = mottle * 0.70
+                + surface_noise_filtered(q.xz / 1.3 + vec2<f32>(47.0, -9.0), fp / 1.3) * 0.30;
+            var heath_col = mix(vec3<f32>(0.190, 0.165, 0.075), vec3<f32>(0.145, 0.088, 0.098), smoothstep(0.50, 0.57, heather_run) * 0.72);
             heath_col = mix(heath_col, vec3<f32>(0.070, 0.080, 0.040), smoothstep(0.20, 0.42, -clumps) * 0.5);
             // Fen: deep wet green over peat hollows, rush straw specks.
             var fen_col = mix(vec3<f32>(0.035, 0.090, 0.045), vec3<f32>(0.065, 0.045, 0.028), smoothstep(0.15, 0.40, -clumps) * 0.7);
             fen_col = mix(fen_col, vec3<f32>(0.200, 0.180, 0.080), speck * 0.5);
             // Temperate forest: a cooler, shaded floor than the open meadow.
-            let forest_col = vec3<f32>(0.060, 0.100, 0.048);
+            let forest_col = vec3<f32>(0.046, 0.124, 0.068);
             var floor_col = turf_color;
             floor_col = mix(floor_col, forest_col, b_forest * 0.55);
             floor_col = mix(floor_col, heath_col, b_heath);
@@ -2292,6 +3214,7 @@ fn natural_surface_blended(
             floor_col = mix(floor_col, taiga_col, b_taiga);
             floor_col = mix(floor_col, tundra_col, b_tundra);
             turf_color = floor_col;
+            biome_owned = clamp(b_heath + b_fen + b_savanna + b_rainforest + b_taiga + b_tundra, 0.0, 1.0);
         }
         // Broad wear patches leave quiet intervals between detailed plants.
         let worn = smoothstep(
@@ -2301,13 +3224,18 @@ fn natural_surface_blended(
         ) * up;
         turf_color = mix(turf_color, soil, worn * 0.16);
         // Broad dry patches (several blocks) choose where tuft tips straw.
-        let dry_field = smoothstep(0.58, 0.78,
-            surface_noise_filtered(q.xz / 6.5 + vec2<f32>(17.0, 5.0), fp / 6.5));
-        // Deepen the meadow's authored olive at full daylight. Snow and dry
-        // coastal sand keep their own values.
-        turf_color *= vec3<f32>(0.89, 0.90, 0.88);
+        let dry_patch = surface_noise_filtered(q.xz / 8.0 + vec2<f32>(17.0, 5.0), fp / 8.0);
+        let dry_field = smoothstep(0.53, 0.70, dry_patch + (mottle - 0.5) * 0.30);
+        // One field controls the straw pigment at middle distance and the
+        // pale tips up close. Climate and coastal material ownership still win.
+        let pasture = (1.0 - exposed) * (1.0 - coastal_dune) * (1.0 - biome_owned) * up;
+        let straw = dry_field * (1.0 - forest * 0.80) * pasture;
+        let moss = (1.0 - smoothstep(0.28, 0.49, dry_patch)) * (0.42 + wet * 0.58) * pasture;
+        turf_color *= mix(vec3<f32>(1.0), vec3<f32>(0.51, 0.90, 1.13), moss);
+        turf_color = mix(turf_color, vec3<f32>(0.350, 0.275, 0.072), straw * 0.57);
         if face > 0.5 && turf_exposed {
-            turf_color = grass_top(turf_color, q, fp, dry_field * (0.35 + arid * 0.65));
+            turf_color = grass_top(turf_color, q, fp, dry_field * (0.35 + arid * 0.65),
+                p.xz * cam.world_params.x);
         } else {
             let bank = soil_surface(mix(soil * 0.86, top_coat, coastal_dune), q, normal, fp);
             if turf_exposed {
@@ -2350,30 +3278,44 @@ fn natural_surface_blended(
         if cam.scene_seed.y >= 22u && q.y > 11.9 && q.y < 13.45 {
             let breaker = water_breaker(q.xz, 0.0, t);
             let shore_phase = breaker.x;
-            let run_up = smoothstep(0.44, 0.61, shore_phase)
-                * (1.0 - smoothstep(0.65, 0.99, shore_phase));
+            let run_up = water_breaker_wash(shore_phase);
             let swash_line = 12.12 + 0.62 * run_up * breaker.y + (mottle - 0.5) * 0.22;
             let swash = 1.0 - smoothstep(swash_line - 0.08, swash_line + 0.58, q.y);
             shore_moisture = max(legacy_moisture * 0.72, swash);
         }
         let cusp = 0.5 + 0.5 * sin(dot(q.xz, vec2<f32>(0.83, -0.41)) * 0.42 + mottle * 3.0);
         let coastal = 1.0 - smoothstep(2.0, 8.0, abs(q.y - 12.0));
-        // Oyster cream on dry bars, honey where the broad sediment patches show
-        // through. Existing sky fill supplies the cooler shaded side.
-        let beach_sand = mix(vec3<f32>(0.78, 0.65, 0.45), vec3<f32>(0.66, 0.47, 0.26),
+        // Dry oyster sand and ochre deposits leave lighting headroom for the
+        // bright swash edge. The wet band carries its own darker pigment.
+        let beach_sand = mix(vec3<f32>(0.62, 0.52, 0.37), vec3<f32>(0.49, 0.35, 0.22),
             smoothstep(0.32, 0.68, mottle));
         let dry_sand = mix(mix(base, sand, 0.48), beach_sand, coastal * 0.80)
             * (0.98 + mottle * 0.08 + (cusp - 0.5) * 0.035);
-        let wet_sand = dry_sand * mix(vec3<f32>(0.68, 0.66, 0.61), vec3<f32>(0.60, 0.53, 0.45), coastal);
-        var sand_color = mix(dry_sand, wet_sand, shore_moisture * 0.78);
+        let wet_sand = dry_sand * mix(vec3<f32>(0.68, 0.66, 0.61), vec3<f32>(0.57, 0.53, 0.51), coastal);
+        var sand_color = mix(dry_sand, wet_sand, shore_moisture * 0.87);
         // Bound the warped ripple phase before evaluating the expensive detail.
         let ripple_weight = surface_detail_weight(fp * 8.0);
         if ripple_weight > 0.0 {
             let ripple_coord = q.xz * vec2<f32>(0.85, 0.52)
                 + vec2<f32>(surface_noise_filtered(q.xz * 0.18, fp * 0.18) * 2.4, mottle * 3.2);
             let phase = (ripple_coord.x + ripple_coord.y) * 18.0;
-            sand_color *= 1.0 + sin(phase) * 0.028 * ripple_weight * (1.0 - shore_moisture * 0.72);
+            // Wind ripples are relief, not print: the windward face of each
+            // tilts to the light and the lee face sits in its own shade, so a
+            // low sun rakes a sand flat into visible form.
+            let ripple_dry = ripple_weight * (1.0 - shore_moisture * 0.72);
+            // Ripples gather on open flats and die out in the hollows.
+            let field = smoothstep(0.22, 0.52, surface_noise_filtered(q.xz * 0.21 + vec2<f32>(-13.0, 44.0), fp * 0.21));
+            sand_color *= 1.0 + sin(phase) * 0.085 * ripple_dry * field;
+            natural_tilt += natural_tilt_from(normal, vec2<f32>(0.85, 0.52) * cos(phase) * 0.20 * ripple_dry * field) * weights.w;
         }
+        // No sand flat is one colour. Damp hollows are darker and greyer, dry
+        // crests pale, and streaks of heavier ochre grains lie where wind and
+        // water sorted them.
+        let lie = surface_noise_filtered(q.xz * 0.085 + vec2<f32>(71.0, -29.0), fp * 0.085) * 0.62
+            + surface_noise_filtered(q.xz * 0.36 + vec2<f32>(-8.0, 17.0), fp * 0.36) * 0.38;
+        sand_color *= mix(vec3<f32>(0.80, 0.80, 0.83), vec3<f32>(1.08, 1.06, 1.00), smoothstep(0.28, 0.70, lie));
+        let ochre = smoothstep(0.60, 0.74, surface_noise_filtered(q.xz * vec2<f32>(0.42, 0.13) + vec2<f32>(5.0, 61.0), fp * 0.42));
+        sand_color *= mix(vec3<f32>(1.0), vec3<f32>(0.96, 0.84, 0.66), ochre * 0.55);
         // One-texel grains: value spread, warm grains and rare dark minerals,
         // each with a small tilt so it catches the light on its own.
         let grain_weight = surface_detail_weight(fp * PIXEL_RES);
@@ -2446,8 +3388,9 @@ fn natural_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, 
         // Snapped to texel centres: every noise below is flat inside a texel.
     let q = (floor(p * cam.world_params.x * PIXEL_RES) + vec3<f32>(0.5)) / PIXEL_RES;
         let mottle = surface_noise_filtered(q.xz / 17.0 + q.y * vec2<f32>(0.017, 0.027), footprint * cam.world_params.x * 0.068);
-        let fungal = mix(base, vec3<f32>(0.25, 0.18, 0.33), smoothstep(0.42, 0.72, mottle) * 0.4)
-            * (0.90 + mottle * 0.20);
+        // Preserve the authored material palette. Broad colonies vary value
+        // gently; purple is not painted over unrelated fungal soil colours.
+        let fungal = base * (0.94 + mottle * 0.12);
         // Grove moss shares this family with fungal soil. The purple mottle
         // turned green moss into a flat grey slab, so a green-dominant base
         // takes cushions instead: half-metre clumps, sunlit yellow-green
@@ -2488,10 +3431,28 @@ fn natural_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, 
         if abs(normal.x) > 0.5 { uv = q.zy; } else if abs(normal.z) > 0.5 { uv = q.xy; }
         let cushion = smoothstep(0.34, 0.70, surface_noise_filtered(uv * 1.9 + vec2<f32>(41.0, -13.0), fp * 1.9));
         let tips = smoothstep(0.60, 0.86, surface_noise_filtered(uv * 4.3 + vec2<f32>(-7.0, 57.0), fp * 4.3));
-        let grain = (surface_hash(floor(uv * PIXEL_RES) + vec2<f32>(19.0, 83.0)) - 0.5)
-            * surface_detail_weight(fp * PIXEL_RES);
-        var moss = base * mix(0.74, 1.16, cushion) * (1.0 + grain * 0.16);
-        moss = mix(moss, base * vec3<f32>(1.34, 1.30, 0.72), tips * cushion * 0.38);
+        let detail = surface_detail_weight(fp * PIXEL_RES);
+        let pixel = floor(uv * PIXEL_RES);
+        // Small staggered sprigs share a seed and palette within a clump.
+        // This supplies recognizable growth instead of independent TV noise.
+        let row = floor(pixel.y / 5.0);
+        let shifted = pixel + vec2<f32>(select(0.0, 2.0, fract(row * 0.5) > 0.0), 0.0);
+        let tuft = floor(shifted / vec2<f32>(5.0));
+        let local = shifted - tuft * 5.0;
+        let seed = surface_hash(tuft + vec2<f32>(19.0, 83.0));
+        let stem = select(0.0, 1.0, local.x == 2.0 && local.y >= 1.0 && local.y <= 3.0);
+        let leaf = select(0.0, 1.0, (local.x == 1.0 && local.y == 2.0)
+            || (local.x == 3.0 && local.y == 3.0));
+        let growth = max(stem * 0.45, leaf) * smoothstep(0.22, 0.54, seed) * cushion;
+        let crevice = select(0.0, 1.0, local.y == 0.0 && seed > 0.65) * cushion;
+        // The authored swatch is a pale grey-green that read as painted
+        // concrete on a forest floor. Living moss is a deep saturated green
+        // with yellow-green growing tips; keep the swatch's value, not its grey.
+        let rich = vec3<f32>(0.070, 0.150, 0.034) * (dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) / 0.127);
+        let moss_base = mix(base, min(rich, vec3<f32>(0.20, 0.34, 0.09)), 0.72);
+        var moss = moss_base * mix(0.70, 1.16, cushion);
+        moss = mix(moss, moss_base * vec3<f32>(1.45, 1.40, 0.70), tips * cushion * 0.40);
+        moss *= 1.0 + detail * (growth * 0.22 - crevice * 0.12);
         moss *= 0.93 + mottle * 0.14;
         return max(mix(fungal, moss, mossy), vec3<f32>(0.002));
     }
@@ -2501,92 +3462,30 @@ fn natural_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, 
     return natural_surface_blended(base, p, normal, weights, footprint, kind != 36, vec3<f32>(0.0, 1.0, 0.0));
 }
 
-// Sparse twinkling pinpricks for void stone (52) and star glass (53). Lives in
-// metres, so the sky of a cosmos chamber has one density at every voxel scale.
-fn void_star_mask(p: vec3<f32>, normal: vec3<f32>, kind: i32, t: f32) -> f32 {
-    var uv = p.xz;
-    if abs(normal.x) > 0.5 { uv = p.zy; }
-    else if abs(normal.z) > 0.5 { uv = p.xy; }
-    let q = uv * cam.world_params.x * select(5.0, 8.0, kind == 53);
-    let cell = floor(q);
-    let jitter = vec2<f32>(surface_hash(cell + vec2<f32>(3.7, 1.3)), surface_hash(cell + vec2<f32>(11.1, 7.9)));
-    let d = length(fract(q) - (vec2<f32>(0.25) + jitter * 0.5));
-    let present = step(select(0.84, 0.60, kind == 53), surface_hash(cell));
-    let rate = 0.35 + surface_hash(cell + vec2<f32>(5.0)) * 0.55;
-    let twinkle = 0.88 + 0.12 * sin(t * rate + surface_hash(cell) * 40.0);
-    return present * (1.0 - smoothstep(0.03, 0.11, d)) * twinkle;
+// View rays look into a distant sky. Two nearer, world-anchored density
+// layers move against it as the player walks; neither follows the face UVs.
+fn astral_interior(p: vec3<f32>, ray: vec3<f32>, facing: f32, glass: bool, footprint: f32, t: f32) -> vec3<f32> {
+    let axis = normalize(vec3<f32>(0.35, 0.62, 0.70));
+    let band = exp(-pow(dot(ray, axis) * 3.0, 2.0));
+    var sky = vec3<f32>(0.0025, 0.003, 0.009) + mood_nebula(ray, band, t);
+    sky += mood_stars(ray, 36.0, 0.965, 0.24, t, 0.0) * 2.5;
+    sky += mood_stars(ray, 108.0, 0.95, 0.20, t, 19.0) * (0.44 + band * 0.82);
+    sky += mood_galaxy(ray, vec3<f32>(-0.55, 0.42, -0.72), 0.11, 0.6, 0.42,
+        vec3<f32>(0.70, 0.80, 1.00), t);
+    let a = (p + ray * 1.8) * 0.32 + vec3<f32>(t * 0.046, -t * 0.028, 4.0);
+    let flow = mood_noise3(a + vec3<f32>(6.0, 2.0, 0.0));
+    let near_cloud = mood_noise3(a + vec3<f32>(flow, -flow, flow) * 1.9);
+    let ribbon = 1.0 - smoothstep(0.04, 0.19, abs(near_cloud - 0.58));
+    let b = (p + ray * 7.0) * 0.14 + vec3<f32>(3.0, t * 0.017, -t * 0.027);
+    let veil = smoothstep(0.28, 0.86, mood_noise3(b));
+    let hue = mix(vec3<f32>(0.15, 0.040, 0.31), vec3<f32>(0.026, 0.23, 0.32), flow);
+    let resolve = 1.0 - smoothstep(0.3, 1.4, footprint);
+    sky = sky * (1.0 - veil * 0.46) + hue * (veil * 0.28 + ribbon * resolve * 0.21);
+    let transmission = mix(select(0.14, 0.38, glass), 1.0, smoothstep(0.03, 0.7, facing));
+    return sky * transmission * select(0.96, 1.38, glass);
 }
 
-// Crystal shards: a Voronoi of ~30 cm facets sampled at texel centres, so every
-// boundary lands on the 5 cm pixel grid. Returns (facet tone, light gradient
-// across the facet, one-texel edge flag, per-facet edge strength). A coherent
-// shard reads as cut stone; per-texel random tones read as static.
-fn crystal_facets(uv: vec2<f32>) -> vec4<f32> {
-    let q = uv * PIXEL_RES / CRYSTAL_FACET_TEXELS;
-    let cell = floor(q);
-    let local = fract(q);
-    // Distance order is unchanged by squaring. Resolve only the two winning
-    // distances below: two square roots instead of nine per crystal fragment.
-    var d1 = 64.0;
-    var d2 = 64.0;
-    var id = cell;
-    var toward = vec2<f32>(0.0);
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let o = vec2<f32>(f32(i), f32(j));
-            let seed = o + vec2<f32>(surface_hash(cell + o), surface_hash(cell + o + vec2<f32>(19.0))) * 0.8 + 0.1;
-            let delta = seed - local;
-            let d = dot(delta, delta);
-            if d < d1 {
-                d2 = d1;
-                d1 = d;
-                id = cell + o;
-                toward = delta;
-            } else if d < d2 {
-                d2 = d;
-            }
-        }
-    }
-    let tone = surface_hash(id + vec2<f32>(4.4, 9.1));
-    // Light falls across each shard from its upper-left to its lower-right.
-    let gradient = clamp(0.5 - dot(toward, vec2<f32>(0.6, 0.8)) * 0.9, 0.0, 1.0);
-    // Recover the Euclidean gap to retain the existing cut-edge threshold.
-    let edge = step(sqrt(d2) - sqrt(d1), 0.9 / CRYSTAL_FACET_TEXELS);
-    return vec4<f32>(tone, gradient, edge, 0.5 + 0.5 * surface_hash(id + vec2<f32>(7.7, 1.3)));
-}
-
-// Mana hedron interior, seen through its faces. `entry` is the texel-centred
-// entry point in the hedron's frame (x/z from the spine, y in world metres) and
-// `ray` the refracted view direction. Six taps, no texture reads: three
-// cleavage sheet families split per channel (dispersion fringes), a lit spine
-// and Beer-Lambert falloff, so the depth parallaxes correctly from any angle.
-// `resolved` fades the sheets to their mean once a texel is sub-pixel.
-fn hedron_interior(entry: vec3<f32>, ray: vec3<f32>, tint: vec3<f32>, t: f32, resolved: f32) -> vec3<f32> {
-    let k0 = vec3<f32>(0.78, 0.45, 0.43) * 1.7;
-    let k1 = vec3<f32>(-0.36, 0.62, -0.70) * 1.35;
-    let k2 = vec3<f32>(0.20, -0.30, 0.93) * 1.15;
-    let fringe = vec3<f32>(-0.016, 0.0, 0.016);
-    let pale = mix(tint, vec3<f32>(1.0), 0.55);
-    var sum = vec3<f32>(0.0);
-    var carry = 1.0;
-    for (var i = 0; i < 6; i++) {
-        let d = (f32(i) + 0.55) * 0.24;
-        var q = entry + ray * d;
-        // A slow warp: the inner lattice swims a few centimetres, never the faces.
-        q += 0.07 * sin(q.yzx * 2.1 + vec3<f32>(t * 0.71, t * 0.53, t * 0.61));
-        let spine = exp(-dot(q.xz, q.xz) * 1.6);
-        let s0 = abs(fract(vec3<f32>(dot(q, k0)) + fringe) - 0.5);
-        let s1 = abs(fract(vec3<f32>(dot(q, k1) + 0.37) + fringe) - 0.5);
-        let s2 = abs(fract(vec3<f32>(dot(q, k2) + 0.71) + fringe) - 0.5);
-        let sheet = max(max(1.0 - smoothstep(vec3<f32>(0.0), vec3<f32>(0.04), s0),
-            1.0 - smoothstep(vec3<f32>(0.0), vec3<f32>(0.03), s1)),
-            1.0 - smoothstep(vec3<f32>(0.0), vec3<f32>(0.03), s2));
-        let sheets = mix(vec3<f32>(0.12), sheet, resolved);
-        sum += carry * (tint * (0.10 + spine * 0.85) + pale * sheets * 0.40);
-        carry *= 0.78;
-    }
-    return sum * 0.30;
-}
+fn optical_word(index:u32)->u32 {return torch_block.words[OPTICAL_HEADER+index];}
 
 // Shared by colour and BRDF: only exposed mineral catches light, never its host rock.
 fn ore_inclusion(uv_m: vec2<f32>, footprint_m: f32) -> f32 {
@@ -2647,6 +3546,10 @@ fn texel_thread(uv_m: vec2<f32>, freq: f32, offset: vec2<f32>, half_width: f32) 
 const BLOCK_CONCRETE: u32 = 192u;
 // Surface keys use BlockId + 1, shared by resident and proxy foliage.
 const BLOCK_PINE_LEAVES: u32 = 28u;
+// Material keys reserve zero for geometry without a block ID.
+const BLOCK_COPPER: u32 = 64u;
+const BLOCK_BED: u32 = 92u;
+const BLOCK_PALM_LEAVES: u32 = 279u;
 const BLOCK_STEEL_PLATE: u32 = 193u;
 const BLOCK_RUSTED_STEEL: u32 = 194u;
 const BLOCK_HAZARD_PAINT: u32 = 195u;
@@ -2703,15 +3606,11 @@ fn industrial_surface(base: vec3<f32>, uv: vec2<f32>, normal: vec3<f32>, block: 
         let rivet_y = min(abs(cell.y - 0.075), abs(cell.y - 0.675));
         let rivet_x = abs(fract(uv.x / 0.15) - 0.5) * 0.15;
         let rivet = (1.0 - step(0.03, max(rivet_y, rivet_x))) * fine;
-        let paint = (surface_hash(floor(uv / vec2<f32>(1.5, 0.75))) - 0.5) * 0.08;
-        color = furnishing_iron(base, uv, fp) * (1.0 + paint * medium + (grime - 0.5) * 0.12);
+        let brush = surface_noise_filtered(uv * vec2<f32>(5.0, 56.0), fp * 56.0) - 0.5;
+        color = base * (1.12 + brush * 0.07);
         color = mix(color, vec3<f32>(0.04, 0.045, 0.05), seam * 0.75);
         color = mix(color, base * 1.45, rivet * 0.6);
-        surface_finish = vec3<f32>(1.0 + seam * 0.25 - rivet * 0.35, 1.0, 0.0);
-        // Chipped paint exposes rust, which bleeds downward on walls.
-        let chip = smoothstep(0.70, 0.82, surface_noise_filtered(uv * 2.3 + vec2<f32>(5.0, 17.0), fp * 2.3));
-        let rust = vec3<f32>(0.36, 0.17, 0.08) * (0.9 + texel * 0.8);
-        color = mix(color, rust, clamp(chip * 0.85 + streak * 0.45, 0.0, 1.0) * medium);
+        surface_finish = vec3<f32>(0.84 + brush * 0.08 + seam * 0.25 - rivet * 0.23, 1.0, 0.0);
     } else if block == BLOCK_RUSTED_STEEL {
         // Corrugated sheet: 15 cm ribs read through shade bands.
         let rib = select(0.0, sin(uv.x * 6.2831853 / 0.15), vertical) * fine;
@@ -2748,6 +3647,27 @@ fn industrial_surface(base: vec3<f32>, uv: vec2<f32>, normal: vec3<f32>, block: 
     return max(color, vec3<f32>(0.002));
 }
 
+fn resonant_crystal_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, footprint_m: f32) -> vec3<f32> {
+    // Stagger clusters of stepped crystal faces across the shared terrain pixel grid.
+    let pixel = floor(natural_face_uv(p, normal) * PIXEL_RES);
+    let row = floor(pixel.y / 12.0);
+    let grid = vec2<f32>(pixel.x + 6.0 * (row - floor(row * 0.5) * 2.0), pixel.y);
+    let cluster = floor(grid / 12.0);
+    let seed = surface_hash(cluster);
+    let offset = vec2<f32>(floor(seed * 3.0) - 1.0,
+        floor(surface_hash(cluster + vec2<f32>(17.0, 31.0)) * 3.0) - 1.0);
+    let q = grid - cluster * 12.0 - vec2<f32>(5.0) - offset;
+    let ridge = q.x - floor(q.y * 0.5);
+    let shard = abs(ridge) <= 2.0 && q.y >= -4.0 && q.y <= 4.0
+        && abs(ridge) + abs(q.y) <= 5.0;
+    let matrix = base * (0.66 + seed * 0.28);
+    let bevel = vec3<f32>(max(base.r, base.b) * 1.25, base.g * 2.1, base.b * 1.22);
+    let face = select(base * vec3<f32>(1.02, 0.90, 0.94), bevel, ridge < 0.0 || q.y >= 3.0);
+    let grain = 0.92 + floor(surface_hash(pixel + vec2<f32>(13.0, 47.0)) * 3.0) * 0.08;
+    return mix(base * 0.88, select(matrix, face, shard) * grain,
+        surface_detail_weight(footprint_m * PIXEL_RES));
+}
+
 fn block_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, block: u32, footprint: f32) -> vec3<f32> {
     if kind == 12 && is_gilded_block(block) {
         return gilded_surface(base, p * cam.world_params.x, normal, block, footprint * cam.world_params.x);
@@ -2760,7 +3680,8 @@ fn block_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, bl
             footprint * cam.world_params.x, p.xz * cam.world_params.x);
     }
     if kind==0 || kind==1 || kind==2 || kind==3 || kind==4 || kind==7 || kind==16 || kind==33 || kind==38 { return natural_surface(base,p,normal,kind,footprint); }
-    if kind == 8 || kind == 61 { return base; }
+    if kind == 6 { return foliage_color(base, p, normal, block, footprint, interpolated_climate); }
+    if kind == 8 || kind == 61 || (kind == 47 && block == BLOCK_COPPER) { return base; }
     let landscape_p = p.xz * cam.world_params.x;
     var uv = p.xz;
     if abs(normal.x) > 0.5 { uv = p.zy; }
@@ -2774,6 +3695,7 @@ fn block_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, bl
 if kind >= 64 && kind <= 68 {
     return architecture_surface(base, p * cam.world_params.x, normal, kind, metric_footprint);
 }
+    if kind == 11 && block == BLOCK_BED { return bed_surface(base, continuous_uv, normal, metric_footprint); }
     if kind == 45 {
         return bookcase_surface(base, continuous_uv, normal, metric_footprint);
     }
@@ -2817,6 +3739,9 @@ if kind >= 64 && kind <= 68 {
             let wobble = surface_noise(uv * 5.0 + vec2<f32>(floor(p.y) * 3.1, 0.0)) - 0.5;
             let ring_w = surface_detail_weight(metric_footprint * 14.0);
             let rings = (sin((radial + wobble * 0.12) * 42.0) * 0.5 + 0.5) * ring_w;
+            // Fine raised growth rings respond to the actual light direction.
+            let ring_slope = cos((radial + wobble * 0.12) * 42.0) * ring_w * 0.09;
+            natural_tilt = natural_tilt_from(normal, center / max(length(center), 0.05) * ring_slope);
             let heart = vec3<f32>(luma) * vec3<f32>(1.34, 1.04, 0.74);
             let sapwood = vec3<f32>(luma) * vec3<f32>(1.92, 1.64, 1.16);
             var cut = mix(heart, sapwood, smoothstep(0.35, 0.95, radial)) * (0.88 + rings * 0.22 + grain * 0.14);
@@ -2825,8 +3750,13 @@ if kind >= 64 && kind <= 68 {
             // Moss settles on some upper ends; cut faces still read as wood.
             let moss = smoothstep(0.44, 0.68, moss_patch) * select(0.0, 0.62, normal.y > 0.0);
             color = mix(cut, moss_tone * (0.90 + mottling * 0.4), moss);
+            surface_finish = vec3<f32>(
+                mix(1.0, 0.86 + rings * 0.12 + moss * 0.25, texel_w),
+                mix(1.0, 0.94 - moss * 0.22, texel_w), 0.0);
         } else {
-            let t = physical_uv * PIXEL_RES;
+            // Grain gently wanders with the existing bark field, avoiding
+            // ruler-straight plate columns without another noise evaluation.
+            let t = physical_uv * PIXEL_RES + vec2<f32>((moss_patch - 0.5) * 1.4, 0.0);
             let col_i = floor(t.x / 3.5);
             let col_x = t.x - col_i * 3.5;
             let col_hash = surface_hash(vec2<f32>(col_i, 17.0));
@@ -2840,6 +3770,14 @@ if kind >= 64 && kind <= 68 {
             let furrow = max(step(col_x, 1.0) * mix(0.70, 0.46, deep), step(plate_y, 1.0) * 0.78);
             let lit_edge = step(1.0, col_x) * step(col_x, 2.0) * step(1.0, plate_y) * 0.09;
             let plate_value = 0.84 + plate_id * 0.30;
+            // Bevel the same plates that supply the pigment. Keeping these
+            // coordinates shared makes relief follow the bark and moss seams.
+            let across_plate = 1.0 - smoothstep(0.25, 1.25, col_x)
+                - smoothstep(2.25, 3.5, col_x);
+            let along_plate = 1.0 - smoothstep(0.5, 2.0, plate_y)
+                - smoothstep(plate_h - 2.0, plate_h, plate_y);
+            natural_tilt = natural_tilt_from(normal,
+                vec2<f32>(across_plate * 0.26, along_plate * 0.18) * texel_w);
             var bark_color = mix(base, olive, 0.26 + smoothstep(0.40, 0.80, age) * 0.24)
                 * mix(1.0, plate_value * (1.0 - furrow) + lit_edge, texel_w)
                 * (1.0 + grain * 0.10);
@@ -2850,90 +3788,12 @@ if kind >= 64 && kind <= 68 {
             // Moss creeps up the shaded, older runs and sits in the furrows.
             let creep = smoothstep(0.58, 0.82, age) * smoothstep(0.40, 0.64, moss_patch);
             color = mix(bark_color, moss_tone * (1.0 - furrow * 0.4), creep * 0.38);
+            let fibrous = clamp(furrow + creep * 0.7 + lichen * 0.3, 0.0, 1.0);
+            surface_finish = vec3<f32>(
+                mix(1.0, mix(0.83 + plate_id * 0.12, 1.19, fibrous), texel_w),
+                mix(1.0, mix(0.96, 0.68, fibrous), texel_w), 0.0);
+            natural_tilt *= 1.0 - creep * 0.35;
         }
-    } else if kind == 6 {
-        // Three painted tones per crown lobe, chosen by face orientation:
-        // sunlit tops lean yellow-green, sides keep the mid green and
-        // undersides take the cool sky bounce instead of sinking to dark
-        // green. Every term is a smooth metric field, so the tone survives
-        // when the detail filters away and no motif repeats per voxel.
-        // Species is geometry metadata, not a side effect of its palette.
-        // Only legacy proxies without a block key retain the colour fallback.
-        let pine = select(select(0.0, 1.0, block == BLOCK_PINE_LEAVES),
-            smoothstep(-0.02, 0.02, base.b - base.r), block == 0u);
-        let luma = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let grove = surface_noise_filtered(landscape_p / 34.0 + vec2<f32>(8.0, 61.0), metric_footprint / 34.0);
-        let crown_uv = (p.xz + p.y * vec2<f32>(0.41, -0.23)) * cam.world_params.x;
-        // Two lobe scales: 4.8 m masses and 2.2 m clumps inside them, so a
-        // crown reads as clustered lobes with shaded hollows, not one slab.
-        let crown_mass = surface_noise_filtered(crown_uv / 4.8, metric_footprint * 0.27)
-            + (surface_noise_filtered(crown_uv / 2.2 + vec2<f32>(13.0, -41.0), metric_footprint * 0.45) - 0.5) * 0.6;
-        // Neighbouring groves drift between warm and cool greens.
-        var mid = mix(base, vec3<f32>(luma), 0.16)
-            * mix(vec3<f32>(0.80, 0.86, 0.80), vec3<f32>(0.90, 0.90, 0.70), grove);
-        var tropical = 0.0;
-        if cam.scene_seed.y >= 10u {
-            // Crowns follow the climate their floor does: savanna khaki,
-            // rainforest deep emerald, cold stands grey-green.
-            let climate = interpolated_climate;
-            let warm = smoothstep(0.53, 0.60, climate.x);
-            let polar = 1.0 - smoothstep(0.21, 0.30, climate.x);
-            let savanna = warm * (1.0 - smoothstep(0.46, 0.53, climate.y));
-            tropical = warm * smoothstep(0.65, 0.72, climate.y) * (1.0 - pine);
-            mid = mix(mid, vec3<f32>(luma) * vec3<f32>(1.30, 1.16, 0.54), savanna * 0.60 * (1.0 - pine));
-            mid = mix(mid, vec3<f32>(luma) * vec3<f32>(0.54, 1.14, 0.68), tropical * 0.68);
-            mid = mix(mid, vec3<f32>(luma) * vec3<f32>(0.84, 0.98, 0.86), polar * 0.40);
-        }
-        var lobe_top = mid * vec3<f32>(1.62, 1.46, 0.56);
-        var lobe_under = mix(mid, vec3<f32>(luma) * vec3<f32>(0.80, 0.98, 1.18), 0.66);
-        var lobe_side = mid * (0.80 + crown_mass * 0.34);
-        // A painted three-tone ramp follows crown lobes in world space. The
-        // filtered mass blends out before individual lobe bands become pixels.
-        let band_weight = tropical * surface_detail_weight(metric_footprint / 2.2);
-        let emerald = smoothstep(0.33, 0.42, crown_mass);
-        let lime = smoothstep(0.62, 0.71, crown_mass);
-        let crown_top = vec3<f32>(0.48, 0.94, 0.69)
-            + emerald * vec3<f32>(0.26, 0.27, -0.10) + lime * vec3<f32>(0.45, 0.22, -0.18);
-        let crown_side = mix(vec3<f32>(0.32, 0.70, 0.55), vec3<f32>(0.55, 0.98, 0.61), emerald);
-        lobe_top = mix(lobe_top, luma * crown_top, band_weight);
-        lobe_side = mix(lobe_side, luma * crown_side, band_weight);
-        lobe_under = mix(lobe_under, luma * vec3<f32>(0.36, 0.67, 0.64), tropical * 0.73);
-        // Rare autumn-gold stands: one regional field, soft at its edges.
-        let gold = smoothstep(0.85, 0.91, surface_noise_filtered(landscape_p / 260.0
-            + vec2<f32>(23.0, -57.0), metric_footprint / 260.0)) * (1.0 - pine);
-        lobe_top = mix(lobe_top, vec3<f32>(luma) * vec3<f32>(2.30, 1.62, 0.42), gold);
-        lobe_side = mix(lobe_side, vec3<f32>(luma) * vec3<f32>(1.86, 1.10, 0.30) * (0.80 + crown_mass * 0.34), gold);
-        lobe_under = mix(lobe_under, vec3<f32>(luma) * vec3<f32>(1.10, 0.86, 0.80), gold);
-        // Broadleaf middle planes retain pigment in shade; the sunlit tops
-        // and darker conifers keep their existing range. This is reflectance,
-        // still gated by the actual sky, canopy and local light below.
-        lobe_side *= 1.12;
-        lobe_under *= 1.12;
-        let up = smoothstep(0.30, 0.90, normal.y);
-        let down = smoothstep(0.30, 0.90, -normal.y);
-        // Lobe tops also carry the mass shading, so the sunlit plane of a
-        // crown is a field of lighter and darker clumps rather than flat.
-        let broadleaf = mix(mix(lobe_side, lobe_top * (0.88 + crown_mass * 0.20), up), lobe_under, down);
-        // Conifers stay dark value anchors with a narrower tonal range, but
-        // the same clump field keeps a tall flame from reading as one slab.
-        let needles = base * mix(0.86, 1.02, land_tone) * (0.90 + crown_mass * 0.20)
-            * mix(vec3<f32>(1.0), vec3<f32>(1.16, 1.12, 0.84), up * 0.6)
-            * mix(vec3<f32>(1.0), vec3<f32>(0.92, 1.0, 1.14), down * 0.6);
-        // Leaf clumps break flat voxel planes; filtered out before they alias.
-        let leaf_cluster = surface_noise_filtered(texel_centre(continuous_uv) * 2.2
-            + vec2<f32>(17.0, -9.0), metric_footprint * 2.8);
-        // Texel leaves: jittered 3-texel clumps with dark gaps between them
-        // and a lit upper rim, so a crown reads as layered leaves, not a
-        // painted cube. Faded by texel footprint before it can alias.
-        let lt = physical_uv * PIXEL_RES;
-        // A 4x coarser clump lattice carries the read out to mid-distance
-        // crowns once the texel layer has dithered away.
-        let fp_texels = metric_footprint * PIXEL_RES;
-        let fine_on = leaf_layer_on(lt, fp_texels, vec2<f32>(0.0));
-        let coarse_on = leaf_layer_on(lt * 0.25, fp_texels * 0.25, vec2<f32>(2.0, 1.0));
-        let coarse_texel = select(1.0, mix(1.0, leaf_clump_value(lt * 0.25, pine, 37.0), 0.85), coarse_on);
-        let leaf_texel = select(coarse_texel, leaf_clump_value(lt, pine, 0.0), fine_on);
-        color = mix(broadleaf, needles, pine) * (0.93 + leaf_cluster * 0.14) * leaf_texel;
     } else if kind == 9 {
         color *= 1.0 + mottling * 0.2;
     } else if kind == 46 {
@@ -3126,26 +3986,13 @@ if kind >= 64 && kind <= 68 {
             color=base*mix(0.9,mix(0.6,1.2,gills),surface_detail_weight(metric_footprint*12.0))* (1.0+grain*0.15);
         }
     } else if kind == 22 {
-        // Pixel crystal: coherent shards with a deep-indigo to pale-lilac ramp,
-        // light running across each shard and a bright one-texel cut edge.
-        // Filtered out with distance, so far crystals keep their average colour.
-        if medium_fade > 0.0 {
-            let f = crystal_facets(uv);
-            let shade = clamp(0.10 + f.x * 0.30 + (f.y - 0.5) * 0.45, 0.0, 1.0);
-            let shadow = color * vec3<f32>(0.34, 0.26, 0.90) * 0.55;
-            let light = mix(color, vec3<f32>(0.90, 0.68, 1.0), 0.30);
-            var shard = mix(shadow, light, shade);
-            // A one-texel cut edge disappears before the broad facet does.
-            // Keeping both on the facet-scale filter made thin lilac edges
-            // flicker at grazing angles and overpowered the underlying stone.
-            let edge_fade = surface_detail_weight(metric_footprint * PIXEL_RES);
-            shard = mix(shard, vec3<f32>(0.66, 0.60, 1.0), f.z * f.w * f.w * 0.42 * edge_fade);
-            color = mix(color, shard, medium_fade);
-        }
+        // Broad quiet mineral between buried features; the shared dielectric
+        // lighting supplies facet highlights instead of painted bright grids.
+        color *= 0.94 + 0.06 * mottling;
     } else if kind == 52 {
-        // Void stone: nearly black, with a violet marbling that only shows in torchlight.
+        // Keep a dark mineral shell and a fine polished violet grain under light.
         let marble = surface_noise_filtered(physical_uv * 1.7 + vec2<f32>(7.0, 3.0), metric_footprint * 1.7);
-        let clouded = mix(base * 0.78, vec3<f32>(0.26, 0.18, 0.28), marble * 0.42);
+        let clouded = mix(base * 0.56, vec3<f32>(0.16, 0.09, 0.21), marble * 0.30);
         // Near the camera the marbling gathers into thin violet veins on the
         // texel grid, a fainter branch net inside the cloudy patches and a
         // one-texel grain, so the stone reads as polished rock, not a blur.
@@ -3241,6 +4088,29 @@ struct WorldOutput {
     @location(0) color: vec4<f32>,
     @location(1) receiver: vec4<f32>,
 }
+// Fertility 0 (barren) .. 0.5 (neutral / not ground) .. 1 (fertile) per terrain
+// family. Mirrors `fertility::family_fertility` (crates/app/src/fertility.rs).
+fn terrain_fertility(kind: i32, up: f32) -> f32 {
+    var f = 0.5;
+    switch kind {
+        case 0: { f = 0.88; }       // climate turf
+        case 1: { f = 0.82; }       // grass, moss
+        case 2: { f = 0.68; }       // dirt, mud, clay
+        case 16: { f = 0.74; }      // fungal soil, grove moss
+        case 6: { f = 0.72; }       // leaves, vines
+        case 7: { f = 0.40; }       // snowy grass
+        case 4: { f = 0.22; }       // sand
+        case 33: { f = 0.28; }      // gravel
+        case 3, 13: { f = 0.10; }   // stone, cobble
+        case 9: { f = 0.12; }       // ice, snow
+        case 38: { f = 0.18; }      // ash
+        case 10, 52: { f = 0.0; }   // lava, acid, void stone
+        default: { f = 0.5; }
+    }
+    // Walls and overhangs read nearer neutral: fertility is a ground property.
+    let ground = mix(0.45, 1.0, smoothstep(0.15, 0.75, up));
+    return 0.5 + (f - 0.5) * ground;
+}
 fn debug_surface_output(color: vec4<f32>) -> WorldOutput {
     return WorldOutput(color, vec4<f32>(0.0));
 }
@@ -3308,8 +4178,22 @@ fn world_chart_pos(in: VsOut) -> vec3<f32> {
     return cam.camera_pos.xyz + in.relative_pos;
 }
 
+// Depth prepass for the two-sided tuft run. Blade clumps are solid; a sward
+// card must leave its open texels unwritten, or the colour pass (which never
+// writes depth) finds nothing nearer than the hole and leaves the clear colour.
+@fragment
+fn fs_tuft_depth(in: VsOut) {
+    let rise_px = fwidth(in.surface.x);
+    if sward_card(i32(in.material_family & 127u), in.surface.x)
+        && (sward_gap(in.voxel_pos, -in.surface.x - 1.0, in.surface.y)
+            || sward_sliver(in.voxel_pos, rise_px)) { discard; }
+}
+
 @fragment
 fn fs_main(in: VsOut) -> WorldOutput {
+    // Evaluate before divergent material branches for valid derivatives.
+    let rain_profile_width = max(fwidth(in.model_uv), vec2<f32>(0.001));
+    let sward_rise_px = fwidth(in.surface.x);
     // Evaluate derivatives before material-dependent control flow/discards.
     interpolated_climate = in.climate;
     let relative_pos = in.relative_pos;
@@ -3334,7 +4218,8 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let fp_m = terrain_pixel_footprint(world_dx, world_dy);
     let far_water_depth = terrain_is_backdrop(in.ao_strength);
     let surface_water_depth = select(in.water_optics.x, in.surface.w * 16.0, far_water_depth);
-    let water_depth_change = length(vec2<f32>(dpdx(surface_water_depth), dpdy(surface_water_depth)));
+    let water_depth_step = vec2<f32>(dpdx(surface_water_depth), dpdy(surface_water_depth));
+    let water_depth_change = length(water_depth_step);
     let model_fp = max(length(dpdx(in.model_uv)), length(dpdy(in.model_uv))) * PIXEL_RES;
     // Between a portal's virtual eye and its exit plane lies the far side of
     // the exit wall; it must not occlude the destination.
@@ -3351,14 +4236,24 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     if portal_view() && dot(cam.portal_clip.xyz, relative_pos) + cam.portal_clip.w < 0.0 { discard; }
     var albedo = clamp(in.base_color, vec3<f32>(0.0), vec3<f32>(1.0));
-    let kind = i32(in.material_family & 255u);
+    let kind = i32(in.material_family & 127u);
     let block = in.material_family >> 8u;
+    // Sward cards drop their open texels before any shading work.
+    let sward = sward_card(kind, in.surface.x);
+    let sward_rise = -in.surface.x - 1.0;
+    if sward && (sward_gap(in.voxel_pos, sward_rise, in.surface.y)
+        || sward_sliver(in.voxel_pos, sward_rise_px)) { discard; }
     let is_viewmodel = (in.camera_relative & 1u) != 0u;
     // Family 39 is shared by authored models and generic voxel surfaces.
     let authored_model = kind == 39 && block == 0u;
     // Celestial bodies are projected from f64 planet-centred ephemerides into
     // the observer tangent frame. They do not belong to terrain coverage or
     // ground shadow cascades. Positive AO >= 4 carries their eclipse fraction.
+    if in.ao_strength >= BODY_GROUND_LANE {
+        let lit = body_ground(albedo, normalize(in.normal), relative_pos, view_ray, in.surface.xy, in.surface.w,
+            clamp(in.ao_strength - BODY_GROUND_SUN, 0.0, 1.0));
+        return WorldOutput(vec4<f32>(lit, 1.0), vec4<f32>(0.0));
+    }
     if in.ao_strength >= 4.0 {
         // Celestial geometry bypasses ordinary material fog below.
         if uw_active() || lava_eye_active() { discard; }
@@ -3431,7 +4326,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
             rayleigh_column += exp(-altitude/8000.0)*(z-a);
             aerosol_column += exp(-altitude/1200.0)*(z-a);
         }
-        let transmission = exp(-vec3<f32>(5.8e-6,13.5e-6,33.1e-6)*rayleigh_column
+        let transmission = exp(-vec3<f32>(8.9e-6,14.0e-6,30.1e-6)*rayleigh_column
             -vec3<f32>(3.0e-6)*aerosol_column);
         let sky = max(atmosphere_color(view_ray),vec3<f32>(0.0));
         let through_air = orbital_light*transmission+sky*(vec3<f32>(1.0)-transmission);
@@ -3446,9 +4341,8 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Authored rigid bodies share the vertex-colour/UV path, with their own finish.
     let architecture_material = kind >= 64 && kind <= 68;
     let cut_crystal = kind == 56 || kind == 57 || kind == 58;
-    // Mana hedrons: cut crystal with surface.w = 2 + glow and surface.xy the
-    // spine's x/z offset from this fragment in metres (see hedrons.rs).
-    let hedron = kind == 56 && in.surface.w >= 1.5 && in.surface.w < 4.0;
+    let hedron_cut = (in.material_family & HEDRON_CUT_FLAG) != 0u;
+    let resonant_crystal = kind == 22 && !hedron_cut;
     let enemy_metal = kind == 59 || kind == 60;
     let creature_material = kind >= 69 && kind <= 72;
     let authored_kit = is_viewmodel && (kind == 54 || kind == 55);
@@ -3470,12 +4364,15 @@ fn fs_main(in: VsOut) -> WorldOutput {
             albedo *= paint;
         }
     }
+    // Torch body colours already contain shared object-space pixel paint.
+    let torch_body = authored_kit && kind == 55 && in.surface.w >= 0.245 && in.surface.w <= 0.275;
     let kit_metal = authored_kit && kind == 55 && in.surface.w > 0.3 && in.surface.w < 0.5;
     let kit_glass = authored_kit && kind == 55 && in.surface.w > 0.5;
     let rigid_material = authored_model || cut_crystal || enemy_metal || authored_kit || creature_material;
     // Orbital rigid parts: baked local UVs; w selects ceramic/alloy/radiator.
     let orbital_part = kind == 62 || kind == 63;
     let plated_block = kind >= 47 && kind <= 51;
+    let copper = kind == 47 && block == BLOCK_COPPER;
     let industrial_block = kind == 12 && is_industrial_block(block);
     // Gilded Cave blocks author their own finish, relief and metal per texel.
     let gilded_block = kind == 12 && is_gilded_block(block);
@@ -3487,14 +4384,48 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let footprint = fp_m / scale;
     let material_tint=in.material_tint;
     let material_props=in.material_props;
+    let geometric_normal = terrain_unpack_normal(in.normal, scale / max(fp_m, 1e-6));
+    // Sub-pixel voxel stairs (packed slope normals): how far shading has
+    // handed over from the faces to the slope they average to.
+    let stair_w = terrain_macro_weight(in.normal, scale / max(fp_m, 1e-6));
+    if block == BLOCK_WINDOW_GLASS && !is_viewmodel {
+        let uv = natural_face_uv(world_pos, geometric_normal);
+        let frame = industrial_seam(uv, vec2<f32>(1.2, 1.5), 0.07);
+        let facing = abs(dot(geometric_normal, view_ray));
+        let glass_coverage = mix(0.18, 0.70, pow(1.0 - facing, 4.0));
+        if frame == 0.0 && glass_coverage <= terrain_bayer4(floor(in.pos.xy)) + (0.5 / 16.0) {
+            discard;
+        }
+    }
+    var planar_weight = 0.0;
+    var copper_oxide = 0.0;
+    if copper && !portal_view() && !is_viewmodel {
+        let mirror_strength = length(cam.reflection_plane.xyz);
+        if mirror_strength > 0.001
+            && abs(dot(cam.reflection_plane.xyz, relative_pos) + cam.reflection_plane.w) < 0.035 * mirror_strength
+            && dot(cam.reflection_plane.xyz, geometric_normal) > 0.99 * mirror_strength {
+            planar_weight = mirror_strength * (1.0 - smoothstep(19.0, 24.0, length(relative_pos)));
+        }
+    }
     var roughness = clamp(select(in.surface.x,material_tint.w,material_tint.w>=0.0), 0.08, 1.0);
     var reflectance = clamp(material_props.x,0.0,1.0);
+    let ember_volume = kind == 42 && in.surface.w >= 2.0;
+    if ember_volume {
+        // The resident flame carries a stream coordinate in surface.x.
+        // Its light is emission, with no glossy material response.
+        roughness = 1.0;
+        reflectance = 0.0;
+    }
+    if block == BLOCK_PALM_LEAVES {
+        roughness = mix(0.79, 0.61, smoothstep(-0.05, 0.80, in.normal.y));
+        reflectance = 0.045;
+    }
     if orbital_part {
         roughness = select(select(0.74, 0.35, in.surface.w > 0.25), 0.48, in.surface.w > 0.75);
         reflectance = 0.5;
     }
     if cut_crystal { roughness = select(0.24, 0.84, kind == 57); reflectance = 0.5; }
-    if hedron { roughness = 0.09; reflectance = 0.53; }
+    if resonant_crystal { roughness = 0.66; reflectance = 0.34; }
     if kind == 58 { roughness = 0.82; reflectance = 0.24; }
     if authored_model { roughness = 0.82; reflectance = 0.35; }
     if creature_material { roughness = 0.92; reflectance = 0.24; }
@@ -3514,6 +4445,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
         roughness = select(roughness, 0.24, kit_glass);
         reflectance = select(0.16, 0.38, kit_metal || kit_glass);
     }
+    if torch_body { roughness=select(0.9,0.66,in.surface.w>0.26); reflectance=select(0.12,0.28,in.surface.w>0.26); }
     if authored_kit && kind == 54 {
         roughness=select(0.88,0.96,in.surface.w > 0.1);
         reflectance=0.16;
@@ -3545,7 +4477,6 @@ fn fs_main(in: VsOut) -> WorldOutput {
         sky_access=clamp(in.ao_strength-2.0,0.006,1.0);
     }
 
-    let geometric_normal = terrain_safe_unit3(in.normal, vec3<f32>(0.0, 1.0, 0.0));
     var n = geometric_normal;
     var filtered_slope_variance = 0.0;
     let is_backdrop = terrain_is_backdrop(in.ao_strength);
@@ -3557,7 +4488,13 @@ fn fs_main(in: VsOut) -> WorldOutput {
         && kind != 9 && kind != 40 && terrain_has_resident_metadata(in.ao_strength) {
         local_sky = local_sky_visibility(in.voxel_pos + geometric_normal * 0.5, geometric_normal);
     }
-    let ambient_sky = mix(sky_access, local_sky.visibility, local_sky.weight);
+    let structural_sky = mix(sky_access, local_sky.visibility, local_sky.weight);
+    let crown_sky = select(in.water_optics.y, 1.0, kind == 8);
+    // The open Gloaming forest receives diffuse canopy bounce; preserve
+    // structural roof occlusion so enclosed rooms still require lamps.
+    let forest_open = light.realm[11].w > 0.0 && light.realm[11].y < 0.5;
+    let forest_sky = select(structural_sky, max(structural_sky, sky_access * 0.38), forest_open);
+    let ambient_sky = forest_sky * mix(select(0.25, 0.58, forest_open), 1.0, crown_sky);
     let is_natural = kind == 0 || kind == 1 || kind == 2 || kind == 3
         || kind == 4 || kind == 7 || kind == 16 || kind == 33 || kind == 36 || kind == 38;
     let material_scale = max(material_props.y, 0.0625);
@@ -3597,7 +4534,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
             if n_abs.z > max(n_abs.x, n_abs.y) { pattern_normal = vec3<f32>(0.0, 0.0, 1.0); }
         }
     }
-    let detail_strength = clamp(max(material_props.z, select(0.0, 0.8, creature_material)), 0.0, 2.0);
+    let detail_strength = clamp(max(material_props.z, select(0.0, 0.8, creature_material || resonant_crystal)), 0.0, 2.0);
     var detail_color = albedo;
     natural_tilt = vec3<f32>(0.0);
     surface_finish = vec3<f32>(1.0, 1.0, 0.0);
@@ -3613,16 +4550,16 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // between them shows no brightness step.
     var macro_normal = geometric_normal;
     var macro_occlusion = 1.0;
+    var relief_form = geometric_normal;
     let macro_dist = length(relative_pos);
     // Resident terrain within 64 m has zero cavity reach, so it skips the sample.
     if is_natural && !is_viewmodel && (is_backdrop || macro_dist > 64.0) {
         let detail = horizon_detail_sample(world_pos.xz, horizon_detail_lod(fp_m));
         if detail.weight > 0.0 {
-            if is_backdrop {
-                macro_normal = terrain_safe_unit3(mix(geometric_normal,
-                    horizon_detail_normal(detail.value),
-                    detail.weight * horizon_detail_normal_weight(world_pos.xz)), geometric_normal);
-            }
+            relief_form = terrain_safe_unit3(mix(geometric_normal,
+                horizon_detail_normal(detail.value),
+                detail.weight * horizon_detail_normal_weight(world_pos.xz)), geometric_normal);
+            if is_backdrop { macro_normal = relief_form; }
             let reach = smoothstep(64.0, 256.0, macro_dist);
             macro_occlusion = mix(1.0, horizon_detail_occlusion(detail.value.w), detail.weight * reach);
         }
@@ -3642,22 +4579,31 @@ fn fs_main(in: VsOut) -> WorldOutput {
             let q = (floor(in.voxel_pos * scale * PIXEL_RES) + vec3<f32>(0.5)) / PIXEL_RES;
             detail_color = mix(detail_color, gravel_surface(albedo, q, geometric_normal, fp_m), gravel);
         }
-        if terrain_is_column(in.ao_strength) {
-            // Keep the big voxel shapes legible without a checkerboard of
-            // unrelated colours across a continuous hillside.
-            detail_color *= mix(1.0, horizon_column_value(in.voxel_pos * scale, geometric_normal), 0.35);
-        }
         // Shared material strata already describe the rock. Preserve the
         // solved relief normal: horizon-only seven-metre treads invented
         // terraces and produced horizontal bands absent from the geometry.
     } else if orbital_part {
         detail_color=orbital_pixel_surface(albedo,in.model_uv,in.surface.w,model_fp/PIXEL_RES);
+    } else if sward {
+        // The floor's own paint, read at the floor under this texel, so a
+        // blade keeps one hue up its height and the stand averages to the
+        // field around it. Value climbs a texel row at a time from the shaded
+        // foot to the lit tip. A short stand keeps its foot near the floor's
+        // value, so a lawn seen from above is not ruled with dark rows; a tall
+        // one shades its own foot and bleaches toward straw at the tips.
+        let floor_pos = in.voxel_pos - vec3<f32>(0.0, (sward_rise + 0.02) / scale, 0.0);
+        detail_color = natural_surface(albedo, floor_pos, vec3<f32>(0.0, 1.0, 0.0), 1, footprint);
+        let up_blade = (floor(sward_rise * PIXEL_RES) + 0.5) / max(sward_rows(in.voxel_pos, in.surface.y), 1.0);
+        let deep = smoothstep(0.12, 0.30, in.surface.y);
+        let tip = smoothstep(0.6, 1.0, up_blade) * deep;
+        detail_color *= mix(mix(0.82, 0.58, deep), mix(1.14, 1.22, deep), up_blade)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.06, 1.03, 0.84), tip);
     } else if kind == 34 || kind == 35 || rigid_material {
         // Ground-detail tufts and loose stones (mesh/ground_detail.rs) carry
         // their finished colour in the vertex. Painting them with the turf
         // pipeline gave blades the soil/grass-side bank colour.
         detail_color = albedo;
-        if authored_kit && !pixel_kit {
+        if authored_kit && !pixel_kit && !torch_body {
             // Brush marks follow the authored part, including bent finger joints.
             // Low contrast keeps painted detail subordinate to the sculpted form.
             let uv = (floor(in.model_uv * 80.0)+vec2<f32>(0.5))/80.0;
@@ -3704,24 +4650,80 @@ fn fs_main(in: VsOut) -> WorldOutput {
     } else if is_natural {
         // Climate stays in world coordinates: texture scale must not move the
         // snowline, beaches, or biome transitions.
-        detail_color = natural_surface(albedo, in.voxel_pos,
-            geometric_normal, kind, footprint);
+        let far_w = select(0.0, smoothstep(32.0, 48.0, macro_dist), LEAN_SHADING && !is_viewmodel && !is_backdrop);
+        if far_w < 1.0 {
+            detail_color = mix(natural_surface(albedo, in.voxel_pos,
+                geometric_normal, kind, footprint), albedo, far_w);
+        } else {
+            detail_color = albedo;
+        }
+    } else if resonant_crystal {
+        detail_color = resonant_crystal_surface(albedo, pattern_pos, pattern_normal, fp_m);
     } else {
         detail_color = block_surface(albedo, pattern_position / material_scale,
             pattern_normal, kind, block, footprint / material_scale);
     }
+    let gloaming_gill = kind == 37 && light.realm[11].w > 0.0 && light.realm[11].y < 0.5;
+    var moss_emission = 0.0;
+    if block >= GLOAMING_MOSS && block <= GLOAMING_LEAVES {
+        let finish = gloaming_finish(block, pattern_position * scale, pattern_normal, fp_m);
+        detail_color *= finish.rgb;
+        moss_emission = finish.a * min(detail_strength, 1.0);
+    } else if kind == 3 && !is_viewmodel && light.realm[11].y > 0.5 && light.realm[11].w > 0.0 {
+        detail_color *= highfold_strata(in.voxel_pos * scale, geometric_normal, fp_m);
+    }
     albedo = max(mix(albedo, detail_color, detail_strength), vec3<f32>(0.0));
+    let turf_kind = kind == 1 || kind == 7 || kind == 36;
+    // Grove moss (the green half of family 16) floors the redwood groves, so
+    // it takes the same litter, sorrel and cushions as turf under a crown.
+    let moss_floor = kind == 16 && albedo.g > max(albedo.r, albedo.b) * 1.08;
+    if (kind == 0 || turf_kind || kind == 2 || moss_floor) && !is_backdrop && !is_viewmodel && light.realm[11].w == 0.0 {
+        // Turf and earth under a crown become forest floor; rock and sand do not.
+        let tw = in.terrain_weights / max(dot(in.terrain_weights, vec4<f32>(1.0)), 1e-4);
+        let floor_share = select(1.0, tw.x + tw.y, kind == 0);
+        let canopy = (1.0 - smoothstep(0.34, 0.86, crown_sky)) * floor_share
+            * smoothstep(0.45, 0.85, geometric_normal.y);
+        if canopy > 0.01 {
+            albedo = forest_floor(albedo, world_pos, fp_m, canopy, in.climate);
+        }
+        // A cut bank in a wood is not clean pale earth. It is dark and damp,
+        // and moss hangs down it from the lip in ragged tongues, longest in
+        // wet woods.
+        // In a wet climate every bank is grown over, crown or no crown: bare
+        // pale risers up a rainforest slope read as a flight of plank steps.
+        let lush_bank = smoothstep(0.60, 0.80, in.climate.y) * 0.80;
+        let bank_shade = max(1.0 - smoothstep(0.34, 0.86, crown_sky), lush_bank) * floor_share
+            * (1.0 - smoothstep(0.30, 0.60, geometric_normal.y)) * step(-0.5, geometric_normal.y);
+        if bank_shade > 0.01 {
+            let side = natural_face_uv(world_pos, geometric_normal);
+            let wetness = saturate1(in.climate.y * 0.8 + (1.0 - smoothstep(0.27, 0.40, in.climate.x)) * 0.4);
+            albedo *= mix(vec3<f32>(1.0), vec3<f32>(0.50, 0.47, 0.44), bank_shade * 0.85);
+            let hang = surface_noise_filtered(vec2<f32>(side.x / 0.42, side.y / 1.6) + vec2<f32>(9.0, -3.0), fp_m / 0.42) * 0.65
+                + surface_noise_filtered(side / 0.11 + vec2<f32>(-51.0, 27.0), fp_m / 0.11) * 0.35;
+            let reach = fract(world_pos.y / max(scale, 0.05));
+            let tongue = smoothstep(0.62 - wetness * 0.26 - reach * 0.16, 0.70 - wetness * 0.26 - reach * 0.16, hang);
+            let moss_tone = mix(vec3<f32>(0.045, 0.095, 0.022), vec3<f32>(0.125, 0.205, 0.040),
+                surface_noise_filtered(side / 0.16 + vec2<f32>(3.0, 3.0), fp_m / 0.16));
+            albedo = mix(albedo, moss_tone, tongue * bank_shade * 0.88);
+        }
+    }
+    if gloaming_gill {
+        let patches = surface_noise_filtered(pattern_position.xz * scale * 0.8, fp_m * 0.8);
+        let pigment = mix(vec3<f32>(0.085, 0.066, 0.100), vec3<f32>(0.22, 0.136, 0.130), patches);
+        let grain = clamp(albedo.r, 0.44, 1.0);
+        albedo = pigment * grain;
+    }
     surface_finish = mix(vec3<f32>(1.0, 1.0, 0.0), surface_finish, min(detail_strength, 1.0));
     // The shared dither is a fallback for surfaces without an authored finish.
     if kind != 8 && kind != 9 && kind != 40 && kind != 42 && !is_torch_material && !is_viewmodel
         && !is_natural && !architecture_material && kind != 5 && kind != 6 && kind != 45
-        && kind != 34 && kind != 35 && !authored_finish {
+        && kind != 34 && kind != 35 && !authored_finish && !resonant_crystal {
         albedo = terrain_pixel_albedo(albedo, pattern_pos, geometric_normal, fp_m);
     }
     // Diagnostic albedo excludes cached roof visibility and lighting-derived
     // darkening. Apply the configured material tint exactly once, as in the
     // production path below; retain all procedural surface colour and dither.
-    let diagnostic_albedo = max(albedo * material_tint.rgb, vec3<f32>(0.0));
+    var diagnostic_albedo = max(albedo * material_tint.rgb, vec3<f32>(0.0));
     if is_natural {
         let relief = terrain_surface_relief(macro_normal, in.voxel_pos * scale, fp_m);
         n = terrain_safe_unit3(mix(macro_normal, relief.normal, min(detail_strength, 1.0)), macro_normal);
@@ -3733,12 +4735,53 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // into an unnaturally perfect mirror. This is not a measured normal map.
         filtered_slope_variance = relief.variance * min(detail_strength * detail_strength, 1.0);
     }
+    // Shadow the modelled far relief throws on itself (1 = lit).
+    var martin_relief_sun = 1.0;
+    if is_natural && !is_viewmodel && kind != 8 && kind != 9 && light.realm[11].w == 0.0 && macro_dist > 118.0 {
+        let far = smoothstep(120.0, 620.0, macro_dist);
+        let slope = saturate1(1.0 - relief_form.y * relief_form.y);
+        var bed_s = world_pos.y;
+        if far > 0.02 { bed_s = bedding_height(world_pos); }
+        let h = martin_relief_height(world_pos, slope, fp_m, bed_s);
+        // A buttress shades the flute beside it. Two taps toward the sun over
+        // the same height field: where the relief there stands above the ray,
+        // this point is in its shadow. Low sun rakes the whole face into light
+        // and dark, which is what gives a painted range its weight.
+        let relief_sun = light.sun_dir_intensity.xyz;
+        let relief_run = length(relief_sun.xz);
+        if far > 0.02 && slope > 0.02 && relief_sun.y > -0.02 && relief_run > 0.05 {
+            let toward = vec3<f32>(relief_sun.x, 0.0, relief_sun.z) / relief_run;
+            let climb = max(relief_sun.y, 0.0) / relief_run;
+            let h1 = martin_relief_height(world_pos + toward * 22.0, slope, fp_m, bed_s);
+            let h2 = martin_relief_height(world_pos + toward * 70.0, slope, fp_m, bed_s);
+            let over = max((h1 - h) * 26.0 - climb * 22.0, ((h2 - h) * 26.0 - climb * 70.0) * 0.6);
+            martin_relief_sun = 1.0 - smoothstep(0.5, 7.0, over) * far * 0.82;
+        }
+        // Bedding: steep far faces show the dipping formations as bands of
+        // value, pale massive units over darker recessive ones, with thin
+        // partings between beds while they still resolve.
+        let strata_w = far * smoothstep(0.34, 0.80, slope) * (1.0 - smoothstep(6.0, 20.0, fp_m));
+        if strata_w > 0.01 {
+            let bands = bedding_bands(bed_s + h * 3.0, fp_m);
+            let formation = mix(vec3<f32>(0.66, 0.65, 0.69), vec3<f32>(1.16, 1.13, 1.07), bands.x);
+            albedo *= mix(vec3<f32>(1.0), formation * (1.0 - 0.20 * bands.y), strata_w);
+        }
+        let r1 = cross(world_dy, relief_form);
+        let r2 = cross(relief_form, world_dx);
+        let det = dot(world_dx, r1);
+        let grad = (dpdx(h) * r1 + dpdy(h) * r2) * sign(det);
+        // Twenty-six metres of modelled relief at full strength.
+        n = terrain_safe_unit3(n * abs(det) - grad * (26.0 * far), n);
+        // Hollows sink toward umber and crests take the light.
+        let tone = mix(vec3<f32>(0.52, 0.46, 0.45), vec3<f32>(1.16, 1.13, 1.05), saturate1(h * 1.25));
+        albedo *= mix(vec3<f32>(1.0), tone, far * smoothstep(0.02, 0.30, slope));
+    }
     if kind == 13 && !is_viewmodel {
         let uv = natural_face_uv(pattern_position * scale / material_scale, pattern_normal);
         let tilt = cobble_tilt(uv, geometric_normal, fp_m / material_scale) * min(detail_strength, 1.0);
         n = terrain_safe_unit3(n - (tilt - n * dot(n, tilt)), n);
     }
-    if (gilded_block || hell_block) && !is_viewmodel {
+    if (gilded_block || hell_block || kind == 5) && !is_viewmodel {
         // Coin domes, tile bevels and relief written by gilded_surface and
         // hell_surface.
         let tilt = natural_tilt * min(detail_strength, 1.0);
@@ -3757,25 +4800,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
         n = terrain_safe_unit3(n - tilt, n);
     }
 
-    let cave_amount = 1.0 - smoothstep(0.03, 0.62, ambient_sky);
-    if kind == 6 {
-        // Broad, world-fixed leaf-cluster relief gives large voxel planes a
-        // restrained roll in the light. Geometry, silhouette and shadow-bias
-        // normals stay authoritative; unresolved relief fades continuously.
-        let shear = vec2<f32>(0.41, -0.23);
-        let crown_uv = (pattern_pos.xz + pattern_pos.y * shear) / 4.8;
-        // The gradient is filtered by the same footprint that fades the tilt.
-        // Unfiltered, a 4.8 m cell's analytic gradient tilts a side face about
-        // twenty degrees, and past forty on strong samples, which crosses the
-        // foliage wrap lobe's boundary and mottles mid-distance crowns between
-        // lit and unlit. Ground relief uses 0.060 for the same job at a 0.58 m
-        // wavelength; crown shape belongs to the clump colour field, so this
-        // stays a restrained roll in the light.
-        let gradient = surface_noise_grad_filtered(crown_uv, fp_m / 4.8).yz;
-        let g = vec3<f32>(gradient.x, dot(gradient, shear), gradient.y);
-        let tangent = g - n * dot(n, g);
-        n = terrain_safe_unit3(n - tangent * 0.08 * surface_detail_weight(fp_m / 4.8), n);
-    }
+    let cave_amount = 1.0 - smoothstep(0.03, 0.62, structural_sky);
     // Natural ground already has the shared far-field relief. Built and mined
     // materials previously had no normal detail at all; natural cave surfaces
     // get an additional pass only below the skylight threshold.
@@ -3790,36 +4815,9 @@ fn fs_main(in: VsOut) -> WorldOutput {
         n = surface_relief(n, pattern_pos, fp_m, relief_strength);
         filtered_slope_variance += 0.0016 * relief_strength * relief_strength;
     }
-    // Kept for the crystal's film colour in the lighting below.
-    var crystal_facet = vec4<f32>(0.5);
-    var crystal_resolved = 0.0;
     if kind == 22 {
-        // Solid facets do not wobble with the clock. Their normals share the
-        // colour pattern and fade to the geometric face when no longer resolved.
-        let uv = enchantment_face_uv(pattern_position * scale / material_scale, pattern_normal);
-        let facet = crystal_facets(texel_centre(uv));
-        let resolved = surface_detail_weight(fp_m / material_scale * PIXEL_RES / CRYSTAL_FACET_TEXELS);
-        crystal_facet = facet;
-        crystal_resolved = resolved;
-        let tangent = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(geometric_normal.x) > 0.5);
-        let bitangent = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(geometric_normal.y) > 0.5);
-        n = terrain_safe_unit3(geometric_normal + (tangent * (facet.x - 0.5)
-            + bitangent * (facet.w - 0.75)) * 0.40 * resolved, geometric_normal);
-        filtered_slope_variance += 0.013 * (1.0 - resolved * resolved);
-    }
-    if hedron {
-        // Faceted skin on the texel grid: each shard tilts its own way, so the
-        // interior refracts in discrete crystalline cells as the view turns.
-        let facet = crystal_facets(texel_centre(enchantment_face_uv(in.voxel_pos * scale, geometric_normal)));
-        let resolved = surface_detail_weight(fp_m * PIXEL_RES / CRYSTAL_FACET_TEXELS);
-        crystal_facet = facet;
-        crystal_resolved = resolved;
-        let tangent = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(geometric_normal.x) > 0.5);
-        let bitangent = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(geometric_normal.y) > 0.5);
-        n = terrain_safe_unit3(geometric_normal + (tangent * (facet.x - 0.5)
-            + bitangent * (facet.w - 0.75)) * 0.32 * resolved, geometric_normal);
-        // The skin is thin and dark; the colour lives inside.
-        albedo *= 0.30;
+        // Keep voxel faces and the authored Hedron cut flat under lighting.
+        n = geometric_normal;
     }
     if cave_amount > 0.0 && !is_backdrop && !authored_finish && !is_viewmodel && kind != 8 && kind != 9 {
         let grime = surface_noise_filtered(
@@ -3838,10 +4836,16 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     // Smoke and steam: billowed masses whose normal is settled here, so the
     // shared lighting brightens their tops and leaves the underside dim.
-    var gas = GasPuff(n, 1.0, 1.0, 1.0);
+    var gas = GasPuff(n, 1.0, 1.0, 1.0, 0.0);
     if kind == 43 || kind == 44 {
-        gas = gas_puff(in.voxel_pos, geometric_normal, scale, light.torch_meta.y, fp_m);
-        n = gas.normal;
+        let inverse_frame = vec4<f32>(-in.frame.xyz, in.frame.w);
+        let local_normal = frame_rotate(inverse_frame, geometric_normal);
+        let local_ray = frame_rotate(inverse_frame, view_ray);
+        let flow = in.surface.y >= 64.0;
+        let links = u32(max(0.0, in.surface.y - 64.0) + 0.5);
+        gas = gas_puff(in.voxel_pos, local_normal, local_ray, scale, light.torch_meta.y, fp_m,
+            flow, links, max(in.surface.w, 0.0));
+        n = frame_rotate(in.frame, gas.normal);
         filtered_slope_variance += 0.004;
         let under = select(vec3<f32>(0.090, 0.095, 0.110), vec3<f32>(0.34, 0.39, 0.46), kind == 44);
         let top = select(vec3<f32>(0.30, 0.29, 0.27), vec3<f32>(0.78, 0.79, 0.80), kind == 44);
@@ -3858,7 +4862,32 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Ropy dark crust over narrow molten seams. Side faces advect downwards;
     // the metre-space pixel grid keeps a consistent scale across voxel sizes.
     var lava_emission = vec3<f32>(0.0);
-    if kind == 10 {
+    if kind == 10 && block != 206u && hell_world() {
+        let uv = natural_face_uv(pattern_pos, geometric_normal);
+        let t = light.torch_meta.y % 4096.0;
+        let wall = abs(geometric_normal.y) < 0.5;
+        let flow = select(vec2<f32>(0.028, -0.017) + in.water_optics.zw,
+            vec2<f32>(0.0, -0.24), wall);
+        let p = uv - flow * t;
+        // Broad cold rafts carry narrow, folded currents. The 30 m field
+        // remains resolved beyond the fine crust: distance must not replace
+        // the whole lava basin with its bright orange average.
+        let basin = surface_noise_filtered(p * vec2<f32>(0.028, 0.013), fp_m * 0.028);
+        let drift = surface_noise_filtered(p * 0.19 + vec2<f32>(basin * 3.0, 0.0), fp_m * 0.19);
+        let roll = surface_noise_filtered(p * vec2<f32>(0.55, 1.7) + vec2<f32>(drift * 2.0), fp_m * 1.7);
+        let grain = surface_noise_filtered(p * 8.0, fp_m * 8.0);
+        let current = 1.0 - smoothstep(0.018, 0.095, abs(basin-0.5));
+        let pools = drift*0.64 + roll*0.29 + grain*0.07;
+        let fine_melt = smoothstep(0.48, 0.73, pools) * (0.10+current*0.90);
+        let melt = mix(fine_melt, 0.025+current*0.23, smoothstep(0.35, 2.4, fp_m));
+        let core = smoothstep(0.67, 0.83, pools)*current*(1.0-smoothstep(0.20,1.2,fp_m));
+        let crust = mix(vec3<f32>(0.011, 0.007, 0.007), vec3<f32>(0.038, 0.013, 0.009), grain);
+        albedo = mix(crust, vec3<f32>(0.26, 0.042, 0.007), melt);
+        roughness = mix(0.94, 0.58, melt);
+        lava_emission = vec3<f32>(0.011,0.0012,0.0003)*grain
+            + vec3<f32>(0.95,0.115,0.006)*melt*melt
+            + vec3<f32>(0.48,0.24,0.024)*core;
+    } else if kind == 10 {
         let acid = block == 206u; // SulfuricAcid, packed material ID.
         let t = light.torch_meta.y;
         let wall = abs(geometric_normal.y) < 0.5;
@@ -3916,9 +4945,11 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Walls of a pool or a flowing step get the same water body colour as the
     // surface, without waves or foam. They used to be a flat teal albedo.
     let water_side = resident_water && geometric_normal.y <= 0.5;
+    let waterfall = water_side && in.water_optics.w < -0.1;
     if kind == 8 && (n.y > 0.5 || water_side) {
         let t = light.torch_meta.y;
-        let fp = footprint * cam.world_params.x;
+        let fp = select(terrain_pixel_footprint(vec3<f32>(water_chart_dx, 0.0), vec3<f32>(water_chart_dy, 0.0)),
+            fp_m, water_side);
         // Water normals read continuous coordinates. Ground and bank foam
         // keep their authored pixel patterns.
         let flow_plane = select(pattern_pos.xz, vec2<f32>(dot(pattern_pos.xz,
@@ -3934,22 +4965,22 @@ fn fs_main(in: VsOut) -> WorldOutput {
             * (1.0 - smoothstep(0.16, 0.65, fp));
         var current_ripple = vec3<f32>(0.5, 0.0, 0.0);
         var current_gradient = vec2<f32>(0.0);
-        if current_detail > 0.0 {
+        if waterfall {
+            current_ripple = waterfall_threads(p, -current.y, t, scale, fp);
+            current_gradient = current_ripple.yz;
+        } else if current_detail > 0.0 {
             // Two overlapping four-second phases avoid unbounded stretching
             // where neighbouring vertices carry different current velocities.
-            // Sample upstream so the surface features travel downstream at
-            // the encoded speed. Favor slopes across the current so the
-            // reflected highlights read along the stream.
-            // Ripples ride at twice the encoded current: at 1x, rivers read as
-            // creeping even on steep reaches.
+            // Advect features downstream and emphasize cross-channel slopes.
             let phase = fract(t * 0.25);
-            let drift = current * 2.0;
-            let a = surface_noise_grad((p - drift * (phase * 4.0)) * 1.35);
-            let b = surface_noise_grad((p - drift * (fract(phase + 0.5) * 4.0)) * 1.35);
-            current_ripple = mix(a, b, smoothstep(0.0, 1.0, abs(phase * 2.0 - 1.0)));
             let downstream = current / current_speed;
+            let q = p * 1.35;
+            let drift = current * 1.35;
+            let a = surface_noise_grad(q - drift * (phase * 4.0));
+            let b = surface_noise_grad(q - drift * (fract(phase + 0.5) * 4.0));
+            current_ripple = mix(a, b, smoothstep(0.0, 1.0, abs(phase * 2.0 - 1.0)));
             let slope = current_ripple.yz;
-            current_gradient = (slope - downstream * dot(slope, downstream) * 0.55) * 0.085;
+            current_gradient = (slope - downstream * dot(slope, downstream) * 0.58) * 0.085;
         }
 
         // The far water lattice carries bed depth in [0,3], separate from
@@ -3963,17 +4994,24 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let depth = max(surface_water_depth, 0.001);
         water_depth = depth;
         let contact = select(0.0, clamp(in.surface.w - 8.0, 0.0, 1.0), resident_water);
+        var bed_slope = vec2<f32>(0.0);
+        if !water_side && (depth < WATER_BREAKER_MAX_DEPTH && marine > 0.0
+            || current_detail > 0.0 && depth < 1.25) {
+            bed_slope = water_bed_gradient(water_chart_dx, water_chart_dy, water_depth_step);
+        }
 
         // The same dispersive bands move the mesh and its reflections.
         // Smaller capillary detail fades into roughness as it becomes subpixel.
         let surface_wind = local_surface_wind();
-        let wind = smoothstep(0.12, 0.65, ambient_sky)
-            * smoothstep(0.0, 7.0, length(surface_wind));
-        let wind_energy = wind * mix(0.50, 1.0, marine) * (1.0 - stream);
-        let resolved = 1.0 - smoothstep(0.16, 1.40, fp);
+        let outdoor = smoothstep(0.12, 0.65, ambient_sky);
+        let wind_speed = smoothstep(0.0, 7.0, length(surface_wind));
+        let wind = outdoor * wind_speed;
+        let exposure = clamp(in.model_uv, vec2<f32>(0.0), vec2<f32>(1.0));
+        let wind_energy = wind * mix(0.18, 1.0, marine) * (1.0 - stream) * exposure.x;
         let wet_surface = smoothstep(0.01, 0.15, depth);
         let wave_xz = in.voxel_pos.xz * scale;
         var gradient = vec2<f32>(0.0);
+        var surf_foam = 0.0;
         if !water_side && wet_surface > 0.0 && current_detail < 1.0 {
             let energy = wind_energy * wet_surface;
             if fp < 11.0 && energy > 0.0 {
@@ -3981,71 +5019,115 @@ fn fs_main(in: VsOut) -> WorldOutput {
                 gradient = packets.xy * energy;
                 water_jacobian = 1.0 - clamp(packets.w * energy, -0.3, 0.3);
             }
-            let fine_energy = mix(0.004, 0.030, energy) * wet_surface;
-            filtered_slope_variance = 0.45 * fine_energy * fine_energy * (1.0 - resolved * resolved);
-            if resolved > 0.0 {
-                let a = water_wave_packet(wave_xz, vec2<f32>(0.60, 0.80), 1.9, 0.36, 2.4, t, fp);
-                let b = water_wave_packet(wave_xz, vec2<f32>(-0.86, 0.51), 3.3, 0.19, 5.2, t, fp);
-                gradient += (a.xy + b.xy) * fine_energy * resolved;
+            let fine_energy = wet_surface * (1.0 - stream);
+            filtered_slope_variance = water_packet_variance(fp) * energy * energy
+                + water_focus_variance(fp) * fine_energy * fine_energy;
+            if fp < 1.0 {
+                gradient += water_focus_sample(wave_xz, t, fp).slope * fine_energy;
+            }
+        }
+        if !water_side && depth < WATER_BREAKER_MAX_DEPTH && outdoor > 0.0 && marine > 0.0 {
+            // Invert the screen-to-water chart to recover the depth gradient
+            // in metres. It follows the bed on both sides of the mesh handoff.
+            let slope = length(bed_slope);
+            let flat_shoal = (1.0 - smoothstep(0.80, 2.5, depth)) * 0.48;
+            let shore = max(flat_shoal, max(contact, smoothstep(0.045, 0.18, slope) * 0.65));
+            if shore > 0.0 {
+                // A flat submerged shelf can break incoming waves too. Where
+                // its local depth gives no direction, use the incident swell.
+                let bed_heading = terrain_safe_unit2(-bed_slope, OCEAN_SWELL_DIRECTION);
+                let shoreward = terrain_safe_unit2(mix(OCEAN_SWELL_DIRECTION, bed_heading,
+                    smoothstep(0.018, 0.12, slope)), OCEAN_SWELL_DIRECTION);
+                let phase_rate = 0.49 * inverseSqrt(depth + 0.16);
+                // The breaker phase advances across flat shelves as well as
+                // across depth contours. Filter both before thresholding foam.
+                let incident_step = vec2<f32>(dot(water_chart_dx, OCEAN_SWELL_DIRECTION),
+                    dot(water_chart_dy, OCEAN_SWELL_DIRECTION)) * 0.021;
+                let phase_step = phase_rate * water_depth_step - incident_step;
+                let phase_pixels = dot(abs(phase_step), vec2<f32>(1.0));
+                let band = water_breaker_band(depth) * shore * outdoor * marine;
+                let energy = band * water_surf_exposure(shoreward) * mix(0.26, 1.0, wind_speed) * exposure.y
+                    * (1.0 - smoothstep(0.14, 0.44, phase_pixels));
+                if energy > 0.0 {
+                    let breaker = water_breaker(wave_xz, depth, t);
+                    let phase = breaker.x;
+                    let strength = breaker.y * energy;
+                    let crest = water_breaker_crest(phase);
+                    let face = sin((phase - 0.52) * 6.2831853);
+                    // Steepen the front normal so the dark face and bright lip
+                    // remain legible before the wave turns white.
+                    gradient -= shoreward * (face * (0.16 + 0.52 * crest) * strength);
+                    water_jacobian -= crest * strength * 0.28;
+                    let lip = smoothstep(0.34, 0.50, phase) * (1.0 - smoothstep(0.56, 0.70, phase));
+                    let wash = water_breaker_wash(phase);
+                    if lip + wash > 0.0 {
+                        // Offset the trailing wash as it lags the crest and
+                        // draws back, using one shared lace sample.
+                        let age = clamp(phase - 0.50, 0.0, 0.49);
+                        let run_up = shoreward * (age * (4.1 - 7.6 * age)) * wash / (lip + wash);
+                        let lace = water_foam_lace(wave_xz - run_up, 0.84, fp);
+                        let crest_lace = smoothstep(0.31, 0.64, lace);
+                        let wash_lace = smoothstep(0.44, 0.73, lace);
+                        surf_foam = sqrt(strength) * (lip * crest_lace * 0.92 + wash * wash_lace * 0.27);
+                    }
+                }
             }
         }
         var sea_whitecap = 0.0;
-        let sea_open = smoothstep(1.0, 8.0, depth) * wind * marine;
+        let sea_open = ocean_swell_energy(depth, wind_speed, outdoor, marine) * exposure.y;
         if !water_side && sea_open > 0.0 {
-            let sea_xz = pattern_pos.xz;
-            let gust_warp = surface_noise_filtered(sea_xz / 2300.0, fp / 2300.0);
-            let gust = surface_noise_filtered(sea_xz / 700.0 + vec2<f32>(t * 0.0021, gust_warp * 1.7), fp / 700.0);
-            // Stretch slicks downwind using the local weather heading.
-            let along = surface_wind / max(length(surface_wind), 0.0001);
-            let across = vec2<f32>(-along.y, along.x);
-            let streak = surface_noise_filtered(vec2<f32>(dot(sea_xz, along) * 0.0037,
-                dot(sea_xz, across) * 0.0148), fp * 0.0148);
-            let rough_field = smoothstep(0.22, 0.78, gust * 0.72 + streak * 0.28);
-            let sea_energy = sea_open * mix(0.35, 1.25, rough_field);
-            let swell_xz = sea_xz + vec2<f32>(gust_warp - 0.5, gust - 0.5) * 46.0;
-            let crest_bend = (surface_noise_filtered(sea_xz / 72.0, fp / 72.0) - 0.5) * 8.0;
-            let short_swell_xz = swell_xz + vec2<f32>(crest_bend, -crest_bend * 0.6);
-            let s0 = sea_swell_term(swell_xz, vec2<f32>(0.83, 0.56), 110.0, 0.035, t, fp);
-            let s1 = sea_swell_term(swell_xz, vec2<f32>(0.47, -0.883), 62.0, 0.040, t, fp);
-            let s2 = sea_swell_term(swell_xz, vec2<f32>(-0.56, 0.828), 34.0, 0.045, t, fp);
-            let s3 = sea_swell_term(short_swell_xz, vec2<f32>(-0.22, -0.976), 19.0, 0.032, t, fp);
-            gradient += (s0.xy + s1.xy + s2.xy + s3.xy) * sea_energy;
-            // Cox-Munk wind-sea slope variance (~0.02 at 7 m/s) arrives as the
-            // centimetre layers stop resolving, so the sun path widens to a glitter patch.
-            let unresolved_wind = 0.012 * smoothstep(0.5, 6.0, fp);
-            filtered_slope_variance += (s0.z + s1.z + s2.z + s3.z + unresolved_wind) * sea_energy;
-            // Foam forms on crossing swell crests in rough patches. The patch
-            // noise breaks up the fronts but does not move independently of them.
+            let swell = ocean_swell_packets(wave_xz, t, fp);
+            gradient += swell.xy * sea_open;
+            filtered_slope_variance += ocean_swell_variance(fp) * sea_open * sea_open;
+            water_jacobian -= swell.w * sea_open;
+            // Combined compression locates steep crests. Gusts limit where they break.
             let cap_resolved = 1.0 - smoothstep(0.8, 4.0, fp);
-            var cap_shape = 0.0;
-            if cap_resolved > 0.0 && s3.w > 0.51 && s2.w > 0.16 {
-                let cap_noise = surface_noise_filtered(short_swell_xz / 7.0, fp / 7.0);
-                cap_shape = smoothstep(0.51, 0.80, s3.w) * smoothstep(0.16, 0.57, s2.w)
-                    * smoothstep(0.52, 0.80, cap_noise);
+            let compression = 1.0 - water_jacobian;
+            if cap_resolved > 0.0 && compression > 0.045 && wind_speed > 0.68 {
+                let gust = surface_noise_filtered((wave_xz - surface_wind * (t * 0.22)) / 41.0, fp / 41.0);
+                sea_whitecap = smoothstep(0.045, 0.15, compression) * smoothstep(0.50, 0.82, gust)
+                    * smoothstep(0.68, 1.0, wind_speed) * sea_open * cap_resolved * 0.36;
             }
-            let cap_light = mix(0.12, 1.0, smoothstep(-0.12, 0.12, light.sun_dir_intensity.y));
-            sea_whitecap = mix(0.008, cap_shape * 0.46, cap_resolved) * rough_field * rough_field * sea_open * cap_light;
         }
+        var rapid_foam = 0.0;
         if water_side && current_detail > 0.0 {
             let wall_tangent = vec3<f32>(abs(geometric_normal.z), 0.0, abs(geometric_normal.x));
             n = normalize(n + (wall_tangent * current_gradient.x
                 + vec3<f32>(0.0, current_gradient.y, 0.0)) * current_detail);
         } else if !water_side {
             gradient = mix(gradient, current_gradient, current_detail);
+            if current_detail > 0.0 && depth < 1.25 {
+                let rapid = water_rapid(depth, current, bed_slope, fp, current_ripple.x);
+                gradient += rapid.xy * current_detail;
+                rapid_foam = rapid.z * current_detail;
+            }
             let wind_slope_weight = 1.0 - current_detail;
             filtered_slope_variance *= wind_slope_weight * wind_slope_weight;
+            if resident_water && water_ripples.origin_active.z != 0 && fp < scale * 1.2 {
+                let face = (in.camera_relative >> 1u) & 7u;
+                let chart = in.voxel_pos.xz + vec2<f32>(f32(world_face_anchor(face)), 0.0);
+                let top = i32(floor(in.voxel_pos.y - 0.0001));
+                let ripple = water_ripple_sample(chart, top);
+                gradient += ripple.xy * (1.0 - smoothstep(scale * 0.32, scale * 1.2, fp));
+            }
+            if fp < 0.075 && outdoor > 0.25 && stream < 0.35 {
+                let rain = ground_weather_field(world_pos.xz).w;
+                if rain > 0.025 {
+                    let detail = (1.0 - smoothstep(0.024, 0.075, fp)) * outdoor;
+                    gradient += water_rain_slope(wave_xz, t, min(rain * 1.7, 1.0)) * (detail * 0.12);
+                }
+            }
             n = normalize(n + vec3<f32>(gradient.x, 0.0, gradient.y));
         }
 
-        // Current and broad variation make lowland channels more sediment-rich
-        // while still pools and springs stay clearer.
-        let sediment = surface_noise_filtered(pattern_pos.xz / 340.0, fp / 340.0);
-        let lowland = 1.0 - smoothstep(4.0, 40.0, surface_height - cam.coverage.y);
-        let stream_sediment = mix(0.10 + sediment * 0.35, 0.48 + sediment * 0.48, lowland);
-        let turbidity = mix(sediment * mix(0.48, 0.80, marine), stream_sediment, stream);
+        // Keep the suspended-mineral field continuous across the waterline.
+        let turbidity = water_suspended_sediment(pattern_pos.xz, surface_height, marine);
+        let optics = uw_optical_profile(pattern_pos.xz, surface_height, marine, turbidity);
         // Resident and distant water share the same optical-depth palette.
         // The former resident-only cyan ramp changed colour with residency.
         var water_col = water_body_color(depth, turbidity, marine);
+        let body_tint = optics.scattering / optics.extinction * mix(0.45, 0.23, smoothstep(1.0, 12.0, depth));
+        water_col = mix(water_col, body_tint, 0.44 + 0.16 * turbidity);
         // Sheltered freshwater reads blue/slate, not the sunlit mint of an
         // outdoor sandbank. This remains reflectance, never cave emission.
         let cave_water = mix(vec3<f32>(0.025, 0.065, 0.105), vec3<f32>(0.008, 0.025, 0.052),
@@ -4055,8 +5137,8 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // Keep the bed visible in clear shallows. Beyond them, water colour
         // carries the depth gradient. This fades both coarse bed tints and the
         // fallback colour used when the bed lies beyond a resident chunk.
-        let bed_visibility = (1.0 - smoothstep(0.8, 6.0, fp))
-            * (1.0 - smoothstep(4.0, 12.0, depth)) * (1.0 - turbidity * 0.40);
+        let bed_visibility = select((1.0 - smoothstep(0.8, 6.0, fp))
+            * (1.0 - smoothstep(4.0, 12.0, depth)) * (1.0 - turbidity * 0.40), 0.0, waterfall);
         if bed_visibility > 0.0 {
             // The mesh supplies the authoritative sampled substrate colour.
             // Do not paint imaginary ripples/minerals over an edited bottom;
@@ -4094,7 +5176,10 @@ fn fs_main(in: VsOut) -> WorldOutput {
             if caustic_gain > 0.0 && (!CAVE_WATER_FAST || caustic_gain > 0.001) {
                 let sun_ray = uw_sun_travel(sun_dir);
                 let light_xz = bed_xz - sun_ray.xz * (depth / max(-sun_ray.y, 0.22));
-                caustic = water_bed_caustic(light_xz, t, depth, fp_m) * caustic_gain;
+                // Bed depth belongs to the undisplaced surface. Using the
+                // moving crest height puts receivers inside solid floor cells
+                // at troughs and paints a false voxel grid into their shadows.
+                caustic = water_bed_caustic(light_xz, t, depth, fp_m, -sun_ray.y, surface_height) * caustic_gain;
             }
             // A submerged bed is wet, so darker than the same block on land.
             let bed_luma = dot(bed, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -4105,7 +5190,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
             let optical_path = depth * (view_path + 0.45 / max(light.sun_dir_intensity.y + 0.28, 0.25));
             // Broad suspended sediment changes the depth of visible bed detail
             // as well as the open-water hue. Reuse the continuous turbidity.
-            let transmission = exp(-WATER_ABSORB * (optical_path * (0.85 + 0.40 * turbidity)));
+            let transmission = exp(-optics.extinction * optical_path);
             water_col = mix(water_col, water_col * (vec3<f32>(1.0) - transmission) + refracted_bed * transmission, bed_visibility);
         }
 
@@ -4121,49 +5206,36 @@ fn fs_main(in: VsOut) -> WorldOutput {
             // Stream current can drive a thin ribbon of foam against a bank
             // even where the wind spectrum is weak.
             let current_wash = current_strength * (0.28 + (current_ripple.x - 0.5) * 0.22);
-            let bank_energy = max(wind * wash, current_wash);
+            let bank_energy = max(wind_energy * wash, current_wash);
             let foam_energy = local_water * smoothstep(0.03, 0.10, depth) * bank_energy;
-            if foam_energy > 0.0 {
+            if foam_energy > 0.0 && contact > 0.35 {
                 water_foam = clamp(water_shore_foam(pattern_pos.xz, contact, current, t, fp_m)
                     * foam_energy, 0.0, 1.0);
             }
-        }
-        // A sloped shallow bed supports a travelling breaker front. Advancing
-        // the phase moves its crest toward lower depths, following the coast
-        // through the resident and horizon meshes alike.
-        if !water_side && wind_energy > 0.0 && depth < 1.50 {
-            let slope = water_depth_change / max(fp_m, 0.002);
-            let shore = max(contact, smoothstep(0.035, 0.18, slope));
-            let surf_zone = water_breaker_band(depth) * shore * wind_energy
-                * (1.0 - smoothstep(0.35, 1.8, water_depth_change));
-            if surf_zone > 0.0 {
-                let breaker = water_breaker(wave_xz, depth, t);
-                let phase = breaker.x;
-                // Skip both texture scales between waves. Once the crest
-                // passes, the foam widens and thins in place behind it.
-                if phase > 0.34 && phase < 0.98 {
-                    let age = smoothstep(0.52, 0.90, phase);
-                    let patch_field = surface_noise_filtered(p * 0.43, fp * 0.43);
-                    let spread = smoothstep(0.46 - age * 0.12, 0.70 - age * 0.10, patch_field);
-                    let arrival = smoothstep(0.34 + (1.0 - patch_field) * 0.10, 0.53, phase);
-                    let decay = 1.0 - smoothstep(0.56, 0.98, phase);
-                    let patch_foam = spread * arrival * decay * breaker.y;
-                    if patch_foam > 0.0 {
-                        let q = p - current * (age * 0.55);
-                        let lace = surface_noise_filtered(q * 2.8 + vec2<f32>(age * 0.21, -age * 0.13), fp * 2.8);
-                        let holes = smoothstep(0.26 + age * 0.22, 0.64 + age * 0.16, lace);
-                        let foam = patch_foam * mix(0.24, 0.90, holes);
-                        water_foam = max(water_foam, foam * surf_zone);
-                    }
-                }
+            // Shallow fast water aerates over the bed. Keep its breakup tied
+            // to the same advected patterns that move the surface highlights.
+            let froude = current_speed * inverseSqrt(9.81 * max(depth, 0.04));
+            let riffle = smoothstep(0.48, 0.94, froude) * smoothstep(0.06, 0.25, depth);
+            water_foam = max(water_foam, riffle * current_detail
+                * smoothstep(0.54, 0.79, current_ripple.x) * 0.65);
+            // Water spilling from a higher cell churns where it lands. The lace
+            // is carried by the simulated current and thickens with its speed
+            // (2.5 = FLOW_MAX in water_motion.rs); every factor is clamped, so a
+            // full pour saturates. Zero off the water_drop_foam switch.
+            let drop = clamp(in.surface.w - 9.0, 0.0, 1.0);
+            if drop > 0.0 {
+                let churn = clamp(0.55 + 0.45 * current_speed / 2.5, 0.0, 1.0);
+                water_foam = max(water_foam, clamp(water_shore_foam(pattern_pos.xz, drop, current, t, fp_m)
+                    * churn * local_water, 0.0, 1.0));
             }
         }
-        if water_side && current.y < -0.1 {
-            let aeration = smoothstep(0.40, 0.78, current_ripple.x);
-            water_foam = aeration * current_detail * 0.36;
+        if waterfall {
+            let ownership = terrain_water_ownership_weight(world_pos.xz, scale);
+            water_foam = current_ripple.x * 0.52 * ownership;
+            rapid_foam *= ownership;
         }
-        water_foam = max(water_foam, sea_whitecap);
-        if realm_rig_on() && !water_side {
+        water_foam = max(water_foam, max(rapid_foam, max(surf_foam, sea_whitecap)));
+        if (realm_rig_on() || light.realm[4].y > 0.0) && !water_side {
             // A realm glow pool lights its own bed; `albedo` is still the
             // substrate here. The body keeps a little reflectance for lamp glints.
             realm_water_emit = realm_water_glow(world_pos, depth, albedo,
@@ -4172,63 +5244,158 @@ fn fs_main(in: VsOut) -> WorldOutput {
                 water_col = water_col * 0.25;
             }
         }
-        albedo = mix(water_col, WATER_FOAM, water_foam);
+        albedo = mix(water_col, water_foam_color(water_foam), water_foam);
         let water_roughness = 0.045 + 0.025 * marine + 0.025 * stream;
         roughness = mix(select(water_roughness, material_tint.w, material_tint.w >= 0.0), 0.48, water_foam);
     }
     albedo *= material_tint.rgb;
     // Wet films accumulate/dry in real time, with cached roof visibility.
-    let exposure_to_rain=smoothstep(0.2,0.85,sky_access)*smoothstep(-0.15,0.65,geometric_normal.y);
+    let exposure_to_rain=smoothstep(0.2,0.85,min(sky_access,structural_sky))*smoothstep(-0.15,0.65,geometric_normal.y);
     let wet=clamp(light.surface_weather.x*material_props.w*exposure_to_rain,0.0,1.0)
-        *select(1.0,0.0,kind==8 || kind==9 || kind==10 || is_torch_material || kind>=40);
+        *select(1.0,0.0,kind==8 || kind==9 || kind==10 || is_torch_material || kind>=40 || resonant_crystal);
+    var puddle_pool = 0.0;
     if wet > 0.0 {
-        let wet_patch=0.75+0.25*surface_noise_filtered(pattern_pos.xz*0.32,fp_m*0.32);
-        albedo*=1.0-wet*wet_patch*0.32;
-        roughness=mix(roughness,min(roughness,0.20),wet*0.80);
-        reflectance=mix(reflectance,max(reflectance,0.55),wet);
+        // Rain does not varnish every material alike. Earth and sand drink it:
+        // they darken deeply and richen, with barely a sheen. Stone and
+        // masonry shed it: a thin bright film, and standing water in the low
+        // places. Metal keeps its colour and beads. Turf darkens a little and
+        // glints on the blades.
+        var porous = 0.0;
+        var turf_share = 0.0;
+        var sand_share = 0.0;
+        if kind == 0 {
+            let tw = in.terrain_weights / max(dot(in.terrain_weights, vec4<f32>(1.0)), 1e-4);
+            porous = tw.y + tw.w;
+            turf_share = tw.x;
+            sand_share = tw.w;
+        } else if kind == 2 || kind == 4 {
+            porous = 1.0;
+            sand_share = select(0.0, 1.0, kind == 4);
+        } else if kind == 1 || kind == 7 || kind == 36 {
+            turf_share = 1.0;
+        }
+        let metal = select(0.0, 1.0, industrial_block || kit_metal || enemy_metal);
+        let hard = saturate1(1.0 - porous - turf_share) * (1.0 - metal);
+        // The first drops spot the ground; the spots join as it soaks. Spots
+        // are two-texel marks on the shared lattice, largest on dry dust.
+        let texel_w = surface_detail_weight(fp_m * PIXEL_RES / 2.0);
+        let spot_key = surface_hash(floor(natural_face_uv(world_pos, geometric_normal) * PIXEL_RES / 2.0) + vec2<f32>(71.0, -37.0));
+        let soak = mix(wet, smoothstep(spot_key - 0.12, spot_key + 0.12, wet * 1.35), texel_w * (1.0 - metal) * smoothstep(0.30, 0.80, geometric_normal.y));
+        let wet_patch = 0.75 + 0.25 * surface_noise_filtered(pattern_pos.xz * 0.32, fp_m * 0.32);
+        let darken = porous * 0.52 + turf_share * 0.20 + hard * 0.30 + metal * 0.05;
+        let wet_luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        albedo = mix(vec3<f32>(wet_luma), albedo, 1.0 + soak * (porous * 0.30 + turf_share * 0.12)) * (1.0 - soak * wet_patch * darken);
+        let film_rough = porous * 0.58 + turf_share * 0.36 + hard * 0.14 + metal * 0.10;
+        let film_gloss = porous * 0.10 + turf_share * 0.30 + hard * 0.55 + metal * 0.75;
+        roughness = mix(roughness, min(roughness, film_rough), soak * 0.85);
+        reflectance = mix(reflectance, max(reflectance, film_gloss), soak);
+        // Standing water on level ground that cannot drain: paving, rock and
+        // trodden earth. Sand and turf take it in. The pool mirrors the sky
+        // and every drop that lands in it throws a ring.
+        let level = smoothstep(0.90, 0.985, geometric_normal.y);
+        let holds = saturate1(hard + (porous - sand_share) * 0.75) * level * exposure_to_rain;
+        if holds > 0.01 && !is_viewmodel {
+            let basin = surface_noise_filtered(world_pos.xz / 1.9 + vec2<f32>(13.0, -57.0), fp_m / 1.9) * 0.70
+                + surface_noise_filtered(world_pos.xz / 0.55 + vec2<f32>(-3.0, 41.0), fp_m / 0.55) * 0.30;
+            let pool = smoothstep(0.56, 0.64, basin + (wet - 0.55) * 0.60) * holds;
+            if pool > 0.0 {
+                puddle_pool = pool;
+                let rain_now = ground_weather_field(world_pos.xz).w;
+                let ring_w = (1.0 - smoothstep(0.012, 0.05, fp_m)) * pool;
+                let rings = water_rain_slope(world_pos.xz, light.torch_meta.y, min(rain_now * 1.7, 1.0)) * ring_w;
+                n = terrain_safe_unit3(mix(n, geometric_normal, pool) + vec3<f32>(rings.x, 0.0, rings.y) * 0.55, geometric_normal);
+                albedo *= 1.0 - pool * 0.35;
+                roughness = mix(roughness, 0.035, pool);
+                reflectance = mix(reflectance, 0.92, pool);
+            }
+        }
     }
 
     var animated_emission = vec3<f32>(0.0);
-    var hedron_glow = vec3<f32>(0.0);
-    if hedron {
-        let p_m = in.voxel_pos * scale;
-        // Snap the entry point to the face's texel centre (the normal axis keeps
-        // its exact plane), so the inner depth reads as one pixel per texel.
-        let snapped = (floor(p_m * PIXEL_RES) + vec3<f32>(0.5)) / PIXEL_RES;
-        let entry_m = select(snapped, p_m, abs(geometric_normal) > vec3<f32>(0.5));
-        let spine = in.surface.xy + (p_m.xz - entry_m.xz);
-        let entry = vec3<f32>(-spine.x, entry_m.y, -spine.y);
-        let view = terrain_safe_unit3(relative_pos + (entry_m - p_m), -geometric_normal);
-        let facing = select(n, -n, dot(n, view) > 0.0);
-        var ray = refract(view, facing, 1.0 / 1.55);
-        if dot(ray, ray) < 0.5 { ray = view; }
-        let fresnel = 0.046 + 0.954 * terrain_pow5(1.0 - clamp(dot(-view, facing), 0.0, 1.0));
-        let glow = in.surface.w - 2.0;
-        let tint = clamp(in.base_color, vec3<f32>(0.0), vec3<f32>(1.0));
-        let inner = hedron_interior(entry, ray, tint, light.torch_meta.y, crystal_resolved);
-        // Cut edges catch a thin internal reflection, brightest at grazing view.
-        let edge = crystal_facet.z * crystal_resolved * (0.15 + 0.6 * fresnel);
-        hedron_glow = (inner * (1.0 - fresnel) + mix(tint, vec3<f32>(1.0), 0.6) * edge * 0.08)
-            * (0.55 + glow * 1.6);
-    } else if kind == 56 {
+    var crystal_transmission=vec3<f32>(0.0);
+    var crystal_exit_ray=vec3<f32>(0.0,1.0,0.0);
+    var crystal_exit=vec3<f32>(0);
+    var crystal_local_ray=vec3<f32>(0);
+    var crystal_weight=0.0;
+    var crystal_valid=false;
+    if (hedron_cut || (kind==9 && block!=0u)) && !is_viewmodel && !is_backdrop {
+        let inverse_frame=vec4<f32>(-in.frame.xyz,in.frame.w);
+        let local_n=frame_rotate(inverse_frame,geometric_normal);
+        let local_view=frame_rotate(inverse_frame,view_ray);
+        let code=optical_entry_material(world_pos,local_n,scale);
+        let detail=1.0-smoothstep(0.055,0.20,fp_m);
+        var entry_normal=local_n;
+        if hedron_cut && code>=3u && code<=7u {
+            entry_normal=hedron_exact_normal(world_pos,local_n,code,fp_m,scale);
+            n=terrain_safe_unit3(frame_rotate(in.frame,entry_normal),n);
+        }
+        if ((hedron_cut && code>=3u && code<=7u) || (kind==9 && code==2u)) && detail>0.0 {
+            let path=crystal_transport(world_pos,local_view,entry_normal,code,scale);
+            if path.valid>0.0 {
+                let layers=optical_layers(world_pos,path,fp_m,code,scale);
+                let transmitted=exp(-optical_extinction(code)*path.metres);
+                let frost=optical_frost(world_pos,code);
+                let tint=optical_tint(code);
+                // Reflection belongs to the outer BRDF, scattering to the
+                // enclosed material, and transmission to the measured path.
+                // Absorbed light cannot return as diffuse colour. Only the
+                // scattering fraction contributes, leaving thin edges clear.
+                let scatter_albedo=vec3<f32>(optical_scattering(code))/optical_extinction(code);
+                let soft_scatter=select(layers.y,0.0,hedron_cut);
+                // Ice keeps a pale body of its own: a half-metre block scatters little by
+                // path length, so its colour came almost wholly from the refracted backdrop
+                // and ice in a sandstone room read as brown smoked glass (2026-11-29).
+                let ice_body=select(vec3<f32>(0),vec3<f32>(0.42,0.64,0.86)*0.40,code==2u);
+                let scatter=mix(tint,vec3<f32>(0.50,0.68,0.78),select(0.0,0.4,code==2u))
+                    *(vec3<f32>(1)-transmitted)*scatter_albedo
+                    +ice_body
+                    +mix(tint,vec3<f32>(0.86),0.82)*layers.x*select(1.35,0.55,code==2u)
+                    +mix(tint,vec3<f32>(0.64),0.55)*soft_scatter*0.42;
+                // A cut gem is coloured by the thickness the light crossed, not by a milky bulk: body colour grows
+                // with (1 - transmitted), ridges and shell outlines carry a lightened tint, and the axis glows.
+                let vivid=vivid_core(tint);
+                let gem=vivid*(vec3<f32>(1)-transmitted)*0.72+mix(vivid,vec3<f32>(0.92),0.45)*layers.x*1.05;
+                if hedron_cut { animated_emission+=vivid_core(tint)*layers.y*0.75*detail; }
+                albedo=mix(albedo,select(mix(scatter,vec3<f32>(0.52,0.66,0.74),frost*0.65),gem,hedron_cut),detail);
+                roughness=mix(select(select(0.12,0.05,hedron_cut),0.085,code==2u),0.52,frost);
+                reflectance=2.5*(optical_ior(code)-1.0)/(optical_ior(code)+1.0);
+                crystal_transmission=transmitted;
+                crystal_exit_ray=frame_rotate(in.frame,path.direction);
+                crystal_exit=path.exit;
+                crystal_local_ray=path.direction;
+                crystal_weight=path.weight*detail*(1.0-frost*0.88)*(1.0-clamp(layers.x*0.6+layers.y*0.75,0.0,0.88))
+                    *select(1.0,0.65,code==2u);
+                crystal_valid=path.weight>0.0;
+            }
+        }
+    }
+    if kind == 56 {
         // Calm inner scatter follows the authored facets, with no world-space
         // patina, moving noise or time-varying normal. Core and eyes remain brighter.
         let rim = pow(1.0 - clamp(abs(dot(n, terrain_safe_unit3(-relative_pos, geometric_normal))), 0.0, 1.0), 3.0);
         animated_emission = albedo * (0.045 + rim * 0.12);
     }
-    if kind >= 47 && kind <= 51 {
-        var face = in.voxel_pos.xz;
-        if abs(n.x) > 0.5 { face = in.voxel_pos.zy; }
-        else if abs(n.z) > 0.5 { face = in.voxel_pos.xy; }
-        let brush = surface_noise_filtered(face * vec2<f32>(48.0, 6.0), footprint * 48.0) - 0.5;
-        let flake = surface_noise_filtered(face * 22.0, footprint * 22.0) - 0.5;
-        n = normalize(n + vec3<f32>(brush, flake * 0.35, brush * 0.4));
+    if copper {
+        // A uniform thin oxide scatters incoming light. Fine brushing only
+        // affects reflection width, with no pigment pattern at room scale.
+        let face = natural_face_uv(pattern_position * scale, pattern_normal);
+        let brush = (abs(fract(face.y * 46.0) - 0.5) - 0.25)
+            * (1.0 - smoothstep(0.27, 0.63, fp_m * 46.0));
+        copper_oxide = 0.11;
+        albedo = vec3<f32>(0.40, 0.165, 0.067);
+        roughness = clamp(roughness + 0.036 + brush * 0.024, 0.23, 0.49);
+    } else if plated_block {
+        let face = natural_face_uv(pattern_position * scale, pattern_normal);
+        let brush = surface_noise_filtered(face * vec2<f32>(16.0, 4.0), fp_m * 16.0) - 0.5;
+        let flake = surface_noise_filtered(face * 9.0, fp_m * 9.0) - 0.5;
+        n = terrain_safe_unit3(n + natural_tilt_from(geometric_normal, vec2<f32>(brush, flake) * 0.045), n);
         let finish_default = select(0.30, select(0.12, select(0.16, select(0.15, 0.08, kind == 51), kind == 50), kind == 49), kind == 48);
         roughness = select(finish_default, material_tint.w, material_tint.w >= 0.0);
         reflectance = select(0.82, 0.96, kind == 48 || kind == 49);
-        albedo *= 1.0 + brush * 0.08;
+        albedo *= 1.0 + (surface_noise_filtered(face * 2.5, fp_m * 2.5) - 0.5) * 0.16 + brush * 0.035;
     }
-    if kind == 46 {
+    // Family 46 also textures fired clay. Only spell geometry emits and warps.
+    if kind == 46 && block == 0u {
         let phase = light.torch_meta.y * 0.45 + world_pos.y * 1.6;
         let warp = vec3<f32>(sin(phase), cos(phase * 0.7), sin(phase * 0.4));
         n = terrain_safe_unit3(n + warp * 0.12, geometric_normal);
@@ -4237,10 +5404,62 @@ fn fs_main(in: VsOut) -> WorldOutput {
         albedo *= 0.42;
     }
 
+    var leaf_coverage = 1.0;
+    var leaf_thinness = 0.3;
+    let leaf_fringe = kind == 34 && block != 0u && !sward;
+    let species = foliage_species(block);
+    if (kind == 6 || leaf_fringe) && species >= 0 {
+        let inverse_frame = vec4<f32>(-in.frame.xyz, in.frame.w);
+        var leaf_normal = frame_rotate(inverse_frame, geometric_normal);
+        if is_viewmodel {
+            leaf_normal = pattern_normal;
+        }
+        let solid_blade = leaf_fringe || block == BLOCK_PALM_LEAVES;
+        let voxel_crown = !solid_blade && !is_viewmodel && terrain_has_resident_metadata(in.ao_strength);
+        let crown_density = select(-1.0, clamp(in.surface.y - 2.0, 0.0, 1.0), voxel_crown && in.surface.y > 1.5);
+        let leaf_pos = select(in.voxel_pos, pattern_position, solid_blade || is_viewmodel) * scale;
+        // The hit-point derivative grows at grazing angles. Cap the crown
+        // filter by the screen ray so each shallow voxel ledge does not turn
+        // opaque while the facing side still resolves individual leaves.
+        let leaf_fp = select(fp_m, min(fp_m, 2.25 * ambience_pixel * length(relative_pos)), voxel_crown);
+        let leaf_view = frame_rotate(inverse_frame, terrain_safe_unit3(relative_pos, vec3<f32>(0.0, 0.0, -1.0)));
+        let finish = foliage_surface(leaf_pos, leaf_normal, leaf_view,
+            species, in.climate, leaf_fp, solid_blade, crown_density);
+        albedo *= finish.pigment;
+        diagnostic_albedo *= finish.pigment;
+        let blade_normal = frame_rotate(in.frame, finish.normal);
+        n = terrain_safe_unit3(n + blade_normal - geometric_normal, n);
+        if is_viewmodel {
+            let forward = terrain_safe_unit3(cam.camera_forward.xyz, vec3<f32>(0.0, 0.0, -1.0));
+            n = normalize(vm_right * finish.normal.x + vm_up * finish.normal.y + forward * finish.normal.z);
+        }
+        roughness = mix(roughness, mix(0.91, 0.66, finish.thinness), 0.55);
+        leaf_coverage = finish.coverage;
+        leaf_thinness = finish.thinness;
+        let preview = light.effects.z;
+        let turns = species <= 1 && (light.effects.w & 255u) != 0u;
+        if !is_viewmodel && (preview >= 2u || (preview == 0u && (turns || in.climate.x < 0.30))) {
+            let snow_sky = select(sky_access, structural_sky, solid_blade);
+            let appearance = foliage_appearance(leaf_pos, finish.blade_up,
+                in.climate, leaf_fp, species, finish.exposed, snow_sky, crown_density);
+            if appearance.tint.a > 0.0 || appearance.snow.a > 0.0 {
+                albedo = paint_foliage(albedo, appearance);
+                diagnostic_albedo = paint_foliage(diagnostic_albedo, appearance);
+                roughness = mix(roughness, max(roughness, 0.92), appearance.roughening);
+                leaf_thinness *= appearance.transmission;
+                animated_emission += appearance.emission;
+            }
+        }
+        // Mipped blade slopes lose variance. Preserve a conservative roughness
+        // floor rather than turning unresolved leaf folds into glossy planes.
+        // This is an approximation, not a reconstructed Toksvig moment.
+        filtered_slope_variance += 0.025 * smoothstep(0.008, 0.06, fp_m);
+    }
+
     // All material normals are settled before derivatives. No material branch
     // or fragment discard may execute a derivative internally.
     // Normal variance widens the specular lobe as ripples become subpixel.
-    if kind == 6 && terrain_has_resident_metadata(in.ao_strength) {
+    if kind == 6 && fp_m < 0.45 && terrain_has_resident_metadata(in.ao_strength) {
         // Let leaf lighting flutter while the solid crown's edges stay sealed.
         let wind = capped_surface_wind(24.0);
         let phase = dot(pattern_pos, vec3<f32>(0.55, 0.31, 0.74));
@@ -4267,10 +5486,40 @@ fn fs_main(in: VsOut) -> WorldOutput {
             && !terrain_resident_column_owned(world_pos.xz, horizontal_dist) {
             discard;
         }
+        // A lower-resolution river may cross a dry resident bank. Only let
+        // inland water close a clear pixel close to the near/far boundary.
+        if kind == 8 && world_pos.y > cam.coverage.y + scale {
+            // The two projections can land a few voxels apart at a grazing
+            // angle. Give the depth-only backstop more room than the opaque
+            // terrain skirt, which must never obscure the resident surface.
+            let width = 12.0 * scale;
+            if cam.resident_coverage.header.w == 0
+                || terrain_unowned_distance_squared(world_pos.xz, 32.0 * scale, width) >= width * width {
+                discard;
+            }
+        }
         // Only fill pixels left clear by the protected opaque geometry. Preserve
         // real depth so the nearest parent wins and clouds stop at its surface.
         if textureLoad(terrain_backstop_depth, vec2<i32>(in.pos.xy), 0) > 0.0 {
             discard;
+        }
+        // The safety cover is for the exposed residency edge, where the parent
+        // and resident projections can part. Deep inside the resident footprint
+        // a clear pixel is real sky: the parent knows nothing of a road cut,
+        // gully or dug pit, so its uncut surface hung over the lower ground as
+        // a slab that grew until the eye passed under it.
+        // That only holds for a ray reaching the parent level or climbing. A ray
+        // clearly descending into the footprint that met no resident surface
+        // has passed over lower resident ground (a valley or gully running out
+        // past the edge) and is now beneath the parent's uncut surface, whose
+        // underside is never drawn: dropping it here showed the void through
+        // the ground. The margin stays above the planet's horizon dip.
+        let descending = relative_pos.y < -0.05 * horizontal_dist;
+        if kind != 8 && !descending {
+            let edge = 32.0 * scale;
+            if terrain_unowned_distance_squared(world_pos.xz, edge, edge) >= edge * edge {
+                discard;
+            }
         }
     }
     if in.ao_strength < 0.0 && !TERRAIN_BACKSTOP {
@@ -4293,17 +5542,71 @@ fn fs_main(in: VsOut) -> WorldOutput {
         }
         if hidden { discard; }
     }
+    // Ownership was resolved above. A submerged viewer sees the optical
+    // interface here, so skip terrain lights, reflectors and their shadows.
+    // Realm pools and material debug views still use their authored paths.
+    let submerged = uw_active();
+    let surface_from_below = kind == 8 && world_pos.y > cam.camera_pos.y;
+    if submerged && surface_from_below && !realm_rig_on() && render_debug_view() == 0u {
+        return WorldOutput(vec4<f32>(uw_backdrop_pixel(screen_ray, ambience_pixel, in.pos.xy), 1.0), vec4<f32>(0.0));
+    }
     let normal_variance = 0.5 * (dot(normal_dx, normal_dx) + dot(normal_dy, normal_dy)) + filtered_slope_variance;
+    // A leaf gap cannot discard: the depth prepass (no fragment stage) already
+    // wrote this pixel's depth, so a discard leaves the cleared black target and
+    // nothing behind it can pass the depth test. Shade the gap as the deeper,
+    // self-shadowed crown seen through it instead.
+    let leaf_gap = kind == 6 && leaf_coverage < 0.5;
+    if leaf_gap {
+        albedo *= 0.55;
+        diagnostic_albedo *= 0.55;
+    }
+    // Settling snow lands as flecks on the world texel grid that join into
+    // cover. The slab is static geometry, so the grid does not swim.
+    // Snow only (block 0): ice shares kind 9 and was stippled by the settling mask.
+    if kind == 9 && block == 0u && in.water_optics.z > 0.0
+        && snow_fleck_order(in.voxel_pos.xz * cam.world_params.x * PIXEL_RES) < in.water_optics.z { discard; }
     var fire_heat = 0.0;
     if kind == 42 {
-        // Pixel fire: every 5 cm texel of the face carries its own heat, from
-        // tongues scrolled up the face and a 10 Hz crackle, both pure functions
-        // of world position and the clock. Cool texels are empty, so the
-        // silhouette is a pixel edge that licks upward.
-        fire_heat = pixel_fire_heat(in.voxel_pos, geometric_normal, scale, light.torch_meta.y, fp_m);
-        if fire_heat < 0.20 { discard; }
+        if ember_volume {
+            let phase = fract(in.surface.w);
+            let offset = vec2<u32>(u32(phase * 127.0), u32(phase * 251.0));
+            let threshold = (f32(terrain_dither(vec2<u32>(in.pos.xy) + offset)) + 0.5) / 64.0;
+            var fire_sample = vec2<f32>(0.0);
+            if in.surface.w >= 4.0 {
+                // The same world-space field crosses neighboring burning cells.
+                let sample = ember_pixel_sample(world_pos, in.surface.y, 0.04, light.torch_meta.y, fp_m);
+                if sample.x < 0.24 { discard; }
+                fire_sample = vec2<f32>(1.0, sample.y);
+            } else if in.surface.w >= 3.0 {
+                fire_sample = ember_tongue_sample(world_pos, in.surface.y, in.surface.x, phase,
+                    abs(dot(geometric_normal, view_ray)), light.torch_meta.y, fp_m);
+                if fire_sample.x < threshold { discard; }
+            } else {
+                fire_sample = ember_bed_sample(world_pos / scale);
+                if fire_sample.x < 0.56 { discard; }
+            }
+            fire_heat = fire_sample.y;
+        } else {
+            let inverse_frame = vec4<f32>(-in.frame.xyz, in.frame.w);
+            let local_normal = frame_rotate(inverse_frame, geometric_normal);
+            if PIXEL_FIRE_STYLE != 0u {
+                fire_heat = pixel_fire_heat(in.voxel_pos, local_normal, scale, light.torch_meta.y, fp_m);
+            } else {
+                let local_ray = frame_rotate(inverse_frame, view_ray);
+                let flame = voxel_medium(in.voxel_pos, local_normal, local_ray, scale, light.torch_meta.y, fp_m, true, 0u);
+                fire_heat = flame.peak * (1.0 - exp(-4.0 * flame.mass));
+            }
+            if fire_heat < 0.20 { discard; }
+        }
     }
-    if (kind == 43 || kind == 44) && gas.coverage < 0.5 { discard; }
+    if kind == 43 || kind == 44 {
+        let cell = bitcast<vec3<u32>>(vec3<i32>(floor(in.voxel_pos -
+            frame_rotate(vec4<f32>(-in.frame.xyz, in.frame.w), geometric_normal) * 0.004)));
+        // Stagger coverage in adjacent cells so separate layers can contribute.
+        let offset = vec2<u32>(cell.x * 3u + cell.y * 5u + cell.z * 7u, cell.x * 5u + cell.y * 7u + cell.z * 3u);
+        let threshold = (f32(terrain_dither(vec2<u32>(in.pos.xy) + offset)) + 0.5) / 64.0;
+        if gas.coverage < threshold { discard; }
+    }
     // A cable thinner than a pixel still writes depth, so the cloud composite
     // clipped the deck behind it and drew a clear-sky streak to the zenith.
     // Below a quarter-pixel of coverage it yields the pixel to sky and clouds;
@@ -4325,7 +5628,6 @@ fn fs_main(in: VsOut) -> WorldOutput {
         roughness = mix(0.90, select(select(0.38, 0.30, kind == 20), 0.26, kind == 21), inclusion);
         mineral_metallic = inclusion * 0.78;
     }
-    if kind == 22 { roughness = 0.26; reflectance = 0.5; }
     if kind == 53 { roughness = 0.20; reflectance = 0.5; }
     if kind == 12 && block == BLOCK_WINDOW_GLASS { roughness = 0.10; reflectance = 0.55; }
     roughness = clamp(roughness * surface_finish.x, 0.06, 1.0);
@@ -4338,12 +5640,15 @@ fn fs_main(in: VsOut) -> WorldOutput {
     var metallic = select(generic_metallic,
         select(select(0.0, 0.82, in.surface.w > 0.25), 0.35, in.surface.w > 0.75), orbital_part);
     if authored_kit { metallic = select(0.0, 0.78, kit_metal); }
+    if copper { metallic = 1.0 - copper_oxide; }
     albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
     // Reflectance convention: 0.5 -> dielectric F0 0.04.
     // Explicit palette values already use that parameter. The vertex stage
     // converts only the unset mesh-specular fallback. Host data is not F0.
     let dielectric_f0 = vec3<f32>(0.16 * reflectance * reflectance);
-    let f0 = select(mix(dielectric_f0, albedo, metallic), vec3<f32>(0.0204), kind == 8);
+    let material_f0 = select(mix(dielectric_f0, albedo, metallic),
+        mix(COPPER_F0, vec3<f32>(0.04), copper_oxide), copper);
+    let f0 = select(material_f0, vec3<f32>(0.0204), kind == 8);
     let diffuse_energy = (vec3<f32>(1.0) - f0) * (1.0 - metallic);
 
     let to_eye = terrain_safe_unit3(-relative_pos, geometric_normal);
@@ -4358,6 +5663,24 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let linear_depth = dot(relative_pos, cam.camera_forward.xyz);
 
     let debug_mode = i32(render_debug_view());
+    if debug_mode == 38 {
+        // Fertility analysis view: greyscale scene, ground tinted green (fertile)
+        // through grey (neutral) to red (barren). Keep the family table in step with
+        // `fertility::family_fertility` in crates/app/src/fertility.rs.
+        let f = terrain_fertility(kind, geometric_normal.y);
+        let key = max(dot(geometric_normal, normalize(vec3<f32>(0.4, 0.8, -0.3))), 0.0);
+        let lum = dot(diagnostic_albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let grey = clamp(lum * (0.55 + 0.45 * key) * (0.75 + 0.25 * terrain_vertex_ao(in.ao_strength)), 0.02, 1.0);
+        let barren = vec3<f32>(0.85, 0.12, 0.08);
+        let neutral = vec3<f32>(0.5);
+        let fertile = vec3<f32>(0.12, 0.80, 0.18);
+        let tint = select(mix(barren, neutral, f * 2.0), mix(neutral, fertile, f * 2.0 - 1.0), f >= 0.5);
+        // Strength fades to plain greyscale where the surface is not ground.
+        let strength = abs(f - 0.5) * 2.0;
+        let shade = 0.35 + 0.65 * sqrt(grey);
+        let color = mix(vec3<f32>(grey), tint * shade, 0.25 + 0.65 * strength);
+        return debug_surface_output(vec4<f32>(color, 1.0));
+    }
     if debug_mode == 32 {
         // Texture-free massing diagnostic, fixed broad light and geometric
         // normals. Deliberately independent of materials and scene lighting.
@@ -4484,35 +5807,53 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let cloudiness   = 1.0 - local_cloud_trans;
     // Diffuse weather attenuation is local too: a camera-centred clipmap
     // average must not change the fill on a stationary surface during travel.
-    let local_weather = shadow_field_at_world(world_pos.xz);
+    let local_weather = ground_weather_field(world_pos.xz);
     let heavy_cloud  = saturate1(1.0 - exp(-dot(local_weather.xyz, vec3<f32>(1.0))));
     // Preserve directional sky-dome modeling through cloud cover so overcast
     // days still cast visible tree/terrain shadows and 3D ridge definition.
-    let sun_trans = local_cloud_trans;
+    var sun_trans = local_cloud_trans;
+    // Under a closed storm vault the light still finds rifts. It falls on the
+    // land in a few broad pools that travel with the cloud, so a hill or a
+    // field stands lit against the slate around it, as in Martin's Joshua.
+    let storm_vault = smoothstep(0.05, 0.35, saturate1(light.weather_clip_summaries[0].z));
+    if storm_vault > 0.0 && sun_dir.y > 0.03 && !is_viewmodel {
+        let drift = light.weather_globals[0].zw * light.weather_globals[0].x * light.weather_globals[0].y
+            * (8.0 * WEATHER_ADVECTION_SCALE);
+        let q = (world_pos.xz + drift) / 1500.0;
+        let rift = mood_noise3(vec3<f32>(q.x, 3.7, q.y)) * 0.66
+            + mood_noise3(vec3<f32>(q.x * 2.6 + 9.1, 1.3, q.y * 2.6 - 4.4)) * 0.34;
+        let pool = smoothstep(0.54, 0.70, rift) * storm_vault;
+        // The day's sun is dimmed for the whole overcast; inside a pool it is
+        // the full shaft that reaches the ground.
+        sun_trans = max(sun_trans, pool * 0.66) * (1.0 + pool * 1.4);
+    }
     var moon_trans = 1.0;
     if light.moon_dir_intensity.w > 0.0 && moon_dir.y > 0.02 {
         moon_trans = sample_shared_cloud_shadow_transmittance(world_pos, moon_dir);
     }
 
     // --- Direct diffuse ---
-    let foliage = kind == 6 || kind == 34;
-    let foliage_sun_n = saturate1((dot(n, sun_dir) + 0.08) / 1.08);
-    let foliage_moon_n = saturate1((dot(n, moon_dir) + 0.08) / 1.08);
-    let foliage_sun = foliage_sun_n * mix(0.50, 1.0, smoothstep(0.16, 0.72, foliage_sun_n));
-    let foliage_moon = foliage_moon_n * mix(0.50, 1.0, smoothstep(0.16, 0.72, foliage_moon_n));
+    let foliage = kind == 6 || (kind == 34 && !sward);
 
     // PCF shadow
     let sun_shadow_strength = 0.94 * smoothstep(0.03, 0.16, light.sun_dir_intensity.w);
     var shadow_visibility = 1.0;
     var cascade_visibility = 1.0;
     var range_visibility = 1.0;
-    if cam.scene_seed.w == 0u && (sun_shadow_strength > 0.0 || debug_mode == 11 || debug_mode == 33) {
+    if (cam.scene_seed.w & 1u) == 0u && (sun_shadow_strength > 0.0 || debug_mode == 11 || debug_mode == 33) {
         // Real resident, exact fallback, and procedural receivers share CSM
         // wherever it has coverage; N.L already handles unlit slope orientations.
         // Origin-frame receiver: eye_from_origin plus relative_pos is exact
         // near the eye, where absolute f32 metres lose centimetres far from spawn.
-        shadow_visibility = sample_sun_shadow(cam.eye_from_origin.xyz + relative_pos, linear_depth,
-            clamp(dot(geometric_normal, sun_dir), 0.0, 1.0), world_dx, world_dy);
+        // Sub-pixel voxel stairs: each riser shadowed the tread behind it in
+        // a one-pixel line. Lift the receiver a voxel along the slope so the
+        // steps stop shadowing each other; trees and ridges still cast.
+        let stair_lift = select(vec3<f32>(0.0), terrain_macro_slope(in.normal) * (stair_w * 1.5 * scale), stair_w > 0.0);
+        // A sward card receives as the lawn it stands on: its own upright
+        // plane would run the receiver-plane depth correction into the floor.
+        shadow_visibility = sample_sun_shadow(cam.eye_from_origin.xyz + relative_pos + stair_lift, linear_depth,
+            clamp(dot(geometric_normal, sun_dir), 0.0, 1.0),
+            select(world_dx, vec3<f32>(1.0, 0.0, 0.0), sward), select(world_dy, vec3<f32>(0.0, 0.0, 1.0), sward));
         cascade_visibility = shadow_visibility;
         // Distant ranges as casters: the cascades end within a few hundred
         // metres, the detail map reaches the far plane. Skipped where the
@@ -4533,7 +5874,49 @@ fn fs_main(in: VsOut) -> WorldOutput {
         return debug_surface_output(vec4<f32>(cascade_visibility, range_visibility, 0.0, 1.0));
     }
 
-    let sun_shadow = mix(1.0, shadow_visibility, mix(sun_shadow_strength, 1.0, cave_amount));
+    // Crown transmission bounds the fill from a newly resident shadow map.
+    // Cast shadows still resolve sunflecks inside that persistent envelope.
+    let crown_shadow = smoothstep(0.14, 0.97, crown_sky);
+    var sun_shadow = min(mix(1.0, shadow_visibility, mix(sun_shadow_strength, 1.0, cave_amount)),
+        mix(0.28, 1.0, crown_shadow)) * martin_relief_sun;
+    if leaf_gap { sun_shadow *= 0.3; }
+    // Sunflecks. A real crown is not a solid lid: the sun comes through its
+    // gaps and lies on the floor in hard bright patches among deep shade,
+    // which is what a forest photograph is made of. The voxel crown casts one
+    // unbroken shadow, so the gaps are drawn here: a field carried down the
+    // sun's own direction (it stays put on the ground as the eye moves) that
+    // opens fewer and smaller gaps as the cover thickens, stirred by the wind.
+    let fleck_cover = 1.0 - crown_shadow;
+    if fleck_cover > 0.02 && cave_amount < 0.5 && !is_viewmodel && sun_dir.y > 0.05 {
+        let slant = sun_dir.xz / max(sun_dir.y, 0.20);
+        let on_ground = world_pos.xz - slant * world_pos.y;
+        let stir = light.surface_weather.zw * (light.torch_meta.y * 0.035)
+            + vec2<f32>(sin(light.torch_meta.y * 0.7), cos(light.torch_meta.y * 0.53)) * 0.05;
+        let gaps = surface_noise_filtered(on_ground / 1.25 + stir, fp_m / 1.25) * 0.58
+            + surface_noise_filtered(on_ground / 0.36 - stir * 2.0 + vec2<f32>(31.0, 7.0), fp_m / 0.36) * 0.42;
+        let open = mix(0.50, 0.71, fleck_cover);
+        let fleck = smoothstep(open, open + 0.055, gaps) * smoothstep(0.02, 0.30, fleck_cover);
+        sun_shadow = max(sun_shadow, fleck * 0.92 * smoothstep(0.05, 0.25, sun_dir.y));
+    }
+
+    if kind == 40 && in.surface.y == 7.0 {
+        // Rain is water lit by its environment, never a plasma/glow material.
+        // Analytic pixel coverage softens both the cross section and shutter ends.
+        let uv = abs(in.model_uv);
+        let profile = (1.0 - smoothstep(max(vec2<f32>(0.0), vec2<f32>(0.65, 0.72) - rain_profile_width),
+            vec2<f32>(1.0) + rain_profile_width, uv));
+        let coverage = clamp(-in.surface.x, 0.0, 1.0) * profile.x * profile.y;
+        // This shared geometry pass writes depth and uses replace blending.
+        // Coverage discard preserves the scene behind rain without a new pass.
+        if coverage <= terrain_bayer4(floor(in.pos.xy)) + (0.5 / 16.0) { discard; }
+        let sky_rain = max(atmosphere_color(vec3<f32>(0.0, 1.0, 0.0)), vec3<f32>(0.0));
+        let forward = pow(max(dot(view_dir, sun_dir), 0.0), 12.0);
+        let sunlight = light.sun_color_daylight.rgb * light.sun_dir_intensity.w
+            * sun_trans * sun_shadow * (0.08 + 0.65 * forward);
+        let moonlight = light.moon_color_twilight.rgb * light.moon_dir_intensity.w * moon_trans * 0.12;
+        let rain_light = (sky_rain * 0.70 + sunlight + moonlight) * ambient_sky;
+        return WorldOutput(vec4<f32>(max(rain_light, vec3<f32>(0.0)), 1.0), vec4<f32>(0.0));
+    }
 
     // Retain geometric horizon visibility when small shading normals bend past
     // a face. Without it, relief-perturbed normals light slopes that face away
@@ -4542,12 +5925,21 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let sun_horizon = smoothstep(-0.015, 0.015, dot(macro_normal, sun_dir));
     let moon_horizon = smoothstep(-0.015, 0.015, dot(macro_normal, moon_dir));
     // Oren–Nayar for rough surfaces, Lambertian for smooth.
-    let sun_diffuse = select(terrain_directional_diffuse(n, macro_normal, to_eye, sun_dir,
-                          roughness, 0.22, in.ao_strength, kind, in.terrain_weights.z) * sun_horizon, foliage_sun, foliage)
-                      * light.sun_dir_intensity.w * sun_trans * sun_shadow * sky_access;
-    let moon_diffuse = select(terrain_directional_diffuse(n, macro_normal, to_eye, moon_dir,
-                          roughness, 0.16, in.ao_strength, kind, in.terrain_weights.z) * moon_horizon, foliage_moon, foliage)
-                       * light.moon_dir_intensity.w * moon_trans;
+    let sun_lights_surface = light.sun_dir_intensity.w != 0.0
+        && sun_trans > 0.0 && sun_shadow > 0.0 && sky_access > 0.0;
+    let moon_lights_surface = light.moon_dir_intensity.w != 0.0 && moon_trans > 0.0 && sky_access > 0.0;
+    var sun_diffuse = 0.0;
+    var moon_diffuse = 0.0;
+    if sun_lights_surface {
+        sun_diffuse = surface_directional_diffuse(n, macro_normal, to_eye, sun_dir,
+            roughness, 0.22, in.ao_strength, kind, in.terrain_weights.z, sun_horizon, foliage)
+            * light.sun_dir_intensity.w * sun_trans * sun_shadow * sky_access;
+    }
+    if moon_lights_surface {
+        moon_diffuse = surface_directional_diffuse(n, macro_normal, to_eye, moon_dir,
+            roughness, 0.16, in.ao_strength, kind, in.terrain_weights.z, moon_horizon, foliage)
+            * light.moon_dir_intensity.w * moon_trans * mix(0.35, 1.0, crown_shadow);
+    }
 
     // --- Ambient / sky fill (hemisphere integral approximation) ---
     // Normal-weighted sky sampling: upward-facing surfaces get top sky,
@@ -4598,8 +5990,8 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Sampling only the bright solar horizon made that fill too warm while
     // the terrain night grade crushed the opposite-facing canopy. This is
     // world-oriented, restricted to twilight, and still gated by sky access.
-    let dusk_window = smoothstep(-0.16, -0.02, sun_dir.y)
-        * (1.0 - smoothstep(0.10, 0.28, sun_dir.y));
+    let dusk_window = smoothstep(-0.26, -0.02, sun_dir.y)
+        * (1.0 - smoothstep(0.06, 0.40, sun_dir.y));
     var dusk_sky_fill = vec3<f32>(0.0);
     if dusk_window > 0.001 {
         let opposite_sky = sky_probe_term(SKY_PROBE_OPPOSITE_SUN);
@@ -4607,21 +5999,66 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // The authored sky irradiance is a bounded fallback for an extremely
         // dim LUT at blue hour; it is not emissive material light.
         let sky_floor = light.ambient_exposure.rgb * vec3<f32>(0.65, 0.85, 1.15);
+        // A wall turned from a low sun faces the bright anti-solar sky band;
+        // one turned toward it backs onto that band. Tilt the dusk fill the
+        // same zero-net way as the bounced sun fill: it averages to zero over
+        // azimuth and vanishes on up and down faces, so open ground is unchanged.
+        let dusk_facing = 1.0 + 0.30 * (1.0 - abs(n.y)) * (1.0 - 2.0 * face_toward_sun);
         dusk_sky_fill = min(max(cool_environment, sky_floor), vec3<f32>(0.32))
-            * dusk_window * (0.55 + 0.45 * hemi) * 0.65;
+            * dusk_window * (0.55 + 0.45 * hemi) * 0.65 * dusk_facing;
     }
 
     // Ground bounce contribution for downward-facing surfaces
     let ground_irr  = light.sun_color_daylight.rgb * sun_spectral
                     * saturate1(sun_dir.y) * light.sun_dir_intensity.w * 0.05 * sun_trans;
-    let ground_col  = mix(vec3<f32>(0.018, 0.025, 0.042), ground_irr, daylight);
+    // At night a risen moon lights the floor the same way, at the same albedo
+    // as the sun bounce, so walls and undersides keep a moonlit lower lobe.
+    // It only feeds the lower-hemisphere weight, so up faces are unchanged.
+    let moon_ground_irr = light.moon_color_twilight.rgb * moon_spectral
+                    * saturate1(moon_dir.y) * max(light.moon_dir_intensity.w, 0.0) * 0.05 * moon_trans;
+    let ground_col  = mix(vec3<f32>(0.018, 0.025, 0.042) + moon_ground_irr, ground_irr, daylight);
     // Side faces see sunlit ground too (half the lower hemisphere), not only
     // downward faces; green-tinted for the dominant grass/moss floor.
     let ground_amt  = saturate1(1.0 - hemi) * 0.56 + clear_day * 0.10;
     let ground_tint = ground_col * mix(vec3<f32>(1.0), vec3<f32>(0.92, 1.08, 0.80), clear_day);
+    // Shadow-side fill: the lobes a single hemisphere blend underweights.
+    // A wall turned from the sun sees the anti-solar horizon band at full
+    // radiance and half of the sunlit floor; without them a backlit wood
+    // wall at noon read black. Both terms vanish at n.y = 1, so open ground
+    // keeps today's level; sky visibility and AO still occlude them below.
+    let side_w = 1.0 - abs(n.y);
+    let away_from_sun = saturate1((0.62 - face_toward_sun) / 0.62);
+    let lower_view = saturate1(1.0 - hemi);
+    // The floor is lit by the sky dome as well as the sun. Under overcast the
+    // dome is the only light the ground returns, and the sun-only bounce above
+    // drops to near zero, so walls and undersides lost their lower lobe. Return
+    // the zenith fill at a plain ground albedo (0.18, grass/soil tinted); like
+    // the terms above it is zero at n.y = 1, so open ground is unchanged.
+    let sky_lit_ground = sky_up * sky_fill_strength * vec3<f32>(0.17, 0.19, 0.14);
+    // A rain-soaked floor returns less: wet soil and turf drop to roughly two
+    // thirds of their dry albedo. Uses the same global wet film as the surface
+    // darkening (surface_weather.x), so dry weather is unchanged, and the lobe
+    // stays zero on up faces.
+    let wet_floor = 1.0 - 0.35 * saturate1(light.surface_weather.x);
+    // What a wet floor loses in diffuse return it partly gives back as a
+    // grazing mirror: water films reflect the horizon band a wall faces down
+    // onto. Kept below the diffuse loss so a soaked scene never brightens; it
+    // needs a side component (zero on up and down faces) and the same wet film.
+    // Falling rain (surface_weather.y, the local rain rate) ripples the film
+    // and scatters that mirror; it sharpens again once the shower stops while
+    // the ground is still wet. Only lowers the lobe, so dry weather is unchanged.
+    let rain_ripple = 1.0 - 0.5 * saturate1(light.surface_weather.y);
+    let wet_mirror = sky_horizon * sky_fill_strength
+        * (0.04 * saturate1(light.surface_weather.x) * side_w * rain_ripple);
+    let shade_side_fill = antisolar_horizon * (0.10 * side_w * away_from_sun * clear_day)
+        + (ground_tint * 0.60 + sky_lit_ground) * (lower_view * daylight * wet_floor)
+        + wet_mirror * (lower_view * daylight);
     // Strengthen local cavity & canopy AO so tree trunks under foliage,
     // voxel ledges, and rock crevices have rich three-dimensional depth.
-    let raw_ao = terrain_vertex_ao(in.ao_strength);
+    // Sub-pixel voxel stairs take the stairs' mean occlusion: per-corner AO
+    // on every riser foot printed contour bands.
+    let raw_ao = mix(terrain_vertex_ao(in.ao_strength),
+        select(1.0, terrain_stair_mean_ao(terrain_macro_slope(in.normal)), stair_w > 0.0), stair_w);
     let shaped_ao   = pow(raw_ao, 1.35);
     // Leaf clusters transmit some ambient sky light through their canopy.
     // Keep rock/soil contact shading and enclosed canopy shadows intact.
@@ -4653,8 +6090,9 @@ fn fs_main(in: VsOut) -> WorldOutput {
         + mix(balanced_sky_ambient,
               vec3<f32>(fill_luma),
               cloudiness * 0.18) * sky_fill_strength
-        + ground_tint * ground_amt + dusk_sky_fill
-    ) * cavity * fog_macro_occlusion * mix(1.0, 0.86, cloudiness * daylight * 0.55);
+        + ground_tint * ground_amt + shade_side_fill + dusk_sky_fill
+    ) * cavity * fog_macro_occlusion * mix(1.0, 0.86, cloudiness * daylight * 0.55)
+        * select(1.0, 0.25, SKIP_AMBIENT);
     // A small non-sky fill keeps deep-cave silhouettes readable without making
     // the underground look like an overlit interior. It follows the cavity and
     // face hemisphere so micro-relief still has shape.
@@ -4693,15 +6131,17 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     if realm_rig_on() && kind != 8 && kind != 9 && !is_viewmodel {
         cave_fill += realm_surface_light(world_pos, n, light.torch_meta.y, fp_m, cavity, hemi) * fire_exposure;
+    } else if light.realm[4].y > 0.0 && kind != 8 && kind != 9 && !is_viewmodel {
+        cave_fill += realm_pool_light(world_pos, n, light.torch_meta.y, fp_m) * fire_exposure;
     }
     var emissive = animated_emission + lava_emission * fire_exposure
         + realm_water_emit * fire_exposure
-        + hedron_glow * mix(1.0, fire_exposure, 0.35)
+        + vec3<f32>(0.013, 0.17, 0.19) * moss_emission * fire_exposure
         + select(vec3<f32>(0.0), gilded_glow * fire_exposure, gilded_block)
         + select(vec3<f32>(0.0), hell_glow * fire_exposure * min(detail_strength, 1.0), hell_block);
     // Keep the authored body albedo. Only the moving ribbons emit, in the
     // selected spell's colour carried by the wand mesh, never a universal hue.
-    if (kind == 55 && !authored_kit) || kind == 22 || kind == 51 {
+    if (kind == 55 && !authored_kit) || kind == 51 {
         let magic_uv = enchantment_face_uv(pattern_position * scale, pattern_normal);
         if kind == 55 {
             let magic_bands = enchantment_bands(magic_uv, fp_m, light.torch_meta.y);
@@ -4713,12 +6153,6 @@ fn fs_main(in: VsOut) -> WorldOutput {
             // Mithril carries a quieter pearl-and-cyan travelling sheen.
             emissive += (vec3<f32>(0.10, 0.34, 0.39) * magic_bands.x
                 + vec3<f32>(0.27, 0.22, 0.38) * magic_bands.y) * 0.30;
-        } else {
-            // A broad resonance breath and rare facet sweep, rather than
-            // adding more tiny random sparkles to the existing crystal glints.
-            let resonance = 0.5 + 0.5 * sin(light.torch_meta.y * light.magic[3].y * 1.15);
-            let ribbon = enchantment_primary(magic_uv, fp_m, light.torch_meta.y);
-            emissive += vec3<f32>(0.14, 0.07, 0.25) * (ribbon * 0.28 + resonance * 0.10);
         }
     }
     if pixel_kit && kit_glass {
@@ -4733,8 +6167,13 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // HDR so bloom carries the core; the edge stays a dim red so flame
         // pixels keep contrast against each other.
         let heat2 = fire_heat * fire_heat;
-        emissive += pixel_fire_ramp(fire_heat) * (1.6 + 4.2 * heat2) * fire_exposure;
-        albedo = mix(vec3<f32>(0.16, 0.028, 0.004), vec3<f32>(0.95, 0.36, 0.05), heat2);
+        if ember_volume {
+            emissive += ember_fire_ramp(fire_heat) * (0.48 + 1.45 * heat2) * fire_exposure;
+            albedo = vec3<f32>(0.060, 0.013, 0.003);
+        } else {
+            emissive += pixel_fire_ramp(fire_heat) * (0.90 + 1.65 * heat2) * fire_exposure;
+            albedo = mix(vec3<f32>(0.16, 0.028, 0.004), vec3<f32>(0.95, 0.36, 0.05), heat2);
+        }
     }
     // A faint self-glow keeps gas readable at night; the lit top comes from the sun.
     if kind == 43 { emissive += albedo * 0.05 * fire_exposure; }
@@ -4742,12 +6181,11 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Mithril remains a reflective metal; its restrained ribbons supply magic.
     // Crystal shine comes from the shared sun/torch BRDF, not emissive flashes.
     if kind == 52 || kind == 53 {
-        let stars = void_star_mask(in.voxel_pos / material_scale, geometric_normal, kind, light.torch_meta.y);
-        let warmth = surface_hash(floor(in.voxel_pos.xz * 0.5));
-        emissive += mix(vec3<f32>(0.55, 0.68, 1.0), vec3<f32>(1.0, 0.84, 0.62), warmth) * stars
-            * select(1.3, 2.4, kind == 53) * fire_exposure;
-        // A faint inner light so the room reads as a place, not just a backdrop.
-        emissive += albedo * select(0.10, 0.18, kind == 53) * fire_exposure;
+        let inverse_frame = vec4<f32>(-in.frame.xyz, in.frame.w);
+        let local_ray = frame_rotate(inverse_frame, view_dir);
+        let facing = abs(dot(geometric_normal, view_dir));
+        emissive += astral_interior(pattern_pos, local_ray, facing, kind == 53, fp_m, light.torch_meta.y)
+            * fire_exposure;
     }
     if kind == 60 {
         // Corrupted gear uses attached native texels, never a world-space noise mask.
@@ -4783,7 +6221,15 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let rim_gain = select(1.0 + 0.18 * rim, 1.0 + 0.55 * rim * rim, translucent);
         var current = 1.0;
         var emission_color = core;
-        if in.surface.y <= -2.0 {
+        if in.surface.y >= 4.0 && in.surface.y <= 6.0 && light.effects.y != 0u {
+            // Impact ribbons carry a signed cross-stroke coordinate. A narrow
+            // light core reads through the bloom without whitening the tint.
+            let edge = abs(in.surface.y - 5.0);
+            let edge_filter = clamp(spell_current_footprint * 0.5, 0.01, 0.8);
+            let spine = 1.0 - smoothstep(0.20 - edge_filter, 0.36 + edge_filter, edge);
+            emission_color = mix(albedo, core, spine);
+            current = 0.60 + 0.80 * spine;
+        } else if in.surface.y <= -2.0 {
             // Local arc length comes from the spell mesh, not the world grid.
             // A stable luminous body remains between the travelling pulses.
             let along = max(-in.surface.y - 2.0, 0.0);
@@ -4811,38 +6257,119 @@ fn fs_main(in: VsOut) -> WorldOutput {
         }
     }
     if is_torch_material {
-        let flame = in.surface.w < -1.5;
-        let flame_time = light.torch_meta.y;
-        // One flicker for the whole flame. A per-voxel seed made each cube pulse alone.
-        let lift = flame_lift(in.surface.w);
-        let lick_phase = select(dot(in.voxel_pos, vec3<f32>(3.1, 2.2, 2.7)), 0.0, is_viewmodel);
-        let lick = 0.6 * sin(flame_time * 6.7 - lift * 2.6 + lick_phase)
-            + 0.4 * sin(flame_time * 10.9 - lift * 3.4 - 1.7 * lick_phase);
-        // Continuous over the mesh for the flame and the torch body alike. A per-voxel
-        // floor() seed made each cube pulse on its own. 0.96 keeps the average brightness;
-        // a higher mean pushes the saturated orange toward pale peach after tonemap.
-        let flame_wave = 0.96 + 0.14 * lick;
-        // base_color is already linear (decoded in the vertex stage). Each face
-        // keeps that flat colour: a noise field turned the low-poly shell into
-        // a brown volume and the blended billboard left no depth for the sky.
-        // Same flat colours as a placed torch. Coal on the held fuel turned that cap black.
-        let flame_color = max(in.base_color, vec3<f32>(0.0));
-        emissive += flame_color * select(0.65, 1.35, flame) * flame_wave * fire_exposure;
-        if flame {
-            albedo = flame_color;
+        let spark = in.surface.w < -3.5 && in.surface.w > -4.5;
+        let flame=in.surface.w < -1.5;
+        if spark {
+            if in.model_uv.y <= light.fire_style[3].x { discard; }
+            // Stepped, asymmetric ember chips: clipped corners and a tapered tip.
+            let chip=(floor(in.water_optics.zw*3.0)+vec2<f32>(0.5))/3.0;
+            let lean=chip.x+chip.y*0.22;
+            if abs(lean)*1.25+abs(chip.y)*0.65>0.92 {discard;}
+            // Sparks have their own temperature/lifetime, not a clamped flame tip.
+            let seed = in.surface.x;
+            let life = fract((light.torch_meta.y + in.model_uv.x) * (0.35 + 0.25 * seed) + seed * 3.0);
+            let color = ember_fire_ramp((floor((0.95 - life * 0.7) * 5.0) + 0.5) / 5.0);
+            emissive += color * (2.0 - life * 1.5) * light.fire_style[2].z * mix(0.3,1.0,fire_temperature_response(in.model_uv.y)) * fire_exposure;
+            albedo = vec3<f32>(0.0); roughness = 1.0; reflectance = 0.0;
+        } else if flame && PIXEL_FIRE_STYLE != 0u {
+            let h = flame_lift(in.surface.w);
+            let heat_response = fire_temperature_response(in.model_uv.y);
+            if in.model_uv.y < light.fire_style[3].x { discard; }
+            let local_m = vec3<f32>(in.surface.x * 0.08, h * 0.35, in.surface.y * 0.08);
+            let clock = light.torch_meta.y * light.fire_style[4].z * mix(0.65, 1.3, heat_response) + in.model_uv.x;
+            let pixel = light.fire_style[1].y;
+            let p = (floor(local_m / pixel) + vec3<f32>(0.5)) * pixel;
+            let q = p * vec3<f32>(28.0,23.0,28.0) * light.fire_style[4].y - vec3<f32>(0.0,clock*3.1,0.0);
+            let gas = optical_noise(q)*0.68 + optical_noise(q*1.93+vec3<f32>(7.1,-clock*1.4,13.8))*0.32;
+            let erosion = mix(light.fire_style[1].z,light.fire_style[1].w,
+                smoothstep(0.04,0.85,h)) + smoothstep(0.45,0.95,h)*0.08*light.fire_style[4].w - light.fire_style[0].z;
+            if gas < erosion { discard; }
+            // Keep a small hot core inside cooler, irregular tongues. A mostly
+            // height-only temperature collapsed into one palette step and made
+            // the whole flame read as a flat yellow cutout.
+            let core_radius = mix(0.036, 0.014, smoothstep(0.0, 0.8, h));
+            let core = exp(-dot(p.xz, p.xz) / (core_radius * core_radius))
+                * (1.0 - smoothstep(0.15, 0.8, h));
+            // Storybook torch: red-orange tongues and tips, the pale step only in
+            // the small core. Hue comes from a cooler temperature than brightness:
+            // one shared value put most cells in the amber/pale steps (a yellow
+            // cutout), and simply cooling it dimmed the red cells until night haze
+            // turned them salmon. The hue is normalised so red steps stay saturated.
+            let temperature = clamp(0.22 + heat_response*0.45 + gas*0.40 + core*0.16 - h*0.20,0.08,0.98);
+            // Floor at the ember step: crimson tips blended with stone into salmon.
+            let hue_temperature = clamp(0.14 + heat_response*0.42 + gas*0.38 + core*0.30 - h*0.30,0.40,0.96);
+            let steps = max(2.0,light.fire_style[4].x);
+            let heat = (floor(temperature*steps)+0.5)/steps;
+            let hue_heat = (floor(hue_temperature*steps)+0.5)/steps;
+            let hue = ember_fire_ramp(hue_heat);
+            emissive += hue/max(hue.r,1e-3)*(0.50+heat*heat*1.7)*light.fire_style[2].z*mix(0.4,1.2,heat_response)*fire_exposure;
+            albedo=vec3<f32>(0.0); roughness=1.0; reflectance=0.0;
+        } else if flame {
+            let h=flame_lift(in.surface.w);
+            let local_m=vec3<f32>(in.surface.x * 0.08, h * 0.35, in.surface.y * 0.08);
+            let footprint = fp_m / select(1.0, 0.42, is_viewmodel);
+            let sample=ember_pixel_sample(local_m, h, 0.012, light.torch_meta.y + in.model_uv.x, footprint);
+            // The model already supplies a connected, tapered gas volume.
+            // Only its very tip may break away; density cutouts through the
+            // body exposed disconnected polygon fragments and horizontal bands.
+            if h > 0.94 && sample.x < 0.08 { discard; }
+            let time=light.torch_meta.y+in.model_uv.x;
+            let q=vec3<f32>(in.surface.x*1.8,h*3.7-time*2.65,in.surface.y*1.8);
+            let flow=optical_noise(q)+0.28*(optical_noise(q*2.03+13.1)-0.5);
+            let axis=in.surface.xy-vec2<f32>(0.43,0.11)*h*h;
+            let chord=pow(abs(dot(geometric_normal,to_eye)),1.5);
+            let core=max(exp(-dot(axis,axis)*2.5)*(1.0-smoothstep(0.20,0.95,h)),
+                chord*0.82*(1.0-smoothstep(0.28,0.82,h)));
+            // Temperature varies across a tongue and advects upward. Keep a
+            // small spatial grain, without quantizing the temperature into bands.
+            let heat=clamp(0.46+core*0.39-h*0.25+(flow-0.5)*0.40+(sample.y-0.5)*select(0.06,0.12,PIXEL_FIRE_STYLE!=0u),0.05,1.0);
+            var color=mix(vec3<f32>(0.55,0.035,0.004),vec3<f32>(1.0,0.30,0.018),smoothstep(0.10,0.58,heat));
+            color=mix(color,vec3<f32>(1.0,0.82,0.37),smoothstep(0.49,0.86,heat));
+            emissive+=color*(0.72+heat*heat*2.4)*fire_exposure;
+            albedo=vec3<f32>(0.0);roughness=1.0;reflectance=0.0;
         } else {
-            albedo *= 0.5;
+            // Broad charcoal clusters with restrained hot seams on the uneven fuel bed.
+            let local_m = vec3<f32>(in.surface.x * 0.08, (in.surface.w + 1.0) * 0.2, in.surface.y * 0.08);
+            let cell = vec3<i32>(floor(local_m / 0.022 + vec3<f32>(0.371)));
+            let id = cell.x + cell.y * 31 + cell.z * 127;
+            let coal = fire_lane(id, 7);
+            let time = light.torch_meta.y + in.model_uv.x;
+            // Slow thermal breathing plus a smaller faster flicker, independently
+            // phased per coal. Stable clusters brighten and cool instead of flashing on/off.
+            let pulse=0.5+0.5*sin(time*(0.9+coal*0.8)+coal*19.0);
+            let flutter=0.5+0.5*sin(time*(3.1+coal*1.7)+coal*31.0);
+            let heat = clamp(0.24 + coal * 0.30 + pulse * 0.28 + flutter * 0.09 + local_m.y * 3.0, 0.0, 1.0);
+            let pixel = select(0.022, 0.00924, is_viewmodel);
+            let resolved = 1.0 - smoothstep(0.65, 1.4, fp_m / pixel);
+            let glow = mix(0.20, 0.06 + smoothstep(0.40, 0.82, heat) * 1.55, resolved);
+            emissive += ember_fire_ramp(mix(0.45, heat, resolved) * mix(0.5,1.1,fire_temperature_response(in.model_uv.y))) * glow * light.fire_style[2].z * mix(0.2,1.1,fire_temperature_response(in.model_uv.y)) * fire_exposure;
+            albedo = vec3<f32>(0.055, 0.025, 0.014);
+            roughness = 1.0;
+            reflectance = 0.0;
         }
     }
 
     // --- Sun/moon fill (bounced indirect) ---
+    // Bounced sunlight is directional on walls: a face turned from the sun
+    // looks at the sunlit sides of its surroundings, one turned toward it sees
+    // their shaded backs. The tilt averages to zero over azimuth and vanishes
+    // on up and down faces, so open ground and total energy stay unchanged.
+    let bounce_facing = 1.0 + 0.35 * side_w * (1.0 - 2.0 * face_toward_sun) * clear_day;
     let sun_fill = light.sun_color_daylight.rgb * sun_spectral
                    * light.sun_dir_intensity.w * sun_trans
                    * (0.02 + 0.025 * daylight) * (0.55 + 0.45 * hemi)
-                   * mix(1.0, 0.45, clear_day);
+                   * mix(1.0, 0.45, clear_day) * bounce_facing;
+    // Moonlight bounces the same way: on a clear night a wall turned from the
+    // moon faces the moonlit sides of its surroundings. Same zero-net tilt as
+    // the sun fill (averages to zero over azimuth, zero on up and down faces),
+    // gated to a risen moon under a locally clear sky at night.
+    let moon_az = safe_normalize2(moon_dir.xz, vec2<f32>(1.0, 0.0));
+    let face_toward_moon = saturate1(dot(n.xz, moon_az) * 0.5 + 0.5);
+    let clear_night = (1.0 - daylight) * (1.0 - cloudiness) * smoothstep(0.0, 0.12, moon_dir.y);
+    let moon_facing = 1.0 + 0.35 * side_w * (1.0 - 2.0 * face_toward_moon) * clear_night;
     let moon_fill = light.moon_color_twilight.rgb * moon_spectral
                     * light.moon_dir_intensity.w * moon_trans
-                    * 0.02 * (0.55 + 0.45 * hemi);
+                    * 0.02 * (0.55 + 0.45 * hemi) * moon_facing;
 
     // --- Torch lights ---
     var torch_diffuse = vec3<f32>(0.0);
@@ -4850,22 +6377,43 @@ fn fs_main(in: VsOut) -> WorldOutput {
     var torch_spec    = vec3<f32>(0.0);
     // Exact edited backdrop surfaces must receive the same local lights as
     // their resident counterparts; only the procedural far terrain skips them.
-    let receives_local_light = terrain_has_resident_metadata(in.ao_strength);
-    let torch_count = select(0u, u32(clamp(light.torch_meta.x, 0.0, 64.0)), receives_local_light);
+    let receives_local_light = is_viewmodel || terrain_has_resident_metadata(in.ao_strength);
+    let torch_count = select(0u, u32(clamp(light.torch_meta.x, 0.0, 64.0)), receives_local_light && !SKIP_TORCHES && !(LEAN_SHADING && !is_viewmodel && macro_dist > 48.0));
     // Moving lights occupy the leading slots (render.rs sorts them first), so
     // their flicker is time-seeded and does not re-roll as the player walks.
     let moving_count = u32(clamp(light.torch_meta.z, 0.0, 64.0));
-    for (var group = 0u; group < 8u; group += 1u) {
-        let first = group*8u;
-        if first >= torch_count { break; }
-        if any(world_pos < light.torch_group_bounds[group*2u].xyz)
-            || any(world_pos > light.torch_group_bounds[group*2u+1u].xyz) { continue; }
-        for (var i=first; i<min(first+8u,torch_count); i+=1u) {
+    let light_normal_voxel = frame_rotate(vec4<f32>(-in.frame.xyz, in.frame.w), geometric_normal);
+    let candidates = torch_candidates(world_pos, torch_count);
+    var lean_far_lights = 0u;
+    // Dark, rough, non-foliage receivers (albedo luminance under ~0.05-0.10):
+    // the lit side reflects so little that the dither of the same-mean single
+    // ray, and the soft edge it replaces, sit below the visible step.
+    let dark_receiver = select((1.0 - smoothstep(0.05, 0.10, dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722))))
+        * smoothstep(0.45, 0.6, roughness), 0.0, foliage);
+    for (var word = 0u; word < 2u; word += 1u) {
+        var bits = candidates[word];
+        while bits != 0u {
+            let i = word * 32u + firstTrailingBit(bits);
+            bits &= bits - 1u;
             // Reject out-of-radius lights before the shadow ray: `select` evaluates
             // both arms, and eval_torch_light would return zero for them anyway.
             let to_torch = light.torch_positions[i].xyz - world_pos;
             let radius = light.torch_positions[i].w;
             if dot(to_torch, to_torch) >= radius * radius || light.torch_colors[i].w <= 0.0 { continue; }
+            // Lean tier: beyond 24 m only the first 8 lights in range are shaded.
+            if LEAN_SHADING && !is_viewmodel && dot(to_torch, to_torch) > 576.0 {
+                lean_far_lights += 1u;
+                if lean_far_lights > 8u { continue; }
+            }
+            if (light.local_light_meta[i >> 5u] & (1u << (i & 31u))) != 0u {
+                let flame = eval_flame(light.torch_positions[i], light.torch_colors[i],
+                    world_pos, n, to_eye, light_normal_voxel, in.frame, roughness, f0,
+                    metallic, foliage, i < moving_count, !is_viewmodel, hedron_cut || kind==9);
+                torch_diffuse += flame.diffuse;
+                torch_fill += flame.fill;
+                torch_spec += flame.spec;
+                continue;
+            }
             // Shade first: the three occlusion rays cost far more, up to 160
             // cells each at fine voxel scales, and a light that adds nothing
             // here (facing away, faded out) needs none of them.
@@ -4875,7 +6423,18 @@ fn fs_main(in: VsOut) -> WorldOutput {
             if max(ts_sum.x, max(ts_sum.y, ts_sum.z)) <= 1e-6 { continue; }
             var reach = 1.0;
             if !is_viewmodel {
-                reach = torch_reach(world_pos, light.torch_positions[i].xyz, geometric_normal, in.frame);
+                // Outer tail of the light's reach (past ~85% of its radius the
+                // light is under ~1/8 of its unshadowed falloff): a three-ray
+                // edge there cannot be told from the dithered single ray, which
+                // has the same mean. Handover dissolves per pixel from ~84%.
+                let tail = smoothstep(0.7, 0.85, dot(to_torch, to_torch) / max(radius * radius, 1e-6));
+                // Grazing light on a rough, non-foliage surface: under ~1/10 of
+                // its face-on diffuse, with a dull lobe, so the soft edge is as
+                // invisible as in the tail. Same-mean dithered single ray there.
+                let graze_ndl = dot(light_normal_voxel, to_torch) * inverseSqrt(max(dot(to_torch, to_torch), 1e-6));
+                let grazing = select((1.0 - smoothstep(0.06, 0.14, graze_ndl)) * smoothstep(0.45, 0.6, roughness), 0.0, foliage);
+                let reach_fp = max(fp_m, 0.03 * max(max(tail, grazing), dark_receiver));
+                reach = torch_reach(world_pos, light.torch_positions[i].xyz, geometric_normal, in.frame, i >= moving_count, reach_fp, in.pos.xy, f32(i) * 0.618034);
             }
             if reach <= 0.0 { continue; }
             torch_diffuse += ts.diffuse * reach;
@@ -4885,22 +6444,69 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     let held_to = light.held_torch_pos_radius.xyz - world_pos;
     let held_r = light.held_torch_pos_radius.w;
-    var held_reach = 0.0;
     if receives_local_light && held_r > 0.0 && light.held_torch_color_strength.w > 0.0
         && dot(held_to, held_to) < held_r * held_r {
-        held_reach = 1.0;
-        if !is_viewmodel {
-            held_reach = torch_reach(world_pos, light.held_torch_pos_radius.xyz, geometric_normal, in.frame);
+        if torch_body && light.local_light_meta.z != 0u && light.fire_style[3].w > light.fire_style[3].x {
+            // Bounded local bounce from this torch's flame and fuel cup. This is
+            // incident light (multiplied by body albedo below), never body emission.
+            // Finite source wrap keeps the vertical grip readable beneath its flame.
+            let direction=terrain_safe_unit3(frame_rotate(in.frame,held_to),n);
+            let wrap=0.35+0.65*clamp((dot(n,direction)+0.6)/1.6,0.0,1.0);
+            let falloff=1.0/(1.0+dot(held_to,held_to)*14.0);
+            let flicker=torch_light_flicker(vec3<f32>(0.0,1.7,0.0),light.torch_meta.y);
+            let incident=max(light.held_torch_color_strength.rgb,vec3<f32>(0.0))
+                * min(light.held_torch_color_strength.w,2.0)*falloff*flicker;
+            torch_fill += incident*wrap*1.35;
+        }
+        if light.local_light_meta.z != 0u {
+            let flame = eval_flame(light.held_torch_pos_radius, light.held_torch_color_strength,
+                world_pos, n, to_eye, light_normal_voxel, in.frame, roughness, f0,
+                metallic, foliage, true, !is_viewmodel, hedron_cut || kind==9);
+            torch_diffuse += flame.diffuse;
+            torch_fill += flame.fill;
+            torch_spec += flame.spec;
+        } else {
+            // Shade first, as for the placed lights: a held light that adds
+            // nothing here (facing away, faded out) casts no occlusion rays.
+            let held = eval_torch_light(light.held_torch_pos_radius, light.held_torch_color_strength,
+                light.torch_meta.y, world_pos, n, to_eye, roughness, f0, metallic,
+                foliage, true, in.frame);
+            let held_sum = held.diffuse + held.fill + held.spec;
+            var reach = select(1.0, 0.0, max(held_sum.x, max(held_sum.y, held_sum.z)) <= 1e-6);
+            if !is_viewmodel && reach > 0.0 {
+                // Same outer-tail handover as the placed lights above.
+                let held_tail = smoothstep(0.7, 0.85, dot(held_to, held_to) / max(held_r * held_r, 1e-6));
+                // The held flame sits beside the eye, so its shadows lie behind
+                // their casters as seen from here: where the light and view
+                // directions nearly coincide (under ~4-6 degrees apart) the
+                // visible shadow sliver, and so its soft edge, is too thin to
+                // resolve. Use the same-mean dithered single ray there.
+                let held_dir = terrain_safe_unit3(frame_rotate(in.frame, held_to), to_eye);
+                let hidden_edge = 1.0 - smoothstep(0.0025, 0.0055, 1.0 - dot(held_dir, to_eye));
+                // Same grazing handover as the placed lights: rough, non-foliage
+                // receivers lit at under ~1/10 of face-on diffuse.
+                let held_ndl = dot(light_normal_voxel, held_to) * inverseSqrt(max(dot(held_to, held_to), 1e-6));
+                let held_graze = select((1.0 - smoothstep(0.06, 0.14, held_ndl)) * smoothstep(0.45, 0.6, roughness), 0.0, foliage);
+                let held_fp = max(fp_m, 0.03 * max(max(held_tail, hidden_edge), max(held_graze, dark_receiver)));
+                reach = torch_reach(world_pos, light.held_torch_pos_radius.xyz, geometric_normal, in.frame, false, held_fp, in.pos.xy, 0.381966);
+            }
+            if reach > 0.0 {
+                torch_diffuse += held.diffuse * reach;
+                torch_fill += held.fill * reach;
+                torch_spec += held.spec * reach;
+            }
         }
     }
-    if held_reach > 0.0 {
-        let ht = eval_torch_light(
-            light.held_torch_pos_radius, light.held_torch_color_strength,
-            light.torch_meta.y, world_pos, n, to_eye, roughness, f0, metallic, foliage, true, in.frame,
-        );
-        torch_diffuse += ht.diffuse * held_reach;
-        torch_fill    += ht.fill * held_reach;
-        torch_spec    += ht.spec * held_reach;
+    var copper_bounce = vec3<f32>(0.0);
+    if receives_local_light && !is_viewmodel && (metallic < 0.99 || copper) && light.local_light_meta.w != 0u {
+        let bounce = eval_voxel_bounce(world_pos, light_normal_voxel, select(0.00065, 0.00040, copper));
+        torch_fill += bounce
+            * (vec3<f32>(1.0) - f0) * ((1.0 - metallic) * 0.318309886);
+        if copper {
+            // A broad reflected component for incident light scattered by
+            // the stone. Retain the planar sample for the resolved flame.
+            copper_bounce = bounce * f0 * mix(0.68, 0.94, roughness) * cavity;
+        }
     }
 
     // --- Linear HDR composition ---
@@ -4918,30 +6524,57 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // at reduced strength), warm in direct light.
     let powder = select(select(select(0.0, 0.55, kind == 2 || (is_natural && in.terrain_weights.y > 0.5)),
         1.0, kind == 33 || kind == 38 || (is_natural && in.terrain_weights.w > 0.5)), 0.0, is_backdrop);
-    let sun_albedo = albedo * mix(vec3<f32>(1.0), vec3<f32>(1.10, 1.025, 0.76), botanical)
+    let sun_albedo = albedo * mix(vec3<f32>(1.0), vec3<f32>(1.23, 1.12, 0.79), botanical)
         * mix(vec3<f32>(1.0), vec3<f32>(1.03, 1.0, 0.95), powder);
     // Blue-lifted green read as teal on sky-lit canopy sides and far proxies;
     // the references keep shaded leaves a deep, slightly cool green.
-    let fill_albedo = albedo * mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.99, 0.90), botanical)
+    let plant_shade = mix(vec3<f32>(0.86, 0.99, 0.90), vec3<f32>(0.64, 0.95, 1.19), daylight);
+    let fill_albedo = albedo * mix(vec3<f32>(1.0), plant_shade, botanical)
         * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.89, 1.12), powder);
     var lit = albedo * (
         diffuse_energy * cave_fill + (torch_diffuse + torch_fill) * fire_exposure)
         + fill_albedo * diffuse_energy * (ambient + sun_fill + moon_fill) * ambient_sky
         + sun_albedo * sun_radiance * sun_diffuse_energy * sun_diffuse * 0.318309886
         + albedo * moon_radiance * moon_diffuse_energy * moon_diffuse * 0.318309886 * sky_access;
+    // Open-air masonry and timber pick up a little blue night sky. Keep the
+    // contribution diffuse and gated by sky access so openings and eaves
+    // retain depth, and enclosed interiors still need a lamp.
+    let building_surface = block != 0u && (kind == 11 || kind == 12 || kind == 13
+        || kind == 46 || architecture_material);
+    if building_surface && !is_viewmodel && light.fog_color_density.w == 0.0 && !realm_rig_on() {
+        let night = 1.0 - smoothstep(0.0, 0.22, daylight);
+        let sky = smoothstep(0.12, 0.76, ambient_sky);
+        let facing = 0.65 + 0.35 * clamp(geometric_normal.y, -1.0, 1.0);
+        lit += albedo * diffuse_energy * vec3<f32>(0.042, 0.055, 0.078)
+            * (fire_exposure * night * sky * facing * cavity);
+    }
+    if kind == 44 && light.effects.x != 0u {
+        // Reuse shadowed local irradiance and integrated optical depth.
+        // Steam needs no extra march per light.
+        let scatter = min((torch_diffuse + torch_fill) * fire_exposure, vec3<f32>(0.65));
+        lit += sqrt(max(albedo, vec3<f32>(0.0))) * scatter * gas.opacity * 0.42;
+    }
     // Inter-ridge occlusion comes from the detail-map sun march in `sun_shadow`.
+    // Lean tier: fade out and skip specular on rough matte dielectrics.
+    let lean_spec_weight = select(1.0, 1.0 - smoothstep(0.65, 0.78, roughness), LEAN_SHADING && metallic < 0.05);
     var sun_specular = vec3<f32>(0.0);
-    if light.sun_dir_intensity.w > 0.0 && sun_horizon > 0.0 {
+    if lean_spec_weight > 0.0 && sun_lights_surface && light.sun_dir_intensity.w > 0.0 && sun_horizon > 0.0 {
         sun_specular = sun_radiance * terrain_directional_specular(n, macro_normal, to_eye, sun_dir,
             roughness, f0, in.ao_strength, kind, in.terrain_weights.z)
-            * light.sun_dir_intensity.w * sun_trans * sun_shadow * sun_horizon * sky_access;
+            * (light.sun_dir_intensity.w * sun_trans * sun_shadow * sun_horizon * sky_access * lean_spec_weight);
     }
     var moon_specular = vec3<f32>(0.0);
-    if light.moon_dir_intensity.w > 0.0 && moon_horizon > 0.0 {
+    if lean_spec_weight > 0.0 && moon_lights_surface && light.moon_dir_intensity.w > 0.0 && moon_horizon > 0.0 {
         moon_specular = moon_radiance * terrain_directional_specular(n, macro_normal, to_eye, moon_dir,
             roughness, f0, in.ao_strength, kind, in.terrain_weights.z)
-            * light.moon_dir_intensity.w * moon_trans * moon_horizon * sky_access;
+            * (light.moon_dir_intensity.w * moon_trans * moon_horizon * sky_access * lean_spec_weight);
     }
+    // Captured flames already supply the reflected radiance of this plane.
+    // The point-light specular lobe is the fallback for uncaptured surfaces.
+    torch_spec *= 1.0 - planar_weight;
+    // The capture carries one scene reflection. Prevent other copper in the
+    // capture from substituting a second reflection made from point lobes.
+    if copper && portal_view() && cam.reflection_plane.w == 1.0 { torch_spec = vec3<f32>(0.0); }
     let direct_specular = sun_specular + moon_specular + torch_spec * fire_exposure;
 
     if debug_mode == 23 { // Directional diffuse + specular, linear HDR.
@@ -4955,41 +6588,46 @@ fn fs_main(in: VsOut) -> WorldOutput {
             * (ambient + sun_fill + moon_fill) * ambient_sky + albedo * diffuse_energy * cave_fill, 1.0));
     }
     if debug_mode == 25 { // All local-light diffuse/fill/specular contributions.
-        return debug_surface_output(vec4<f32>((albedo * (torch_diffuse + torch_fill) + torch_spec) * fire_exposure, 1.0));
+        return debug_surface_output(vec4<f32>((albedo * (torch_diffuse + torch_fill) + torch_spec + copper_bounce) * fire_exposure, 1.0));
     }
 
     // A bounded sky-environment approximation for opaque materials. It supplies
     // a broad response for metals and wet rock; a prefiltered environment/LUT
     // from the renderer is needed for accurate rough reflections of the scene.
-    if kind != 8 && kind != 9 && kind != 54 && (kind != 55 || authored_kit) {
-        let reflection_dir = reflect(-to_eye, n);
-        let sky_direction = terrain_safe_unit3(vec3<f32>(reflection_dir.x,
-            max(reflection_dir.y, 0.02), reflection_dir.z), vec3<f32>(0.0, 1.0, 0.0));
-        let environment_mean = mix(sky_horizon, sky_up, 0.55);
-        // Lean: the per-frame horizon and zenith terms stand in for a sky lookup.
-        var reflected_sky = mix(sky_horizon, sky_up, sqrt(saturate1(sky_direction.y)));
-        if !LEAN_SHADING {
-            reflected_sky = atmosphere_color(sky_direction);
+    // Ice uses the stationary dielectric response and its own frost roughness.
+    if kind != 8 && kind != 54 && (kind != 55 || authored_kit) {
+        if lean_spec_weight > 0.0 {
+            let reflection_dir = reflect(-to_eye, n);
+            let sky_direction = terrain_safe_unit3(vec3<f32>(reflection_dir.x,
+                max(reflection_dir.y, 0.02), reflection_dir.z), vec3<f32>(0.0, 1.0, 0.0));
+            let environment_mean = mix(sky_horizon, sky_up, 0.55);
+            // Lean: the per-frame horizon and zenith terms stand in for a sky lookup.
+            var reflected_sky = mix(sky_horizon, sky_up, sqrt(saturate1(sky_direction.y)));
+            if !LEAN_SHADING {
+                reflected_sky = atmosphere_color(sky_direction);
+            }
+            // A rough lobe straddles the horizon, so part of it sees lit ground
+            // rather than blue sky. Without this, shaded grass seen at a grazing
+            // angle reflected pure sky and read teal.
+            let environment_luma = dot(environment_mean, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let rough_environment = mix(environment_mean,
+                vec3<f32>(environment_luma) * vec3<f32>(1.0, 1.0, 0.88), 0.5);
+            let environment = mix(reflected_sky, rough_environment, roughness * roughness);
+            // Schlick-roughness without a DFG term over-reflects rough dielectrics
+            // at grazing view; squaring tracks the split-sum response closer.
+            let smooth_term = max(1.0 - roughness, 0.0);
+            let grazing = vec3<f32>(smooth_term * smooth_term);
+            let environment_fresnel = f0 + (max(grazing, f0) - f0)
+                * terrain_pow5(1.0 - clamp(dot(n, to_eye), 0.0, 1.0));
+            // F0 suppresses diffuse above, so this response is not layered on a
+            // full-strength diffuse reflector. Screen-space or probe GI stays external.
+            let env_sky = select(ambient_sky, sky_access, kind == 8);
+            lit += max(environment, vec3<f32>(0.0)) * environment_fresnel * (1.0 - planar_weight)
+                * select(env_sky, select(0.0, 0.20 * sky_access, authored_kit), is_viewmodel)
+                * cavity * select(mix(0.35, 1.0, metallic), 1.0, hedron_cut || kind == 9)
+                * lean_spec_weight;
         }
-        // A rough lobe straddles the horizon, so part of it sees lit ground
-        // rather than blue sky. Without this, shaded grass seen at a grazing
-        // angle reflected pure sky and read teal.
-        let environment_luma = dot(environment_mean, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let rough_environment = mix(environment_mean,
-            vec3<f32>(environment_luma) * vec3<f32>(1.0, 1.0, 0.88), 0.5);
-        let environment = mix(reflected_sky, rough_environment, roughness * roughness);
-        // Schlick-roughness without a DFG term over-reflects rough dielectrics
-        // at grazing view; squaring tracks the split-sum response closer.
-        let smooth_term = max(1.0 - roughness, 0.0);
-        let grazing = vec3<f32>(smooth_term * smooth_term);
-        let environment_fresnel = f0 + (max(grazing, f0) - f0)
-            * terrain_pow5(1.0 - clamp(dot(n, to_eye), 0.0, 1.0));
-        // F0 suppresses diffuse above, so this response is not layered on a
-        // full-strength diffuse reflector. Screen-space or probe GI stays external.
-        lit += max(environment, vec3<f32>(0.0)) * environment_fresnel
-            * select(sky_access, select(0.0, 0.20 * sky_access, authored_kit), is_viewmodel)
-            * cavity * mix(0.35, 1.0, metallic);
-        lit += direct_specular;
+        lit += direct_specular + copper_bounce * fire_exposure;
     }
 
     // A small neutral first-person fill keeps the hand and sleeve readable in
@@ -5006,7 +6644,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // it cannot illuminate a canopy at night or through solid terrain.
         let backlight = pow(max(dot(-to_eye, sun_dir), 0.0), 2.5);
         let top_sheen = smoothstep(0.15, 0.85, n.y) * (0.28 + 0.72 * sun_shadow);
-        let transmission = (0.015 + backlight * 0.18 + top_sheen * 0.035) * sun_shadow * sun_trans
+        let transmission = (0.015 + backlight * (0.12 + leaf_thinness * 0.20) + top_sheen * 0.035) * sun_shadow * sun_trans
             * light.sun_dir_intensity.w * (0.45 + 0.55 * cavity);
         let leaf_warmth = mix(albedo, albedo * vec3<f32>(1.18, 1.24, 0.72), 0.55);
         lit += leaf_warmth * light.sun_color_daylight.rgb * sun_spectral * transmission;
@@ -5030,39 +6668,40 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // The ground around them is lit by the indexed local light, not by this.
         let under = select(0.55, 1.0, geometric_normal.y < -0.5);
         let gill = albedo * vec3<f32>(1.0, 0.82, 0.62);
-        lit += gill * (0.20 + 0.16 * under) * fire_exposure;
+        if gloaming_gill {
+            let underside = smoothstep(0.2, 0.9, -geometric_normal.y);
+            lit += vec3<f32>(0.045, 0.018, 0.012) * underside * fire_exposure;
+        } else {
+            lit += gill * (0.20 + 0.16 * under) * fire_exposure;
+        }
     }
-    if kind == 22 {
-        // A quiet inner rim preserves the violet identity in caves. Direct
-        // highlights already come from the shared BRDF; do not stack a second lobe.
-        let view_fresnel = terrain_pow5(1.0 - clamp(dot(n, to_eye), 0.0, 1.0));
-        lit += albedo * (0.07 + view_fresnel * 0.16) * fire_exposure;
-        // Thin-film iridescence: each shard has its own film thickness and the
-        // hue walks with the viewing angle, so turning the camera rolls rose,
-        // gold and mint across fixed shards. Re-hues the light already received
-        // at equal luminance, so it never glows in the dark; violet face-on.
-        let grazing = 1.0 - clamp(dot(n, to_eye), 0.0, 1.0);
-        let film = 0.56 + 0.44 * cos(6.2831853 * (vec3<f32>(0.0, 0.33, 0.67)
-            + 0.3 + crystal_facet.x * 1.3 + grazing * 1.4));
-        let luma_weights = vec3<f32>(0.2126, 0.7152, 0.0722);
-        let tinted = film * dot(lit, luma_weights) / max(dot(film, luma_weights), 0.05);
-        let iridescence = crystal_resolved * (0.16 + 0.5 * grazing * grazing)
-            * (0.75 + 0.25 * crystal_facet.w);
-        lit = mix(lit, tinted, iridescence);
-    }
-    if kind == 8 || kind == 9 {
+    if kind == 8 {
         let reflected = reflect(-to_eye, n);
         let ndotv = clamp(dot(n, to_eye), 0.0, 1.0);
         // Voxel water steps expose thin vertical faces under a continuous
         // sheet. From above, grazing Fresnel on those faces draws a bright
         // outline at each step. Keep side reflections when seen face-on.
         let wall_reflection = select(1.0, 1.0 - smoothstep(0.06, 0.52, to_eye.y), water_side);
-        // Physical dielectric Schlick Fresnel for water (n = 1.333 -> F0 = 0.0204).
+        // Exact dielectric water response; other fluids retain their material F0.
         let reflection_f0 = select(clamp(dot(f0, vec3<f32>(0.333333333)), 0.0, 1.0), 0.0204, kind == 8);
-        let fresnel = (reflection_f0 + (1.0 - reflection_f0) * terrain_pow5(1.0 - ndotv))
+        let interface_fresnel = select(reflection_f0 + (1.0 - reflection_f0) * terrain_pow5(1.0 - ndotv),
+            water_interface_fresnel(ndotv), kind == 8);
+        let fresnel = interface_fresnel
             * (1.0 - water_foam * 0.68) * wall_reflection;
+        // Keep the river's depth legible from a hill. The bright shallow
+        // mineral tint gives way to a cooler channel under the same reflections.
+        let surface_water = select(daylight * ambient_sky * (1.0 - water_foam * 0.80), 0.0,
+            realm_rig_on() || hell_world() || uw_active() || water_side || waterfall);
+        let shallows = 1.0 - smoothstep(0.30, 4.5, water_depth);
+        let channel_color = radiance_chroma(mix(vec3<f32>(0.070, 0.22, 0.28), vec3<f32>(0.14, 0.39, 0.34), shallows));
+        lit = mix(lit, channel_color * sky_luma(lit), surface_water * 0.54);
         let refl_dir = normalize(vec3<f32>(reflected.x, max(reflected.y, 0.025), reflected.z));
-        var reflection = atmosphere_color(refl_dir);
+        let reflected_sun = saturate1(dot(safe_normalize2(refl_dir.xz, sun_az), sun_az) * 0.5 + 0.5);
+        var reflection = mix(mix(antisolar_horizon, solar_horizon, reflected_sun), sky_up,
+            smoothstep(0.04, 0.62, refl_dir.y));
+        if !(LEAN_SHADING && kind == 8) && !waterfall {
+            reflection = atmosphere_color(refl_dir);
+        }
         // Preserve zenith-vs-horizon sky dome gradient and warm sun-azimuth sheen
         // even under cloudy skies so water reflections never flatten into grey paint.
         let refl_elev = clamp(refl_dir.y, 0.0, 1.0);
@@ -5078,18 +6717,27 @@ fn fs_main(in: VsOut) -> WorldOutput {
         );
         let cloud_blend = clamp(max(cloudiness * 0.72, heavy_cloud * 0.68), 0.0, 0.78);
         reflection = mix(reflection, cloud_sky_dome, cloud_blend);
+        let daylight_reflection = radiance_chroma(vec3<f32>(0.38, 0.67, 0.78)) * sky_luma(reflection);
+        let open_reflection = (1.0 - sun_align * 0.75) * surface_water;
+        reflection = mix(reflection, daylight_reflection, open_reflection * 0.40);
         if kind == 8 {
             // The water lobe below already reflects the sun. Keep the
             // atmospheric aureole from adding a second smooth white disc.
             let sunward = smoothstep(0.94, 0.998, dot(refl_dir, sun_dir));
             let peak = max(reflection.r, max(reflection.g, reflection.b));
-            reflection /= 1.0 + sunward * peak;
+            // Leave a readable water hue between glints during low-sun views.
+            let glare = max(peak - 0.30, 0.0) * photographic_twilight(sun_dir.y)
+                * select(0.65, 0.0, realm_rig_on() || hell_world());
+            reflection /= 1.0 + sunward * peak + glare;
         }
 
         // Subsurface wave-crest scatter: trochoidal crests with low Jacobian (pinched ridges)
         // tilted toward the sun transmit rich emerald-aquamarine light.
         let wave_tilt = length(n.xz);
-        let crest_pinch = clamp(1.35 - water_jacobian, 0.15, 1.25);
+        // Preserve the swell silhouette in reflected or nonglinting light:
+        // the same compression that makes a crest drives its jade edge.
+        let compression = 1.0 - water_jacobian;
+        let crest_pinch = 0.28 + 0.76 * smoothstep(0.012, 0.18, compression);
         let forward_sun = pow(max(dot(-to_eye, sun_dir), 0.0), 2.2) * max(sun_dir.y + 0.15, 0.0);
         let sss_tint = mix(vec3<f32>(0.018, 0.25, 0.23), vec3<f32>(0.065, 0.36, 0.27), exp(-water_depth * 0.35));
         let sss_energy = (0.16 + forward_sun * 0.68 + wave_tilt * 1.9) * crest_pinch
@@ -5105,6 +6753,10 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // A reflection reads 15-25% darker than its source; the screen-space
         // trace in indirect_gather.wgsl applies the same factor to scene hits.
         lit = mix(lit, reflection * WATER_REFLECTION_GAIN, clamp(fresnel * ambient_sky, 0.0, 1.0));
+        // Grazing reflections dominate on the horizon mesh. Retain some of the
+        // channel's pigment in that lobe so distant water reads against blue air.
+        let lake_color = channel_color * sky_luma(lit);
+        lit = mix(lit, lake_color, surface_water * mix(0.0, 0.57, fresnel));
         // Combine the tight core, broad sheen and direct highlight before
         // limiting the water response so the reflected sun retains wave detail.
         let sun_glint_sharp = water_glint_lobe(n, to_eye, sun_dir, max(roughness * 0.72, 0.058));
@@ -5143,16 +6795,38 @@ fn fs_main(in: VsOut) -> WorldOutput {
         }
     }
 
+    if crystal_valid {
+        // The gather pass replaces only this transmitted environment term on
+        // a validated scene hit. Surface highlights and fractures survive.
+        let inverse_frame=vec4<f32>(-in.frame.xyz,in.frame.w);
+        let behind=optical_backdrop(crystal_exit+crystal_local_ray*scale*0.008,crystal_local_ray,scale,ambient_sky,
+            frame_rotate(inverse_frame,light.sun_dir_intensity.xyz),frame_rotate(inverse_frame,light.moon_dir_intensity.xyz),crystal_exit_ray);
+        lit+=behind*crystal_transmission*crystal_weight;
+    }
+
     // Keep the normal exposure/tone resolve for this diagnostic, while removing
     // aerial perspective, cloud-layer fog, streaming veil and local mist. This
     // exposes geometry/lighting discontinuities instead of hiding them in haze.
+    // A stroke of lightning lights the open ground from its own quarter of the
+    // sky for a few frames: cold, hard and gone, as in Martin's storm pieces.
+    if !is_viewmodel {
+        let strike = storm_strike();
+        if strike.env > 0.001 {
+            let az = strike.az0 + strike.lean * 0.4;
+            let from_bolt = normalize(vec3<f32>(cos(az), 0.75, sin(az)));
+            let facing = 0.35 + 0.65 * saturate1(dot(n, from_bolt));
+            let reference = max(dot(sky_up, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.02);
+            lit += albedo * vec3<f32>(0.72, 0.80, 1.0) * (strike.env * facing * structural_sky * reference * 9.0);
+        }
+    }
     if debug_mode == 26 {
         return debug_surface_output(vec4<f32>(max(lit, vec3<f32>(0.0)), 1.0));
     }
 
     // Underground draw-distance gaps end in darkness, never outdoor fog.
-    let camera_cave = clamp(light.sky_art[1].w, 0.0, 1.0);
-    if camera_cave >= 0.999 && light.mood.x < 0.001 && realm_rig_on() {
+    let camera_cave = mood_cave_darkness();
+    let chamber = mood_chamber();
+    if camera_cave >= 0.999 && chamber < 0.001 && realm_rig_on() {
         // A sunless realm has its own air, shaft of light and glowing water;
         // the draw distance ends at its fog range, not 80 m.
         var realm_lit = max(lit, vec3<f32>(0.0));
@@ -5169,9 +6843,19 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let fade = 1.0 - smoothstep(light.fog_params.y * 0.85, max(light.fog_params.y, 1.0), dist);
         return WorldOutput(vec4<f32>(realm_lit * fade, 1.0), vec4<f32>(0.0));
     }
-    if camera_cave >= 0.999 && light.mood.x < 0.001 {
-        let fade = 1.0-smoothstep(24.0, max(32.0, min(light.fog_params.y, 80.0)), dist);
-        return WorldOutput(vec4<f32>(max(lit,vec3<f32>(0.0))*fade,1.0),vec4<f32>(0.0));
+    var cave_finish = vec3<f32>(0.0);
+    let enclosure = select(smoothstep(0.84, 0.999, camera_cave), 0.0,
+        chamber >= 0.001 || realm_rig_on() || uw_active() || lava_eye_active());
+    if enclosure > 0.0 {
+        let reach = clamp(cam.world_params.w, 32.0, 220.0);
+        let rock_fade = 1.0 - smoothstep(24.0, min(reach, 80.0), dist);
+        let pool_fade = 1.0 - smoothstep(reach * 0.52, reach, dist);
+        let pool = clamp((albedo * (torch_diffuse + torch_fill) + torch_spec) * fire_exposure,
+            vec3<f32>(0.0), max(lit, vec3<f32>(0.0)));
+        cave_finish = max(lit - pool, vec3<f32>(0.0)) * rock_fade + pool * max(rock_fade, pool_fade);
+        if enclosure >= 1.0 {
+            return WorldOutput(vec4<f32>(cave_finish, 1.0), vec4<f32>(0.0));
+        }
     }
 
     // ============================================================
@@ -5180,7 +6864,11 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // transmittance), i.e. RGB is already premultiplied by path extinction.
     // ============================================================
     var raw_sky_radiance: vec3<f32>;
-    if LEAN_SHADING {
+    let hell_haze = hell_world();
+    if hell_haze {
+        raw_sky_radiance = mix(light.fog_color_density.rgb, light.sky_top_saturation.xyz,
+            smoothstep(0.03, 0.65, view_dir.y));
+    } else if LEAN_SHADING {
         // Per-frame horizon terms toward or away from the sun, then zenith.
         let toward_sun = saturate1(dot(safe_normalize2(view_dir.xz, sun_az), sun_az) * 0.5 + 0.5);
         raw_sky_radiance = max(mix(mix(antisolar_horizon, solar_horizon, toward_sun), sky_up,
@@ -5191,8 +6879,49 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let sky_luma = dot(raw_sky_radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
     let weather_sky_radiance = mix(raw_sky_radiance, vec3<f32>(sky_luma), heavy_cloud * 0.55)
         * mix(1.0, 0.78, heavy_cloud * daylight);
-    let realm_haze = light.realm[11].x > 0.5;
-    let ground_fog_radiance = select(weather_sky_radiance, light.fog_color_density.rgb, realm_haze);
+    // The sky standing behind a distant silhouette. From altitude far land
+    // lies below the atmosphere's horizon, where the sky view returns the
+    // pale ground-lit air, while the sky drawn just above the skyline is the
+    // saturated horizon band. Far air converges on that band, sampled just
+    // above the horizon in the same azimuth.
+    // That probe is a second full sky evaluation. Only far veil, the far
+    // closure and deep edge-on air read it, so near pixels (the bulk of the
+    // frame) skip it; where its weight is zero the result is unchanged.
+    let skyline_wanted = !hell_haze && !LEAN_SHADING && view_dir.y < 0.012;
+    var skyline_raw = raw_sky_radiance;
+    var skyline_ready = !skyline_wanted;
+    // Near-horizontal sight lines at range look through the same air as the
+    // horizon sky beside them; there every air colour converges on that sky.
+    let skyline_w = (1.0 - smoothstep(0.03, 0.16, abs(view_dir.y)))
+        * smoothstep(300.0, 3000.0, dist) * (1.0 - camera_cave);
+    let realm_haze = light.realm[11].x > 0.5 || hell_haze;
+    let gloaming = light.realm[11].w > 0.0 && light.realm[11].y < 0.5;
+    // The sky can carry a bright solar aureole while the air between hills is
+    // mostly diffuse skylight. Give low-sun distance a cool blue-grey value
+    // layer, with the brightest warm scattering still facing the sun.
+    let surface_twilight = photographic_twilight(sun_dir.y) * (1.0 - camera_cave)
+        * (1.0 - heavy_cloud) * (1.0 - smoothstep(400.0, 2400.0, cam.camera_pos.y));
+    // solar_scatter is read only through surface_twilight below; with zero
+    // twilight (full day, night, caves, heavy cloud) its product is 0, so the
+    // per-pixel pow is skipped there and the result is unchanged.
+    // One view·sun cosine per pixel, shared by every sun lobe in the fog tail
+    // (solar scatter, gloaming sunset hue, lit-air glow).
+    let view_sun = max(dot(view_dir, sun_dir), 0.0);
+    var solar_scatter = 0.0;
+    if surface_twilight > 0.0 {
+        // Integer power by squaring: no log2/exp2 pair per pixel.
+        let s1 = view_sun;
+        let s2 = s1 * s1;
+        let s4 = s2 * s2;
+        solar_scatter = s4 * s4;
+    }
+    let diffuse_air_value = min(sky_luma, dot(sky_up, vec3<f32>(0.2126, 0.7152, 0.0722)) * 1.25 + 0.028);
+    let diffuse_air = vec3<f32>(0.67, 0.96, 1.55) * diffuse_air_value;
+    let open_day = daylight * (1.0 - camera_cave) * (1.0 - heavy_cloud)
+        * (1.0 - smoothstep(400.0, 2400.0, cam.camera_pos.y));
+    let ground_tint_strength = max(open_day * 0.54, surface_twilight * (0.54 - solar_scatter * 0.40));
+    let ground_air = mix(weather_sky_radiance, diffuse_air, ground_tint_strength);
+    var ground_fog_radiance = select(ground_air, light.fog_color_density.rgb, realm_haze);
     // Integrate the local weather layer in both atmosphere modes. The aerial
     // LUT models planetary air and does not contain this ground fog.
     let fog_start = max(light.fog_params.x, 0.0);
@@ -5207,7 +6936,9 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let planet_ground_air = select(0.0, (1.0 - camera_cave)
             * (1.0 - smoothstep(1500.0, 8000.0, max(cam.planet[1].w, 0.0))),
             cam.planet[0].w > 0.5 && cam.planet[0].w < 1.5);
-        let clear_ground_air = daylight * (1.0 - smoothstep(0.15, 0.65, heavy_cloud));
+        // Heavy cloud keeps over half of the long planet air range; dropping
+        // it entirely made overcast planet hills opaque a kilometre away.
+        let clear_ground_air = daylight * (1.0 - 0.45 * smoothstep(0.15, 0.65, heavy_cloud));
         fog_range = mix(fog_range, max(fog_range, 6000.0 - fog_start),
             planet_ground_air * clear_ground_air);
         let layer_base = light.fog_params.z * scale;
@@ -5218,16 +6949,89 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let valley_column = terrain_height_integral(start_y, world_pos.y, path,
             layer_base - 18.0 * scale, layer_k * 2.0);
         let density = mix(0.22, 0.10, daylight) + heavy_cloud * 0.10;
-        let optical_depth = (1.35 + density * 3.2)
+        var optical_depth = (1.35 + density * 3.2)
             * (0.72 * broad_column + 0.28 * valley_column) / fog_range;
+        if hell_haze {
+            optical_depth = (0.26 * path + 2.0 * broad_column + 0.65 * valley_column) / fog_range;
+        } else if gloaming {
+            // Blue-green air above the forest and denser mist near pool level.
+            let high_air = 0.27 * path / fog_range;
+            let low_mist = 1.30 * broad_column / fog_range;
+            optical_depth = high_air + low_mist;
+            let toward_sunset = terrain_pow5(view_sun);
+            let mist = mix(light.fog_color_density.rgb, vec3<f32>(0.29, 0.17, 0.16), toward_sunset * 0.65);
+            let high_sky = mix(vec3<f32>(0.071, 0.085, 0.16), vec3<f32>(0.21, 0.11, 0.14), toward_sunset);
+            ground_fog_radiance = mix(high_sky, mist, low_mist / optical_depth);
+        } else if !realm_haze {
+            // Sublime distance: mist pools in the valleys and ridges stand out of
+            // it as stepped planes. The plain layer closed into one flat opaque
+            // sheet a kilometre out at golden hour, hiding every form behind it.
+            optical_depth = (1.35 + density * 3.2)
+                * (0.36 * broad_column + 0.64 * valley_column) / fog_range;
+            // Never fully opaque: the farthest ranges keep a faint silhouette.
+            optical_depth = optical_depth / (1.0 + optical_depth * 0.45);
+            // Low sun: the mist stays in the hollows. Spread over the plain it
+            // turned the whole middle distance to one pale sheet.
+            // Isolating each haze term showed this layer alone bleached trees
+            // two hundred metres off; overcast and rain keep their full mist.
+            // Storm mist is a veil the land shows through, not a white wall.
+            optical_depth *= mix(mix(0.40, 0.16, surface_twilight), 0.58, heavy_cloud);
+            // The air is lit, not grey. Toward the sun it glows in the sun's hue;
+            // away from it it falls to the cool, dim sky above. Luma is held to
+            // the original air so the frame stays balanced, not blown out.
+            let lw = vec3<f32>(0.2126, 0.7152, 0.0722);
+            // Inside a cave the lit-air weight is zero and the mix returns the
+            // air unchanged, so the hue terms run only where they show.
+            let lit_air_w = 0.85 * (1.0 - camera_cave);
+            if lit_air_w > 0.0 {
+                let air_luma = max(dot(ground_fog_radiance, lw), 1e-4);
+                let sun_rgb = max(light.sun_color_daylight.rgb, vec3<f32>(1e-4));
+                let sun_hue = sun_rgb / max(dot(sun_rgb, lw), 1e-4);
+                let cool = max(sky_up, vec3<f32>(1e-4));
+                let cool_hue = cool / max(dot(cool, lw), 1e-4);
+                let sun_up = smoothstep(-0.08, 0.04, sun_dir.y);
+                let toward = view_sun * view_sun * view_sun * sun_up;
+                // Away from the sun the air keeps a warm umber cast, not the violet
+                // of the sky dome, and sits darker so the glow side reads against it.
+                let shadow_hue = mix(sun_hue, cool_hue, 0.35 * sun_up + 0.5 * (1.0 - sun_up));
+                let lit_air = air_luma * mix(shadow_hue * 0.62, sun_hue * 1.15, toward);
+                ground_fog_radiance = mix(ground_fog_radiance, lit_air, lit_air_w);
+            }
+            // Deep air seen edge-on is the horizon sky itself. Converge the
+            // in-scatter on the sky in this direction as the path thickens,
+            // or far silhouettes stand pale and grey against an orange horizon
+            // and read as false cloud banks along the skyline.
+            let deep_air = smoothstep(0.5, 2.0, optical_depth) * (1.0 - camera_cave);
+            let skyline_weight = max(deep_air, skyline_w);
+            if skyline_weight > 0.0 {
+                if !skyline_ready {
+                    skyline_raw = terrain_skyline_raw(view_dir);
+                    skyline_ready = true;
+                }
+                let skyline_luma = dot(skyline_raw, lw);
+                let skyline_radiance = mix(skyline_raw, vec3<f32>(skyline_luma), heavy_cloud * 0.55)
+                    * mix(1.0, 0.78, heavy_cloud * daylight);
+                ground_fog_radiance = mix(ground_fog_radiance, skyline_radiance, skyline_weight);
+            }
+        }
         ground_transmittance = exp(-clamp(optical_depth, 0.0, 80.0));
     }
     var atmosphere_transmittance = ground_transmittance;
     var atmosphere_scatter = ground_fog_radiance * (1.0 - ground_transmittance);
-    if !realm_haze && atmosphere_mode() >= ATMOSPHERE_MODE_SKY_VIEW_LUT {
-        let ap = aerial_perspective(view_dir, dist, scale, vec3<f32>(0.0));
+    if !SKIP_FOG && !realm_haze && atmosphere_mode() >= ATMOSPHERE_MODE_SKY_VIEW_LUT {
+        // The planet's air is compressed to its small radius, so at walking
+        // height a hill one kilometre off bleached to the colour of the sky.
+        // Read a shorter path near the ground; aloft the full path returns so
+        // the surface still meets the planet cover and the globe.
+        let planet_surface = cam.planet[0].w > 0.5 && cam.planet[0].w < 1.5;
+        let ground_path = select(1.0, mix(0.45, 1.0,
+            smoothstep(400.0, 2400.0, max(cam.planet[1].w, 0.0))), planet_surface);
+        let ap = aerial_perspective(view_dir, dist * ground_path, scale, vec3<f32>(0.0));
         atmosphere_transmittance *= clamp(ap.a, 0.0, 1.0);
-        atmosphere_scatter += max(ap.rgb, vec3<f32>(0.0)) * ground_transmittance;
+        // Low sun: the long path's in-scatter laid one pale sheet over every
+        // plane. Hold part of it back so lit and shaded ground keep their values.
+        atmosphere_scatter += max(ap.rgb, vec3<f32>(0.0)) * ground_transmittance
+            * mix(0.60, 0.36, surface_twilight);
     }
     // Cloud-layer fog remains the supplied homogeneous-layer approximation.
     // Give it its own radiance; do not inflate already integrated air scattering
@@ -5236,9 +7040,16 @@ fn fs_main(in: VsOut) -> WorldOutput {
         * mix(1.0, 0.25, camera_cave);
     let cloud_transmittance = 1.0 - cloud_fog;
     // Fog radiance is a property of the air, not of the surface normal.
-    let cloud_fog_radiance = max(select(mix(weather_sky_radiance, sky_up, 0.35),
-        ground_fog_radiance, realm_haze), vec3<f32>(0.0));
-    lit = lit * cloud_transmittance + cloud_fog_radiance * (1.0 - cloud_transmittance);
+    // Near cloud fog takes some zenith light from above; far down the horizon
+    // the same air must match the horizon sky behind it.
+    // Zero cloud fog (clear sky, or a ray that misses both layers) leaves lit
+    // unchanged, so the radiance blend runs only where it has weight.
+    if cloud_fog > 0.0 {
+        let cloud_fog_zenith = 0.35 * (1.0 - smoothstep(1200.0, 5000.0, dist)) * (1.0 - skyline_w);
+        let cloud_fog_radiance = max(select(mix(weather_sky_radiance, sky_up, cloud_fog_zenith),
+            ground_fog_radiance, realm_haze), vec3<f32>(0.0));
+        lit = lit * cloud_transmittance + cloud_fog_radiance * (1.0 - cloud_transmittance);
+    }
     // The observer's air can be enclosed even when looking toward a lit exit.
     // A shaded receiver outdoors still has the same in-scatter in front of it.
     atmosphere_scatter *= mix(1.0, 0.28, camera_cave);
@@ -5255,58 +7066,98 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Only finite flat-world backdrops end at this range. Planet has continuous
     // surface coverage beyond it; forcing that land to sky erases whole valleys
     // and exposes bright wedges where resident terrain meets the distant mesh.
-    let far_close = select(smoothstep(far_limit * 0.75, far_limit, dist)
+    let ordinary_far_close = select(smoothstep(far_limit * 0.75, far_limit, dist)
         * (1.0 - camera_cave), 0.0, cam.planet[0].w > 0.5);
-    var veil_sky = raw_sky_radiance;
-    if LEAN_SHADING && far_close > 0.0 {
-        veil_sky = max(atmosphere_color(view_dir), vec3<f32>(0.0));
+    // Realms have no heightfield backdrop. Close only at the actual streamed
+    // forest boundary, in horizontal distance, rather than a fixed 195 m sphere.
+    // Follow published coverage while streaming catches up, not just the
+    // requested view distance. The handoff estimate is already stabilized.
+    let forest_range = min(max(cam.world_params.w, 1.0), max(cam.coverage.x, 96.0));
+    let forest_close = smoothstep(forest_range * 0.64, forest_range * 0.91,
+        length(relative_pos.xz)) * (1.0 - camera_cave);
+    // Highfold islands share this resident boundary; its continuous sea does
+    // not, and must remain visible all the way to the ocean horizon.
+    let resident_realm = light.realm[11].w > 0.0 && kind != 8;
+    // Floating islands can have ocean behind them. Painting their opaque
+    // depth with sky colour leaves ghost silhouettes over that ocean. Release
+    // coverage only in the final chunk band, using the existing stable pattern.
+    if resident_realm && !gloaming {
+        let island_range = max(cam.world_params.w, 64.0 * scale);
+        let island_edge = smoothstep(island_range - 48.0 * scale,
+            island_range - 16.0 * scale, length(relative_pos.xz));
+        let threshold = (f32(terrain_dither(vec2<u32>(in.pos.xy))) + 0.5) / 64.0;
+        if island_edge > threshold { discard; }
     }
-    let veil = select((1.0 - exp(-max(dist - 65.0, 0.0) / 1850.0)) * 0.78 * (1.0 - camera_cave),
+    let far_close = select(ordinary_far_close, forest_close, gloaming);
+    // Onset past the playable foreground: from 65 m with an 1850 m scale the
+    // veil already took a third of a 1 km hill, so overcast valleys read as
+    // one grey sheet. Far ranges still converge on the sky behind them.
+    // Distance is told by hue and by a darker, cooler value, not by bleaching:
+    // at 0.78 far ranges read as pale fog rather than as ground.
+    // Daylight depth bands: at noon a hill 500 m off kept the foreground's full
+    // saturation and contrast (veil 0.06), so the frame had no near/mid/far
+    // read. In open daylight the veil starts sooner and thickens faster, and
+    // takes the cool ground air's hue. Keyed on daylight, not on open_day:
+    // local cloud cover zeroed that under ordinary partly-cloudy weather.
+    // Twilight, caves, deep overcast and altitude keep the earlier curve.
+    let day_depth = daylight * (1.0 - camera_cave) * (1.0 - surface_twilight)
+        * (1.0 - 0.6 * smoothstep(0.75, 1.0, heavy_cloud))
+        * (1.0 - smoothstep(400.0, 2400.0, cam.camera_pos.y));
+    let veil = select((1.0 - exp(-max(dist - mix(160.0, 110.0, day_depth), 0.0) / mix(2600.0, 650.0, day_depth)))
+            * mix(0.52, 0.70, day_depth) * (1.0 - camera_cave),
         0.0, realm_haze);
+    // veil_sky only contributes through veil and far_close weights.
+    if !skyline_ready && (veil > 0.0 || far_close > 0.0) {
+        skyline_raw = terrain_skyline_raw(view_dir);
+        skyline_ready = true;
+    }
+    var veil_sky = skyline_raw;
+    // One full sky evaluation per view ray: the lean edge fade below reuses it.
+    var view_sky = vec3<f32>(0.0);
+    var view_sky_ready = false;
+    if !hell_haze && (LEAN_SHADING || resident_realm) && far_close > 0.0 {
+        view_sky = max(atmosphere_color(view_dir), vec3<f32>(0.0));
+        view_sky_ready = true;
+        veil_sky = view_sky;
+    }
     // Take the horizon's hue at the surface's own brightness, and only part of
     // the horizon's brightness. A plain mix toward a low sun's horizon gave lit
     // and shaded faces one value, so every far range read as the same beige.
-    let veil_luma = max(dot(veil_sky, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
-    let veil_hue = veil_sky * (max(dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0) / veil_luma);
-    lit = mix(mix(lit, veil_hue, veil * 0.55), veil_sky, veil * 0.15);
-    // Air in front of a dark range scatters skylight toward the eye, so far
-    // shaded slopes rise toward the sky while lit faces keep their value.
-    // Without it backlit ranges at 2-4 km stayed darker than the plain in
-    // front of them and every ridge line read as one flat silhouette. A low
-    // sun's sky outshines all ground, so the lift fades out there.
-    let veil_lift = veil * veil * 0.6 * smoothstep(0.30, 0.60, sun_dir.y);
-    lit = mix(lit, max(lit, veil_sky * 0.85), veil_lift);
-    lit = mix(lit, veil_sky, far_close);
+    // With veil and far_close both zero (every pixel inside 160 m off the
+    // flat-world closure) each mix below has weight 0 and returns lit, so the
+    // palette work runs only where it can change the image.
+    if veil > 0.0 || far_close > 0.0 {
+        let luma_weights = vec3<f32>(0.2126, 0.7152, 0.0722);
+        let veil_luma = max(dot(veil_sky, luma_weights), 1e-4);
+        let terrain_luma = max(dot(lit, luma_weights), 0.0);
+        let veil_tint = mix(veil_sky, ground_air, max(max(surface_twilight, open_day * 0.75) * 0.65, day_depth * 0.85) * (1.0 - skyline_w));
+        let veil_hue = veil_tint * (terrain_luma / max(dot(veil_tint, luma_weights), 1e-4));
+        let palette = mix(lit, vec3<f32>(terrain_luma), veil * 0.20);
+        // Reserve the sky lift for shaded slopes. Lit ridge crests hold their
+        // value against the next layer instead of all converging to one band.
+        // One divide per pixel: shade and crest read the same luma ratio.
+        let luma_ratio = terrain_luma / veil_luma;
+        let shade = 1.0 - smoothstep(0.15, 0.85, luma_ratio);
+        let veil_lift = veil * (mix(0.04, 0.20, day_depth) + veil * shade * 0.14 * smoothstep(0.16, 0.58, sun_dir.y));
+        // Lit crests keep more of their own colour so far ranges read as separate
+        // planes of light, the way a sublime landscape layers its distance.
+        let crest = smoothstep(0.55, 1.1, luma_ratio);
+        lit = mix(mix(palette, veil_hue, veil * mix(mix(0.40, 0.70, day_depth), mix(0.22, 0.45, day_depth), crest)),
+            mix(veil_sky, veil_tint, day_depth * 0.7), veil_lift);
+        lit = mix(lit, veil_sky, far_close);
+    }
     // Broad, low-contrast cave air separates distant silhouettes without
     // washing out near walls or requiring a volumetric pass.
     let cave_air = smoothstep(7.0, 46.0, dist) * camera_cave * 0.20;
-    let cave_air_color = vec3<f32>(0.020, 0.034, 0.045)
-        + vec3<f32>(0.025, 0.046, 0.068) * opening_bounce;
-    lit = mix(lit, cave_air_color, cave_air);
+    if cave_air > 0.0 {
+        let cave_air_color = vec3<f32>(0.020, 0.034, 0.045)
+            + vec3<f32>(0.025, 0.046, 0.068) * opening_bounce;
+        lit = mix(lit, cave_air_color, cave_air);
+    }
+    lit = mix(lit, cave_finish, enclosure);
     let total_fog_t = 1.0 - atmosphere_transmittance * cloud_transmittance
         * (1.0 - veil) * (1.0 - far_close) * (1.0 - cave_air);
 
-    if uw_active() {
-        // Dry land seen past the edge of Snell's window is hidden by total internal
-        // reflection; the diver sees the mirrored water body there, not the shore.
-        let beyond_window = world_pos.y > uw_surface_y() + 0.05 && view_dir.y < UW_WINDOW_COS;
-        if (kind == 8 && world_pos.y > cam.camera_pos.y) || beyond_window {
-            // The surface above a diver is the same Snell's-window sky the sky pass paints
-            // behind it, so the two meet without seams.
-            let jitter = fract(dot(floor(in.pos.xy), vec2<f32>(0.754877666, 0.569840296)));
-            lit = uw_backdrop(view_dir, jitter);
-        } else {
-            // Absorption, caustic light and a haze that matches the sky pass's underwater backdrop.
-            lit = uw_apply_fragment(lit, albedo, world_pos, n, view_dir, dist, sun_shadow * sun_trans);
-            // `uw_haze` is a cheap stand-in; far fragments fade into the real backdrop
-            // so the visible range ends in the same water the sky pass paints.
-            let far = smoothstep(22.0, 55.0, dist);
-            if far > 0.0 {
-                let jitter = fract(dot(floor(in.pos.xy), vec2<f32>(0.754877666, 0.569840296)));
-                lit = mix(lit, uw_backdrop(view_dir, jitter), far);
-            }
-        }
-    }
     if lava_eye_active() && !is_viewmodel {
         let melt = lava_backdrop(view_dir);
         let transmission = exp(-max(dist, 0.0) * vec3<f32>(3.2, 5.7, 9.0));
@@ -5330,36 +7181,75 @@ fn fs_main(in: VsOut) -> WorldOutput {
         kind == 63 || (in.surface.y == 3.0 && (kind == 40 || kind == 41 || kind == 61)));
     let cable_coverage = select(1.0, clamp(in.surface.w, 0.0, 1.0), kind == 61);
     let edge_fade = 1.0 - (1.0 - coverage_fade) * cable_coverage;
+    if submerged {
+        let beyond_window = world_pos.y > uw_surface_y() + 0.05 && screen_ray.y < UW_WINDOW_COS;
+        let underwater_fade = max(edge_fade, uw_geometry_fade(dist));
+        // The coarse horizon envelope carries an above-water silhouette.
+        // Below the interface its large bed triangles would read as cliffs
+        // where a resident column hands off to that envelope.
+        let coarse_seabed = is_backdrop && world_pos.y <= uw_surface_y();
+        if surface_from_below || beyond_window || coarse_seabed || underwater_fade >= 1.0 {
+            return WorldOutput(vec4<f32>(uw_backdrop_pixel(screen_ray, ambience_pixel, in.pos.xy), 1.0), vec4<f32>(0.0));
+        }
+        lit = uw_apply_fragment(lit, albedo, world_pos, n, uw_haze(screen_ray), dist,
+            sun_shadow * sun_trans * sky_access, ambient_sky, fp_m);
+        // Integrate only up to this receiver: shafts cannot shine through it.
+        let shaft_jitter = fract(dot(floor(in.pos.xy), vec2<f32>(0.754877666, 0.569840296)));
+        lit += uw_single_scatter(screen_ray, dist, ambience_pixel, shaft_jitter);
+        if underwater_fade > 0.0 {
+            lit = mix(lit, uw_backdrop_pixel(screen_ray, ambience_pixel, in.pos.xy), underwater_fade);
+        }
+        // The optical path is complete. A land reflection or ambient-light
+        // receiver would let later passes paint over the underwater veil.
+        return WorldOutput(vec4<f32>(lit, 1.0), vec4<f32>(0.0));
+    }
     if edge_fade > 0.0 {
         // This must equal the sky pass in HDR at the outer boundary.
         var edge_sky = raw_sky_radiance;
-        if LEAN_SHADING {
-            edge_sky = max(atmosphere_color(view_dir), vec3<f32>(0.0));
+        if LEAN_SHADING && !hell_haze {
+            if !view_sky_ready {
+                view_sky = max(atmosphere_color(view_dir), vec3<f32>(0.0));
+            }
+            edge_sky = view_sky;
         }
         lit = mix(lit, edge_sky, edge_fade);
     }
 
     // Nearby mist sits in front of the graded surface and distant haze, just
     // as it does in the sky pass. Later lighting must use its transmittance too.
-    let mist = local_mist(view_dir, dist, 1.0 - camera_cave, ground_fog_radiance);
+    // At the outer closure this must use the same environment as the sky
+    // pass, otherwise a second differently coloured mist reveals silhouettes.
+    let mist_environment = mix(ground_fog_radiance, veil_sky, far_close);
+    let mist = local_mist(view_dir, dist, 1.0 - camera_cave, mist_environment);
     lit = lit * clamp(mist.a, 0.0, 1.0) + max(mist.rgb, vec3<f32>(0.0));
     // Inside a cosmos chamber the fog is the night sky of another universe.
-    if light.mood.x > 0.001 {
-        lit = mood_cosmos_fog(lit, view_dir, dist, light.mood.x, light.torch_meta.y, cam.camera_pos.xyz);
+    if chamber > 0.001 {
+        lit = mood_cosmos_fog(lit, view_dir, dist, chamber, kind == 52 || kind == 53,
+            ambience_pixel, light.torch_meta.y, cam.camera_pos.xyz);
     }
     lit += mood_ambience(cam.camera_pos.xyz, view_dir, dist, light.torch_meta.y, light.ambience, ambience_pixel);
     let surface_visibility = (1.0-total_fog_t) * (1.0-edge_fade) * clamp(mist.a,0.0,1.0);
 
     // Sky, terrain and premultiplied clouds share one HDR resolve.
     var receiver = vec4<f32>(0.0);
-    if kind == 8 && geometric_normal.y>0.5 {
+    if kind == 8 && geometric_normal.y > 0.5 {
         // Negative alpha tags reflection receivers. Reuse the existing HDR
         // receiver target: signed normal x/z, visibility, and Fresnel weight.
         let f=(0.0204+0.9796*terrain_pow5(1.0-clamp(dot(n,to_eye),0.0,1.0))) * (1.0-water_foam*0.68);
         let reflection_visibility = surface_visibility * ambient_sky * smoothstep(0.03, 0.30, water_depth);
         let refractable = water_depth < 1.4 && water_foam < 0.50 && reflection_visibility > 0.05;
         receiver=vec4<f32>(n.x,n.z,reflection_visibility + select(0.0, 2.0, refractable),-max(f,0.001));
-    } else if kind == 56 && !hedron {
+    } else if puddle_pool > 0.05 && !is_backdrop && !is_viewmodel && geometric_normal.y > 0.9 {
+        let f=0.0204+0.9796*terrain_pow5(1.0-clamp(dot(n,to_eye),0.0,1.0));
+        receiver = vec4<f32>(n.x,n.z,surface_visibility * ambient_sky * puddle_pool,-max(f * puddle_pool,0.001));
+    } else if planar_weight > 0.0 && !is_backdrop {
+        receiver = vec4<f32>(reflection_normal_encode(n), roughness, -3.0 - planar_weight * (1.0 - copper_oxide));
+    } else if crystal_valid && !is_viewmodel && !is_backdrop {
+        // Two 5-bit values fit exactly in an f16 channel; no extra full-screen target.
+        let metadata=f32(u32(round(clamp(surface_visibility,0.0,1.0)*31.0))*32u
+            +u32(round(clamp(ambient_sky,0.0,1.0)*31.0)));
+        receiver=vec4<f32>(reflection_normal_encode(geometric_normal),metadata,select(-2.25,-2.125,kind==9));
+    } else if kind == 56 {
         // Optical receiver: view-space normal xy, visibility, class -2.
         // Kept distinct from water (-1..0) and diffuse receivers (>=0).
         let optical_n = select(n, -n, dot(n, to_eye) < 0.0);
@@ -5395,12 +7285,13 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let spec = pow(max(dot(nrm, normalize(sun + to_eye)), 0.0), 48.0) * ndl;
         body += select(vec3<f32>(0.0), vec3<f32>(0.42, 0.50, 0.48) * spec, ocean);
         let fres = pow(1.0 - clamp(dot(nrm, to_eye), 0.0, 1.0), 2.6);
+        if space <= 0.0 { return WorldOutput(vec4<f32>(grounded, 1.0), vec4<f32>(0.0)); }
         // Weather from orbit. Body-frame directions pin it to the planet.
         let t = light.torch_meta.y;
         let b = planet_wx_body(nrm);
         let sun_b = planet_wx_body(sun);
         let cloud = planet_wx_cloud(b, t);
-        let storm = planet_wx_storm(b, t);
+        let storm = planet_wx_storm_c(b, t, cloud);
         // Shadow is the deck sampled one cell toward the sun.
         let shade = planet_wx_cloud(normalize(b + sun_b * 0.012), t);
         body *= 1.0 - 0.55 * shade * day;
@@ -5422,4 +7313,3 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     return WorldOutput(vec4<f32>(max(lit, vec3<f32>(0.0)), 1.0), receiver);
 }
-

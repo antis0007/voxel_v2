@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in6422f6f0",
+ "parity": [
+  "ENG-ARCH-IN6422F6F0"
+ ],
+ "note": "boss_probe adds target_visible (block raycast player->boss) and target_distance per boss. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "boss_probe",
+   "expect": {
+    "bosses": {
+     "has": []
+    }
+   }
+  }
+ ]
+}

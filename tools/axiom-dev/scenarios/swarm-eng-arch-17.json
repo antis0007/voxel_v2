@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-17",
+ "parity": [
+  "ENG-ARCH-17"
+ ],
+ "note": "verify_fresh op replies with a non-empty head_tree, as the --verify-fresh check reads it. It does not assert freshness, since record.json may be absent.",
+ "steps": [
+  {
+   "op": "verify_fresh",
+   "expect": {
+    "head_tree": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

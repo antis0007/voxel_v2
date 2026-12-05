@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-inc158b3fd",
+ "parity": [
+  "ENG-ARCH-INC158B3FD"
+ ],
+ "note": "volcano_probe: lava vents per step is capped at 4 (count-based) whatever the erupting count, and the per-step lava figure is positive.",
+ "steps": [
+  {
+   "op": "volcano_probe",
+   "x": 0,
+   "z": 0,
+   "time_s": 20,
+   "expect": {
+    "max_vents_per_step": 4,
+    "lava_vents": {
+     "le": 4
+    },
+    "lava_per_step": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

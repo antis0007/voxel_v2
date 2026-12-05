@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in1162c138",
+ "parity": [
+  "ENG-ARCH-IN1162C138"
+ ],
+ "note": "Prewarm/defer now covers sky volume bake compute pipeline (eager at bootstrap, taken on first bake). Default unchanged. Owner: first_frame_ms A/B + first-bake hitch; NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "defer_pipelines": false
+   }
+  }
+ ]
+}

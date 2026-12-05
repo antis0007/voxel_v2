@@ -40,8 +40,10 @@ request links to the burner jetpack recipe.
 
 ## Travel gear
 
-Craft slime boots and a slime sling in the inventory. Hold use on the ground,
-aim and release the sling; boots rebound on landing. Hold Sneak to settle.
+Craft slime boots and a slime sling in the inventory. Hold use on the ground
+or in midair, aim down and back, then release to launch forward and up. One
+air release recharges on landing, including slime-boot bounces. Hold Sneak
+to settle a bounce or slide out of a fast landing on flat-gravity terrain.
 Craft a hang glider at the workbench from three fibre, three planks and one
 copper ingot. Equip its chest slot, then press Jump while falling. Aim down to
 dive or up to flare. Press Jump again to fold it.

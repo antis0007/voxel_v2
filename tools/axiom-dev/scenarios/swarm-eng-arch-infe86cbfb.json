@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-infe86cbfb",
+ "parity": [
+  "ENG-ARCH-INFE86CBFB"
+ ],
+ "note": "Rule step_counted_residency (off by default): worker results drain fully each step, applied in chunk order. Owner must run TraceMatches four vs one with rule off/on; not measured.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule stepCountedResidency true",
+   "expect": {
+    "replies": {
+     "has": "stepCountedResidency: true"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule stepCountedResidency false",
+   "expect": {
+    "replies": {
+     "has": "stepCountedResidency: false"
+    }
+   }
+  }
+ ]
+}

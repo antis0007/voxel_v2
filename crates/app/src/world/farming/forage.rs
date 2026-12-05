@@ -16,7 +16,7 @@ pub fn vacated(block: B) -> B {
 /// True when the cell at `at` may hold `crop` now, from its medium and supports.
 pub fn fits(get: impl Fn(IVec3) -> B, crop: &Crop, at: IVec3) -> bool {
     get(at) == crop.planting.medium()
-        && crop.planting.supports().iter().any(|&d| crop.soil.contains(&get(at + d)))
+        && crop.planting.supports().iter().any(|&d| crop.grows_in(get(at + d)))
         && match crop.planting {
             Planting::Submerged => get(at + IVec3::Y) == B::Water,
             Planting::Paddy => get(at + IVec3::Y) == B::Air,
@@ -43,7 +43,8 @@ pub fn target(world: &World, crop: &Crop, cell: IVec3, place: IVec3) -> Option<I
         }
         Planting::Grafted => return None,
     };
-    fits(|q| world.get(q), crop, at).then_some(at)
+    let potted = world.get(at) == crop.planting.medium() && super::planter::soil_chest(world, at, crop).is_some();
+    (fits(|q| world.get(q), crop, at) || potted).then_some(at)
 }
 
 /// Picks the ripe regrowing plant at `p` back to its bare cell. True when handled.
@@ -132,7 +133,7 @@ pub fn set_gourd(world: &mut World, p: IVec3, crop: &Crop, changed: &mut Vec<IVe
             continue;
         }
         let ground = world.get(q - IVec3::Y);
-        if world.get(q) != B::Air || !(crop.soil.contains(&ground) || ground == super::BED) {
+        if world.get(q) != B::Air || !(crop.grows_in(ground) || ground == super::BED) {
             continue;
         }
         if let Ok(commit) = effects::replace(world, q, B::Air, crop.crop) {

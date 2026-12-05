@@ -34,11 +34,26 @@ pub fn block(plan: &Plan, p: IVec3) -> Option<B> {
     let mut shells = plan.spaces.iter().filter(|s| s.shell(p)).peekable();
     let first = *shells.peek()?;
     if plan.opening(p) {
-        return Some(B::Air);
+        return Some(door(plan, p).unwrap_or(B::Air));
     }
     let damaged = plan.spaces.iter().any(|s| s.kind == Kind::Damaged && s.shell(p));
     let trim = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::Z, IVec3::NEG_Z].iter().any(|&o| plan.opening(p + o) && !plan.opening(p));
+    // Threshold under a doorway: the room's colour, so every door reads as
+    // a destination from down the corridor.
+    if plan.opening(p + IVec3::Y) && plan.space_at(p + IVec3::Y).is_none() {
+        if let Some(room) = room_behind(plan, p + IVec3::Y) { return Some(accent(room.kind)); }
+    }
     if let Some(over) = plan.space_at(p + IVec3::Y) {
+        // Corridor floor in front of a doorway carries a mat in that room's
+        // colour; the rest of the spine floor has a centre guide line.
+        if over.kind == Kind::Corridor {
+            for o in [IVec3::Z, IVec3::NEG_Z] {
+                let door = p + IVec3::Y + o;
+                if plan.opening(door) && plan.space_at(door).is_none()
+                    && let Some(room) = room_behind(plan, door) { return Some(accent(room.kind)); }
+            }
+            if p.z == 0 { return Some(B::Concrete); }
+        }
         return Some(match over.kind {
             Kind::Damaged => B::RustedSteel,
             Kind::Freight if edge(over, p) => B::HazardPaint,
@@ -47,10 +62,14 @@ pub fn block(plan: &Plan, p: IVec3) -> Option<B> {
         });
     }
     if let Some(under) = plan.space_at(p - IVec3::Y) {
-        return Some(if lamp(under, p - IVec3::Y) { B::GlowCap } else if damaged { B::RustedSteel } else { B::SteelBlock });
+        return Some(if lamp(under, p - IVec3::Y) { B::LightStrip } else if damaged { B::RustedSteel } else { B::HullPanel });
     }
     if trim {
-        return Some(if damaged { B::HazardPaint } else { B::CopperBlock });
+        // Door frames take the colour of the room they open into.
+        let door = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::Z, IVec3::NEG_Z].iter()
+            .map(|&o| p + o).find(|&q| plan.opening(q));
+        let room = door.and_then(|q| room_behind(plan, q));
+        return Some(match room { _ if damaged => B::HazardPaint, Some(r) => accent(r.kind), None => B::CopperBlock });
     }
     if window(first, p) {
         return Some(B::WindowGlass);
@@ -65,6 +84,43 @@ pub fn sealed_block(plan: &Plan, p: IVec3) -> Option<B> {
         return Some(B::SteelBlock);
     }
     block(plan, p)
+}
+
+/// Shield door leaf in a room doorway: double doors two metres tall under a
+/// lintel in the room's colour. The outer hatch and the breach stay open.
+fn door(plan: &Plan, p: IVec3) -> Option<B> {
+    let inside = |b: (IVec3, IVec3)| p.cmpge(b.0).all() && p.cmple(b.1).all();
+    if inside(plan.hatch) || inside(plan.breach) { return None; }
+    let (room, across_z) = [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X].iter().find_map(|&o| {
+        plan.space_at(p + o).filter(|s| s.kind != Kind::Corridor).map(|s| (s, o.z != 0))
+    })?;
+    let floor = room.min.y;
+    Some(match p.y - floor {
+        0 => if across_z { B::ShieldDoor } else { B::ShieldDoorZ },
+        1 => if across_z { B::ShieldDoorUpper } else { B::ShieldDoorZUpper },
+        _ => accent(room.kind),
+    })
+}
+
+/// Room colour code, shared by door frames and floor thresholds.
+fn accent(kind: Kind) -> B {
+    match kind {
+        Kind::Trade => B::GoldBlock,
+        Kind::Crew => B::CopperBlock,
+        Kind::Quarters => B::SilverBlock,
+        Kind::Freight => B::IronBlock,
+        Kind::Galley => B::GlazedTiles,
+        Kind::Engineering => B::BronzeBlock,
+        Kind::Airlock | Kind::Damaged => B::HazardPaint,
+        Kind::Corridor => B::SteelPlate,
+    }
+}
+
+/// The non-corridor room a doorway cell opens into, if any.
+fn room_behind(plan: &Plan, door: IVec3) -> Option<&Space> {
+    [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X].iter().find_map(|&o| {
+        plan.space_at(door + o).filter(|s| s.kind != Kind::Corridor)
+    })
 }
 
 fn edge(space: &Space, floor: IVec3) -> bool {

@@ -63,7 +63,7 @@ fn cel_galaxy(dir: vec3<f32>) -> vec3<f32> {
 // green airglow layer on the night side (planet_air_shared.wgsl).
 // `jitter` (0..1 per pixel) offsets the samples so steps never show as rings.
 fn cel_limb(eye: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, radius: f32, jitter: f32) -> PlanetAir {
-    return planet_air_segment(eye, dir, sun, radius, 3.0e38, 12, jitter);
+    return planet_air_segment(eye, dir, sun, radius, 3.0e38, 12, jitter, false);
 }
 
 // The Nether's dome over its frozen plain: near-black indigo overhead, teal
@@ -106,10 +106,10 @@ fn cel_hell_moons(dir: vec3<f32>, back: vec3<f32>) -> vec3<f32> {
         // The nearby body has real terrain; its sky disc must not fill the view.
         if body.w <= 0.0 || distance <= body.w + 1250.0 { continue; }
         let center = body.xyz / distance;
-        let radius = asin(clamp(body.w / distance, 0.0, 1.0));
+        let sin_r = clamp(body.w / distance, 0.0, 1.0);
         let tint = mix(vec3<f32>(0.22, 0.20, 0.23), vec3<f32>(0.40, 0.30, 0.27), f32(h & 255u) / 255.0);
-        let moon = cel_moon(dir, center, cos(radius), light.sun_dir_intensity.xyz, tint, 0.035);
-        let disc = cel_disc(dir, center, cos(radius), vec3<f32>(0.0, 1.0, 0.0));
+        let moon = cel_moon(dir, center, sin_r, light.sun_dir_intensity.xyz, tint, 0.035);
+        let disc = cel_disc(dir, center, sin_r, vec3<f32>(0.0, 1.0, 0.0));
         let q = cel_snap(disc.q, 32.0);
         let rock = mood_noise3(vec3<f32>(q * 5.0, f32(h & 1023u)));
         let fault = mood_noise3(vec3<f32>(q.yx * 3.0 + vec2<f32>(7.1, 2.4), f32(h & 1023u)));
@@ -122,30 +122,30 @@ fn cel_hell_moons(dir: vec3<f32>, back: vec3<f32>) -> vec3<f32> {
     return color;
 }
 
-fn cel_hell_sky(dir: vec3<f32>, t: f32) -> vec3<f32> {
+fn cel_hell_sky(dir: vec3<f32>, t: f32, pixel: vec2<f32>) -> vec3<f32> {
     let up = max(dir.y, 0.0);
     let solar = max(dot(dir, light.sun_dir_intensity.xyz), 0.0);
-    let ash = mood_fbm(dir * vec3<f32>(5.0, 18.0, 5.0) + vec3<f32>(t * 0.006, 0.0, t * 0.003));
-    let dome = mix(light.sky_horizon_reserved.xyz, light.sky_top_saturation.xyz, smoothstep(0.0, 0.7, up));
-    var physical = dome;
-    if atmosphere_runtime.mode_debug_surface.x == ATMOSPHERE_MODE_SKY_VIEW_LUT {
-        physical = sample_atmosphere_sky_view_lut(dir, light.sun_dir_intensity.xyz);
-        physical *= min(1.0, 0.36 / max(max(physical.r, max(physical.g, physical.b)), 0.001));
-    }
+    let ash = mood_fbm(dir * vec3<f32>(3.0, 6.0, 3.0) + vec3<f32>(t * 0.003, 0.0, t * 0.0015));
+    let dome = mix(light.fog_color_density.rgb, light.sky_top_saturation.xyz, smoothstep(0.0, 0.7, up));
     let drift = vec3<f32>(t * 0.012, -t * 0.003, t * 0.005);
     let folds = mood_fbm(dir * vec3<f32>(9.0, 24.0, 9.0) + drift + vec3<f32>(ash * 1.8));
-    let smoke = smoothstep(0.42, 0.68, folds) * (1.0 - smoothstep(0.08, 0.72, up));
+    let smoke = smoothstep(0.34, 0.64, folds * 0.48 + ash * 0.52)
+        * (1.0 - smoothstep(0.55, 0.98, up));
     let soot = smoothstep(0.39, 0.63, ash);
-    var c = mix(dome, physical, 0.30) * (0.45 + soot * 0.52) * (0.38 + light.sun_color_daylight.w * 0.62);
-    c += vec3<f32>(0.22, 0.039, 0.009) * pow(solar, 24.0) * exp(-up * 2.0);
+    var c = dome * (0.47 + soot * 0.40) * (0.60 + light.sun_color_daylight.w * 0.40);
+    c += vec3<f32>(0.27, 0.105, 0.025) * pow(solar, 12.0) * exp(-up * 1.4);
     // Pale core, copper aureole: atmospheric transport colours the direct sun.
     let angle = acos(clamp(solar, -1.0, 1.0));
     let aa = max(fwidth(angle), 0.0002);
     let disc = 1.0 - smoothstep(0.012 - aa, 0.012 + aa, angle);
-    let trans = sky_transmittance_to_sun_at_altitude(light.sun_dir_intensity.y, max(cam.camera_pos.y, 0.0));
-    c += vec3<f32>(1.0, 0.83, 0.58) * (4.0 * disc + 0.12 * exp(-angle / 0.038)) * trans;
-    c *= 1.0 - smoke * (1.0 - disc) * 0.67;
-    c += vec3<f32>(0.125, 0.024, 0.007) * smoke * soot * exp(-up * 5.5);
+    c *= 1.0 - smoke * (1.0 - disc) * 0.82;
+    // Broad soot masses, fire-lit undersides and a narrow ochre opening give
+    // the sky a hierarchy of dark mass / warm veil / rare white-hot accent.
+    let opening = smoothstep(0.34, 0.49, ash) * (1.0 - smoothstep(0.51, 0.63, ash));
+    let rim = pow(clamp(1.0 - abs(folds - 0.48) * 9.0, 0.0, 1.0), 3.0);
+    c += vec3<f32>(0.20, 0.076, 0.014) * opening * (0.20 + pow(solar, 5.0)) * exp(-up * 2.4);
+    c += vec3<f32>(0.13, 0.027, 0.006) * smoke * soot * exp(-up * 4.0);
+    c += vec3<f32>(0.19, 0.080, 0.026) * rim * pow(solar, 8.0) * (1.0-smoke*0.65);
     // Sparse windborne sparks: cell-local phase avoids a screen-space overlay.
     let ember_pos = dir * 93.0 + vec3<f32>(-t * 0.083, -t * 0.21, t * 0.042);
     let ember_cell = floor(ember_pos);
@@ -156,8 +156,21 @@ fn cel_hell_sky(dir: vec3<f32>, t: f32) -> vec3<f32> {
     let spark = (1.0 - smoothstep(0.035, 0.035 + ember_aa, ember_dist))
         * step(0.965, ember_seed) * (0.55 + 0.45 * sin(t * 2.0 + ember_seed * 123.0));
     c += vec3<f32>(0.60, 0.105, 0.014) * spark * (1.0 - smoothstep(0.15, 0.80, up));
-    let air_amount = 1.0 - smoothstep(2000.0, 10000.0, cam.planet[1].w);
-    c = c * air_amount + star_field(dir, 1.0, 0.0, 0.0, 0.0) * (1.0 - air_amount);
-    return cel_hell_moons(dir, c);
+    let altitude = max(cam.planet[1].w, 0.0);
+    let radius = cam.planet[0].x;
+    let low_sky = 1.0 - smoothstep(80.0, CEL_HELL_AIR_TOP_M, altitude);
+    let space = 1.0 - low_sky * mix(0.85, 1.0, light.sun_color_daylight.w);
+    let stars = star_field(dir, space, 0.0, low_sky, space);
+    let galaxy = cel_galaxy(sky_fixed(dir)) * vec3<f32>(1.0, 0.64, 0.52) * 1.25;
+    let sun = vec3<f32>(1.0, 0.72, 0.44) * (2.0 * disc + 0.10 * exp(-angle / 0.038));
+    var back = cel_hell_moons(dir, c * low_sky + stars + galaxy * space * space + sun);
+    if radius > 0.0 {
+        let eye = normalize(cam.planet[1].xyz) * (radius + altitude);
+        let jitter = fract(dot(floor(pixel), vec2<f32>(0.754877666, 0.569840296)));
+        let air = planet_air_segment(eye, planet_wx_body(dir), planet_wx_body(light.sun_dir_intensity.xyz),
+            radius, 3.0e38, 12, jitter, true);
+        back = back * air.transmittance + air.inscatter;
+    }
+    return back;
 }
 

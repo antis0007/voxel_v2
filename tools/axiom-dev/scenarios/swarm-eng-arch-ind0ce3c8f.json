@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-ind0ce3c8f",
+ "parity": [
+  "ENG-ARCH-IND0CE3C8F"
+ ],
+ "note": "Adds clock-free-for-sim p95 step-us histogram, only while drainage budget active; reported in granular_quota + headless log. Owner: measure p95 step us + 1v4 parity, NOT measured here",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "expect": {
+    "drainage_step_quota": false,
+    "drainage_step_us_p95.steps": 0,
+    "drainage_step_us_p95.p95_us": 0
+   }
+  }
+ ]
+}

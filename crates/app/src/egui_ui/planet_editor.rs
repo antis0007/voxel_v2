@@ -1,7 +1,7 @@
 //! Planet recipes and a debounced preview of the actual drainage solve.
 use egui::{ColorImage, RichText, TextureHandle, TextureOptions, vec2};
 use engine_core::VoxelScalePreset;
-use engine_voxel::{CUSTOM_PLANET_GENERATOR_VERSION, PLANET_DIALS, PlanetSettings, WorldSampleConfig, WorldType};
+use engine_voxel::{PLANET_DIALS, PlanetSettings, WorldSampleConfig, WorldType};
 use std::{sync::mpsc, time::{Duration, Instant}};
 
 const PRESETS: [(&str, [u8; PLANET_DIALS]); 8] = [
@@ -22,7 +22,7 @@ const HINTS: [&str; PLANET_DIALS] = [
     "Land balance · Inland seas and coasts",
     "Small islands · Large landmasses",
     "Summit scale above sea level",
-    "Weak carving · Strong river carving",
+    "Controls river, slope, coastal and glacial erosion",
     "Mean temperature offset · Latitude and altitude still apply",
     "Rainfall multiplier · Drainage and vegetation",
     "Axial tilt · Seasonal temperature range",
@@ -40,7 +40,10 @@ const GROUPS: [(&str, &[usize]); 4] = [
 ];
 
 struct Maps { images: [ColorImage; 4], land: u32, peak: f32 }
-struct Pending { cfg: WorldSampleConfig, rx: mpsc::Receiver<Maps> }
+/// `released`: the editor no longer owns this solve. Either it was abandoned
+/// (recipe changed, editor hidden), so its disconnect is not a preview
+/// failure, or the world being created took it over and it must keep running.
+struct Pending { cfg: WorldSampleConfig, rx: mpsc::Receiver<Maps>, released: bool }
 
 pub(super) struct State {
     pub settings: PlanetSettings,
@@ -58,14 +61,43 @@ pub(super) struct State {
     maps: Option<Maps>,
     textures: Vec<TextureHandle>,
     preview_error: bool,
+    /// egui pass that last drew the editor; older means it is hidden.
+    drawn_pass: u64,
 }
+
+impl State {
+    /// Abandon the running preview solve; its thread unwinds at the next step.
+    fn release_pending(&mut self) {
+        if let Some(pending) = self.pending.as_mut().filter(|p| !p.released) {
+            engine_worldgen::geo::cancel_for(&pending.cfg);
+            pending.released = true;
+        }
+    }
+
+    /// The world being created takes over the preview solve of its own recipe,
+    /// so the loading screen reuses that progress. Any other solve stops.
+    pub(super) fn hand_off(&mut self, planet: bool) {
+        match self.pending.as_mut() {
+            Some(pending) if planet && Some(pending.cfg) == self.desired => pending.released = true,
+            _ => self.release_pending(),
+        }
+    }
+
+    /// Run every front-end frame before the pages draw. A preview solve left
+    /// running behind a hidden editor (other page, other world type, collapsed
+    /// Advanced section) would hold every core for minutes.
+    pub(super) fn park_if_hidden(&mut self, ctx: &egui::Context) {
+        if self.drawn_pass + 1 < ctx.cumulative_pass_nr() { self.release_pending(); }
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {
             settings: PlanetSettings::default(), locks: [false; PLANET_DIALS], seed_lock: false,
             group: 0, layer: 0, previous: None, recipe: String::new(), recipe_error: None,
             desired: None, changed_at: Instant::now(), pending: None, shown: None,
-            maps: None, textures: Vec::new(), preview_error: false,
+            maps: None, textures: Vec::new(), preview_error: false, drawn_pass: 0,
         }
     }
 }
@@ -82,10 +114,13 @@ fn value(i: usize, v: u8) -> String {
     }
 }
 
-/// Length of the simulated geological history. The full length is stored as
-/// zero ("generator default") so an untouched slider keeps the planet's identity.
+/// Length of the simulated geological history. The generator's own default
+/// is stored as zero so an untouched slider keeps the planet's identity.
 fn history_slider(ui: &mut egui::Ui, settings: &mut PlanetSettings) {
-    use engine_voxel::{FULL_HISTORY_MYR as full, HISTORY_MYR_RANGE, HISTORY_MYR_STEP};
+    use engine_voxel::{HISTORY_MYR_RANGE, HISTORY_MYR_STEP};
+    // Custom planets are created on this generator; its default is the reset value.
+    let generator = engine_voxel::CUSTOM_PLANET_GENERATOR_VERSION;
+    let full = engine_voxel::default_history_myr(generator);
     let mut myr = settings.history_myr().unwrap_or(full);
     ui.horizontal(|ui| {
         ui.label("History").on_hover_text("Simulated geological time. Shorter histories load faster");
@@ -96,10 +131,11 @@ fn history_slider(ui: &mut egui::Ui, settings: &mut PlanetSettings) {
         ui.add(egui::Slider::new(&mut myr, HISTORY_MYR_RANGE).step_by(f64::from(HISTORY_MYR_STEP)).show_value(false));
         if ui.small_button("↺").on_hover_text("Default value").clicked() { myr = full; }
     });
-    settings.history_myr = PlanetSettings::stored_history(myr);
+    settings.history_myr = PlanetSettings::stored_history_for(generator, myr);
 }
 
 pub(super) fn draw(ui: &mut egui::Ui, state: &mut State, seed: &mut u32, scale: VoxelScalePreset) {
+    state.drawn_pass = ui.ctx().cumulative_pass_nr();
     let before = (*seed, state.settings);
     super::front_end::caption(ui, "PLANET");
     ui.horizontal_wrapped(|ui| {
@@ -110,6 +146,13 @@ pub(super) fn draw(ui: &mut egui::Ui, state: &mut State, seed: &mut u32, scale: 
             .on_hover_text("Wildlife and ruins, without living settlements or nations");
     });
     history_slider(ui, &mut state.settings);
+    ui.collapsing("Ore deposits", |ui| {
+        const NAMES: [&str; engine_voxel::DEPOSIT_KINDS] = ["Crystal geodes", "Copper", "Tin", "Iron", "Coal"];
+        for (name, w) in NAMES.into_iter().zip(state.settings.deposit_weights.iter_mut()) {
+            ui.add(egui::Slider::new(w, 0..=100).text(name));
+        }
+        ui.label("All at 0 keeps the default mix");
+    });
     ui.horizontal_wrapped(|ui| {
         for (name, values) in PRESETS {
             if ui.selectable_label(state.settings.values == values, name).clicked() {
@@ -157,7 +200,7 @@ pub(super) fn draw(ui: &mut egui::Ui, state: &mut State, seed: &mut u32, scale: 
     }
     if before != (*seed, state.settings) { state.previous = Some(before); }
     let cfg = WorldSampleConfig {
-        generator_version: CUSTOM_PLANET_GENERATOR_VERSION, seed: *seed, world_type: WorldType::Planet,
+        generator_version: crate::new_planet_generator(true), seed: *seed, world_type: WorldType::Planet,
         voxel_scale: scale, planet: Some(state.settings),
     };
     preview(ui, state, cfg);
@@ -181,6 +224,9 @@ fn preview(ui: &mut egui::Ui, state: &mut State, cfg: WorldSampleConfig) {
         state.desired = Some(cfg);
         state.changed_at = Instant::now();
         state.preview_error = false;
+        // A stale recipe's solve (e.g. the untouched 240 Myr default) would keep
+        // every core busy and block this recipe's preview and load until done.
+        if state.pending.as_ref().is_some_and(|p| p.cfg != cfg) { state.release_pending(); }
     }
     if let Some(pending) = &state.pending {
         match pending.rx.try_recv() {
@@ -193,7 +239,7 @@ fn preview(ui: &mut egui::Ui, state: &mut State, cfg: WorldSampleConfig) {
                 state.pending = None;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                state.preview_error = pending.cfg == cfg;
+                state.preview_error = pending.cfg == cfg && !pending.released;
                 state.pending = None;
             }
             Err(mpsc::TryRecvError::Empty) => {}
@@ -202,7 +248,7 @@ fn preview(ui: &mut egui::Ui, state: &mut State, cfg: WorldSampleConfig) {
     if state.pending.is_none() && state.shown != Some(cfg) && state.changed_at.elapsed() >= Duration::from_millis(400) && !state.preview_error {
         let (tx, rx) = mpsc::sync_channel(1);
         match std::thread::Builder::new().name("planet-editor".into()).spawn(move || { let _ = tx.send(maps(cfg)); }) {
-            Ok(_) => state.pending = Some(Pending { cfg, rx }),
+            Ok(_) => state.pending = Some(Pending { cfg, rx, released: false }),
             Err(_) => state.preview_error = true,
         }
     }

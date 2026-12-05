@@ -1,0 +1,41 @@
+{
+ "id": "swarm-eng-arch-in523742c9",
+ "parity": [
+  "ENG-ARCH-IN523742C9"
+ ],
+ "note": "Dormant gate 738: Planet cover thins tan .47-.84 with 4m jitter, bare slopes show tilted beds. Default 736 unchanged. Owner must measure exposed_bed_variety +2, median_slope <1% (not measured).",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "radius_m": 128,
+   "step_m": 4,
+   "expect": {
+    "generator": 736,
+    "scratch": true,
+    "samples": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 738,
+   "x": 0,
+   "z": 0,
+   "radius_m": 128,
+   "step_m": 4,
+   "expect": {
+    "generator": 738,
+    "scratch": true,
+    "samples": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

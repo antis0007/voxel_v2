@@ -163,6 +163,9 @@ pub(super) fn apply(ctx: &Context) {
         });
     if index != 0 {
         let p = current(ctx);
+        // One spacing rule for themed panels (default theme untouched).
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(8.0, 4.0);
         let v = &mut style.visuals;
         v.window_fill = p.panel;
         v.panel_fill = p.panel;
@@ -170,7 +173,8 @@ pub(super) fn apply(ctx: &Context) {
         v.faint_bg_color = p.recess;
         v.window_stroke = egui::Stroke::new(1.0, p.edge);
         v.selection.bg_fill = p.selection();
-        v.selection.stroke = egui::Stroke::new(1.0, p.accent);
+        // Selection stroke is also egui's keyboard focus ring: keep it strong.
+        v.selection.stroke = egui::Stroke::new(2.0, p.accent);
         v.override_text_color = Some(p.text());
         v.widgets.noninteractive.bg_fill = p.panel;
         v.widgets.noninteractive.weak_bg_fill = p.panel;

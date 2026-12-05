@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in9b939522",
+ "parity": [
+  "ENG-ARCH-IN9B939522"
+ ],
+ "note": "Shader reload during deferred shadow wait now reports source \"reload\" (was stale \"pending\"). Startup & ledger compile ms NOT measured here; peer error in worldgen/planetary/mod.rs:1326.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "defer_shadow_pipelines": false,
+    "shadow_pipelines.source": "sync",
+    "shadow_pipelines.fallback_after_frames": 1800
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inf4007dc0",
+ "parity": [
+  "ENG-ARCH-INF4007DC0"
+ ],
+ "note": "shader_check compiles all WGSL modules (incl. world_shader with the new early return) and reports a modules count > 0.",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "modules": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

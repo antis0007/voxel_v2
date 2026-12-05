@@ -141,6 +141,12 @@ export function start(existing, recipeText, spark, preview) {
   if (preview?.session && process.env.VOXEL_SHADER_DEV_DIR) {
     env.VOXEL_SHADER_DEV_DIR = path.resolve(process.env.VOXEL_SHADER_DEV_DIR);
   }
+  // Session option "shaders": "live" reads WGSL from the working tree, so `engine-cli shader` can reload an
+  // edit in the running world. Opt-in: a broken shader in the tree would otherwise stop every session at startup.
+  if (preview?.session?.shaders !== undefined) {
+    if (preview.session.shaders !== "live") throw new Error('Invalid engine session; "shaders" must be "live" or absent');
+    env.VOXEL_SHADER_DEV_DIR = path.resolve(state, "..", "..", "crates", "app", "src");
+  }
   if (sparkSpeed !== undefined) env.VOXEL_FORGE_SPARK_SPEED = String(sparkSpeed);
   if (preview?.recipe) env.VOXEL_FORGE_RECIPE = preview.recipe;
   if (preview?.model) {

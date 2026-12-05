@@ -63,6 +63,35 @@ follows the selected spell and cast-release energy. The expanded art rationale,
 software research, evidence and limitations are in
 `PIXEL_WORKSHOP_RESET_20261026.md`.
 
+## Secondary dimensions: Romantic monumentality
+
+Owner direction, 2026-11-16: use the supplied Pandemonium and classical landscape
+paintings as detailed references for Hell and the other dimensions. John Martin's
+sense of scale, atmospheric depth and concentrated light set the ambition.
+Translate their architectural and compositional language into original places.
+
+- Compose foreground, middle distance and remote masses. Broad darkness and
+  quiet sky give bright architecture and fire room to dominate.
+- Build scale through receding terraces, deep arcades, repeated columns,
+  inhabited thresholds, towers and crowns. Give elevated masses convincing
+  foundations and preserve usable routes through them.
+- Articulate bases, shafts, capitals, mouldings, friezes and vaults. Concentrate
+  intricate detail where it strengthens the form; the distant material average
+  must retain the same palette when fine ornament disappears.
+- Weather ruins coherently: broken orders, fallen masonry, reclaimed paving and
+  growth follow the structure. Frame architecture with the realm's landscape.
+- Keep each dimension's identity. Infernal bronze and soot, airy pale courts,
+  dusk forests, excessive gilding, mineral darkness and impossible folded halls
+  can share this ambition while retaining distinct light and materials.
+
+Keep the authored voxel forms and metric pixel materials. Review successive
+composition, architecture, material and light passes in the native game, with
+both distant views and fine voxel-scale close views. Representative captures
+establish local evidence; painting-level finish across procedural locations is
+an ongoing art target, not a claim inferred from compilation.
+
+Implementation and native evidence: [Romantic realms review](../reviews/ROMANTIC_REALMS_20261116.md).
+
 ## Generators
 
 ```powershell

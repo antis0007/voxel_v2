@@ -7,19 +7,29 @@ use engine_content::BlockId as B;
 use glam::IVec3;
 
 pub const TICKS: u32 = 16;
+/// Deterministic per-call cap on chests visited (replaces a wall-clock check).
+const MAX_CHESTS_PER_EXPORT: u32 = 64;
 pub const POWER: u32 = 8;
 
+/// Shared face predicate: side role permits output and the sorter accepts the material.
+pub(super) fn face_allows(n: &Node, face: usize, material: u32) -> bool {
+    matches!(sides::role(n, face), sides::Role::Both | sides::Role::Out)
+        && sides::sorter_allows(n, face, n.filter.map(|f| f as u32), material)
+        && (!sides::sorter_locked(n, face) || sides::filter_admits(n.filter, material as usize))
+}
+
 /// Move whole-block output into a touching processor or chest.
-pub(super) fn export(world: &mut World, p: IVec3, n: &mut Node, size: i32, deadline: Budget) {
+pub(super) fn export(world: &mut World, p: IVec3, n: &mut Node, size: i32, _deadline: Budget) {
     if n.blocks.output.iter().all(|&count| count == 0) {
         return;
     }
-    let mut allowance = 16;
+    let mut allowance = if n.kind == Kind::Quarry { 64 } else { 16 };
+    let mut visited = 0u32;
     for (face, d) in DIRS.into_iter().enumerate() {
         if !matches!(sides::role(n, face), sides::Role::Both | sides::Role::Out) {
             continue;
         }
-        if n.kind.excavates() && deadline.has_time() {
+        if n.kind.excavates() {
             route_ore(world, p + d * size, face ^ 1, n, size);
         }
         let outside = if d.min_element() < 0 { -1 } else { size };
@@ -35,9 +45,10 @@ pub(super) fn export(world: &mut World, p: IVec3, n: &mut Node, size: i32, deadl
                 {
                     continue;
                 }
-                if !deadline.has_time() {
+                if visited >= MAX_CHESTS_PER_EXPORT {
                     return;
                 }
+                visited += 1;
                 let policy = scanner::policy::get(world, q);
                 let mut slots = [world.block_data.chest(q)];
                 let mut output = n.blocks.output;
@@ -45,6 +56,9 @@ pub(super) fn export(world: &mut World, p: IVec3, n: &mut Node, size: i32, deadl
                 for &material in Material::ALL {
                     let count = &mut output[material.index()];
                     if *count == 0 || allowance == 0 {
+                        continue;
+                    }
+                    if world.rules.systems.enabled("automation") && !face_allows(n, face, material.index() as u32) {
                         continue;
                     }
                     let item = material.item();
@@ -82,18 +96,26 @@ fn route_ore(world: &mut World, p: IVec3, face: usize, source: &mut Node, size: 
     let volume = super::placer::cell_volume(size);
     let quartz = Material::GoldQuartz.index();
     if matches!(dest.kind, Kind::Crusher | Kind::Washer) && !super::placer::sluice(dest) {
-        let moved = source.blocks.output[quartz].min(CAPACITY - dest.blocks.input[quartz]);
+        let moved = source.blocks.output[quartz].min(CAPACITY.saturating_sub(dest.blocks.input[quartz]));
         source.blocks.output[quartz] -= moved;
-        world.factory.nodes.get_mut(&p).unwrap().blocks.input[quartz] += moved;
+        match world.factory.nodes.get_mut(&p) {
+            Some(node) => node.blocks.input[quartz] += moved,
+            None => source.blocks.output[quartz] += moved,
+        }
     }
     for (material, resource) in raw_ores() {
-        let dest = &world.factory.nodes[&p];
+        let Some(dest) = world.factory.nodes.get(&p) else { break };
         if !accepts_raw_ore(dest, resource) { continue; }
-        let room = CAPACITY.saturating_sub(dest.input[resource] + world.factory.input_reserved(p, resource));
+        if world.rules.systems.enabled("automation") && sides::sorter_locked(dest, face) && !sides::filter_admits(dest.filter, material.index()) { continue; }
+        let room = CAPACITY.saturating_sub(dest.input[resource].saturating_add(world.factory.input_reserved(p, resource)));
         let count = &mut source.blocks.output[material.index()];
         let moved = (*count).min(room / volume);
         *count -= moved;
-        world.factory.nodes.get_mut(&p).unwrap().input[resource] += moved * volume;
+        let Some(node) = world.factory.nodes.get_mut(&p) else {
+            *count += moved;
+            continue;
+        };
+        node.input[resource] = node.input[resource].saturating_add(moved.saturating_mul(volume));
     }
 }
 
@@ -122,7 +144,7 @@ fn write_block_counts<S: serde::Serializer>(counts: &[u32; Material::COUNT], s: 
 
 #[cfg(feature = "multiplayer")]
 fn read_block_counts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u32; Material::COUNT], D::Error> {
-    super::read_counts(d, &[Material::LEGACY_COUNT, Material::QUARRY_COUNT, Material::PRE_MINERAL_COUNT])
+    super::read_counts(d, &[Material::LEGACY_COUNT, Material::QUARRY_COUNT, Material::PRE_MINERAL_COUNT, Material::PRE_COMPONENT_COUNT])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,12 +185,14 @@ pub enum Material {
     Hematite,
     Magnetite,
     Cassiterite,
+    PowerCable,
 }
 
 impl Material {
     pub(super) const LEGACY_COUNT: usize = 7;
     const QUARRY_COUNT: usize = Self::Paydirt as usize;
     const PRE_MINERAL_COUNT: usize = Self::Chalcopyrite as usize;
+    const PRE_COMPONENT_COUNT: usize = Self::PowerCable as usize;
     pub const COUNT: usize = Self::ALL.len();
     pub const ALL: &'static [Self] = &[
         Self::Stone,
@@ -206,6 +230,7 @@ impl Material {
         Self::Hematite,
         Self::Magnetite,
         Self::Cassiterite,
+        Self::PowerCable,
     ];
 
     pub fn from_block(block: B) -> Option<Self> {
@@ -249,6 +274,7 @@ impl Material {
             Self::Hematite => B::Hematite,
             Self::Magnetite => B::Magnetite,
             Self::Cassiterite => B::Cassiterite,
+            Self::PowerCable => B::PowerCable,
         }
     }
 
@@ -285,7 +311,7 @@ pub fn step(n: &mut Node) -> u32 {
         n.status = "Output blocked";
         return 0;
     }
-    let steps = (1 + n.upgrade).min(TICKS - n.progress);
+    let steps = super::power::machine_steps(1 + n.upgrade).min(TICKS - n.progress);
     let cost = POWER * steps;
     if n.energy < cost {
         n.status = "Needs cable / power";
@@ -315,6 +341,21 @@ fn accepts_raw_ore(n: &Node, resource: usize) -> bool {
 }
 
 pub fn load(inventory: &mut SurvivalInventory, n: &mut Node, size: i32, reserved: &[u32; super::RESOURCE_COUNT]) {
+    let cordwood = super::CORDWOOD;
+    let buffer = match n.kind {
+        Kind::CokeOven if n.accepts(cordwood) => Some(&mut n.input[cordwood]),
+        Kind::Feeder if n.filter == Some(cordwood) => Some(&mut n.output[cordwood]),
+        _ => None,
+    };
+    if let Some(buffer) = buffer {
+        let volume = super::placer::cell_volume(size);
+        let room = CAPACITY.saturating_sub(buffer.saturating_add(reserved[cordwood]));
+        let log = Material::Log.item();
+        let count = inventory.count_item(log).min(room / volume);
+        if count > 0 && inventory.remove_item(log, count) {
+            *buffer += count * volume;
+        }
+    }
     if n.kind == Kind::Assembler {
         if let Some(recipe) = super::assembler::recipe(n) {
             for (material, _) in super::assembler::block_needs(recipe) {
@@ -336,7 +377,7 @@ pub fn load(inventory: &mut SurvivalInventory, n: &mut Node, size: i32, reserved
     }
     let materials: &[Material] = match n.kind {
         Kind::Crusher => &[Material::Stone, Material::Gravel, Material::GoldQuartz],
-        Kind::Cultivator if super::biomatter::recipe(n.mode).is_some() => &[Material::Grass],
+        Kind::Cultivator if let Some(r) = super::biomatter::recipe(n.mode) => std::slice::from_ref(&r.material),
         Kind::Washer if super::placer::sluice(n) => &[Material::Paydirt],
         Kind::Washer => &[Material::GoldQuartz],
         _ => return,
@@ -390,7 +431,8 @@ pub fn encode(n: &Node, put: &mut impl FnMut(u32), format: u8) {
 
 fn saved_count(format: u8) -> usize {
     match format {
-        19.. => Material::COUNT,
+        25.. => Material::COUNT,
+        19..=24 => Material::PRE_COMPONENT_COUNT,
         17..=18 => Material::PRE_MINERAL_COUNT,
         15..=16 => Material::QUARRY_COUNT,
         _ => Material::LEGACY_COUNT,
@@ -399,9 +441,14 @@ fn saved_count(format: u8) -> usize {
 
 pub fn decode(n: &mut Node, read: &mut impl FnMut() -> anyhow::Result<u32>, format: u8) -> anyhow::Result<()> {
     for buffer in [&mut n.blocks.input, &mut n.blocks.output] {
-        for count in buffer.iter_mut().take(saved_count(format)) {
-            *count = read()?;
-            anyhow::ensure!(*count <= CAPACITY, "Invalid machine block buffer");
+        let saved = saved_count(format);
+        for (i, count) in buffer.iter_mut().enumerate() {
+            if i < saved {
+                *count = read()?;
+                anyhow::ensure!(*count <= CAPACITY, "Invalid machine block buffer");
+            } else {
+                *count = 0;
+            }
         }
     }
     for &material in Material::ALL {
@@ -410,7 +457,7 @@ pub fn decode(n: &mut Node, read: &mut impl FnMut() -> anyhow::Result<u32>, form
             n.blocks.input[index] == 0
                 || match n.kind {
                     Kind::Crusher => matches!(material, Material::Stone | Material::Gravel | Material::GoldQuartz),
-                    Kind::Cultivator => material == Material::Grass,
+                    Kind::Cultivator => matches!(material, Material::Grass | Material::Bush | Material::Leaves),
                     Kind::Washer => matches!(material, Material::Paydirt | Material::GoldQuartz),
                     Kind::Assembler => true,
                     _ => false,

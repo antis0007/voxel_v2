@@ -1,0 +1,17 @@
+{
+ "id": "swarm-qol-11",
+ "parity": [
+  "QOL-11"
+ ],
+ "note": "records_probe: ore browser returns at least 3 rows (Sand/Gravel/Clay rows landed, so the list is non-trivial).",
+ "steps": [
+  {
+   "op": "records_probe",
+   "expect": {
+    "ore_di": {
+     "ge": 3
+    }
+   }
+  }
+ ]
+}

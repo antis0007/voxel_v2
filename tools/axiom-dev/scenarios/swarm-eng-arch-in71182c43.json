@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in71182c43",
+ "parity": [
+  "ENG-ARCH-IN71182C43"
+ ],
+ "note": "Fix: cap off after capped upload re-uploads full instance list (buffer held only nearest 512); far_voxel_stats adds hole_refills. Default off. Owner: view-64 GPU ms/saved_ms NOT measured",
+ "steps": [
+  {
+   "op": "far_voxel_stats",
+   "instance_cap": true,
+   "instance_cap_ab_reset": true,
+   "expect": {
+    "front_to_back.instance_cap.enabled": true,
+    "front_to_back.instance_cap.source": "forced_on",
+    "front_to_back.instance_cap.cap": 512,
+    "front_to_back.instance_cap.hole_refills": 0
+   }
+  },
+  {
+   "op": "far_voxel_stats",
+   "instance_cap": false,
+   "expect": {
+    "front_to_back.instance_cap.enabled": false,
+    "front_to_back.instance_cap.source": "forced_off",
+    "front_to_back.instance_cap.hole_refills": 0
+   }
+  }
+ ]
+}

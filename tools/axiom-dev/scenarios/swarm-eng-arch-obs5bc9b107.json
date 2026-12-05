@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs5bc9b107",
+ "parity": [
+  "ENG-ARCH-OBS5BC9B107"
+ ],
+ "note": "Added read-only op block_data_probe {position} -> {has_entry,slots,slot_count,filled,scope}; reads chest block_data entry. Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "block_data_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "has_entry": false,
+    "filled": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-indd1422a7",
+ "parity": [
+  "ENG-ARCH-INDD1422A7"
+ ],
+ "note": "pref_probe reply adds turf_relief_vertices so reset/A-B windows are provable. Compile only; owner must measure Full vs Off p50/p95+verts on grass; not measured",
+ "steps": [
+  {
+   "op": "pref_probe",
+   "near_detail_reset": true,
+   "expect": {
+    "turf_relief_vertices": 0,
+    "near_detail_vertices": 0
+   }
+  },
+  {
+   "op": "pref_probe",
+   "near_detail": "Off",
+   "expect": {
+    "near_detail": "Off",
+    "turf_relief_vertices": 0
+   }
+  },
+  {
+   "op": "pref_probe",
+   "near_detail": "Full",
+   "expect": {
+    "near_detail": "Full",
+    "near_detail_default": "Full"
+   }
+  }
+ ]
+}

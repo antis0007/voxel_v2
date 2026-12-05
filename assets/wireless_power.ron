@@ -1,0 +1,7 @@
+// Wireless power link pricing (parity A14-024). Loss per block of distance in
+// parts per 1000 of the sent energy; links beyond `range` carry nothing.
+(
+    range: 40,
+    loss_permille_per_block: 10,
+    max_loss_permille: 600,
+)

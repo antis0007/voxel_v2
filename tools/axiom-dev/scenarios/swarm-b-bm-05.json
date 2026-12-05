@@ -1,0 +1,28 @@
+{
+ "id": "swarm-b-bm-05",
+ "parity": [
+  "B-BM-05"
+ ],
+ "note": "rune_preview on circle phrase 'RING then FIRE': needs_held_wand true with no wand, false with wand 1 (the desk's 'Ritual needs a held wand' condition).",
+ "steps": [
+  {
+   "op": "rune_preview",
+   "text": "RING then FIRE",
+   "wand": 0,
+   "expect": {
+    "ok": true,
+    "circle": true,
+    "needs_held_wand": true
+   }
+  },
+  {
+   "op": "rune_preview",
+   "text": "RING then FIRE",
+   "wand": 1,
+   "expect": {
+    "circle": true,
+    "needs_held_wand": false
+   }
+  }
+ ]
+}

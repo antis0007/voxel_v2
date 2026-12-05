@@ -46,8 +46,28 @@ export async function engineRequest(request) {
   return compact(result);
 }
 
+/** Live viewport frame. Asks the engine for a new downscaled frame and waits up to two seconds for
+ * one newer than `after`; otherwise the caller gets the last good frame again with its old number. */
+export async function engineFrame(after, maxWidth) {
+  const width = Number.isInteger(maxWidth) && maxWidth >= 160 && maxWidth <= 1280 ? maxWidth : 640;
+  const since = Number.isInteger(after) ? after : -1;
+  const deadline = Date.now() + 2000;
+  let frame;
+  for (;;) {
+    frame = (await engineRequest({ op: "frame", max_width: width })).data;
+    if ((frame.seq > 0 && frame.seq > since) || Date.now() >= deadline) break;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  const file = path.resolve(frame.frame);
+  const allowed = path.resolve(game.status().saveDirectory, "captures") + path.sep;
+  if (!file.startsWith(allowed)) throw new Error("Frame was outside the active playtest folder");
+  // The engine publishes each frame by one rename, so a file that exists is whole.
+  if (!frame.seq || !completePng(file)) throw new Error("No live frame yet");
+  return { seq: frame.seq, width: frame.width, height: frame.height, bytes: readFileSync(file) };
+}
+
 export function startEngineSession(request) {
-  const fields = ["world", "seed", "scale", "generator", "scene", "view"];
+  const fields = ["world", "seed", "scale", "generator", "scene", "view", "shaders"];
   if (!request || typeof request!=="object" || Array.isArray(request) || Object.keys(request).some(k => ![...fields,"resume"].includes(k))) {
     throw new Error("Session fields: world, seed, scale, optional generator, scene and view; or resume with an existing disposable session ID");
   }

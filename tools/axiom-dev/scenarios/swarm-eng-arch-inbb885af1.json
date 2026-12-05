@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inbb885af1",
+ "parity": [
+  "ENG-ARCH-INBB885AF1"
+ ],
+ "note": "Planar skip: run verdict (gain/no_gain/gain_with_flicker/insufficient_samples) from GPU split + flicker, plus verdict_check replay. Default off. GPU ms/flicker NOT measured.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "indirect_cadence.pacer_planar_skip.verdict_check.ok": true,
+    "indirect_cadence.pacer_planar_skip.verdict_check.verdicts": {
+     "has": "gain_with_flicker"
+    },
+    "indirect_cadence.pacer_planar_skip.run.verdict": "insufficient_samples",
+    "indirect_cadence.pacer_planar_skip.enabled": false,
+    "indirect_cadence.pacer_planar_skip.toggle_check.ok": true
+   }
+  }
+ ]
+}

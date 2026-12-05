@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inef1c0181",
+ "parity": [
+  "ENG-ARCH-INEF1C0181"
+ ],
+ "note": "Sky probe shader uses the shared lazy slot when its pipeline is deferred (atmosphere or lazy sky compute flag), so the ledger counts and times it. Default unchanged. Owner A/B renderer_init_ms; NOT me",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "deferred_shader_modules": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

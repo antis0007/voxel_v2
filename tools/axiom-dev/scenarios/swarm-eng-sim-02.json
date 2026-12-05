@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-sim-02",
+ "parity": [
+  "ENG-SIM-02"
+ ],
+ "note": "Reads cellular_debt op after reset: debt field present and non-negative (accumulator is integer microseconds, 0 after reset).",
+ "steps": [
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "cellular_debt_us": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

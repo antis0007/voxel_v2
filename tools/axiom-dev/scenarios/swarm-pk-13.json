@@ -1,0 +1,95 @@
+{
+ "id": "swarm-pk-13",
+ "parity": [
+  "PK-13"
+ ],
+ "note": "Two chemical tanks seeded 100/50; storage_draw_chemical draws 120 in position order (drawn 120, 30 left), then over-draw returns short (30).",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    16,
+    40,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    16,
+    40,
+    0
+   ],
+   "mode": 4
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    40,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    20,
+    40,
+    0
+   ],
+   "mode": 4
+  },
+  {
+   "op": "industry_probe",
+   "seed": [
+    16,
+    40,
+    0,
+    100
+   ],
+   "expect": {
+    "seeded": 100
+   }
+  },
+  {
+   "op": "industry_probe",
+   "seed": [
+    20,
+    40,
+    0,
+    50
+   ],
+   "expect": {
+    "seeded": 50,
+    "storage.chemicals": {
+     "has": "150"
+    }
+   }
+  },
+  {
+   "op": "industry_probe",
+   "draw": [
+    4,
+    120
+   ],
+   "expect": {
+    "drawn": 120,
+    "tanks.0.chemical": 0,
+    "tanks.1.chemical": 30
+   }
+  },
+  {
+   "op": "industry_probe",
+   "draw": [
+    4,
+    100
+   ],
+   "expect": {
+    "drawn": 30,
+    "tanks.1.chemical": 0
+   }
+  }
+ ]
+}

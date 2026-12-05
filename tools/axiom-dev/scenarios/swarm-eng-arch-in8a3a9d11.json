@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in8a3a9d11",
+ "parity": [
+  "ENG-ARCH-IN8A3A9D11"
+ ],
+ "note": "Sandbox::settled keeps sunlit meltable solids in warm air active when icesolarshortwavemelt is on, so a low-sun step with no gain doesn't drop them. Owner measures clear<overcast<off melt ticks; NOT m",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_solar_shortwave.clear_faster_than_off": true,
+    "ice_solar_shortwave.overcast_between": true,
+    "ice_solar_shortwave.deterministic": true,
+    "ice_solar_shortwave.clear_warmed_steps": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

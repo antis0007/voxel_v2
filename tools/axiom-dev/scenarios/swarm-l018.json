@@ -1,0 +1,15 @@
+{
+ "id": "swarm-l018",
+ "parity": ["L018"],
+ "note": "Crusher mode 6 Steel press: 2 iron ingots -> 1 steel ingot (recipe 14, 14 power, needs cable tier 1; stock counts are 1/64 items, one batch eats 128). Left: press plates, deployer recipes.",
+ "steps": [
+  { "op": "place_machine", "position": [0, 40, 0], "kind": "Crusher" },
+  { "op": "set_machine", "position": [0, 40, 0], "mode": 6, "input": { "Iron ingots": 128 } },
+  { "op": "place_machine", "position": [1, 40, 0], "kind": "Power cable" },
+  { "op": "set_machine", "position": [1, 40, 0], "upgrade": 1 },
+  { "op": "place_machine", "position": [2, 40, 0], "kind": "Coal generator" },
+  { "op": "set_machine", "position": [2, 40, 0], "input": { "Coal": 640 } },
+  { "op": "step_factory", "ticks": 3000, "probe": [[0, 40, 0]],
+    "expect": { "end.out.Steel ingots": 64, "end.in.Iron ingots": { "absent": true } } }
+ ]
+}

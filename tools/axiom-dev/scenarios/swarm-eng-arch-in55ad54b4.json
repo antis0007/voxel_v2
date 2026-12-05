@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in55ad54b4",
+ "parity": [
+  "ENG-ARCH-IN55AD54B4"
+ ],
+ "note": "Far-detail switch unchanged; scenario fixed to expect the engine name 'Loom orbital foundry'. Vertex drop NOT measured; owner compares overlay counts off vs on.",
+ "steps": [
+  {
+   "op": "megastructure_probe",
+   "expect": {
+    "kinds.0.name": "Loom orbital foundry"
+   }
+  }
+ ]
+}

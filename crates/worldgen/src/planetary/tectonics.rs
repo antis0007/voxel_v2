@@ -25,6 +25,9 @@ pub struct Plates {
     rifted_margins: bool,
     prior_spins: Vec<DVec3>,
     motion_history: Vec<(f64, Vec<DVec3>)>,
+    /// Generator 323: per plate, the rotation that carried its crust from the
+    /// start of the history to now. Empty when province relief is world-fixed.
+    relief_frames: Vec<DQuat>,
     parents: Vec<usize>,
     drift: Option<Drift>,
     assembly: Option<assembly::Assembly>,
@@ -107,12 +110,12 @@ impl Plates {
         Self { cfg: *cfg, plates, seed: cfg.seed,
             scale: s.map_or(1.0, |s| 2.0_f64.powf((0.5 - s.unit(1)) * 2.0)),
             ocean: s.map_or(0.0, |s| (s.unit(0) - 0.5) * 0.85),
-            relief: s.map_or(420.0, |s| 80.0 + s.unit(2) * 400.0),
+            relief: s.map_or(420.0, engine_voxel::PlanetSettings::relief_m),
             coastal: cfg.generator_version >= engine_voxel::COASTAL_PLANET_GENERATOR,
             shape_shelf: true,
             faults: traverse || super::uses_fault_history(cfg.generator_version),
             traverse, rifted_margins: super::rifted_margins(cfg.generator_version),
-            prior_spins: Vec::new(), motion_history: Vec::new(), parents: (0..18).collect(), drift: None,
+            prior_spins: Vec::new(), motion_history: Vec::new(), relief_frames: Vec::new(), parents: (0..18).collect(), drift: None,
             assembly: super::deep_time(cfg.generator_version).then(|| assembly::Assembly::new(cfg.seed)) }
     }
 
@@ -169,9 +172,12 @@ impl Plates {
 
     /// Forward transport through recorded Euler stages, following the parent
     /// before a daughter plate existed. Hotspots share the crust's real clock.
-    pub(super) fn carried_rotation(&self, mut plate: usize, age_myr: f64) -> DQuat {
+    pub(super) fn carried_rotation(&self, plate: usize, age_myr: f64) -> DQuat {
         let rate = super::drift::motion_radians_per_myr(self.cfg.generator_version);
-        let mut remaining = age_myr * rate;
+        self.carried_through(plate, age_myr * rate)
+    }
+
+    fn carried_through(&self, mut plate: usize, mut remaining: f64) -> DQuat {
         let mut rotation = DQuat::IDENTITY;
         for (radians, spins) in self.motion_history.iter().rev() {
             if remaining <= 0.0 { break; }
@@ -181,6 +187,15 @@ impl Plates {
             remaining -= step;
         }
         rotation.normalize()
+    }
+
+    /// Generator 323: refresh every plate's rotation since the start of the
+    /// history. Call after each `advance` and after a snapshot restores the
+    /// recorded stages; other generators keep the world-fixed relief.
+    pub(super) fn lock_relief(&mut self) {
+        if !super::plate_locked_relief(self.cfg.generator_version) { return; }
+        let total: f64 = self.motion_history.iter().map(|(radians, _)| radians).sum();
+        self.relief_frames = (0..self.plates.len()).map(|p| self.carried_through(p, total)).collect();
     }
 
     pub(super) fn relax_motion(&mut self, torque: &[(DVec3, f64)]) {
@@ -384,6 +399,25 @@ impl Plates {
         vent
     }
 
+    /// Province noise for crust at `dir` owned as `edge` says. Generator 323
+    /// samples it where that crust started, so relief rides with its plate;
+    /// across a margin both plates' samples meet at an even blend, leaving no
+    /// step where ownership changes.
+    pub(super) fn province_noise_at(&self, dir: DVec3, edge: &Edge) -> ProvinceNoise {
+        let origin = |plate: usize| self.relief_frames.get(plate)
+            .map_or(dir, |q| (q.conjugate() * dir).normalize());
+        if self.relief_frames.is_empty() { return self.province_noise(dir); }
+        let own = self.province_noise(origin(edge.owner));
+        const BLEND: f64 = 0.03;
+        if edge.boundary >= BLEND || edge.neighbour == edge.owner { return own; }
+        let other = self.province_noise(origin(edge.neighbour));
+        let t = 0.5 - 0.5 * smooth(0.0, BLEND, edge.boundary);
+        let mix = |a: f64, b: f64| a + (b - a) * t;
+        ProvinceNoise { ridge: mix(own.ridge, other.ridge), country: mix(own.country, other.country),
+            rounded: mix(own.rounded, other.rounded), spine: mix(own.spine, other.spine),
+            carbonate: mix(own.carbonate, other.carbonate) }
+    }
+
     pub(super) fn province_noise(&self, dir: DVec3) -> ProvinceNoise {
         let n = |f, salt| noise_at(dir * f, self.seed.wrapping_add(salt));
         let body = dir * engine_core::cube_sphere::atlas::RADIUS_M;
@@ -409,6 +443,9 @@ impl Plates {
     fn evolved_at_impl(&self, dir: DVec3, edge: &Edge, sample: impl Fn(DVec3) -> Crust,
         cached: Option<&ProvinceNoise>) -> Province
     {
+        let locked = (cached.is_none() && !self.relief_frames.is_empty())
+            .then(|| self.province_noise_at(dir, edge));
+        let cached = cached.or(locked.as_ref());
         let crust = sample(dir);
         let (own, other) = if edge.boundary < 0.095 && edge.closing > 0.0 {
             // Measure crust on both sides of the moving margin, outside the trench.

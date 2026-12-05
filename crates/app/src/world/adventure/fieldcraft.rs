@@ -28,19 +28,74 @@ impl CircleAnchor {
     }
 
     fn landing(self, world: &World, player: &Player) -> Option<Vec3> {
+        self.landing_check(world, player).ok()
+    }
+
+    fn landing_check(self, world: &World, player: &Player) -> Result<Vec3, LandingBlock> {
         let metres = world.voxel_scale.meters();
         let at = self.feet / metres;
         let foot_cell = (at + self.up * 0.1).floor().as_ivec3();
+        if world.rules.border_clamp(self.feet).is_some() {
+            return Err(LandingBlock::Border);
+        }
+        if !factory::solid_point(world, self.feet - self.up * (metres * 0.15)) {
+            return Err(LandingBlock::NoGround);
+        }
+        if matches!(world.get(foot_cell), BlockId::Water | BlockId::Lava) {
+            return Err(LandingBlock::Liquid);
+        }
         let clear = if self.up.dot(Vec3::Y) > 0.999 {
             let (lo, hi) = super::super::player_aabb(at, world.voxel_scale, player.scale, 0.0);
             !collides_world(world, lo, hi)
         } else {
             crate::player::radial::clear_landing(world, player, at, self.up)
         };
-        (world.rules.border_clamp(self.feet).is_none()
-            && factory::solid_point(world, self.feet - self.up * (metres * 0.15))
-            && !matches!(world.get(foot_cell), BlockId::Water | BlockId::Lava)
-            && clear).then_some(at)
+        if clear { Ok(at) } else { Err(LandingBlock::Obstructed) }
+    }
+}
+
+/// Why a circle landing is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LandingBlock { Border, NoGround, Liquid, Obstructed }
+
+impl LandingBlock {
+    fn notice(self) -> &'static str {
+        match self {
+            Self::Border => "Home circle is past the world border",
+            Self::NoGround => "Home circle has no solid ground",
+            Self::Liquid => "Home circle is flooded",
+            Self::Obstructed => "Home circle is blocked",
+        }
+    }
+}
+
+static EXPLAIN_PREF: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// `explain_recall_failure` preference (default off): `VOXEL_EXPLAIN_RECALL=1` or a
+/// `explain_recall.pref` file starting with `1` in the save directory.
+pub(crate) fn explain_recall_on() -> bool {
+    explain_enabled()
+}
+
+/// Raw sources of the gate: (env var is "1", pref file starts with '1').
+pub(crate) fn explain_recall_sources() -> (bool, bool) {
+    let env = std::env::var("VOXEL_EXPLAIN_RECALL").as_deref() == Ok("1");
+    let file = std::fs::read(crate::world::storage::save_directory().join("explain_recall.pref"))
+        .is_ok_and(|b| b.first() == Some(&b'1'));
+    (env, file)
+}
+
+fn explain_enabled() -> bool {
+    use std::sync::atomic::Ordering;
+    match EXPLAIN_PREF.load(Ordering::Relaxed) {
+        0 => {
+            let on = std::env::var("VOXEL_EXPLAIN_RECALL").as_deref() == Ok("1")
+                || std::fs::read(crate::world::storage::save_directory().join("explain_recall.pref"))
+                    .is_ok_and(|b| b.first() == Some(&b'1'));
+            EXPLAIN_PREF.store(if on { 1 } else { 2 }, Ordering::Relaxed);
+            on
+        }
+        v => v == 1,
     }
 }
 
@@ -130,9 +185,16 @@ impl Adventure {
             return false;
         }
         self.recall = None;
-        let Some(at) = home.landing(world, player) else {
-            world.expedition.say("Home Circle · Landing blocked");
-            return false;
+        let at = match home.landing_check(world, player) {
+            Ok(at) => at,
+            Err(why) => {
+                world.expedition.say(if explain_enabled() {
+                    why.notice()
+                } else {
+                    "Home Circle · Landing blocked"
+                });
+                return false;
+            }
         };
         self.circle_cast_latched = true;
         arrive(player, at, home.up);
@@ -217,8 +279,12 @@ impl Adventure {
                 Marked(home) | Linked(home, _)
                     if home.feet.distance_squared(feet) > (2.0 * CIRCLE_RADIUS).powi(2) =>
                 {
-                    if home.landing(world, player).is_none() {
-                        world.expedition.say("Home Circle · Landing blocked");
+                    if let Err(why) = home.landing_check(world, player) {
+                        world.expedition.say(if explain_enabled() {
+                            why.notice()
+                        } else {
+                            "Home Circle · Landing blocked"
+                        });
                         return Some(false);
                     }
                     Linked(home, anchor)
@@ -249,9 +315,16 @@ impl Adventure {
         if !standing {
             return Some(false);
         }
-        let Some(at) = destination.landing(world, player) else {
-            world.expedition.say("Circle · Landing blocked");
-            return Some(false);
+        let at = match destination.landing_check(world, player) {
+            Ok(at) => at,
+            Err(why) => {
+                world.expedition.say(if explain_enabled() {
+                    why.notice()
+                } else {
+                    "Circle · Landing blocked"
+                });
+                return Some(false);
+            }
         };
         arrive(player, at, destination.up);
         self.recall = None;

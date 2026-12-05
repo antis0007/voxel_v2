@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs48952e65",
+ "parity": [
+  "ENG-ARCH-OBS48952E65"
+ ],
+ "note": "interact_probe {pos?} now also replies feet_m and has_cell. Compiles; NOT measured. Owner: check Bookcase prompt and shelf stack when looking at a shelf.",
+ "steps": [
+  {
+   "op": "interact_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "has_cell": true
+   }
+  }
+ ]
+}

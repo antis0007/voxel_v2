@@ -1,0 +1,52 @@
+{
+ "id": "swarm-l152",
+ "parity": [
+  "L152"
+ ],
+ "note": "description_probe: synonym 'grab'->take, typo 'exmine'->look, parse_command 'grab lamp' gives take/lamp, nonsense word gives null verb.",
+ "steps": [
+  {
+   "op": "description_probe",
+   "word": "grab",
+   "text": "grab lamp",
+   "nouns": [
+    "lamp",
+    "door"
+   ],
+   "roll": 0,
+   "expect": {
+    "verb": "take",
+    "parsed.verb": "take",
+    "parsed.noun": "lamp",
+    "transitivity": "Transitive"
+   }
+  },
+  {
+   "op": "description_probe",
+   "word": "exmine",
+   "text": "exmine door",
+   "nouns": [
+    "lamp",
+    "door"
+   ],
+   "roll": 0,
+   "expect": {
+    "verb": "look",
+    "parsed.noun": "door"
+   }
+  },
+  {
+   "op": "description_probe",
+   "word": "zzzzqqq",
+   "text": "zzzzqqq lamp",
+   "nouns": [
+    "lamp"
+   ],
+   "roll": 0,
+   "expect": {
+    "verb": null,
+    "parsed": null
+   }
+  }
+ ]
+}

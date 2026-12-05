@@ -6,6 +6,7 @@ mod districts;
 mod infinite;
 mod dream;
 mod expedition;
+pub mod belfry;
 pub mod maze;
 mod grand;
 mod shell;
@@ -54,6 +55,7 @@ pub fn shortcut(cfg: &WorldSampleConfig) -> Option<(f32, f32)> {
 }
 
 pub fn socket(cfg: &WorldSampleConfig) -> Option<Vec3> {
+    if belfry::enabled(cfg.generator_version) { return Some(belfry::SOCKET); }
     if cfg.generator_version >= shell::VERSION {
         return Some(shell::socket(cfg.generator_version));
     }
@@ -68,6 +70,7 @@ pub fn socket(cfg: &WorldSampleConfig) -> Option<Vec3> {
 /// Narrow opening in the selected wall. Samples the unchanged baseline so
 /// machinery never replaces unrelated player construction with air.
 pub fn shortcut_cells(cfg: &WorldSampleConfig) -> Vec<(IVec3, BlockId)> {
+    if belfry::enabled(cfg.generator_version) { return belfry::shortcut_cells(cfg); }
     if cfg.generator_version >= shell::VERSION {
         return shell::passage(cfg);
     }
@@ -120,6 +123,7 @@ pub fn acceleration(point_m: Vec3) -> Vec3 {
 
 /// Local shell radius when the world is the swelling tube. Older fields stay put.
 pub fn acceleration_for(version: u32, point_m: Vec3) -> Vec3 {
+    if belfry::enabled(version) { return belfry::field(point_m); }
     if version >= shell::VERSION {
         shell::field(version, point_m)
     } else {
@@ -129,6 +133,7 @@ pub fn acceleration_for(version: u32, point_m: Vec3) -> Vec3 {
 
 /// Axis height in metres. The stage-A tube stays at `CENTER`.
 pub fn axis_y(version: u32) -> f32 {
+    if belfry::enabled(version) { return 40.0; }
     if version >= shell::VERSION {
         shell::center_of(version).y
     } else {
@@ -139,6 +144,7 @@ pub fn axis_y(version: u32) -> f32 {
 /// Near and far shell crossings in one chunk column, in metres.
 /// `(1.0, 0.0)` means that crossing is absent. The hollow between them is not included.
 pub fn column_shell_bands(cfg: &WorldSampleConfig, cx: i32, cz: i32) -> [(f32, f32); 2] {
+    if belfry::enabled(cfg.generator_version) { return belfry::bands(cfg, cx, cz); }
     if cfg.generator_version < shell::VERSION {
         let pad = 4.0;
         return [(CENTER.y - OUTER_RADIUS - pad, CENTER.y + OUTER_RADIUS + pad), (1.0, 0.0)];
@@ -223,6 +229,7 @@ fn include_band(slot: &mut Option<(f32, f32)>, a: f32, b: f32) {
 
 /// Inclusive vertical span of the shell, in metres. The stage-A tube stays small.
 pub fn vertical_extent(version: u32) -> (f32, f32) {
+    if belfry::enabled(version) { return (20.0, 104.0); }
     if version >= shell::VERSION {
         let y = shell::center_of(version).y;
         let reach = shell::outer_reach(version);
@@ -233,6 +240,7 @@ pub fn vertical_extent(version: u32) -> (f32, f32) {
 }
 
 pub fn contains_weight(version: u32, position: Vec3) -> bool {
+    if belfry::enabled(version) { return belfry::contains(position); }
     if version >= shell::VERSION {
         let delta = position - shell::center_of(version);
         let radial = Vec3::new(delta.x, delta.y, 0.0).length();
@@ -244,10 +252,12 @@ pub fn contains_weight(version: u32, position: Vec3) -> bool {
 
 /// Where a new expedition leaves the brass weight. Older shells keep the saved cradle.
 pub fn cradle(cfg: &WorldSampleConfig) -> Option<Vec3> {
+    if belfry::enabled(cfg.generator_version) { return Some(belfry::CRADLE); }
     (cfg.generator_version >= expedition::VERSION).then(|| expedition::cradle(cfg))
 }
 
 pub fn spawn(cfg: &WorldSampleConfig) -> Vec3 {
+    if belfry::enabled(cfg.generator_version) { return belfry::ARRIVAL / cfg.voxel_meters(); }
     if cfg.generator_version >= shell::VERSION {
         return shell::spawn(cfg);
     }
@@ -262,6 +272,12 @@ pub fn spawn(cfg: &WorldSampleConfig) -> Vec3 {
 
 /// Bay posts near the player, in metres. The site id is the sector and row.
 pub fn encounters(cfg: &WorldSampleConfig, player: Vec3) -> Vec<(IVec3, Vec3, u32)> {
+    if belfry::enabled(cfg.generator_version) {
+        // A saved ordinary-floor guardian below the square; the outer gallery bypasses it.
+        let stand = Vec3::new(12.0, 28.0, 1.0);
+        return ((stand - player).length_squared() < 60.0 * 60.0)
+            .then(|| vec![(IVec3::new(403, 500, 1), stand, 5)]).unwrap_or_default();
+    }
     if cfg.generator_version >= maze::TWISTED {
         return inhabit::life(cfg, player);
     }
@@ -274,6 +290,9 @@ pub fn encounters(cfg: &WorldSampleConfig, player: Vec3) -> Vec<(IVec3, Vec3, u3
 
 /// Fixed candidate fixtures; the caller checks the edited world before lighting.
 pub fn guide_lights(cfg: &WorldSampleConfig) -> Vec<IVec3> {
+    if belfry::enabled(cfg.generator_version) {
+        return belfry::lights().into_iter().map(|p| (p / cfg.voxel_meters()).floor().as_ivec3()).collect();
+    }
     if cfg.generator_version >= shell::VERSION || cfg.generator_version >= INFINITE_MAZE {
         return Vec::new();
     }
@@ -316,6 +335,7 @@ pub fn guide_lights(cfg: &WorldSampleConfig) -> Vec<IVec3> {
 }
 
 pub fn column(cfg: &WorldSampleConfig, x: i32, z: i32) -> ColumnSample {
+    if belfry::enabled(cfg.generator_version) { return belfry::column(cfg); }
     if cfg.generator_version >= shell::VERSION {
         return shell::column(cfg, x, z);
     }
@@ -331,6 +351,7 @@ pub fn column(cfg: &WorldSampleConfig, x: i32, z: i32) -> ColumnSample {
 }
 
 pub fn block(cfg: &WorldSampleConfig, cell: IVec3) -> BlockId {
+    if belfry::enabled(cfg.generator_version) { return belfry::block(cfg, cell); }
     if cfg.generator_version >= shell::VERSION {
         let placed = shell::block(cfg, cell);
         if placed == BlockId::Air {

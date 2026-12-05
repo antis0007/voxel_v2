@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in0b2db979",
+ "parity": [
+  "ENG-ARCH-IN0B2DB979"
+ ],
+ "note": "Sets wand draw budget to 5 and reads it back, then resets to unlimited. It does not observe the 240-tick notice debounce, which no op reaches.",
+ "steps": [
+  {
+   "op": "wand_draw",
+   "budget": 5,
+   "expect": {
+    "budget": 5,
+    "budget_set": true,
+    "unlimited": false
+   }
+  },
+  {
+   "op": "wand_draw",
+   "budget": 0,
+   "expect": {
+    "budget": 0,
+    "unlimited": true
+   }
+  }
+ ]
+}

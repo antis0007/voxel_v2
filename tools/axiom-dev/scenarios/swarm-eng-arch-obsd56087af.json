@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obsd56087af",
+ "parity": [
+  "ENG-ARCH-OBSD56087AF"
+ ],
+ "note": "sandbox_observe{heat_integer?} reply adds min_temperature (min thermal cell temp, floored at 0). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "sandbox_observe",
+   "heat_integer": true,
+   "expect": {
+    "heat_integer": true,
+    "min_temperature": {
+     "le": 0
+    }
+   }
+  }
+ ]
+}

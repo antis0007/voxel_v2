@@ -1,0 +1,18 @@
+// Report-only twin of checkpoint_resume.ron: same water and sand mid-flow checkpoint and
+// 600-tick lockstep resume, but expect_equal is off so the summary JSON always carries
+// checkpoint.resume_ticks / resume_first_diverge / resume_section instead of an error.
+Scenario(
+    name: "checkpoint_resume_report",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (0, 6, 0), block: "Water"),
+        Place(offset: (2, 8, 0), block: "Sand"),
+        Advance(ticks: 20),
+        MeasureCheckpoint(expect_equal: false, advance_ticks: 600),
+        Expect(Finite),
+    ],
+)

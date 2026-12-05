@@ -1,0 +1,6 @@
+// Seabed den ambusher. Off unless world rule `benthic_ambush` is on.
+[
+    (kind: 0, den_radius_m: 3.0, reveal_range_m: 6.0, strike_range_m: 2.5, arms: 3,
+     arm_hold_ticks: 100, arm_damage_per_tick: 0.05, break_damage: 6.0,
+     escape_ticks: 40, retreat_ticks: 120, cooldown_ticks: 400),
+]

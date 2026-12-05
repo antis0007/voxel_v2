@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in75a43887",
+ "parity": [
+  "ENG-ARCH-IN75A43887"
+ ],
+ "note": "cull op with revision 0 enables cancel_stale and checks the pure stale_far_victims pick: enabled true, near chunks spared, some far victims picked.",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 0,
+   "cancel_stale": true,
+   "expect": {
+    "cancel_stale.enabled": true,
+    "cancel_stale.check.near_spared": true,
+    "cancel_stale.check.queued": 9,
+    "cancel_stale.check.far_total": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

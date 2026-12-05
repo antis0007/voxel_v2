@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in82380395",
+ "parity": [
+  "ENG-ARCH-IN82380395"
+ ],
+ "note": "swarm_probe reports natural swarms disabled by default (env unset); the op cannot observe spawn height, so only the off-by-default gate is checked",
+ "steps": [
+  {
+   "op": "swarm_probe",
+   "expect": {
+    "natural_swarms_enabled": false
+   }
+  }
+ ]
+}

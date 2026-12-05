@@ -56,6 +56,47 @@ fn lane() -> Option<&'static mpsc::SyncSender<Job>> {
 }
 
 impl Adventure {
+    /// Read-only view of the last published placement plan, capped for reply size.
+    pub(crate) fn encounter_placement_json(&self) -> serde_json::Value {
+        let pending = self.encounter_placement.reply.is_some();
+        let Some(plan) = self.encounter_placement.plan.as_ref() else {
+            return serde_json::json!({"has_plan": false, "pending": pending, "site_count": 0, "actor_count": 0, "sites": []});
+        };
+        let actors: usize = plan.sites.iter().map(|s| s.actors.len()).sum();
+        let ambush_count: usize = plan.sites.iter().flat_map(|s| s.actors.iter()).filter(|a| a.ambush.is_some()).count();
+        let affixed_count: usize = plan.sites.iter().flat_map(|s| s.actors.iter())
+            .filter(|a| !format!("{:?}", a.affixes).trim_matches(|c| c == '[' || c == ']' || c == ' ').is_empty()).count();
+        let sites: Vec<_> = plan.sites.iter().take(16).map(|s| serde_json::json!({
+            "site": [s.id.x, s.id.y, s.id.z],
+            "actors": s.actors.iter().take(8).map(|a| serde_json::json!({
+                "slot": a.slot, "kind": a.kind, "menace": a.menace,
+                "affixes": format!("{:?}", a.affixes), "ambush": a.ambush.is_some(),
+            })).collect::<Vec<_>>(),
+        })).collect();
+        serde_json::json!({"has_plan": true, "pending": pending, "nearby_count": plan.nearby.len(),
+            "site_count": plan.sites.len(), "actor_count": actors,
+            "ambush_count": ambush_count, "affixed_count": affixed_count,
+            "max_menace": plan.sites.iter().flat_map(|s| s.actors.iter()).map(|a| a.menace as i64).max().unwrap_or(0),
+            "min_menace": plan.sites.iter().flat_map(|s| s.actors.iter()).map(|a| a.menace as i64).min().unwrap_or(0),
+            "ambush_within_actors": ambush_count <= actors,
+            "affixed_within_actors": affixed_count <= actors,
+            "sites_with_actors": plan.sites.iter().filter(|s| !s.actors.is_empty()).count(),
+            "sites_empty": plan.sites.iter().filter(|s| s.actors.is_empty()).count(),
+            "sites_truncated":plan.sites.len() > 16,
+            "actors_truncated": plan.sites.iter().any(|s| s.actors.len() > 8),
+            "sites": sites})
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_encounter_placement(&mut self) {
+        if let Some(reply) = self.encounter_placement.reply.take() {
+            let plan = reply.into_inner().unwrap()
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("encounter placement worker did not finish");
+            self.encounter_placement.plan = Some(plan);
+        }
+    }
+
     pub(super) fn request_encounters(&mut self, world: &mut World, player: Vec3) {
         if self.encounter_placement.reply.is_some() || self.encounter_placement.plan.is_some() {
             return;
@@ -101,11 +142,17 @@ impl Adventure {
             if record & ((1 << count) - 1) == (1 << count) - 1 && record & 256 == 0 {
                 self.complete_site(world, site.id, site.center);
             }
-            let mut active = self.enemies.iter().filter(|e| e.habitat.is_none() && !wildlife::passive(e.kind)).count();
+            // One fused pass over enemies: active count and slots present at this site.
+            let mut active = 0usize;
+            let mut present = std::collections::HashSet::new();
+            for e in &self.enemies {
+                if e.habitat.is_none() && !wildlife::passive(e.kind) { active += 1; }
+                if e.site == site.id { present.insert(e.slot); }
+            }
             for actor in site.actors {
                 if active >= MAX_ENEMIES { break; }
                 if record & (1 << actor.slot) != 0
-                    || self.enemies.iter().any(|e| e.site == site.id && e.slot == actor.slot)
+                    || present.contains(&actor.slot)
                     || player.distance_squared(actor.pos) < 64.0
                     || actor.chunks.iter().any(|&c| !unchanged(world, &plan.snapshot, c))
                     || world.ca_reservations.iter().any(|&p| {
@@ -128,7 +175,7 @@ impl Adventure {
     }
 }
 
-fn unchanged(world: &World, snapshot: &WorldSnapshot, c: IVec3) -> bool {
+pub(super) fn unchanged(world: &World, snapshot: &WorldSnapshot, c: IVec3) -> bool {
     match (world.chunks.get(&c), snapshot.chunks.get(&c)) {
         (Some(now), Some(then)) => Arc::ptr_eq(now, then),
         (None, None) => {
@@ -193,8 +240,17 @@ fn probe(
             let affixes = if id == IVec3::ZERO && crate::world::workshop::has_lanterncap(&cfg) {
                 status::Affixes::default()
             } else {
-                let rolled = if is_boss(kind) { status::Affixes::default() }
+                // Affix bosses: a boss at menace 2+ takes the seeded roll like other foes.
+                let rolled = if is_boss(kind) && menace < 2 { status::Affixes::default() }
                     else { status::roll(cfg.seed, id.x, id.y, slot, menace, zone_archetype(cfg, pos)) };
+                // Menace 3+ bosses always carry at least one affix.
+                let rolled = if is_boss(kind) && menace >= 3 && rolled.is_empty() { rolled.with(status::Affix::Armored) } else { rolled };
+                // Menace 5+ bosses take a second, seeded affix.
+                let rolled = if is_boss(kind) && menace >= 5 {
+                    let h = (cfg.seed as u64 ^ (id.x as u64).wrapping_mul(0x9E37_79B9) ^ (id.y as u64).wrapping_mul(0x85EB_CA6B) ^ slot as u64).wrapping_mul(0x2545_F491_4F6C_DD1D);
+                    let extra = [status::Affix::Warded, status::Affix::Swift, status::Affix::Regenerating, status::Affix::Static][(h >> 40) as usize % 4];
+                    rolled.with(extra)
+                } else { rolled };
                 modifiers::affixes(modifiers::for_site(&cfg, id), rolled)
             };
             return Some(Actor { slot, pos, kind, menace, affixes, ambush, min, max, chunks });

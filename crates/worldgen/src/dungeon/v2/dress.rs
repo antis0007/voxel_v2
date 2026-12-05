@@ -76,6 +76,14 @@ pub fn furnish(c: &Complex, r: &Room, rx: f32, rz: f32, fy: f32, v: f32, dwall: 
             return Some(B::Air);
         }
     }
+    if super::purpose::active(c.version) {
+        if super::purpose::clear(r, rx, rz, fy) {
+            return Some(B::Air);
+        }
+        if let Some(b) = super::purpose::key(c, r, rx, rz, fy) {
+            return Some(b);
+        }
+    }
     if let Some(block) = super::sprawl::works(c, r, rx, rz, fy, v) { return Some(block); }
     let prop = if lane && !matches!(r.kind, Kind::Reveal | Kind::Labyrinth | Kind::Orrery | Kind::Core) {
         None

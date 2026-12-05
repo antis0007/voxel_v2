@@ -21,3 +21,7 @@ pub const CONNECTED_ROOFS_GENERATOR: u32 = 72;
 pub const OUTCROPS_AND_WEAVE_GENERATOR: u32 = 81;
 /// Surveyor ziggurats and planet site profiles.
 pub const SURVEYOR_SITES_GENERATOR: u32 = 128;
+/// One source of truth for planet settings: hell-gate chambers read the
+/// Planet's own column, and the deep-time history applies the planet dials
+/// (temperature, tilt, rainfall) exactly as the playable climate does.
+pub const SETTINGS_TRUTH_GENERATOR: u32 = engine_voxel::SETTINGS_TRUTH_GENERATOR;

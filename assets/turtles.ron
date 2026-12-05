@@ -1,0 +1,9 @@
+// Turtle upgrades: the tool held decides the behaviour. Edit here, not in Rust.
+// behaviour: Felling = fell connected log blocks; Mining = dig ahead; Idle = move only.
+(
+    base_cargo_slots: 16,
+    upgrades: [
+        (tool: "Diamond axe", behaviour: Felling, step_cost: 2),
+        (tool: "Diamond pickaxe", behaviour: Mining, step_cost: 3),
+    ],
+)

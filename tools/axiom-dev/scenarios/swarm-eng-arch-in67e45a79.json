@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in67e45a79",
+ "parity": [
+  "ENG-ARCH-IN67E45A79"
+ ],
+ "note": "storage_state run.scene reports live feet_m/yaw/pitch/day/time_of_day/cloud_coverage so a review-save run can confirm saved pose/time/sky. Owner: compare to save + mtimes; not measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "storage_state",
+   "expect": {
+    "run.readOnly": false,
+    "run.reviewSave": null,
+    "run.scene.day": {
+     "ge": 0
+    },
+    "run.scene.time_of_day": {
+     "ge": 0
+    },
+    "run.scene.cloud_coverage": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

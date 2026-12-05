@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-infa7096f9",
+ "parity": [
+  "ENG-ARCH-INFA7096F9"
+ ],
+ "note": "Enable shadedicewake, run water_probe; shaded wake A/B must still enrol and melt ice and be deterministic after skipping already-enrolled ice.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule shadedicewake true"
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_shaded_wake.enabled": true,
+    "ice_melt_shaded_wake.deterministic": true,
+    "ice_melt_shaded_wake.on_melted": true,
+    "ice_melt_shaded_floor_block.deterministic": true
+   }
+  }
+ ]
+}

@@ -40,25 +40,38 @@ struct Orbit {
     /// Easing back to the automatic pose after a double click.
     returning: bool,
     at: f64,
+    /// Natural log of the wheel zoom, so the default is zero.
+    zoom: f32,
 }
 
-/// Left-drag on the globe turns it; a fling coasts, a double click returns
-/// to the automatic view. Returns the pose with the offset applied and
-/// whether the globe is moving under the viewer's hand (repaint promptly).
-pub(super) fn orbit(ctx: &egui::Context, key: &str, world: u64, centre: Pos2, radius: f32, now: f64, still: bool, mut pose: Pose) -> (Pose, bool) {
+/// Wheel zoom range on the loading globe, as a factor on its drawn radius.
+const ZOOM: (f32, f32) = (0.75, 3.0);
+
+/// Left-drag on the globe turns it; a fling coasts, the wheel zooms, a
+/// double click returns to the automatic view. Returns the pose with the
+/// offset applied, whether the globe is moving under the viewer's hand
+/// (repaint promptly), and the zoomed radius to draw it at.
+pub(super) fn orbit(ctx: &egui::Context, key: &str, world: u64, centre: Pos2, radius: f32, now: f64, still: bool, mut pose: Pose) -> (Pose, bool, f32) {
     let id = egui::Id::new(("globe_orbit", key));
     let mut o = ctx.data(|d| d.get_temp::<Orbit>(id)).filter(|o| o.world == world)
         .unwrap_or(Orbit { world, at: now, ..Default::default() });
     let dt = (now - o.at).clamp(0.0, 0.1) as f32;
     o.at = now;
-    let (pos, pressed, down, delta, double) = ctx.input(|i| (
+    let (pos, pressed, down, delta, double, scroll) = ctx.input(|i| (
         i.pointer.interact_pos(),
         i.pointer.primary_pressed(),
         i.pointer.primary_down(),
         i.pointer.delta(),
         i.pointer.button_double_clicked(egui::PointerButton::Primary),
+        i.smooth_scroll_delta.y,
     ));
+    let base_radius = radius;
+    let radius = base_radius * o.zoom.exp();
     let over = pos.is_some_and(|p| p.distance(centre) <= radius * 1.05);
+    if over && scroll != 0.0 {
+        o.zoom = (o.zoom + scroll * 0.0025).clamp(ZOOM.0.ln(), ZOOM.1.ln());
+        o.returning = false;
+    }
     if pressed && over {
         o.dragging = true;
         o.returning = false;
@@ -90,7 +103,8 @@ pub(super) fn orbit(ctx: &egui::Context, key: &str, world: u64, centre: Pos2, ra
         let k = 1.0 - (-6.0 * dt).exp();
         o.yaw -= o.yaw * k;
         o.tilt -= o.tilt * k;
-        if o.yaw.abs() < 1e-3 && o.tilt.abs() < 1e-3 {
+        o.zoom -= o.zoom * k;
+        if o.yaw.abs() < 1e-3 && o.tilt.abs() < 1e-3 && o.zoom.abs() < 1e-3 {
             o = Orbit { world, at: now, ..Default::default() };
         }
     } else {
@@ -112,9 +126,9 @@ pub(super) fn orbit(ctx: &egui::Context, key: &str, world: u64, centre: Pos2, ra
     let base = axis.z.atan2(axis.y);
     o.tilt = o.tilt.clamp(-1.45 - base, 1.45 - base);
     pose.rotation = Mat3::from_rotation_x(o.tilt) * pose.rotation * Mat3::from_rotation_y(o.yaw);
-    let moving = o.dragging || o.returning || o.spin != [0.0; 2];
+    let moving = o.dragging || o.returning || o.spin != [0.0; 2] || scroll != 0.0;
     ctx.data_mut(|d| d.insert_temp(id, o));
-    (pose, moving)
+    (pose, moving, base_radius * o.zoom.exp())
 }
 
 /// Rotation that brings `aim` to the front of the globe, then turns it with time.

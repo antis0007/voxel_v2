@@ -9,6 +9,22 @@ use glam::{IVec3, Vec3};
 
 /// Plots one harvester works per second, so a large field drains over several seconds.
 const MAX_PER_PULSE: usize = 8;
+/// Plot entries inspected per station pulse, including entries outside the sphere.
+const MAX_SCAN_PER_PULSE: usize = 32;
+
+/// The harvest plan for the current registered plot, if it is eligible now.
+pub(crate) fn growth_query(world: &World, p: IVec3) -> Option<(Plot, ItemStack, Vec<IVec3>, B)> {
+    if !resident(world, p) {
+        return None;
+    }
+    let plot = *world.farming.plots.get(&super::key(p))?;
+    let crop = table::get(plot.crop)?;
+    if super::unsupported(world, p, crop) {
+        return None;
+    }
+    let (stack, cells, after) = reap(world, p, &plot)?;
+    Some((plot, stack, cells, after))
+}
 
 /// What one ripe plot gives up and the block its cell keeps.
 fn reap(world: &World, p: IVec3, plot: &Plot) -> Option<(ItemStack, Vec<IVec3>, B)> {
@@ -55,18 +71,39 @@ pub(super) fn service(world: &mut World, at: IVec3, radius_metres: f32) {
     let lo: Key = (at.x - r, i32::MIN, i32::MIN);
     let hi: Key = (at.x + r, i32::MAX, i32::MAX);
     let r2 = (radius_metres / scale).powi(2);
-    let candidates: Vec<(IVec3, Plot)> = world.farming.plots.range(lo..=hi)
-        .map(|(&(x, y, z), &plot)| (IVec3::new(x, y, z), plot))
-        .filter(|(p, _)| (*p - at).as_vec3().length_squared() <= r2 && resident(world, *p))
+    let station = super::key(at);
+    let plots = &world.farming.plots;
+    let cursor = world.farming.harvest_cursors.get(&station).copied()
+        .filter(|k| (lo..=hi).contains(k));
+    let lower = cursor.map_or(std::ops::Bound::Included(lo), std::ops::Bound::Excluded);
+    let candidates: Vec<Key> = plots.range((lower, std::ops::Bound::Included(hi)))
+        .chain(cursor.into_iter().flat_map(|last| plots.range(lo..=last)))
+        .take(MAX_SCAN_PER_PULSE)
+        .map(|(&k, _)| k)
         .collect();
     let chest = SIDES.iter().map(|&d| at + d).find(|&q| world.get(q).chest_tier().is_some());
     let mut changed = Vec::new();
+    if let Some(chest) = chest {
+        super::orchard::harvest(world, at, chest, r, r2, &mut changed);
+    }
     let mut worked = 0;
-    for (p, plot) in candidates {
+    let mut fed = !world.rules.systems.enabled("automation");
+    let mut last_examined = None;
+    for k in candidates {
         if worked >= MAX_PER_PULSE {
             break;
         }
-        let Some((mut stack, cells, after)) = reap(world, p, &plot) else { continue };
+        last_examined = Some(k);
+        let p = IVec3::new(k.0, k.1, k.2);
+        if (p - at).as_vec3().length_squared() > r2 {
+            continue;
+        }
+        let Some((plot, mut stack, cells, after)) = growth_query(world, p) else {
+            if !fed && let Some(c) = chest {
+                fed = feed_from_chest(world, k, p, c);
+            }
+            continue;
+        };
         // Reserve an output route before consuming plants. A full loose-item
         // budget must leave the crop available for the next pulse.
         if stack.count > 0 && world.inventory.dropped.len() >= 1024 {
@@ -81,6 +118,7 @@ pub(super) fn service(world: &mut World, at: IVec3, radius_metres: f32) {
             }
         }
         let mut removed = 0;
+        // `cells` is an ordered Vec from growth_query; removal runs top-down, deterministically.
         for q in cells.iter().rev() {
             let before = world.get(*q);
             if let Ok(commit) = effects::replace(world, *q, before, after) {
@@ -105,7 +143,44 @@ pub(super) fn service(world: &mut World, at: IVec3, radius_metres: f32) {
             deposit(world, at, chest, stack);
         }
     }
+    if let Some(last) = last_examined {
+        let cursors = &mut world.farming.harvest_cursors;
+        if cursors.len() >= super::MAX_PLOTS && !cursors.contains_key(&station) {
+            let plots = &world.farming.plots;
+            cursors.retain(|key, _| plots.contains_key(key));
+        }
+        if cursors.len() < super::MAX_PLOTS || cursors.contains_key(&station) {
+            cursors.insert(station, last);
+        }
+    }
     world.adventure.dirty_voxels.extend(changed);
+}
+
+/// Spends one biomass from the harvester's chest to advance an unripe plot
+/// that has its real soil and water conditions (hand-fertilizer rules).
+fn feed_from_chest(world: &mut World, k: Key, p: IVec3, c: IVec3) -> bool {
+    let Some(mut plot) = world.farming.plots.get(&k).copied() else { return false };
+    let Some(crop) = table::get(plot.crop) else { return false };
+    if plot.stage >= crop.mature()
+        || super::watershed::manages(world, p, crop)
+        || !super::conditions(world, p, crop).is_some_and(|c| c.wet)
+    {
+        return false;
+    }
+    let mut slots = world.block_data.chest(c);
+    let Some(slot) = slots.iter_mut().find(|s| s.is_some_and(|s| s.item == super::sapling::BIOMASS && s.count > 0)) else {
+        return false;
+    };
+    if let Some(s) = slot.as_mut() {
+        s.count -= 1;
+        if s.count == 0 {
+            *slot = None;
+        }
+    }
+    world.block_data.set_chest(c, slots);
+    plot.stage += 1;
+    world.farming.plots.insert(k, plot);
+    true
 }
 
 /// Into the touching chest when it has room, otherwise dropped beside the harvester.

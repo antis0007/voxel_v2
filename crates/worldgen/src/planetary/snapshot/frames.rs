@@ -1,8 +1,8 @@
-use super::{Decoder, Encoder, Result, TEXELS, require};
-use crate::planetary::{DriftFrame, DriftTexel, HistoryBudget, HistoryEvent};
+use super::{Decoder, Encoder, FINE_N, FINE_TEXELS, Result, TEXELS, require};
+use crate::planetary::{DriftFrame, DriftTexel, FineRelief, HistoryBudget, HistoryEvent};
 
-pub(super) fn write(e: &mut Encoder, f: &DriftFrame, index: usize) -> Result<()> {
-    require(f.duration_myr == crate::planetary::DEEP_TIME_MYR && usize::from(f.myr) == index * 3 && f.n == 29
+pub(super) fn write(e: &mut Encoder, f: &DriftFrame, index: usize, duration: u16) -> Result<()> {
+    require(f.duration_myr == duration && usize::from(f.myr) == index * 3 && f.n == 29
         && f.texels.len() == TEXELS && f.events.len() <= 4 && f.motion.len() <= 40, "invalid snapshot frame")?;
     e.u16(f.duration_myr)?; e.u16(f.myr)?; e.len(f.n)?; e.f32(f.sea_m)?;
     let range = f.annual_range_c.ok_or("missing frame temperature range")?;
@@ -41,12 +41,19 @@ pub(super) fn write(e: &mut Encoder, f: &DriftFrame, index: usize) -> Result<()>
         require(axis.iter().all(|v| v.is_finite()), "invalid frame motion")?;
         for &v in axis { e.f32(v)?; }
     }
+    let fine = f.fine.as_ref().ok_or("missing fine relief")?;
+    require(fine.n == FINE_N && fine.height_q.len() == FINE_TEXELS && fine.plate.len() == FINE_TEXELS
+        && fine.climate.len() == FINE_TEXELS
+        && fine.plate.iter().all(|&p| f.motion.is_empty() || usize::from(p) < f.motion.len()), "invalid fine relief")?;
+    for &h in &fine.height_q { e.u16(h as u16)?; }
+    e.raw(&fine.plate)?;
+    for c in &fine.climate { e.raw(c)?; }
     Ok(())
 }
 
-pub(super) fn read(d: &mut Decoder<'_>, index: usize) -> Result<DriftFrame> {
+pub(super) fn read(d: &mut Decoder<'_>, index: usize, duration: u16) -> Result<DriftFrame> {
     let duration_myr = d.u16()?; let myr = d.u16()?; let n = d.u32()? as usize;
-    require(duration_myr == crate::planetary::DEEP_TIME_MYR && usize::from(myr) == index * 3 && n == 29,
+    require(duration_myr == duration && usize::from(myr) == index * 3 && n == 29,
         "invalid snapshot frame")?;
     let sea_m = d.f32()?;
     require(d.flag()?, "missing frame temperature range")?;
@@ -87,6 +94,10 @@ pub(super) fn read(d: &mut Decoder<'_>, index: usize) -> Result<DriftFrame> {
         Ok(axis)
     })?;
     require(texels.iter().all(|t| motion.is_empty() || usize::from(t.plate) < motion.len()), "invalid frame plate")?;
+    let height_q = d.items(FINE_TEXELS, 2, |d| Ok(d.u16()? as i16))?;
+    let plate = d.raw(FINE_TEXELS)?.to_vec();
+    let climate = d.raw(FINE_TEXELS * 2)?.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    require(plate.iter().all(|&p| motion.is_empty() || usize::from(p) < motion.len()), "invalid fine plate")?;
     Ok(DriftFrame { duration_myr, myr, n, texels, budget: Some(budget), sea_m,
-        annual_range_c: Some(range), events, motion })
+        annual_range_c: Some(range), events, motion, fine: Some(FineRelief { n: FINE_N, height_q, plate, climate }) })
 }

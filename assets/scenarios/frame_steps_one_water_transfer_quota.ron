@@ -1,0 +1,25 @@
+// One-step reference for the per-tick water transfer quota (--cellular-water-quota): the
+// same water pour as frame_steps_one.ron with the quota set to 64 for this run (tick-seeded
+// round-robin admission). The quota changes how the flood spreads, so this run is not
+// compared with the quota-off reference; it is the reference for
+// frame_steps_four_water_transfer_quota.ron. The [water-quota] line shows deferred and
+// peak admitted per tick; the override clears at run end.
+Scenario(
+    name: "frame_steps_one_water_transfer_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        WaterTransferQuota(cells: 64),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+    ],
+)

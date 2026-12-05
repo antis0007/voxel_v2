@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in3083449f",
+ "parity": [
+  "ENG-ARCH-IN3083449F"
+ ],
+ "note": "--adaptive-upload-budget (off): upload cap 2MiB, 512KiB over GPU budget; near/edit exemption already there. Owner must measure frames.csv p95/p99 at view 64; NOT measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.upload_budget_adaptive.enabled": false,
+    "culling.upload_budget_adaptive.kib": 0,
+    "culling.upload_budget_bytes": 0
+   }
+  }
+ ]
+}

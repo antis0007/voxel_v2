@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in685fce71",
+ "parity": [
+  "ENG-ARCH-IN685FCE71"
+ ],
+ "note": "Rule warmIceMelts (default off): 64-cell seeded scan within 64 m gives warm resident ice a heat cell so it melts; counters in water_probe. Melt time not measured; ice-melt op remains",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "warm_ice_scanned": 0,
+    "warm_ice_enrolled": 0
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule warmIceMelts true"
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "warm_ice_enrolled": 0
+   }
+  }
+ ]
+}

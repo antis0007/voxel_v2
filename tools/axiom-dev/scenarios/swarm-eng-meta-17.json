@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-meta-17",
+ "parity": [
+  "ENG-META-17"
+ ],
+ "note": "item_ledger op: ledger chain verifies and text codec round-trips on a fresh world",
+ "steps": [
+  {
+   "op": "item_ledger",
+   "expect": {
+    "chain_ok": true,
+    "codec_round_trip": true,
+    "tail_len": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

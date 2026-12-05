@@ -1,0 +1,32 @@
+{
+ "id": "swarm-a09-03",
+ "parity": [
+  "A09-03"
+ ],
+ "note": "conversion_probe row 1 (charge->crystal, 8:1) on 20 units: 2 batches, 2 produced, remainder 4; row 0 on 5 gives 20 produced.",
+ "steps": [
+  {
+   "op": "conversion_probe",
+   "row": 1,
+   "available": 20,
+   "expect": {
+    "rows": 4,
+    "consumable": "charge",
+    "product": "crystal",
+    "batches": 2,
+    "produced": 2,
+    "remainder": 4
+   }
+  },
+  {
+   "op": "conversion_probe",
+   "row": 0,
+   "available": 5,
+   "expect": {
+    "batches": 5,
+    "produced": 20,
+    "remainder": 0
+   }
+  }
+ ]
+}

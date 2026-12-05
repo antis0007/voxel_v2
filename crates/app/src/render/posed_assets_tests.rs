@@ -26,7 +26,7 @@ fn gpu_posed_vertices_match_cpu_pose() {
         (0, 700, Quat::IDENTITY, Vec3::ZERO),
         (1499, 1, Quat::from_rotation_z(3.0), Vec3::splat(1.0)),
     ]
-    .map(|(first, count, rotation, translation)| Placement { first, count, rotation, translation, scale: 0.25 });
+    .map(|(first, count, rotation, translation)| Placement { first, count, rotation, translation, scale: 0.25, ao_strength: 0.0 });
     let mut posed = PosedAssets::new(&device);
     posed.upload(&device, &queue, &placements, &pool, 1);
     let total = placements.iter().map(|p| p.count).sum::<u32>();
@@ -51,7 +51,7 @@ fn gpu_posed_vertices_match_cpu_pose() {
     let mut i = 0;
     for p in &placements {
         for source in &pool[p.first as usize..(p.first + p.count) as usize] {
-            let want = pose(source, p.rotation, p.translation, p.scale);
+            let want = pose(source, p);
             let got = gpu[i];
             for (a, b) in want.pos.iter().zip(got.pos).chain(want.normal.iter().zip(got.normal)) {
                 // A few f32 ulps of a 70 km coordinate, well below a voxel.

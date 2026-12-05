@@ -99,3 +99,45 @@ fn lichen_colony(uv_m: vec2<f32>, fp: f32) -> vec2<f32> {
     return vec2<f32>(mix(0.045,mask,surface_detail_weight(fp*FURNISHING_TEXELS)),tone);
 }
 
+// Bed: pillow, folded blanket and quilting read as textile; the lower side is
+// a dark wood frame. One-metre cell, two connected value steps per element.
+fn bed_surface(base: vec3<f32>, uv_m: vec2<f32>, normal: vec3<f32>, fp: f32) -> vec3<f32> {
+    let t = floor(fract(uv_m) * FURNISHING_TEXELS);
+    var face = base;
+    if abs(normal.y) > 0.5 {
+        if t.x < 6.0 {
+            face = vec3<f32>(0.78, 0.74, 0.64) * select(1.0, 0.86, t.x == 5.0);
+            // Soft centre dent so the pillow reads as stuffed cloth.
+            let dent = (t.x == 2.0 || t.x == 3.0) && t.y > 3.0 && t.y < FURNISHING_TEXELS - 4.0;
+            face *= select(1.0, 0.93, dent);
+            // Pillow corner pinch: darker end rows give a rounded outline.
+            face *= select(1.0, 0.90, t.y == 0.0 || t.y == FURNISHING_TEXELS - 1.0);
+            // Head-end seam: slightly darker outer column reads as a hemmed edge.
+            face *= select(1.0, 0.94, t.x == 0.0);
+        } else if t.x == 6.0 {
+            face = base * 0.50;
+        } else {
+            face = base * select(1.0, 1.20, t.x == 7.0);
+            let quilt = (u32(t.x) % 6u == 1u) || (u32(t.y) % 6u == 1u);
+            face *= select(1.0, 0.88, quilt);
+            // Blanket tuck: darker row at the far side edge.
+            face *= select(1.0, 0.90, t.y == FURNISHING_TEXELS - 1.0);
+        }
+    } else if t.y < 6.0 {
+        face = vec3<f32>(0.20, 0.12, 0.07) * select(1.0, 1.25, t.y == 5.0);
+        // Darker foot line so the frame reads as a separate base.
+        face *= select(1.0, 0.80, t.y == 0.0);
+    } else if t.y < 9.0 {
+        face = vec3<f32>(0.80, 0.76, 0.66) * select(1.0, 0.84, t.y == 6.0);
+        // Mattress piping: lighter top row separates sheet from blanket.
+        face *= select(1.0, 1.08, t.y == 8.0);
+    } else {
+        face = base * select(1.0, 0.90, t.y == 9.0);
+        // Blanket hem: darker stitched line near the bottom of the skirt.
+        face *= select(1.0, 0.92, t.y == 12.0);
+        // Blanket top-edge fold: lighter last row catches light.
+        face *= select(1.0, 1.10, t.y == FURNISHING_TEXELS - 1.0);
+    }
+    return mix(base, face, surface_detail_weight(fp * FURNISHING_TEXELS));
+}
+

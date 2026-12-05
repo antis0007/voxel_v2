@@ -60,6 +60,69 @@ fn source(cfg: &WorldSampleConfig, center: (i32, i32)) -> Source {
         .map_or(Source::Solving, Source::Ready)
 }
 
+/// Civilization around the player, surveyed off-thread and kept until the
+/// player leaves its cell. Settlements and roads are only known per region.
+type Overlay = Arc<std::sync::OnceLock<engine_worldgen::civilization::regional::RegionalSurvey>>;
+static OVERLAY: std::sync::Mutex<Option<((u64, i32, i32), Overlay)>> = std::sync::Mutex::new(None);
+const OVERLAY_CELL_M: f32 = 1_000.0;
+
+fn overlay(cfg: &WorldSampleConfig, world: u64, at_voxel: Vec3) -> Option<Overlay> {
+    use engine_worldgen::civilization::{self, regional};
+    if cfg.generator_version < engine_voxel::REGIONAL_CIVILIZATION_GENERATOR || !civilization::enabled(cfg) {
+        return None;
+    }
+    let m = cfg.voxel_meters();
+    let cell = ((at_voxel.x * m / OVERLAY_CELL_M).floor() as i32, (at_voxel.z * m / OVERLAY_CELL_M).floor() as i32);
+    let key = (world, cell.0, cell.1);
+    let mut current = OVERLAY.lock().ok()?;
+    if let Some((id, slot)) = current.as_ref().filter(|(id, _)| *id == key) {
+        let _ = id;
+        return Some(Arc::clone(slot));
+    }
+    let slot: Overlay = Arc::new(std::sync::OnceLock::new());
+    let worker = Arc::clone(&slot);
+    let cfg = *cfg;
+    let centre = Vec3::new((cell.0 as f32 + 0.5) * OVERLAY_CELL_M, 0.0, (cell.1 as f32 + 0.5) * OVERLAY_CELL_M);
+    std::thread::Builder::new().name("planet-map-civilization".into())
+        .spawn(move || { let _ = worker.set(regional::survey(&cfg, centre)); }).ok()?;
+    *current = Some((key, Arc::clone(&slot)));
+    Some(slot)
+}
+
+/// Roads, walled towns and settlements on the near side of the globe.
+fn paint_civilization(p: &Painter, cfg: &WorldSampleConfig, pose: &Pose, centre: Pos2, radius: f32,
+    survey: &engine_worldgen::civilization::regional::RegionalSurvey) {
+    let scale = cfg.inv_voxel_meters();
+    let at = |x: f32, z: f32| project(pose, centre, radius, direction(cfg, x * scale, z * scale));
+    let road = Color32::from_rgb(214, 190, 140);
+    for path in &survey.roads {
+        for edge in path.windows(2) {
+            let (a, za) = at(edge[0].x, edge[0].y);
+            let (b, zb) = at(edge[1].x, edge[1].y);
+            let z = za.min(zb);
+            if z > 0.05 {
+                p.line_segment([a, b], Stroke::new(1.4, road.gamma_multiply(((z - 0.05) / 0.2).clamp(0.0, 1.0))));
+            }
+        }
+    }
+    let wall = Color32::from_rgb(232, 214, 176);
+    let living = Color32::from_rgb(142, 224, 174);
+    let mut dot = |x: f32, z: f32, size: f32, colour: Color32| {
+        let (pos, depth) = at(x, z);
+        if depth > 0.05 {
+            let c = colour.gamma_multiply(((depth - 0.05) / 0.2).clamp(0.0, 1.0));
+            p.rect_filled(Rect::from_center_size(pos, vec2(size, size)), 1.0, c);
+            p.rect_stroke(Rect::from_center_size(pos, vec2(size, size)), 1.0, Stroke::new(1.0, Color32::from_black_alpha(170)), egui::StrokeKind::Outside);
+        }
+    };
+    for town in &survey.towns {
+        dot(town.center.x, town.center.y, 7.0, wall);
+    }
+    for site in &survey.settlements {
+        dot(site.center.x, site.center.z, 4.0, living);
+    }
+}
+
 /// Unit direction on the globe of a voxel position.
 fn direction(cfg: &WorldSampleConfig, x: f32, z: f32) -> Vec3 {
     if cfg.is_planet() {
@@ -168,18 +231,12 @@ pub fn draw(ctx: &egui::Context, open: &mut bool, input: &Inputs) {
             let p = ui.painter().clone();
             let centre = r.center() + vec2(0.0, 8.0);
 
-            let zoom_id = Id::new(("planet_map_zoom", world));
-            let mut zoom = ctx.data(|d| d.get_temp::<f32>(zoom_id)).unwrap_or(1.0);
-            if response.hovered() {
-                let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
-                zoom = (zoom * (scroll * 0.0025).exp()).clamp(0.7, 3.2);
-            }
-            ctx.data_mut(|d| d.insert_temp(zoom_id, zoom));
-            let radius = r.width().min(r.height()) * 0.38 * zoom;
+            let radius = r.width().min(r.height()) * 0.38;
 
             let here = direction(&cfg, input.player_voxel.x, input.player_voxel.z);
             let pose = globe::pose(Some(here), true, seconds, true, 0.0, None);
-            let (pose, moving) = globe::orbit(ctx, "planet_map", world, centre, radius, now, still, pose);
+            // The wheel zoom lives with the drag in `globe::orbit`.
+            let (pose, moving, radius) = globe::orbit(ctx, "planet_map", world, centre, radius, now, still, pose);
             globe_gpu::paint_backdrop(&p, r, centre, radius, pose.sun, seconds, still);
 
             let src = source(&cfg, center);
@@ -207,6 +264,12 @@ pub fn draw(ctx: &egui::Context, open: &mut bool, input: &Inputs) {
                     _ => "No Planet Map".to_owned(),
                 };
                 p.text(centre, Align2::CENTER_CENTER, label, FontId::proportional(16.0), theme.muted());
+            }
+
+            if radius_km.is_some() {
+                if let Some(survey) = overlay(&cfg, world, input.player_voxel).as_ref().and_then(|s| s.get()) {
+                    paint_civilization(&p, &cfg, &pose, centre, radius, survey);
+                }
             }
 
             // Waypoints on the near side.

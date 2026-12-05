@@ -1,0 +1,33 @@
+// Same 4x4 water load as step_time_water, but gated on the real budget: p95 of the
+// timed fixed steps must stay under one 120 Hz step (8.33 ms) with at most 6 steps over.
+// Timing is report-only and never hashed. Run with --headless before and after a cellular change.
+Scenario(
+    name: "step_time_water_budget",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (2, 4, 0), block: "Water"),
+        Place(offset: (3, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Place(offset: (2, 4, 1), block: "Water"),
+        Place(offset: (3, 4, 1), block: "Water"),
+        Place(offset: (0, 4, 2), block: "Water"),
+        Place(offset: (1, 4, 2), block: "Water"),
+        Place(offset: (2, 4, 2), block: "Water"),
+        Place(offset: (3, 4, 2), block: "Water"),
+        Place(offset: (0, 4, 3), block: "Water"),
+        Place(offset: (1, 4, 3), block: "Water"),
+        Place(offset: (2, 4, 3), block: "Water"),
+        Place(offset: (3, 4, 3), block: "Water"),
+        MeasureStep(ticks: 600),
+        Expect(StepTime(max_p95_ms: Some(8.33), max_over_budget: 6)),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 16)),
+        Expect(Finite),
+    ],
+)

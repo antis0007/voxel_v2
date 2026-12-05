@@ -1,0 +1,21 @@
+{
+ "id": "swarm-l007",
+ "parity": [
+  "L007"
+ ],
+ "note": "night_probe after reset: looting_ranks is 0 with no held forged tool, and the forging gate field and dropped count are reported. Does not prove a Looting kill bonus.",
+ "steps": [
+  {
+   "op": "night_probe",
+   "expect": {
+    "looting_ranks": 0,
+    "dropped": {
+     "ge": 0
+    },
+    "night_bodies": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

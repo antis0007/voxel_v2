@@ -1,0 +1,41 @@
+{
+ "id": "swarm-a15-04",
+ "parity": [
+  "A15-04"
+ ],
+ "note": "body_probe lists bodies.ron configs (vessel/missile/drone with capabilities) and spawns a vessel to check it exists.",
+ "steps": [
+  {
+   "op": "body_probe",
+   "expect": {
+    "configs.0.kind": "vessel",
+    "configs.0.capabilities.0": "Thrust",
+    "configs.1.kind": "missile",
+    "configs.1.capabilities.1": "TargetSeek"
+   }
+  },
+  {
+   "op": "body_probe",
+   "kind": "vessel",
+   "origin": [
+    0,
+    40,
+    0
+   ],
+   "cells": [
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "ticks": 10,
+   "expect": {
+    "count": {
+     "ge": 1
+    },
+    "bodies.0.kind": "vessel"
+   }
+  }
+ ]
+}

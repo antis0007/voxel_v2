@@ -16,7 +16,7 @@ fn uniform(material: BlockId, ambient_c: f32) -> World {
             modified_bounds: None,
             structural_bounds: None,
             blocks: Box::new([material; 32 * 32 * 32]),
-            light: Box::new([0; 32 * 32 * 32]),
+            light: Default::default(),
             torches: HashSet::new(),
         }),
     );

@@ -1,0 +1,47 @@
+{
+ "id": "swarm-l090",
+ "parity": [
+  "L090"
+ ],
+ "note": "Place essence GasTank (mode 8), seed 500 chemical, deposit to owner 1: moved 0 (capacity default 0), tank keeps 500, soul stock has owner entry; start capacity 0.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "mode": 8
+  },
+  {
+   "op": "industry_probe",
+   "seed": [
+    0,
+    40,
+    0,
+    500
+   ],
+   "expect": {
+    "seeded": 500,
+    "soul.capacity": 0
+   }
+  },
+  {
+   "op": "industry_probe",
+   "deposit": [
+    1,
+    0,
+    40,
+    0,
+    300
+   ],
+   "expect": {
+    "deposited": 0,
+    "soul.capacity": 0,
+    "tanks.0.chemical": 500
+   }
+  }
+ ]
+}

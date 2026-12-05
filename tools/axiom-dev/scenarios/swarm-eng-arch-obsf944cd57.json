@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsf944cd57",
+ "parity": [
+  "ENG-ARCH-OBSF944CD57"
+ ],
+ "note": "New read-only op politics_state (no request fields) replies loss_score, standing, closed, relations, campaigns, grievances. Compiles; not measured; no trade-completion action.",
+ "steps": [
+  {
+   "op": "politics_state",
+   "expect": {
+    "loss_score": 0
+   }
+  }
+ ]
+}

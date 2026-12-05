@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obscee04b02",
+ "parity": [
+  "ENG-ARCH-OBSCEE04B02"
+ ],
+ "note": "prep_state op {input,tool,heated} now also replies block (try_prep cause message or null) beside resolved/rows. Compiles, not run. try_prep mutation still not driven.",
+ "steps": [
+  {
+   "op": "prep_state",
+   "input": "",
+   "expect": {
+    "total": {
+     "gt": 0
+    },
+    "block": {
+     "eq": null
+    }
+   }
+  }
+ ]
+}

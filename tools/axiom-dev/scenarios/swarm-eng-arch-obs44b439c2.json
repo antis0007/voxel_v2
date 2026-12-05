@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs44b439c2",
+ "parity": [
+  "ENG-ARCH-OBS44B439C2"
+ ],
+ "note": "New op zone_layer_probe {} replies empty,count,max_zones,stockpile,zones[{id,min,max,priority,filter}]. Compiles; NOT measured in engine.",
+ "steps": [
+  {
+   "op": "zone_layer_probe",
+   "expect": {
+    "empty": true,
+    "count": 0
+   }
+  }
+ ]
+}

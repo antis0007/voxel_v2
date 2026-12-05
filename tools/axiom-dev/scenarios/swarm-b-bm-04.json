@@ -1,0 +1,45 @@
+{
+ "id": "swarm-b-bm-04",
+ "parity": [
+  "B-BM-04"
+ ],
+ "note": "transmission_state runs orb_deposit: bound owner/non-owner/shared on empty nodes return moved 0 (guard path only; no output stock setup op).",
+ "steps": [
+  {
+   "op": "transmission_state",
+   "orb": [
+    0,
+    40,
+    0,
+    3,
+    40,
+    0
+   ],
+   "res": 0,
+   "want": 10,
+   "actor": 7,
+   "bound_owner": 7,
+   "expect": {
+    "orb.moved": 0
+   }
+  },
+  {
+   "op": "transmission_state",
+   "orb": [
+    0,
+    40,
+    0,
+    3,
+    40,
+    0
+   ],
+   "res": 0,
+   "want": 10,
+   "actor": 8,
+   "bound_owner": 7,
+   "expect": {
+    "orb.moved": 0
+   }
+  }
+ ]
+}

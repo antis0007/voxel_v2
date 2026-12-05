@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-in38deeb28",
+ "parity": [
+  "ENG-ARCH-IN38DEEB28"
+ ],
+ "note": "inspect memory now requests GPU per-chunk bands itself; adds gpu_mesh_state served/requested and pooled/unpooled mesh counts. Owner: 2 rendered calls show GPU bytes; not measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "memory"
+   ],
+   "expect": {
+    "memory.gpu_mesh_state": "requested",
+    "memory.cpu_mesh.unpooled_meshes": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "memory"
+   ],
+   "expect": {
+    "memory.gpu_mesh_state": "requested",
+    "memory.since_previous.pipelines_compiled": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

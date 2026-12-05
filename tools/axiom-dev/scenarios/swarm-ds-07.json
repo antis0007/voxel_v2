@@ -1,0 +1,18 @@
+{
+ "id": "swarm-ds-07",
+ "parity": [
+  "DS-07"
+ ],
+ "note": "Weak proof: residents op replies with guards 0 and a Live roster scope, so the data still loads. The Depth Log text isn't exposed by any op.",
+ "steps": [
+  {
+   "op": "residents",
+   "expect": {
+    "guards": 0,
+    "scope": {
+     "has": "Live roster"
+    }
+   }
+  }
+ ]
+}

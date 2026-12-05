@@ -88,10 +88,14 @@ pub(crate) fn world_key(cfg: &WorldSampleConfig) -> u64 {
 pub fn preparing(cfg: &WorldSampleConfig, entry: &geo::Entry) -> WorldLoadReport {
     let drift = entry.progress.drift_frames();
     let mut stages = solve_rows(cfg, entry, &drift);
-    stages.push(row("spawn-chunks", "Spawn terrain", StageState::Queued));
+    // After the solve the loader waits only on the spawn-area warm-up (world::spawn::warm_ready),
+    // which can take a while on a new world: show it running so the screen does not look stuck.
+    let spawn_state = if entry.ready() { StageState::Running } else { StageState::Queued };
+    stages.push(row("spawn-chunks", "Spawn terrain", spawn_state));
     WorldLoadReport {
         world_key: world_key(cfg), seed: cfg.seed, stages,
         map: entry.progress.solve_atlas().map_or(GlobeMap::Empty, GlobeMap::PlanetSolve),
+        atlas: None,
         drift, planet: true, face_km: 0.0, spawn: None, pose: None, regional: None, ready: false,
     }
 }
@@ -167,6 +171,7 @@ pub fn build(i: &Inputs) -> WorldLoadReport {
     let planet = cfg.is_planet();
     let face_km = if solving.is_some() { (geo::face_edge_m(&cfg) / 1000.0) as f32 } else { 0.0 };
     let atlas = solving.as_ref().and_then(|e| e.progress.solve_atlas());
+    let solve_atlas = atlas.clone();
     let survey_ready = atlas.is_none() || (i.spawn_ready && far_done);
     let planet_survey = (planet && solved && survey_ready).then(|| sphere::request(cfg, center)).flatten();
     let map = match &solving {
@@ -212,5 +217,5 @@ pub fn build(i: &Inputs) -> WorldLoadReport {
             crate::egui_ui::world_loader::regional::View { origin, map, populations }
         })
     }).flatten();
-    WorldLoadReport { world_key, seed: cfg.seed, stages, map, drift, planet, face_km, spawn, pose: None, regional, ready: i.ready }
+    WorldLoadReport { world_key, seed: cfg.seed, stages, map, atlas: solve_atlas, drift, planet, face_km, spawn, pose: None, regional, ready: i.ready }
 }

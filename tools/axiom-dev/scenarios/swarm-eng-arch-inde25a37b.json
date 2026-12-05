@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inde25a37b",
+ "parity": [
+  "ENG-ARCH-INDE25A37B"
+ ],
+ "note": "Machine reload refuses rows naming resource numbers past RESOURCE_COUNT (recipe/accepts/upgrade_cost); old table kept. Compile only; owner measures rate edit->changed true and bad index refused; not m",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "machines",
+   "revert": true,
+   "expect": {
+    "name": "machines",
+    "attempt_cap": 128,
+    "reloadable": {
+     "has": "machines"
+    }
+   }
+  }
+ ]
+}

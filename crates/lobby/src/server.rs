@@ -3,6 +3,9 @@
 //! the game's frames are ordered and reliable, so a dropped frame would corrupt the session.
 
 use crate::directory::{Directory, Limits, RegisterError};
+pub use engine_net::lobby::policy::{
+    BROWSES_PER_SECOND, BrowseBudget, EndpointPolicy, IDLE_TIMEOUT, PROBE_TIMEOUT, idle_expired,
+};
 use engine_net::lobby::wire::{self, Entry, HostInfo, Message, PROTOCOL, Query};
 use std::{
     collections::HashMap,
@@ -18,42 +21,23 @@ use std::{
 };
 
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const OUTBOX: usize = 256;
-/// Browse requests per connection per second. A browse is a full pass over the directory.
-const BROWSES_PER_SECOND: u32 = 8;
 /// Twice the host session's own per-peer budget, so only a flood trips it.
 const PEER_MESSAGES_PER_SECOND: u32 = 240;
-
-/// Fixed one-second window. Simple, and enough to stop a single connection from flooding queries.
-struct BrowseBudget {
-    window_start: Instant,
-    used: u32,
-}
-
-impl BrowseBudget {
-    fn new(now: Instant) -> Self {
-        Self { window_start: now, used: 0 }
-    }
-
-    fn allow(&mut self, now: Instant) -> bool {
-        if now.duration_since(self.window_start) >= Duration::from_secs(1) {
-            self.window_start = now;
-            self.used = 0;
-        }
-        if self.used >= BROWSES_PER_SECOND {
-            return false;
-        }
-        self.used += 1;
-        true
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub limits: Limits,
     pub max_connections: usize,
+}
+
+fn resolve_endpoint(policy: EndpointPolicy, addr: std::net::SocketAddr, timeout: Duration) -> Option<Endpoint> {
+    match policy {
+        EndpointPolicy::Trust => Some(Endpoint::Address(addr)),
+        EndpointPolicy::RelayOnly => None,
+        EndpointPolicy::Probe => TcpStream::connect_timeout(&addr, timeout).ok().map(|_| Endpoint::Address(addr)),
+    }
 }
 
 struct Route {
@@ -90,8 +74,12 @@ struct Registry {
 pub struct Lobby {
     registry: Mutex<Registry>,
     connections: AtomicUsize,
+    per_address: Mutex<HashMap<IpAddr, usize>>,
     max_connections: usize,
 }
+
+/// Open connections allowed per non-loopback address.
+const MAX_CONNECTIONS_PER_ADDRESS: usize = 8;
 
 impl Lobby {
     pub fn new(config: Config) -> Arc<Self> {
@@ -102,6 +90,7 @@ impl Lobby {
                 failures: HashMap::new(),
             }),
             connections: AtomicUsize::new(0),
+            per_address: Mutex::new(HashMap::new()),
             max_connections: config.max_connections,
         })
     }
@@ -156,10 +145,23 @@ impl Lobby {
                 refuse_and_close(stream, "lobby is busy");
                 continue;
             }
+            let ip = stream.peer_addr().ok().map(|a| a.ip());
+            if let Some(ip) = ip.filter(|ip| !ip.is_loopback()) {
+                let mut open = self.per_address.lock().unwrap_or_else(PoisonError::into_inner);
+                let count = open.entry(ip).or_insert(0);
+                if *count >= MAX_CONNECTIONS_PER_ADDRESS {
+                    drop(open);
+                    self.connections.fetch_sub(1, Ordering::AcqRel);
+                    refuse_and_close(stream, "too many connections from this address");
+                    continue;
+                }
+                *count += 1;
+            }
+            let counted = ip.filter(|ip| !ip.is_loopback());
             let lobby = Arc::clone(self);
             thread::spawn(move || {
                 // Released on unwind too, so a panicking handler cannot leak a slot.
-                let _slot = Slot(&lobby);
+                let _slot = Slot(&lobby, counted);
                 let _ = handle(&lobby, stream);
             });
         }
@@ -167,11 +169,20 @@ impl Lobby {
     }
 }
 
-struct Slot<'a>(&'a Lobby);
+struct Slot<'a>(&'a Lobby, Option<IpAddr>);
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
         self.0.connections.fetch_sub(1, Ordering::AcqRel);
+        if let Some(ip) = self.1 {
+            let mut open = self.0.per_address.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(count) = open.get_mut(&ip) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    open.remove(&ip);
+                }
+            }
+        }
     }
 }
 
@@ -215,12 +226,22 @@ fn handle(lobby: &Lobby, stream: TcpStream) -> io::Result<()> {
     let _ = outbox.send(Message::Ready { protocol: PROTOCOL });
     reader.get_ref().set_read_timeout(Some(IDLE_TIMEOUT))?;
     let mut budget = BrowseBudget::new(Instant::now());
+    let mut last_useful = Instant::now();
     loop {
         let Ok(message) = wire::read_message(&mut reader) else { return Ok(()) };
+        let previous_useful = last_useful;
+        if !matches!(message, Message::Ping) {
+            last_useful = Instant::now();
+        }
         match message {
             Message::Browse(query) => {
                 if !budget.allow(Instant::now()) {
                     let _ = outbox.send(Message::Refused { reason: "slow down".into() });
+                    // Refused browses are not useful work: restore the idle clock.
+                    last_useful = previous_useful;
+                    if idle_expired(Instant::now().duration_since(last_useful)) {
+                        return Ok(());
+                    }
                     continue;
                 }
                 let (total, entries) = lobby.browse(&query);
@@ -228,13 +249,19 @@ fn handle(lobby: &Lobby, stream: TcpStream) -> io::Result<()> {
             }
             Message::Host(info) => return host_session(lobby, &outbox, &mut reader, owner, info, None),
             Message::HostDirect { info, port } =>
-                return host_session(lobby, &outbox, &mut reader, owner, info, Some(Endpoint::Address(std::net::SocketAddr::new(owner, port)))),
+                return host_session(lobby, &outbox, &mut reader, owner, info,
+                    resolve_endpoint(EndpointPolicy::from_env(), std::net::SocketAddr::new(owner, port), PROBE_TIMEOUT)),
             Message::HostSteam { info, identity } =>
                 return host_session(lobby, &outbox, &mut reader, owner, info, Some(Endpoint::Steam(identity))),
             Message::Join { code, version, digest } => {
                 return client_session(lobby, &outbox, &mut reader, owner, &code, version, digest);
             }
-            Message::Ping => {}
+            Message::Ping => {
+                // Pings alone must not keep an idle connection open past the idle window.
+                if idle_expired(Instant::now().duration_since(last_useful)) {
+                    return Ok(());
+                }
+            }
             _ => {
                 let _ = outbox.send(Message::Refused { reason: "unexpected message".into() });
                 return Ok(());

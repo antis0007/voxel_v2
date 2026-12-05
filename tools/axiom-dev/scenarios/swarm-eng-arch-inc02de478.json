@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inc02de478",
+ "parity": [
+  "ENG-ARCH-INC02DE478"
+ ],
+ "note": "golden_probe reads the golden digest pin file: pin_rows is at least 0 and generator is at least 1.",
+ "steps": [
+  {
+   "op": "golden_probe",
+   "expect": {
+    "pin_rows": {
+     "ge": 0
+    },
+    "generator": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

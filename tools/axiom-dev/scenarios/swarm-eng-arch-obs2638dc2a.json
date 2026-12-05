@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs2638dc2a",
+ "parity": [
+  "ENG-ARCH-OBS2638DC2A"
+ ],
+ "note": "Op viewmodel_observe {} -> move_clip_enabled, move_pose_present, move_pose_offset, move_pose_pitch. Tree red on foreign engine_civ import (engine.rs:2588). Not measured.",
+ "steps": [
+  {
+   "op": "viewmodel_observe",
+   "expect": {
+    "move_clip_enabled": false,
+    "move_pose_present": false
+   }
+  }
+ ]
+}

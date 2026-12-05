@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in51ce844d",
+ "parity": [
+  "ENG-ARCH-IN51CE844D"
+ ],
+ "note": "dam_break_probe reply adds p10_us and iqr_us. Compiles; NOT measured. Owner: p95 vs 3.5ms on Iris Xe, same digest on repeat.",
+ "steps": [
+  {
+   "op": "dam_break_probe",
+   "steps": 20,
+   "warmup": 2,
+   "expect": {
+    "repeat_same": true,
+    "samples": 20,
+    "iqr_us": {
+     "ge": 0
+    },
+    "p10_us": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

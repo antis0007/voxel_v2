@@ -11,6 +11,45 @@ pub(super) fn kind(site: u32) -> u32 {
         _ => 0,
     }
 }
+#[derive(serde::Deserialize)]
+struct PhaseRow {
+    phase: String,
+    need_engaged: Option<bool>,
+    need_lit: Option<bool>,
+    need_sealed: Option<bool>,
+    actions: Vec<String>,
+    #[serde(default)]
+    need_tokens: Option<u32>,
+}
+#[derive(serde::Deserialize)]
+struct GateRow {
+    kind_name: String,
+    tokens_required: u32,
+}
+/// True when the arena `kind_name` has no gate row or `tokens` meets it
+/// (assets/boss_gates.ron). Callers pass the token count only when the
+/// `boss_token_gate` rule is on.
+pub fn gate_open(kind_name: &str, tokens: u32) -> bool {
+    let rows: Vec<GateRow> = ron::from_str(include_str!("../../../../../assets/boss_token_gates.ron")).unwrap_or_default();
+    rows.iter().all(|g| g.kind_name != kind_name || tokens >= g.tokens_required)
+}
+/// Phase name and available actions for the given arena state (first
+/// matching row of assets/boss_phases.ron). Ineligible state yields none.
+/// `tokens` is the collected victory token count (`u32::MAX` = gate off).
+pub fn phase_actions(lit: bool, sealed: bool, engaged: bool, tokens: u32) -> (String, Vec<String>) {
+    let rows: Vec<PhaseRow> = ron::from_str(include_str!("../../../../../assets/boss_phases.ron")).unwrap_or_default();
+    let ok = |need: Option<bool>, v: bool| need.is_none_or(|n| n == v);
+    for r in rows {
+        if ok(r.need_engaged, engaged)
+            && ok(r.need_lit, lit)
+            && ok(r.need_sealed, sealed)
+            && r.need_tokens.is_none_or(|n| tokens >= n)
+        {
+            return (r.phase, r.actions);
+        }
+    }
+    (String::new(), Vec::new())
+}
 pub fn name(kind: u32) -> &'static str {
     match kind {
         matron::KIND => "The Orchard Matron",

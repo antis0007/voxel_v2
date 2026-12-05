@@ -27,9 +27,15 @@ fn block_by_name(name: &str) -> Option<BlockId> {
     ALL_BLOCK_IDS.iter().copied().find(|b| block_name(*b) == name)
 }
 
-pub fn encode(bp: &Blueprint) -> Vec<u8> {
+pub fn try_encode(bp: &Blueprint) -> Result<Vec<u8>> {
     engine_voxel::blueprint_format::encode(bp.size().to_array().map(|n| n as u16), bp.cells())
-        .expect("Blueprint guarantees valid dimensions")
+        .ok_or_else(|| anyhow::anyhow!("Blueprint Dimensions Invalid"))
+}
+
+/// Infallible wrapper: invalid dimensions (not expected) yield an empty file
+/// that `decode` rejects.
+pub fn encode(bp: &Blueprint) -> Vec<u8> {
+    try_encode(bp).unwrap_or_default()
 }
 
 struct Reader<'a> {

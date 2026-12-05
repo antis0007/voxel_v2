@@ -1,0 +1,38 @@
+{
+ "id": "swarm-a14-028",
+ "parity": [
+  "A14-028"
+ ],
+ "note": "compact_process load step blocks (no advance, stock kept) when input_ready false, advances when true. Cannot reach the inventory check itself.",
+ "steps": [
+  {
+   "op": "sequence",
+   "id": "compact_process",
+   "progress": 0,
+   "stock": 1,
+   "input_ready": false,
+   "output_room": true,
+   "powered": true,
+   "expect": {
+    "id": "compact_process",
+    "step_condition": "input_ready",
+    "progress": 0,
+    "advanced": false,
+    "stock": 1
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "compact_process",
+   "progress": 0,
+   "stock": 1,
+   "input_ready": true,
+   "output_room": true,
+   "powered": true,
+   "expect": {
+    "advanced": true,
+    "progress": 1
+   }
+  }
+ ]
+}

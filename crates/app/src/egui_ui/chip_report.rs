@@ -128,7 +128,7 @@ pub(super) fn revisions(ui: &mut egui::Ui, ed: &mut Editor, library: &engine_chi
     let valid = ed.compiled.as_ref().is_some_and(Compiled::ok) && ed.pending.is_none() && !ed.unsynced;
     ui.add_enabled_ui(valid, |ui| {
         if ui.button("Release Revision").clicked() {
-            *action = UiAction::Chip(Action::Release { project, design: ed.design.clone(), generation: ed.generation });
+            *action = UiAction::chip(Action::Release { project, design: ed.design.clone(), generation: ed.generation });
             ed.pending = Some(ed.generation + 1);
         }
     });
@@ -159,7 +159,7 @@ pub(super) fn revisions(ui: &mut egui::Ui, ed: &mut Editor, library: &engine_chi
             let tip = bill.iter().map(|(s, n)| format!("{n} × {}", s.name())).collect::<Vec<_>>().join("\n");
             let r = ui.add_enabled(bench, egui::Button::new("Trial Lot").small()).on_hover_text(tip);
             if r.clicked() {
-                *action = UiAction::Chip(Action::Prototype(rev.id));
+                *action = UiAction::chip(Action::Prototype(rev.id));
             }
             ui.end_row();
         }

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in5848f0d9",
+ "parity": [
+  "ENG-ARCH-IN5848F0D9"
+ ],
+ "note": "planet_terrain_probe with explicit seed (self-built Planet config) and undercut_ab; checks the A/B reply is present and applies.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "x": 0,
+   "z": 0,
+   "undercut_ab": true,
+   "expect": {
+    "undercut_ab.applies": true
+   }
+  }
+ ]
+}

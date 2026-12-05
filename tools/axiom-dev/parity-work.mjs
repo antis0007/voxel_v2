@@ -54,7 +54,11 @@ export function parityWorkStatus(id, lane = agentLane()) {
   if (active?.id === id) return copy(active);
   const file = recordFile(id);
   if (!existsSync(file)) return { id, phase: "Idle" };
-  const result = JSON.parse(readFileSync(file, "utf8"));
+  // One damaged record (a crash or a full disk can leave a file of blanks) must not take the whole
+  // status call down with it: report it as its own state and keep the file for inspection.
+  let result;
+  try { result = JSON.parse(readFileSync(file, "utf8")); }
+  catch (error) { return { id, phase: "Record unreadable", message: "Parity record is damaged and was kept: " + path.basename(file) + " (" + error.message.slice(0, 60) + ")", unreadable: true }; }
   if (!result.running) return result;
   if (result.phase === "Queued") return { ...result, stop: existsSync(stopFile(result)) };
   const owner = lane?.id === result.lease ? lane : legacyLane();
@@ -210,6 +214,18 @@ async function currentReceipt(row, revisions, snapshotChecks) {
   }
 }
 
+// An automatic refresh proves one source revision and needs an isolated engine build (7-25 minutes). While
+// another writer keeps landing edits, every build finished on a tree that had already moved and the scheduler
+// started the next one: 2026-11-28 ran 13 builds in 3.5 hours, the last 7 without one receipt, 17 GB of run
+// folders. Start only after the checked inputs have been still for QUIET_MS. Requested (non-automatic) work is
+// not held back.
+const QUIET_MS = 10 * 60_000;
+let settling = { revision: "", since: 0 };
+function sourceSettled(revision) {
+  if (settling.revision !== revision) settling = { revision, since: Date.now() };
+  return Date.now() - settling.since >= QUIET_MS;
+}
+
 async function queueVerificationGap(ledger, registered, { only, nativeOnly, shouldStart }) {
   let sourceRevision;
   const attempts = nativeOnly ? 0 : 3;
@@ -220,6 +236,7 @@ async function queueVerificationGap(ledger, registered, { only, nativeOnly, shou
     if (previous.running || previous.stop || previous.phase === "Stopped" || (previous.retryAt ?? 0) > Date.now()) continue;
     if (await currentReceipt(row, ledger.planningRevisions, snapshotChecks)) continue;
     sourceRevision ??= await sharedSourceRevision(nativeCheckInput);
+    if (!sourceSettled(sourceRevision)) return false;
     const sameInputs = previous.automatic && previous.refreshKey === sourceRevision;
     if (sameInputs && !previous.retryable && previous.attempts >= attempts && !previous.receipt) continue;
     if (!shouldStart() || agentLane()) return false;

@@ -1,0 +1,66 @@
+{
+ "id": "swarm-eng-phy-01",
+ "parity": [
+  "ENG-PHY-01"
+ ],
+ "note": "rigid_probe spawns a 2-cell debris body, then respawns overlapping cells; checks body count/cells (add_debris overlap check via incoming-cell set).",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "count": 0
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "spawn": {
+    "cells": [
+     [
+      0,
+      80,
+      0
+     ],
+     [
+      1,
+      80,
+      0
+     ]
+    ],
+    "velocity": [
+     0,
+     0,
+     0
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "bodies.0.cells": 2
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "spawn": {
+    "cells": [
+     [
+      0,
+      80,
+      0
+     ],
+     [
+      1,
+      80,
+      0
+     ]
+    ],
+    "velocity": [
+     0,
+     0,
+     0
+    ]
+   },
+   "expect": {
+    "count": 1
+   }
+  }
+ ]
+}

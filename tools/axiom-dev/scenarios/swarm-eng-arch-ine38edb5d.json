@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-ine38edb5d",
+ "parity": [
+  "ENG-ARCH-INE38EDB5D"
+ ],
+ "note": "Near-lane eighths (default 6 = old rule) and radius (48) statics, prefs, served counters, water_probe fields. Compiles; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "near_lane_eighths": 9,
+   "near_radius_m": 100,
+   "expect": {
+    "near_lane_eighths": 7,
+    "near_radius_m": 64
+   }
+  },
+  {
+   "op": "water_probe",
+   "near_lane_eighths": 6,
+   "near_radius_m": 48,
+   "expect": {
+    "near_lane_eighths": 6,
+    "near_radius_m": 48,
+    "near_served": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

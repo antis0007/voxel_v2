@@ -1,0 +1,26 @@
+{
+ "id": "swarm-mp20-08",
+ "parity": [
+  "MP20-08"
+ ],
+ "note": "MiningDrill in rail-work mode 3 with no block stock reports 'Needs track stock' (assumes automation system is on by default).",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "MiningDrill",
+   "set": {
+    "energy": 5000,
+    "mode": 3
+   },
+   "ticks": 600,
+   "expect": {
+    "end.status": "Needs track stock"
+   }
+  }
+ ]
+}

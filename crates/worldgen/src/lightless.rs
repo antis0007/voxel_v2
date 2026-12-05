@@ -23,12 +23,29 @@ pub const DECKS: [f32; 3] = [0.0, 46.0, 94.0];
 /// Arrival chamber around the generated return shaft at the origin.
 const CHAMBER_R: f32 = 9.0;
 const CHAMBER_H: f32 = 5.5;
+/// Fresh Lightless saves get a walkable gallery out of the arrival chamber.
+pub const ARRIVAL_GALLERY_GENERATOR: u32 = 401;
+
+pub fn has_arrival_gallery(version: u32) -> bool {
+    matches!(version, 400 | ARRIVAL_GALLERY_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR)
+}
 
 const CAVE: u32 = 0x4c49_4748;
 const CHASM: u32 = 0x4348_4153;
 const VEIN: u32 = 0x5645_494e;
 const FOXFIRE: u32 = 0x464f_5846;
 const PILLAR: u32 = 0x5049_4c4c;
+
+/// The nave is taller than the near-player cave band at quarter-metre scale.
+pub fn nave_bounds(cfg: &WorldSampleConfig, lo: (i32,i32), hi: (i32,i32)) -> Option<(i32,i32)> {
+    if cfg.world_type.realm()!=Some(engine_voxel::RealmKind::Lightless)
+        || cfg.generator_version!=engine_voxel::ROMANTIC_REALMS_GENERATOR { return None; }
+    let vm=cfg.voxel_meters();
+    let min=glam::Vec2::new(lo.0 as f32,lo.1 as f32)*vm;
+    let max=glam::Vec2::new((hi.0+1) as f32,(hi.1+1) as f32)*vm;
+    (min.x<=160.0 && max.x>=28.0 && min.y<=36.0 && max.y>=-36.0)
+        .then(|| (cfg.blocks_for_height(-38.0),cfg.blocks_for_height(88.0)))
+}
 
 pub fn column(cfg: &WorldSampleConfig, _x: i32, _z: i32) -> ColumnSample {
     ColumnSample {
@@ -215,6 +232,71 @@ fn camp_block(seed: u32, m: Vec3) -> Option<BlockId> {
     Some(BlockId::Air)
 }
 
+fn arrival_gallery(p: IVec3, m: Vec3, scale: f32) -> Option<BlockId> {
+    if !(8.0..35.0).contains(&m.x) || !(-1.0..6.0).contains(&m.y) {
+        return None;
+    }
+    let hall = m.x < 26.0 && m.z.abs() < 1.8 && m.y < 3.5;
+    let room_radius = ((m.x - 27.0) / 8.0).powi(2) + (m.z / 6.0).powi(2);
+    if !hall && (room_radius >= 1.0 || m.y >= 4.5 + 1.5 * (1.0 - room_radius)) {
+        return None;
+    }
+    if m.y < 0.0 {
+        let waymark = m.y >= -scale && m.x.rem_euclid(5.0) < 1.0 && m.z.abs() < 0.6;
+        return Some(if waymark { BlockId::FoxfireMoss } else { BlockId::LightlessStone });
+    }
+    let cache = (Vec3::new(31.5, 0.0, 0.5) / scale).floor().as_ivec3();
+    Some(if p == cache { BlockId::SurveyCache } else { BlockId::Air })
+}
+
+/// Find a walkable opening in the natural cave field along the arrival gallery.
+/// The vertical search is bounded, and each terrain worker remembers the result.
+pub fn gallery_exit(seed: u32) -> Option<Vec3> {
+    thread_local! {
+        static EXIT: std::cell::Cell<Option<(u32, Option<Vec3>)>> = const { std::cell::Cell::new(None) };
+    }
+    EXIT.with(|cache| {
+        if let Some((_, exit)) = cache.get().filter(|(cached, _)| *cached == seed) {
+            return exit;
+        }
+        let exit = (36..=132).step_by(4).find_map(|x| {
+            [0_i32, 4, -4, 8, -8, 12, -12, 16, -16, 24, -24].into_iter()
+                .filter(|z| z.abs() as f32 <= (x - 32) as f32 * 0.38)
+                .find_map(|z| {
+                    (0..=48).map(|i| if i % 2 == 0 { i / 2 } else { -(i + 1) / 2 })
+                        .find(|&y: &i32| y.abs() <= (x - 32) * 3 / 4 && (0..=3).all(|dx| {
+                            let p = Vec3::new((x + dx) as f32 + 0.5, y as f32, z as f32 + 0.5);
+                            !open(seed, p - Vec3::Y * 0.5)
+                                && open(seed, p + Vec3::Y * 0.5)
+                                && open(seed, p + Vec3::Y * 1.5)
+                        }))
+                        .map(|y| Vec3::new(x as f32, y as f32, z as f32 + 0.5))
+                })
+        });
+        cache.set(Some((seed, exit)));
+        exit
+    })
+}
+
+fn gallery_extension(seed: u32, m: Vec3, scale: f32) -> Option<BlockId> {
+    if !(32.0..136.0).contains(&m.x) || m.z.abs() >= 27.0 || !(-25.0..29.0).contains(&m.y) {
+        return None;
+    }
+    let end = gallery_exit(seed).unwrap_or(Vec3::new(58.0, 0.0, 0.5));
+    if m.x >= end.x + 3.0 { return None; }
+    let t = ((m.x - 32.0) / (end.x - 32.0)).clamp(0.0, 1.0);
+    let lateral = m.z - (0.5 + (end.z - 0.5) * t);
+    let floor = (end.y * t).round();
+    if lateral.abs() >= 2.0 || !(-1.0..4.0).contains(&(m.y - floor)) { return None; }
+    Some(if m.y >= floor {
+        BlockId::Air
+    } else if m.y >= floor - scale && m.x.rem_euclid(5.0) < 1.0 && lateral.abs() < 0.6 {
+        BlockId::FoxfireMoss
+    } else {
+        BlockId::LightlessStone
+    })
+}
+
 pub fn block(cfg: &WorldSampleConfig, p: IVec3) -> BlockId {
     let vm = cfg.voxel_meters();
     let m = (p.as_vec3() + Vec3::splat(0.5)) * vm;
@@ -227,8 +309,21 @@ pub fn block(cfg: &WorldSampleConfig, p: IVec3) -> BlockId {
     if shaft_at(m) {
         return BlockId::LightlessShaft;
     }
+    if cfg.generator_version == engine_voxel::ROMANTIC_REALMS_GENERATOR {
+        if let Some(b) = camp_block(cfg.seed, m) { return b; }
+        if let Some(b) = cathedral(m, cfg.seed) { return b; }
+    }
+    if has_arrival_gallery(cfg.generator_version)
+        && let Some(block) = arrival_gallery(p, m, vm).or_else(|| {
+            (matches!(cfg.generator_version, ARRIVAL_GALLERY_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR))
+                .then(|| gallery_extension(cfg.seed, m, vm)).flatten()
+        })
+    {
+        return block;
+    }
     let seed = cfg.seed;
-    if let Some(b) = camp_block(seed, m) {
+    if cfg.generator_version != engine_voxel::ROMANTIC_REALMS_GENERATOR
+        && let Some(b) = camp_block(seed, m) {
         return b;
     }
     if open(seed, m) {
@@ -245,6 +340,48 @@ pub fn block(cfg: &WorldSampleConfig, p: IVec3) -> BlockId {
         }
     }
     ore(seed, m).unwrap_or(BlockId::LightlessStone)
+}
+
+/// An excavated nave opens off the arrival gallery, above a natural abyss.
+/// Foxfire and occasional lamps guide the route through the mineral gloom.
+fn cathedral(m: Vec3, seed: u32) -> Option<BlockId> {
+    if !(28.0..160.0).contains(&m.x) || m.z.abs() > 36.0 || !(-38.0..87.0).contains(&m.y) { return None; }
+    let q = Vec3::new(m.x-92.0,m.y,m.z);
+    let roof = 76.0 - 18.0*(q.z/36.0).powi(2)
+        + 5.0*value_noise2(m.x/24.0,m.z/24.0,seed^CAVE);
+    if q.y > roof { return None; }
+    let edge = (1.0 - (q.x/66.0).powi(4)).max(0.0);
+    if q.z.abs() > 6.0 + 30.0*edge { return None; }
+    let palette = crate::romantic::Palette {
+        stone: BlockId::LightlessStone, shaft: BlockId::Basalt,
+        trim: BlockId::WeatheredBricks, floor: BlockId::LightlessStone,
+    };
+    // Continuous footway connects to the old arrival gallery at zero height.
+    let central = q.z.abs() < 4.0;
+    let side = (q.z.abs()-25.0).abs() < 6.0;
+    if (-2.0..0.0).contains(&q.y) && (central || side) {
+        let guide = central && q.z.abs() > 2.8 && m.x.rem_euclid(8.0)<1.0 && q.y > -1.0;
+        return Some(if guide { BlockId::FoxfireMoss } else { palette.floor });
+    }
+    if (44.0..46.0).contains(&q.y) && side { return Some(palette.floor); }
+    if q.y < -2.0 && (central || side) && m.x.rem_euclid(16.0)<3.0 { return Some(palette.stone); }
+    for deck in [0.0,46.0] {
+        let h = if deck==0.0 { 40.0 } else { 22.0 };
+        let lamp = (m.x + 4.0).rem_euclid(24.0) < 1.0
+            && ((deck==0.0 && (q.z.abs()-3.0).abs()<0.6) || (q.z.abs()-27.0).abs()<0.6);
+        if lamp && (deck..deck+3.0).contains(&q.y) {
+            return Some(if q.y>=deck+2.0 { BlockId::Torch } else { BlockId::WeatheredBricks });
+        }
+        if let Some(b) = crate::romantic::arcade(Vec3::new(q.x,q.y-deck,q.z.abs()-19.0),62.0,h,16.0,palette) {
+            return Some(b);
+        }
+        if (q.z.abs()-24.0).abs()<0.8 && (m.x+8.0).rem_euclid(32.0)<1.0 && (deck..deck+1.0).contains(&q.y) {
+            return Some(BlockId::Crystal);
+        }
+    }
+    // Pendant mineral ribs remain geological, separate from the paired orders.
+    if q.y > roof-5.0 && q.z.abs()>12.0 && m.x.rem_euclid(12.0)<2.0 { return Some(BlockId::LightlessStone); }
+    Some(BlockId::Air)
 }
 
 #[cfg(test)]

@@ -1,10 +1,11 @@
 //! Title menu: the wordmark and one list of actions over the vista.
 //!
-//! Vanilla register (UI_RULES): a name, one plain line saying what the game
-//! holds (owner request 2026-11-14), and a short stack of equal rows. No icons, no cards. The default action
-//! carries a pixel caret so Enter's target is visible; every other row shows it only while hovered or
-//! focused. Rows are plain text with a hard pixel shadow until the pointer
-//! reaches them, then a strip of panel glass eases in behind the label.
+//! Vanilla register (UI_RULES): a name, a pixel rule under it, and a short
+//! stack of rows. No tagline, no icons, no cards. The wordmark is a two-tone
+//! pixel face with an outline and stepped extrusion (block-game logo weight);
+//! rows are bare pixel text (Noita) until hovered, when an accent strip fades
+//! in from the left and the label slides along it (Hades). The default action
+//! carries a pixel caret so Enter's target is visible.
 use egui::{Rect, RichText, vec2};
 
 #[derive(Default)]
@@ -37,12 +38,13 @@ const LIST_WIDTH: f32 = 300.0;
 const WORDMARK_SIZE: f32 = 76.0;
 /// Labels start after the caret gutter; notes under the list align with them.
 const LABEL_INSET: f32 = 26.0;
-/// Space between the wordmark and the first row, and before the utility rows.
-const TITLE_GAP: f32 = 30.0;
+/// Space between the rule and the first row, and before the utility rows.
+const TITLE_GAP: f32 = 22.0;
 const GROUP_GAP: f32 = 18.0;
-/// One plain line under the wordmark: what the game contains.
-const TAGLINE: &str = "One world, from valley to orbit";
-const TAGLINE_HEIGHT: f32 = 26.0;
+/// Pixel rule under the wordmark.
+const RULE_HEIGHT: f32 = 22.0;
+/// How far a hovered label slides right.
+const SLIDE: f32 = 6.0;
 /// Extra row height for a quiet second line under a label.
 const NOTE_HEIGHT: f32 = 16.0;
 
@@ -71,12 +73,16 @@ pub(super) fn draw(
             }
 
             // Each row: label, world name beside it, a quiet second line, weight, intent.
+            let continue_note: String;
             let mut rows: Vec<(&str, Option<&str>, Option<&str>, Weight, Intent)> = Vec::new();
             match recent {
                 Some((world, summary)) => {
-                    // The world type and age under Continue: a player with several
-                    // test worlds needs to know which one Enter resumes.
-                    rows.push(("Continue", Some(world), Some(summary), Weight::Primary, Intent::Continue));
+                    // One quiet line under Continue: which world Enter resumes and
+                    // when it was saved. Default names already lead with the world
+                    // type, so the summary's type would repeat it.
+                    let age = summary.rsplit(" · ").next().unwrap_or(summary);
+                    continue_note = format!("{world} · {age}");
+                    rows.push(("Continue", None, Some(continue_note.as_str()), Weight::Primary, Intent::Continue));
                     rows.push(("Worlds", None, None, Weight::Secondary, Intent::Load));
                     rows.push(("New World", None, None, Weight::Secondary, Intent::New));
                 }
@@ -87,7 +93,7 @@ pub(super) fn draw(
             }
             rows.push(("Multiplayer", None, None, Weight::Secondary, Intent::Online));
             let list: f32 = rows.iter().map(|r| r.3.height() + if r.2.is_some() { NOTE_HEIGHT } else { 0.0 }).sum();
-            let stack_height = WORDMARK_SIZE + TAGLINE_HEIGHT + TITLE_GAP + list + GROUP_GAP
+            let stack_height = WORDMARK_SIZE + RULE_HEIGHT + TITLE_GAP + list + GROUP_GAP
                 + 2.0 * Weight::Quiet.height()
                 + if busy { 26.0 } else { 0.0 }
                 + if status.is_some() { 40.0 } else { 0.0 };
@@ -103,7 +109,7 @@ pub(super) fn draw(
                         ui.set_width(column_width);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         wordmark(ui, column_width, &palette);
-                        tagline(ui, column_width, &palette);
+                        rule(ui, width, &palette);
                         ui.add_space(TITLE_GAP);
                         for (label, detail, note, weight, intent) in rows {
                             let response = action(ui, width, label, detail, note, weight, !busy);
@@ -167,37 +173,64 @@ fn wordmark(ui: &mut egui::Ui, width: f32, palette: &super::themes::Palette) {
         galley = layout(ui, fitted, &mut font);
     }
     let step = (galley.size().y / 40.0).round().max(1.0);
-    // The extrusion is part of the mark, so the row makes room for it.
-    let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 3.0 * step), egui::Sense::hover());
-    // Weight without a mark: a three-step pixel extrusion in a dark accent tone
-    // under the letters, then the long drop shadow beyond it. The plain heading
-    // face at menu-row colour read as a placeholder beside the rows.
-    let shadow = egui::Color32::from_black_alpha(190);
+    // Outline and extrusion are part of the mark, so the row makes room for them.
+    let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 6.0 * step), egui::Sense::hover());
+    let origin = r.min + vec2(step, step);
+    let p = ui.painter();
     let a = palette.accent;
+    let ink = egui::Color32::from_rgb(a.r() / 7, a.g() / 7, a.b() / 8);
     let depth = egui::Color32::from_rgb(a.r() / 3, a.g() / 3, a.b() / 3);
-    ui.painter().galley_with_override_text_color(r.min + vec2(3.0, 4.0) * step + vec2(1.0, 1.0), galley.clone(), shadow);
-    for i in (1..=3).rev() {
-        ui.painter().galley_with_override_text_color(r.min + vec2(i as f32, i as f32) * step, galley.clone(), depth);
+    let deep = egui::Color32::from_rgb(a.r() / 5, a.g() / 5, a.b() / 5);
+    let around = [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)];
+    // Soft drop shadow, then an outlined four-step extrusion whose last step is
+    // darker, so the letters read as cut blocks rather than a font.
+    p.galley_with_override_text_color(origin + vec2(5.0, 6.0) * step, galley.clone(),
+        egui::Color32::from_black_alpha(150));
+    for i in (1..=4).rev() {
+        let at = origin + vec2(i as f32, i as f32) * step;
+        for o in around {
+            p.galley_with_override_text_color(at + o * step, galley.clone(), ink);
+        }
+        p.galley_with_override_text_color(at, galley.clone(), if i == 4 { deep } else { depth });
     }
-    ui.painter().galley(r.min, galley, palette.text());
+    for o in around {
+        p.galley_with_override_text_color(origin + o * step, galley.clone(), ink);
+    }
+    // Two-tone face: a warm accent-tinted body and a pale lit band over the
+    // upper half of each letter.
+    let body = super::themes::blend(palette.text(), a, 0.38);
+    let lit = super::themes::blend(egui::Color32::from_rgb(0xfa, 0xf6, 0xea), a, 0.10);
+    p.galley_with_override_text_color(origin, galley.clone(), body);
+    let band = Rect::from_min_max(origin - vec2(step, step),
+        egui::pos2(r.right(), (origin.y + galley.size().y * 0.5).round()));
+    p.with_clip_rect(band).galley_with_override_text_color(origin, galley, lit);
 }
 
-
-/// One muted line under the name, cut to the column rather than wrapped.
-fn tagline(ui: &mut egui::Ui, width: f32, palette: &super::themes::Palette) {
-    let font = egui::FontId::proportional(15.0);
-    let (r, _) = ui.allocate_exact_size(vec2(width, TAGLINE_HEIGHT), egui::Sense::hover());
-    let clip = ui.painter().with_clip_rect(r);
-    let mut galley = clip.layout_no_wrap(TAGLINE.to_owned(), font, palette.muted());
-    let room = (width - 6.0).max(40.0);
-    if galley.size().x > room {
-        // Shrink to the column instead of cutting the last word.
-        let fitted = (15.0 * room / galley.size().x).floor().max(10.0);
-        galley = clip.layout_no_wrap(TAGLINE.to_owned(), egui::FontId::proportional(fitted), palette.muted());
+/// Pixel rule under the wordmark: a diamond stud, then an accent line that
+/// fades out across the column in hard steps.
+fn rule(ui: &mut egui::Ui, width: f32, palette: &super::themes::Palette) {
+    let (r, _) = ui.allocate_exact_size(vec2(width, RULE_HEIGHT), egui::Sense::hover());
+    let p = ui.painter();
+    let y = r.center().y.round();
+    let x = r.left() + 4.0;
+    let shadow = egui::Color32::from_black_alpha(160);
+    for (dx, half) in [(0.0, 1.5), (3.0, 4.5), (6.0, 7.5), (9.0, 4.5), (12.0, 1.5)] {
+        let cell = Rect::from_min_max(egui::pos2(x + dx, y - half), egui::pos2(x + dx + 3.0, y + half));
+        p.rect_filled(super::grimoire::snap(cell.translate(vec2(1.0, 1.0))), 0, shadow);
+        p.rect_filled(super::grimoire::snap(cell), 0, palette.accent);
     }
-    let at = egui::pos2(r.left() + 3.0, (r.center().y + 2.0 - galley.size().y * 0.5).round());
-    clip.galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(), egui::Color32::from_black_alpha(170));
-    clip.galley(at, galley, palette.muted());
+    // Eight segments, each dimmer, so the fade stays pixel-hard.
+    let start = x + 20.0;
+    let span = (r.right() - start - 8.0).max(0.0);
+    const SEGMENTS: usize = 8;
+    for k in 0..SEGMENTS {
+        let fade = 1.0 - k as f32 / SEGMENTS as f32;
+        let seg = Rect::from_min_max(
+            egui::pos2(start + span * k as f32 / SEGMENTS as f32, y - 1.0),
+            egui::pos2(start + span * (k + 1) as f32 / SEGMENTS as f32, y + 1.0));
+        p.rect_filled(super::grimoire::snap(seg.translate(vec2(1.0, 1.0))), 0, shadow.gamma_multiply(fade));
+        p.rect_filled(super::grimoire::snap(seg), 0, palette.accent.gamma_multiply(0.85 * fade));
+    }
 }
 
 /// Chunky three-point pixel caret pointing right, centred on `y`.
@@ -223,11 +256,25 @@ fn action(ui: &mut egui::Ui, width: f32, label: &str, detail: Option<&str>, note
     let pressed = enabled && response.is_pointer_button_down_on();
     let p = ui.painter();
     if lift > 0.01 {
-        // One hue of glass behind the hovered row, darkened while pressed.
-        let tint = super::themes::blend(palette.panel, palette.recess, 0.5 * feedback.press);
-        p.rect_filled(r, 0, egui::Color32::from_rgba_unmultiplied(
-            tint.r(), tint.g(), tint.b(), (200.0 * lift) as u8));
-        p.rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), 0,
+        // Accent strip fading out to the right, deeper while pressed, with a
+        // solid 3 px edge on the left.
+        let tint = super::themes::blend(palette.recess, palette.accent, 0.45 - 0.2 * feedback.press);
+        let solid = egui::Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), (210.0 * lift) as u8);
+        let mid_tone = solid.gamma_multiply(0.75);
+        let mut mesh = egui::Mesh::default();
+        let mid = r.left() + r.width() * 0.35;
+        for (x0, x1, c0, c1) in [(r.left(), mid, solid, mid_tone),
+            (mid, r.right(), mid_tone, egui::Color32::TRANSPARENT)] {
+            let base = mesh.vertices.len() as u32;
+            mesh.colored_vertex(egui::pos2(x0, r.top()), c0);
+            mesh.colored_vertex(egui::pos2(x1, r.top()), c1);
+            mesh.colored_vertex(egui::pos2(x1, r.bottom()), c1);
+            mesh.colored_vertex(egui::pos2(x0, r.bottom()), c0);
+            mesh.add_triangle(base, base + 1, base + 2);
+            mesh.add_triangle(base, base + 2, base + 3);
+        }
+        p.add(mesh);
+        p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0,
             palette.accent.gamma_multiply(lift));
     }
     let default_target = weight == Weight::Primary && ui.memory(|m| m.focused().is_none());
@@ -239,11 +286,13 @@ fn action(ui: &mut egui::Ui, width: f32, label: &str, detail: Option<&str>, note
     } else if weight == Weight::Quiet && lift < 0.5 {
         palette.muted()
     } else {
-        palette.text()
+        // Hovered labels warm toward a pale accent.
+        let warm = super::themes::blend(egui::Color32::from_rgb(0xff, 0xf8, 0xe8), palette.accent, 0.25);
+        super::themes::blend(palette.text(), warm, lift)
     };
     let offset = if pressed { 1.0 } else { 0.0 };
     let font = egui::FontId::proportional(weight.size());
-    let at = egui::pos2(r.left() + LABEL_INSET, line.center().y + offset);
+    let at = egui::pos2((r.left() + LABEL_INSET + SLIDE * lift).round(), line.center().y + offset);
     let clip = p.with_clip_rect(Rect::from_min_max(egui::pos2(r.left(), r.top()), r.max - vec2(8.0, 0.0)));
     let galley = clip.layout_no_wrap(label.to_owned(), font, text);
     let top = egui::pos2(at.x, (at.y - galley.size().y * 0.5).round());
@@ -274,7 +323,7 @@ fn action(ui: &mut egui::Ui, width: f32, label: &str, detail: Option<&str>, note
     }
     if let Some(note) = note {
         let galley = clip.layout_no_wrap(note.to_owned(), egui::FontId::proportional(12.0), palette.muted());
-        let at = egui::pos2(r.left() + LABEL_INSET, (line.bottom() - 6.0 + offset).round());
+        let at = egui::pos2((r.left() + LABEL_INSET + SLIDE * lift).round(), (line.bottom() - 6.0 + offset).round());
         if lift < 0.5 {
             clip.galley_with_override_text_color(at + vec2(1.0, 1.0), galley.clone(),
                 egui::Color32::from_black_alpha(170));

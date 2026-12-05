@@ -1,0 +1,45 @@
+{
+ "id": "swarm-a07-02",
+ "parity": [
+  "A07-02"
+ ],
+ "note": "observe op evaluates field_filter_allows: open filter allows all; mobs+players blocked; owner_passes with owner lets all pass.",
+ "steps": [
+  {
+   "op": "observe",
+   "expect": {
+    "field_filter.open": true,
+    "field_filter.allows.mob": true,
+    "field_filter.allows.player": true
+   }
+  },
+  {
+   "op": "observe",
+   "filter": {
+    "mobs": true,
+    "players": true
+   },
+   "owner": false,
+   "expect": {
+    "field_filter.open": false,
+    "field_filter.allows.mob": false,
+    "field_filter.allows.player": false,
+    "field_filter.allows.body": true,
+    "field_filter.allows.projectile": true
+   }
+  },
+  {
+   "op": "observe",
+   "filter": {
+    "mobs": true,
+    "players": true,
+    "owner_passes": true
+   },
+   "owner": true,
+   "expect": {
+    "field_filter.allows.mob": true,
+    "field_filter.allows.player": true
+   }
+  }
+ ]
+}

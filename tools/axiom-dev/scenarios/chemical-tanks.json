@@ -1,0 +1,146 @@
+{
+ "id": "chemical-tanks",
+ "parity": [
+  "L024"
+ ],
+ "note": "Chemical tank modes 4-6 dissolve 64 feedstock into 256 chemical per 20-step batch, one class per tank. A switched-off tank keeps its feedstock. A fed chemical tank and a fed pressure chamber survive the factory save codec (replay decodes and both runs match).",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 4,
+    "input": {
+     "Coal": 128
+    }
+   },
+   "ticks": 120,
+   "expect": {
+    "end.chemical": 512,
+    "end.in.Coal": {
+     "absent": true
+    },
+    "end.status": "Needs feedstock"
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    4,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 5,
+    "input": {
+     "Lumen fibre": 64
+    }
+   },
+   "ticks": 120,
+   "expect": {
+    "end.chemical": 256
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    8,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 6,
+    "input": {
+     "Iron ore": 64
+    }
+   },
+   "ticks": 120,
+   "expect": {
+    "end.chemical": 256
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    12,
+    40,
+    0
+   ],
+   "kind": "GasTank",
+   "set": {
+    "mode": 4,
+    "enabled": false,
+    "input": {
+     "Coal": 64
+    }
+   },
+   "ticks": 120,
+   "expect": {
+    "end.chemical": {
+     "absent": true
+    },
+    "end.in.Coal": 64
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    16,
+    40,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    16,
+    40,
+    0
+   ],
+   "mode": 4,
+   "input": {
+    "Coal": 192
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    20,
+    40,
+    0
+   ],
+   "kind": "GasTank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    20,
+    40,
+    0
+   ],
+   "mode": 7,
+   "input": {
+    "Iron ingots": 4
+   }
+  },
+  {
+   "op": "replay",
+   "ticks": 30,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

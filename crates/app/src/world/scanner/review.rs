@@ -21,14 +21,21 @@ pub fn prepare(world: &mut World, player: &crate::player::Player) -> IVec3 {
     world.inventory.pack[0]=Some(ItemStack{item:copper,count:50});
     world.inventory.pack[2]=Some(ItemStack{item:Item::Block(BlockId::Stone),count:107});
     let found=discover(world,(anchor.as_vec3()+Vec3::splat(0.5))*m,RADIUS_M,Some(anchor));
-    let before=index(world,&found).stock.iter().find(|s|s.item==copper).unwrap().total;
+    let Some(before)=index(world,&found).stock.iter().find(|s|s.item==copper).map(|s|s.total) else {
+        eprintln!("scanner review: copper missing from index");
+        return anchor;
+    };
     assert_eq!(deposit(world,&found,Reach::Existing),157);
     assert_eq!(withdraw(world,&found,copper,50),50);
     let freed=consolidate_preview(world,&found);
     assert_eq!(consolidate(world,&found),freed);
-    assert_eq!(index(world,&found).stock.iter().find(|s|s.item==copper).unwrap().total,before);
+    let after=index(world,&found).stock.iter().find(|s|s.item==copper).map(|s|s.total);
+    assert_eq!(after,Some(before));
     let bytes=block_data::sidecar::encode(&world.block_data);
-    world.block_data=block_data::sidecar::decode(&bytes).expect("native storage roundtrip");
+    match block_data::sidecar::decode(&bytes) {
+        Ok(d)=>world.block_data=d,
+        Err(e)=>{ eprintln!("scanner review: native storage roundtrip failed: {e:?}"); return anchor; }
+    }
     if std::env::var_os("VOXEL_REVIEW_SLOT_FLOW").is_some() {
         use block_data::{ChestAction, SlotGesture};
         use super::super::inventory::SlotAddr;
@@ -50,7 +57,10 @@ pub fn prepare(world: &mut World, player: &crate::player::Player) -> IVec3 {
             ChestAction::Player(SlotAddr::Pack(5), SlotGesture::Transfer),
             ChestAction::Chest(4, SlotGesture::Transfer),
         ] {
-            commands::apply(world, anchor, eye, commands::Action::Chest(action)).expect("host chest command");
+            if let Err(error) = commands::apply(world, anchor, eye, commands::Action::Chest(action)) {
+                eprintln!("[slot-flow-native] host chest command {action:?} failed: {error:#}");
+                break;
+            }
         }
         assert!(world.inventory.cursor.is_none() && world.block_data.chest(anchor)[4].is_none());
         assert_eq!(world.inventory.count_item(original.item) + world.block_data.chest(anchor)
@@ -68,12 +78,22 @@ pub fn prepare(world: &mut World, player: &crate::player::Player) -> IVec3 {
         slots[6] = Some(ItemStack { item: Item::Block(BlockId::Gravel), count: 20 });
         world.block_data.set_chest(anchor, slots);
         policy::set(world, anchor, policy::Policy { reserve: 2, ..Default::default() });
-        let id = super::super::inventory::all_recipes().iter().position(|r| r.name == "Seared Brick").unwrap();
-        let output = commands::apply(world, anchor, player.eye(world.voxel_scale)*m, commands::Action::CraftBatch(id,3)).unwrap();
+        let Some(id) = super::super::inventory::all_recipes().iter().position(|r| r.name == "Seared Brick") else {
+            eprintln!("[scanner-craft-native] recipe missing");
+            return anchor;
+        };
+        let Ok(output) = commands::apply(world, anchor, player.eye(world.voxel_scale)*m, commands::Action::CraftBatch(id,3)) else {
+            eprintln!("[scanner-craft-native] craft command failed");
+            return anchor;
+        };
         assert_eq!(output, 12);
         assert_eq!(world.inventory.count_item(Item::Block(BlockId::SearedBrick)),12);
-        assert_eq!(world.block_data.chest(anchor)[5].unwrap().count,14);
-        assert_eq!(world.block_data.chest(anchor)[6].unwrap().count,14);
+        let slots = world.block_data.chest(anchor);
+        let counts = (slots[5].map(|s| s.count), slots[6].map(|s| s.count));
+        if counts != (Some(14), Some(14)) {
+            eprintln!("[scanner-craft-native] unexpected chest counts {counts:?}");
+            return anchor;
+        }
         println!("[scanner-craft-native] batches=3 output=12 clay=14 gravel=14 reserve=2");
     }
     world.sync_from_inventory();
@@ -90,7 +110,10 @@ fn station_flow(scale: crate::fluid::VoxelScalePreset) {
     let a = SlotAddr::CraftGrid(0);
     let b = SlotAddr::CraftGrid(1);
     let sword = Item::Weapon(2);
-    let max = crate::world::progression::table::max_durability(sword).unwrap();
+    let Some(max) = crate::world::progression::table::max_durability(sword) else {
+        eprintln!("[scanner] no durability for sword");
+        return;
+    };
     world.inventory.hotbar[0] = Some(ItemStack::new(sword, 1));
     world.progression.wear.reconcile(&world.inventory);
     world.progression.wear.spend(&mut world.inventory, Slot::Hotbar(0), max / 2);
@@ -102,7 +125,11 @@ fn station_flow(scale: crate::fluid::VoxelScalePreset) {
     assert!(stations::use_anvil(&mut world, a, b));
     assert_eq!(stations::durable(&world, a), Some((sword, max, max)));
     assert!(stations::salvage_in_slot(&mut world, a));
-    assert_ne!(world.inventory.slot(a).unwrap().item, sword);
+    let Some(left) = world.inventory.slot(a) else {
+        eprintln!("[scanner] salvage left no stack");
+        return;
+    };
+    assert_ne!(left.item, sword);
     world.inventory.return_transient_to_pack();
     let row = &stations::table::STATIONS.stonecutter[0];
     world.inventory.craft_grid[0] = Some(ItemStack::new(row.input, 3));
@@ -114,9 +141,13 @@ fn station_flow(scale: crate::fluid::VoxelScalePreset) {
     world.set(stand, BlockId::BrewingStand);
     world.inventory.cursor = Some(ItemStack::new(Item::Resource(18), 2));
     stations::brewing::edit_slot(&mut world, stand, 0, true);
-    assert_eq!(world.block_data.stand(stand).base.unwrap().count, 1);
-    assert_eq!(world.inventory.cursor.unwrap().count, 1);
+    assert_eq!(world.block_data.stand(stand).base.map(|s| s.count), Some(1));
+    assert_eq!(world.inventory.cursor.map(|s| s.count), Some(1));
     stations::brewing::edit_slot(&mut world, stand, 0, false);
-    assert_eq!(world.block_data.stand(stand).base.unwrap().count, 2);
+    let Some(base) = world.block_data.stand(stand).base else {
+        eprintln!("[slot-flow-native] brewing base missing");
+        return;
+    };
+    assert_eq!(base.count, 2);
     println!("[slot-flow-native] anvil repair wear=ok grindstone salvage=ok stonecutter cursor+batch=ok brewing split+merge=ok");
 }

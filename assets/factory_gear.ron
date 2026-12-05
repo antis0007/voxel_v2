@@ -1,0 +1,9 @@
+[
+    (name: "Thermal visor", vision: Some(Thermal), slot: Head),
+    (name: "Radiation visor", vision: Some(Radiation), slot: Head),
+    (name: "Mana visor", vision: Some(Mana), slot: Head),
+    (name: "Hazmat hood", slot: Head, rad_protect_pct: 20),
+    (name: "Hazmat suit", slot: Chest, rad_protect_pct: 40),
+    (name: "Hazmat leggings", slot: Legs, rad_protect_pct: 25),
+    (name: "Hazmat boots", slot: Feet, rad_protect_pct: 15),
+]

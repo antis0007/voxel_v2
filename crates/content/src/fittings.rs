@@ -12,6 +12,7 @@ pub enum Switch {
 #[derive(Clone, Copy)]
 pub struct State {
     pub door: bool,
+    pub shielded: bool,
     pub switch: Option<Switch>,
     pub z: bool,
     pub open: bool,
@@ -26,11 +27,19 @@ pub fn state(b: B) -> Option<State> {
     };
     if switch.is_some() {
         return Some(State {
-            door: false, switch, z: false, upper: false,
+            door: false, shielded: false, switch, z: false, upper: false,
             open: matches!(b, B::LeverOn | B::MechanicalButtonOn | B::PressurePlateOn),
         });
     }
     let i = b as u32;
+    let shielded = B::ShieldDoor as u32;
+    if (shielded..=B::ShieldDoorZUpperOpen as u32).contains(&i) {
+        let variant = i - shielded;
+        return Some(State {
+            door: true, shielded: true, switch: None,
+            z: variant & 4 != 0, upper: variant & 2 != 0, open: variant & 1 != 0,
+        });
+    }
     let first = B::OakDoor as u32;
     if i < first || i >= B::Lever as u32 {
         return None;
@@ -38,11 +47,17 @@ pub fn state(b: B) -> Option<State> {
     let i = i - first;
     Some(State {
         door: i < 8,
+        shielded: false,
         switch: None,
         z: if i < 8 { i & 4 != 0 } else { i & 2 != 0 },
         open: i & 1 != 0,
         upper: if i < 8 { i & 2 != 0 } else { i & 4 != 0 },
     })
+}
+/// Hinged doors and hatches (not switches) keep their material's load-bearing role.
+/// Hook for support/collapse rules; nothing consumes it yet.
+pub fn carries_load(b: B) -> bool {
+    state(b).is_some_and(|s| s.switch.is_none())
 }
 pub fn block(s: State) -> B {
     if let Some(switch) = s.switch {
@@ -52,6 +67,9 @@ pub fn block(s: State) -> B {
             Switch::Plate => B::PressurePlate,
         };
         return B::from_u32(base as u32 + s.open as u32);
+    }
+    if s.shielded {
+        return B::from_u32(B::ShieldDoor as u32 + s.z as u32 * 4 + s.upper as u32 * 2 + s.open as u32);
     }
     B::from_u32(
         B::OakDoor as u32
@@ -66,6 +84,8 @@ pub fn canonical(b: B) -> Option<B> {
     state(b).map(|s| {
         if s.switch.is_some() {
             block(State { open: false, ..s })
+        } else if s.shielded {
+            B::ShieldDoor
         } else if s.door {
             B::OakDoor
         } else {
@@ -123,7 +143,7 @@ pub fn boxes(b: B, p: IVec3, scale: f32) -> Vec<(Vec3, Vec3)> {
             lo.y = 0.8125;
             hi.y = 1.0;
         }
-        if (s.door && s.upper) || !s.door {
+        if (s.door && s.upper && !s.shielded) || !s.door {
             // Four real openings, shared by the oak window and hatch lattice.
             let u = if axis == 0 { 2 } else { 0 };
             let v = if axis == 1 { 2 } else { 1 };

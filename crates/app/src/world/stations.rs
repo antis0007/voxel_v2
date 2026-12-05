@@ -2,6 +2,7 @@
 //!
 //! Station input cells reuse the persisted transient grid and participate in wear tracking.
 pub mod brewing;
+pub mod prep;
 pub mod table;
 #[cfg(test)]
 mod tests;
@@ -92,9 +93,32 @@ pub fn grindstone_preview(world: &World, a: SlotAddr, b: SlotAddr) -> Option<Out
     grindstone(item, left, max, other, Some(other_left))
 }
 
+/// Quotes a one-unit material repair for armour in its equipment slot.
+pub fn equipped_armor_preview(world: &World, equipment: usize, material: SlotAddr) -> Option<Outcome> {
+    let (item, left, max) = durable(world, SlotAddr::Equipment(equipment))?;
+    if !matches!(item, Item::Armor(..)) {
+        return None;
+    }
+    let stock = world.inventory.slot(material)?;
+    if stock.count == 0 || stock.item != STATIONS.material(item)? {
+        return None;
+    }
+    anvil(item, left, max, ItemStack::new(stock.item, 1), None)
+}
+
+/// Rechecks the equipped piece and material before paying for the repair.
+pub fn repair_equipped_armor(world: &mut World, equipment: usize, material: SlotAddr) -> bool {
+    let Some(outcome) = equipped_armor_preview(world, equipment, material) else { return false };
+    pay_and_apply_anvil(world, SlotAddr::Equipment(equipment), material, outcome)
+}
+
 /// Repairs or combines on the anvil, paying its levels. False when it cannot.
 pub fn use_anvil(world: &mut World, a: SlotAddr, b: SlotAddr) -> bool {
     let Some(outcome) = anvil_preview(world, a, b) else { return false };
+    pay_and_apply_anvil(world, a, b, outcome)
+}
+
+fn pay_and_apply_anvil(world: &mut World, a: SlotAddr, b: SlotAddr, outcome: Outcome) -> bool {
     if !world.rules.mode.creative_tools() {
         let Some(xp) = spend_levels(world.progression.xp, outcome.levels) else { return false };
         world.progression.xp = xp;

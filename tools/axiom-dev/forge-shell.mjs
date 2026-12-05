@@ -30,7 +30,14 @@ const node = (tag, props = {}, ...kids) => {
 function statusChips() {
   const engine = node("span", { className: "forge-chip", title: "Playtest engine" }, node("i"), node("span", {}, "Engine"));
   const ai = node("span", { className: "forge-chip", title: "AI workbench run" }, node("i"), node("span", {}, "AI"));
-  function update({ work, run, game } = {}) {
+  const swarmChip = node("span", { className: "forge-chip", title: "Agent swarm" }, node("i"), node("span", {}, "Swarm"));
+  function update({ work, run, game, swarm } = {}) {
+    if (swarm) {
+      const busy = swarm.workers.filter(worker => worker.status === "working").length;
+      swarmChip.dataset.state = swarm.paused ? "down" : busy ? "busy" : "idle";
+      swarmChip.lastChild.textContent = swarm.paused ? "Swarm paused" : busy ? "Swarm · " + busy + " working" : "Swarm idle";
+      swarmChip.title = swarm.paused || swarm.idle?.text || (swarm.queue?.length ?? 0) + " rows queued";
+    } else { swarmChip.dataset.state = "down"; swarmChip.lastChild.textContent = "Swarm off"; swarmChip.title = "Swarm supervisor is not running. Start AxiomSwarm.cmd"; }
     if (game) {
       const state = game.building ? ["busy", "Building"] : game.ready ? ["live", "World ready"] : game.running ? ["busy", "Loading"] : ["idle", "No world"];
       engine.dataset.state = state[0];
@@ -46,7 +53,7 @@ function statusChips() {
       ai.title = running?.objective ?? (work.autonomy?.enabled ? "Autonomous board intake enabled" : "AI workbench");
     } else { ai.dataset.state = "down"; ai.lastChild.textContent = "AI offline"; }
   }
-  return { engine, ai, update };
+  return { engine, ai, swarm: swarmChip, update };
 }
 
 /**
@@ -69,7 +76,7 @@ export function mountShell({ host = null, current = location.pathname, context, 
   const palette = node("button", { type: "button", className: "forge-palette", title: "Command palette (Ctrl+Shift+P or F1)",
     onclick: () => openPalette() }, "Commands ", node("kbd", {}, "F1"));
   const chips = statusChips();
-  const status = node("div", { className: "forge-status" }, chips.engine, chips.ai,
+  const status = node("div", { className: "forge-status" }, chips.engine, chips.ai, chips.swarm,
     workDock(showWorkbench ?? openAiWorkbench, chips.update), ask, palette);
   if (host) { host.append(apps, status); return; }
   const bar = node("header", { className: "forge-shell" },
@@ -206,7 +213,7 @@ function workDock(openWorkbench, updateChips) {
   const dock = node('aside', { className:'work-dock', ariaLabel:'Live agents and tasks', id:'live-work-dock' },
     node('header', {}, node('h2', {}, 'Live work'), node('button', { type:'button', ariaLabel:'Close live work', onclick:() => setOpen(false) }, '×')),
     resize, freshness, counts, node('div', {className:'work-tools'}, search, filters), content, node('footer', {}, node('button', { type:'button', onclick:openWorkbench }, 'Open AI workspace'),
-      node('small', {}, 'Tracks this dev worker. External chats are not connected.')));
+      node('small', {}, 'Tracks this dev worker and the agent swarm. External chats are not connected.')));
   document.body.append(dock);
   toggle.setAttribute('aria-controls', dock.id);
   function setOpen(value) {
@@ -252,18 +259,51 @@ function workDock(openWorkbench, updateChips) {
     details.dataset.phase = mission.phase;
     return details;
   }
+  /** Swarm rows as dock nodes: what each worker is doing now, then what is next. */
+  function swarmNodes(swarm, query) {
+    if (!swarm) return [node('h3', {}, 'Swarm'), node('p', {className:'work-empty'}, 'Swarm supervisor is not running. Start AxiomSwarm.cmd.')];
+    const hit = text => !query || text.toLowerCase().includes(query);
+    const working = swarm.workers.filter(worker => worker.status === 'working');
+    const usage = swarm.claudeUsage?.five_hour?.utilization;
+    const out = [node('h3', {}, 'Swarm · ' + working.length + ' of ' + swarm.workers.length + ' working · ' + (swarm.queue?.length ?? 0) + ' queued'),
+      node('small', {}, [swarm.paused, swarm.checkpointing, usage != null ? 'Claude 5 h window ' + Math.round(usage * 100) + '%' : null,
+        swarm.spend?.total != null ? 'spent $' + Number(swarm.spend.total).toFixed(2) + ' of $' + swarm.cfg.budget : null].filter(Boolean).join(' · ') || 'Running')];
+    if (!working.length && swarm.idle?.text) out.push(node('p', {className:'work-lane'}, swarm.idle.text));
+    for (const worker of working) {
+      const row = swarm.queue?.find(item => item.id === worker.row);
+      const label = row?.label ?? worker.row ?? 'row';
+      const recent = (worker.activity ?? []).slice(0, 6);
+      if (!hit([worker.id, worker.row, label, ...recent.map(item => item.text)].join(' '))) continue;
+      const details = node('details', { className:'work-task' },
+        node('summary', {}, node('span', { className:'work-phase' }, worker.id), node('strong', {}, label),
+          node('small', {}, [worker.row, recent[0]?.text].filter(Boolean).join(' · '))),
+        ...recent.map(item => node('p', {}, new Date(item.t).toLocaleTimeString() + ' · ' + item.text)));
+      details.dataset.id = 'swarm:' + worker.id; details.dataset.phase = 'Running'; details.open = expandedIds.has(details.dataset.id);
+      out.push(details);
+    }
+    const next = (swarm.queue ?? []).filter(item => !working.some(worker => worker.row === item.id) && hit(item.id + ' ' + item.label)).slice(0, 6);
+    if (next.length) out.push(node('h3', {}, 'Swarm · up next'), ...next.map(item =>
+      node('p', {className:'work-lane'}, (item.pinned ? 'Pinned · ' : '') + item.label, node('small', {}, ' ' + item.tier))));
+    out.push(node('button', {type:'button', className:'work-open-mission', onclick:() => {
+      if (location.pathname === '/' || location.pathname === '/index.html') document.getElementById('swarm-tab')?.click();
+      else location.href = '/' + location.hash;
+    }}, 'Open swarm board →'));
+    return out;
+  }
   function render() {
     if (!snapshot) return;
-    const {work,run,game} = snapshot;
+    const {work,run,game,swarm} = snapshot;
     const missions = (work.missions ?? []).filter(row => !row.readOnly && !row.legacy);
     const running = missions.filter(row => active(row.phase));
     const queued = missions.filter(row => row.phase === 'Queued');
     const waiting = missions.filter(row => !active(row.phase) && row.phase !== 'Queued' && !finished(row.phase));
-    toggle.textContent = 'Live work · ' + running.length + ' active · ' + queued.length + ' queued';
+    const swarmBusy = swarm?.workers.filter(worker => worker.status === 'working').length ?? 0;
+    toggle.textContent = 'Live work · ' + (running.length + swarmBusy) + ' active · ' + (queued.length + (swarm?.queue?.length ?? 0)) + ' queued';
     if (dock.hidden) return;
     filterButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
     const query = search.value.trim().toLowerCase();
-    const key = JSON.stringify([missions.map(({elapsedMs,usage,...row}) => row),work.lane,run.phase,run.step,game.building,game.ready,game.running,filter,query]);
+    const key = JSON.stringify([missions.map(({elapsedMs,usage,...row}) => row),work.lane,run.phase,run.step,game.building,game.ready,game.running,filter,query,
+      swarm?.paused,swarm?.checkpointing,swarm?.idle?.text,swarm?.workers.map(worker => [worker.status,worker.row,worker.activity?.[0]?.t]),swarm?.queue?.map(item => item.id + item.pinned)]);
     if (key === signature) return;
     counts.replaceChildren(...[[running.length,'Active'],[queued.length,'Queued'],[waiting.length,'Waiting']].map(([count,label]) => node('span', {}, node('strong', {}, String(count)), label)));
     const focused = document.activeElement?.closest('.work-task');
@@ -282,7 +322,8 @@ function workDock(openWorkbench, updateChips) {
       nodes.push(node('h3', {}, label + ' · ' + matching.length));
       for (const row of visible) { const item = card(row); item.dataset.id = row.id; item.open = expandedIds.has(row.id); nodes.push(item); }
     }
-    if (!matches) nodes.push(node('p', {className:'work-empty'}, query ? 'No matching tasks. Try another name, provider, or file.' : 'No tasks in this view. Work will appear here as its status changes.'));
+    if (filter === 'all' || filter === 'active') nodes.push(...swarmNodes(swarm, query));
+    if (!matches && !swarm) nodes.push(node('p', {className:'work-empty'}, query ? 'No matching tasks. Try another name, provider, or file.' : 'No tasks in this view. Work will appear here as its status changes.'));
     content.replaceChildren(...nodes);
     if (focusId) {
       const restored = [...content.querySelectorAll('.work-task')].find(item => item.dataset.id === focusId);
@@ -294,11 +335,12 @@ function workDock(openWorkbench, updateChips) {
     if (pending || document.hidden) return;
     pending = true;
     try {
-      const [work, run, game] = (await Promise.allSettled(['/api/workflows?view=summary','/api/agent','/api/game'].map(get)))
+      // The swarm is optional: its absence is shown in its own section, not as a lost connection.
+      const [work, run, game, swarm] = (await Promise.allSettled(['/api/workflows?view=summary','/api/agent','/api/game','/swarm/state'].map(get)))
         .map(result => result.status === 'fulfilled' ? result.value : undefined);
-      updateChips({work,run,game});
+      updateChips({work,run,game,swarm});
       if (!work || !run || !game) throw new Error('Live status unavailable');
-      snapshot = {work,run,game};
+      snapshot = {work,run,game,swarm};
       freshness.textContent = 'Live · updated ' + new Date().toLocaleTimeString();
       dock.dataset.connection = 'live';
       render();

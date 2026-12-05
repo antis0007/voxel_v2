@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-inacd1994d",
+ "parity": [
+  "ENG-ARCH-INACD1994D"
+ ],
+ "note": "Chisel shapes line in recipe book; scenario expectation fixed (no 'Full' shape). Recipe book line not measured in game.",
+ "steps": [
+  {
+   "op": "chisel_probe",
+   "material": "Oak planks",
+   "expect": {
+    "variant_count": 8,
+    "shapes": {
+     "has": "Plain"
+    }
+   }
+  },
+  {
+   "op": "chisel_probe",
+   "material": "Dirt",
+   "expect": {
+    "variant_count": 1
+   }
+  }
+ ]
+}

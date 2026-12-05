@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs3c6435a6",
+ "parity": [
+  "ENG-ARCH-OBS3C6435A6"
+ ],
+ "note": "No code change: op industry_config (no fields) replies pylon_link{period_ticks,rate_per_period,enabled bool}, counts, capture. Scenario fixed to expect enabled true. Not measured here.",
+ "steps": [
+  {
+   "op": "industry_config",
+   "expect": {
+    "pylon_link.enabled": true
+   }
+  }
+ ]
+}

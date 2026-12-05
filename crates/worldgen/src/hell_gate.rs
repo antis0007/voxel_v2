@@ -9,6 +9,12 @@ pub const VERSION: u32 = 83;
 pub use approach::VERSION as APPROACH_VERSION;
 pub const INSCRIPTION: &str = "Abandon all hope, ye who enter here.";
 const SPACING: f32 = 1024.0;
+/// From this generator a Planet's chamber floor reads the Planet's own column
+/// instead of a Hills copy of the world (and its separate legacy solve).
+pub const OWN_SURFACE_GENERATOR: u32 = crate::gates::SETTINGS_TRUTH_GENERATOR;
+fn own_surface(cfg: &WorldSampleConfig) -> bool {
+    cfg.world_type == WorldType::Planet && cfg.generator_version >= OWN_SURFACE_GENERATOR
+}
 pub fn enabled(cfg: &WorldSampleConfig) -> bool {
     // New Hell planets are reached through player-built surface thresholds.
     // Historical sanctuary links have a different saved destination and must
@@ -30,12 +36,19 @@ pub fn floor(cfg: &WorldSampleConfig, c: Vec3) -> f32 {
     thread_local! { static FLOORS: std::cell::RefCell<Vec<(Key, f32)>> = const { std::cell::RefCell::new(Vec::new()) }; }
     let key = (cfg.seed, cfg.generator_version, cfg.voxel_meters().to_bits(), c.x as i32, c.z as i32);
     if let Some(y) = FLOORS.with(|cache| cache.borrow().iter().find(|(k, _)| *k == key).map(|(_, y)| *y)) { return y; }
-    let parent = WorldSampleConfig { world_type: WorldType::Hills, ..*cfg };
     let nether = WorldSampleConfig { world_type: WorldType::Nether, ..*cfg };
     let cell = (c / cfg.voxel_meters()).floor().as_ivec3();
     let far_surface = crate::nether::column(&nether, cell.x, cell.z).height as f32 * cfg.voxel_meters();
+    let near_surface = if own_surface(cfg) {
+        // The world's own column: one terrain, no phantom Hills solve.
+        (crate::sample_column(cfg, cell.x, cell.z).height as f32 + 1.0) * cfg.voxel_meters()
+    } else {
+        // Historical placement: a Hills copy of the world. Kept bit-exact for old saves.
+        let parent = WorldSampleConfig { world_type: WorldType::Hills, ..*cfg };
+        crate::geo::site_floor(&parent, c.x, c.z)
+    };
     // The paired chamber must be below BOTH surfaces, never a floating arrival.
-    let y = (crate::geo::site_floor(&parent, c.x, c.z) - 32.0)
+    let y = (near_surface - 32.0)
         .min(far_surface - 12.0).max(crate::WORLD_MIN_Y_METERS + 9.0).floor();
     FLOORS.with(|cache| {
         let mut cache = cache.borrow_mut();

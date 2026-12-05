@@ -45,6 +45,10 @@ impl SizeClass {
             Self::Large => 3,
         }
     }
+    /// Only small creatures may be trained for delivery jobs.
+    pub fn delivery_eligible(self) -> bool {
+        self == Self::Small
+    }
     pub fn next(self) -> Option<Self> {
         match self {
             Self::Small => Some(Self::Normal),

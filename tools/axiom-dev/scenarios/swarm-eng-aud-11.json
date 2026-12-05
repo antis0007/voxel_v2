@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-aud-11",
+ "parity": [
+  "ENG-AUD-11"
+ ],
+ "note": "perform_probe reports the voice budget max_voices=14 and steal_policy=false (env VOXEL_AUDIO_VOICE_STEAL unset). Cannot exercise the steal fade itself.",
+ "steps": [
+  {
+   "op": "perform_probe",
+   "expect": {
+    "max_voices": 14,
+    "steal_policy": false
+   }
+  }
+ ]
+}

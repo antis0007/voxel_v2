@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs71a04cb9",
+ "parity": [
+  "ENG-ARCH-OBS71A04CB9"
+ ],
+ "note": "gameplay_mark reply adds bytes_even. Compiles; not run; hash stability and reply size NOT measured.",
+ "steps": [
+  {
+   "op": "gameplay_mark",
+   "expect": {
+    "stable": true,
+    "nonempty": true
+   }
+  }
+ ]
+}

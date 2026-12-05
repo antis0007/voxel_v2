@@ -1,0 +1,34 @@
+{
+ "id": "swarm-b-bot-05",
+ "parity": [
+  "B-BOT-05"
+ ],
+ "note": "spell_probe with unknown ids: found false and stacked burst equals neutral BurstMod default (damage_mul 1, extra_pellets 0), order independent.",
+ "steps": [
+  {
+   "op": "spell_probe",
+   "ids": [
+    999990,
+    999991
+   ],
+   "expect": {
+    "spells.0.found": false,
+    "stacked.damage_mul": 1,
+    "stacked.speed_mul": 1,
+    "stacked.spread_add": 0,
+    "stacked.extra_pellets": 0
+   }
+  },
+  {
+   "op": "spell_probe",
+   "ids": [
+    999991,
+    999990
+   ],
+   "expect": {
+    "stacked.damage_mul": 1,
+    "stacked.extra_pellets": 0
+   }
+  }
+ ]
+}

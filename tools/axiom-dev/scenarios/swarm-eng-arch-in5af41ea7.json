@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in5af41ea7",
+ "parity": [
+  "ENG-ARCH-IN5AF41EA7"
+ ],
+ "note": "--render-telemetry now times posed-asset and reloaded cull/compact pipeline creation; default off, unchanged. Owner must measure pipeline ms at view 64; NOT measured here",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "render_telemetry"
+   ],
+   "expect": {
+    "render_telemetry.enabled": false,
+    "render_telemetry.pipelines.cap": 128,
+    "render_telemetry.pipelines.count": 0
+   }
+  }
+ ]
+}

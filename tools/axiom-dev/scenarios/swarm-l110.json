@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l110",
+ "parity": [
+  "L110"
+ ],
+ "note": "Switch boss_phases system on via systems op; assert reply has catalog source and no error (registration valid, id known).",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "boss_phases": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

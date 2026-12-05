@@ -179,8 +179,9 @@ pub(super) fn candidates(w: &World, j: &Jobs, pile: IVec3) -> Vec<Job> {
         }
     }
     for (i, b) in s.bills.iter().enumerate() {
+        let Ok(index) = u8::try_from(i) else { continue };
         if b.worker == id && craft_ready(w, j, pile, b).is_some() {
-            tasks.push(Job::Produce(Task::Craft(b.station.into(), i as u8)));
+            tasks.push(Job::Produce(Task::Craft(b.station.into(), index)));
         }
     }
     let hearth = pile - IVec3::Z;

@@ -1,0 +1,13 @@
+// Per-entity bone clips and texture variants. Variants are picked by a seeded hash of (position, kind), never wall clock.
+// Clip times are in fixed sim ticks; bone rotations are degrees (x, y, z) keyed at ticks.
+[
+    (
+        kind: "default",
+        variants: ["base"],
+        clips: [
+            (name: "idle", ticks: 40, looped: true, tracks: [
+                (bone: "body", keys: [(0, (0.0, 0.0, 0.0)), (20, (0.0, 2.0, 0.0)), (40, (0.0, 0.0, 0.0))]),
+            ]),
+        ],
+    ),
+]

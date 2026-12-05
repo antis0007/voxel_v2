@@ -45,6 +45,7 @@ pub fn step(w:&mut World,p:&mut Player,c:&Controls,tools:&actions::Tools,creativ
     p.flying=creative_mode && c.flying;
     p.gear=w.inventory.mobility();
     let mut input=c.input();
+    input.place_block = c.place;
     w.adventure.hand_slot=slot;
     if owned {
         let m=w.voxel_scale.meters();
@@ -79,9 +80,18 @@ pub fn step(w:&mut World,p:&mut Player,c:&Controls,tools:&actions::Tools,creativ
     if let Some(Item::Weapon(tier))=held {let _=w.adventure.select_weapon(u32::from(tier));}
     world::industry::presentation::player_exposure(w,p,dt);
     w.adventure.shield_raised = c.place && !p.traversal.sling;
+    // Science-only world: a held cast takes the failed-cast path (recoil, no
+    // mana) like the solo step; the cooldown keeps the message from repeating each tick.
+    if c.cast && w.adventure.wand != 0 && w.adventure.cast_ready()
+        && w.rules.systems.discipline() == world::systems::Discipline::ScienceOnly
+    {
+        w.adventure.refuse_cast();
+        w.expedition.say("Magic is off in this world");
+    }
     let consumed=world::adventure::tick(w,p,dt,c.cast&&w.rules.systems.magic(),c.cycle,c.mine);
     crate::player::viewmodel::tick(p,w,&input,dt);
     world::pickups::tick(w,p,dt);
+    world::entity_transport::tick(w,dt);
     for cell in std::mem::take(&mut w.adventure.dirty_voxels) {blocks.insert(cell);world::mark_chunk_and_neighbors_dirty(chunks,cell);}
     if !pending.busy() && let Some(message)=history.step(w,&mut world::blueprint::Sink{prepare:&mut |w:&mut World,cell|sim.prepare_tool_edit(w,cell),blocks,chunks},engine_core::Budget::UNBOUNDED,HISTORY_CELLS_PER_TICK) {w.expedition.say(message);}
     w.environment.player_edit = false;
@@ -91,12 +101,26 @@ pub fn step(w:&mut World,p:&mut Player,c:&Controls,tools:&actions::Tools,creativ
     }
     pending.drain(w, p, sim, creative_mode, history, blocks, chunks);
     if pending.busy() { return; }
-    if !c.interact && !c.mine && !c.place && !c.use_secondary {
+    let builder = creative_mode && tools.tool == creative::ToolKind::BuildersWand as u8;
+    let place = c.place && !p.traversal.sling && (!builder || c.use_secondary);
+    let secondary = c.use_secondary && !p.traversal.sling;
+    if !c.interact && !c.mine && !place && !secondary {
         return;
     }
     let eye=p.eye(w.voxel_scale);let forward=p.forward_dir();let scale=w.voxel_scale.meters();
-    let hit=world::raycast_block(w,eye,forward,6.0/scale);
-    let contextual_use = c.place && !input.sneak && tools.tool == 0
+    let hit = if builder {
+        let origin = p.precise_eye(w.voxel_scale) + forward.as_dvec3() * 0.0005;
+        world::raycast_block_precise(w, origin, forward, tools.builder_reach.unwrap_or(6.0) / scale)
+    } else {
+        world::raycast_block(w, eye, forward, 6.0 / scale)
+    };
+    if (place || secondary) && tools.tool == 0
+        && let Some((cell, _)) = hit
+        && world::factory::bin::use_secondary(w, p, cell, slot, secondary, input.sneak)
+    {
+        return;
+    }
+    let contextual_use = place && !input.sneak && tools.tool == 0
         && world::interaction::secondary_targets_world(w, p);
     if c.interact || contextual_use {
         let effect = world::interaction::activate(w, p, slot, input.sneak, blocks, chunks);
@@ -105,43 +129,57 @@ pub fn step(w:&mut World,p:&mut Player,c:&Controls,tools:&actions::Tools,creativ
         }
         if c.interact || effect != world::interaction::Effect::None { return; }
     }
-    if c.use_secondary && tools.tool == 0 && w.rules.mode.interacts() && !w.adventure.is_dead()
+    if secondary && tools.tool == 0 && w.rules.mode.interacts() && !w.adventure.is_dead()
         && world::travel::interact(w, eye * scale, forward, slot) != world::travel::Use::None
     {
         return;
     }
     let mut config=tools.clone();
     if !creative_mode {config.tool=0;}
-    if let Some(Item::Tool(tier @ (1|2)))=held {config.tool=crate::creative::ToolKind::DestructorWand as u8;config.limit=if tier==1{64}else{256};}
+    if !builder && let Some(Item::Tool(tier @ (1|2)))=held {config.tool=crate::creative::ToolKind::DestructorWand as u8;config.limit=if tier==1{64}else{256};}
     // Survival hand breaks follow the single-player hold time and tool tier rules.
     let mining_tool=(!creative_mode && config.tool==0 && !p.flying).then(||world::mining::tool_for_world(w,held));
     let mut mine=c.mine && !consumed;
     let timed=mining_tool.is_some() && !c.alt;
     if let Some(tool)=mining_tool.filter(|_|timed) {
         let target=hit.map(|(cell,_)|(cell,w.get(cell)));
-        let needed=target.map_or(0.0,|(_,block)|world::mining::survival_break(block,tool).seconds);
+        let needed=target.map_or(0.0,|(_,block)|world::mining::survival_break_in(w,block,tool).seconds);
         mine=mining.tick(target,mine,needed,dt);
     }
-    if !c.place && !mine {return;}
+    if !place && !mine {return;}
     // The hold timer already paces a timed break; the cooldown paces the rest.
-    if *cooldown>0.0 && (c.place || !timed) {return;}
+    if *cooldown>0.0 && (place || !timed) {return;}
     *cooldown=0.15;
-    if c.place && config.tool == 0 && !input.sneak && w.rules.mode.interacts()
+    if place && config.tool == 0 && !input.sneak && w.rules.mode.interacts()
         && !w.adventure.is_dead()
         && world::farming::interact(w, hit, eye * scale, forward, slot, blocks, chunks)
     {
         return;
     }
-    if c.place && world::water_tools::use_bucket(w,p,slot,input.sneak,blocks,chunks) { return; }
-    if c.place && let Some(Item::Food(food))=held {let _=w.eat_food(food,Some(slot));return;}
-    let selected=held.and_then(Item::placeable_block).or_else(||creative_mode.then(||BlockId::from_u32(c.block)));
+    if place && !builder && world::water_tools::use_bucket(w,p,slot,input.sneak,blocks,chunks) { return; }
+    if place && !builder && let Some(Item::Food(food))=held {let _=w.eat_food(food,Some(slot));return;}
+    let selected = if builder {
+        let block = BlockId::from_u32(c.block);
+        hit.and_then(|(cell, before)| {
+            if block.is_empty() { return None; }
+            let resolved = crate::resolve_placement_block(block, before - cell, p.look_axis(), p.up_dir());
+            if engine_content::shaped::requires_solid_placement_face(block) {
+                resolved.filter(|_| w.get(cell).is_solid())
+            } else {
+                resolved.or(Some(block))
+            }
+        })
+    } else {
+        held.and_then(Item::placeable_block).or_else(||creative_mode.then(||BlockId::from_u32(c.block)))
+    };
+    if builder && selected.is_none() { return; }
     let block=selected.unwrap_or(p.selected_block);
     p.selected_block=block;
     let state=config.creative(slot,block,w.voxel_scale);
     // The raycast returns the hit cell and the empty cell before it.
     let target=hit.map(|(cell,before)|creative::RaycastTarget{hit:Some(cell),place:Some(before)})
         .unwrap_or(creative::RaycastTarget{hit:None,place:c.alt.then(||(eye+forward*(6.0/scale)).floor().as_ivec3())});
-    let Some((mode,cells))=creative::edit_blocks(&state,w,p,target,c.place,mine,c.alt) else {return;};
+    let Some((mode,cells))=creative::edit_blocks(&state,w,p,target,place,mine,c.alt) else {return;};
     pending.queue(w, mode, cells, selected, slot, creative_mode, mining_tool, forward);
     pending.drain(w, p, sim, creative_mode, history, blocks, chunks);
     w.sync_from_inventory();

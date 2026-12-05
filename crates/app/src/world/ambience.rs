@@ -34,7 +34,7 @@ impl Default for Tuning {
 }
 static TUNING: std::sync::LazyLock<std::sync::RwLock<Tuning>> =
     std::sync::LazyLock::new(|| std::sync::RwLock::new(Tuning::default()));
-pub fn tuning() -> Tuning { *TUNING.read().unwrap() }
+pub fn tuning() -> Tuning { *TUNING.read().unwrap_or_else(|p| p.into_inner()) }
 pub fn tune(value: Tuning) -> Result<(), String> {
     for (name, v, lo, hi) in [
         ("natural_density_max", value.natural_density_max, 1.05, 1.95),
@@ -46,7 +46,7 @@ pub fn tune(value: Tuning) -> Result<(), String> {
     ] {
         if !v.is_finite() || !(lo..=hi).contains(&v) { return Err(format!("{name}: expected {lo}..{hi}")); }
     }
-    *TUNING.write().unwrap() = value;
+    *TUNING.write().unwrap_or_else(|p| p.into_inner()) = value;
     Ok(())
 }
 
@@ -96,14 +96,30 @@ fn biome_place(b: Biome) -> Place {
 
 /// Biome transitions blend in space. Nearby living materials add bounded
 /// bonuses, so a planted refuge works without rewarding stacks of one flower.
-pub fn place(cfg: &WorldSampleConfig, biomes: [Biome; 5], s: &Surroundings) -> Place {
+pub fn place(cfg: &WorldSampleConfig, biomes: [Biome; 5], s: &Surroundings, burial: f32, sacred: bool, cosmos: f32) -> Place {
+    if let Some(kind) = cfg.world_type.realm().filter(|kind| kind.has_sky()) {
+        if s.underground > 0.64 && s.canopy.iter().sum::<f32>() < 0.8 {
+            return Place { name: "Sheltered stone", ..Place::default() };
+        }
+        let mut out = Place { name: realm_place(kind, biomes[0]).name, tint: [0.0; 3], ..Place::default() };
+        for (biome, weight) in biomes.into_iter().zip([0.4, 0.15, 0.15, 0.15, 0.15]) {
+            let profile = realm_place(kind, biome);
+            out.mist += profile.mist * weight;
+            for i in 0..4 {
+                out.motes[i] += profile.motes[i] * weight;
+                out.drift[i] += profile.drift[i] * weight;
+            }
+            for i in 0..3 { out.tint[i] += profile.tint[i] * weight; }
+        }
+        return out;
+    }
     if matches!(cfg.world_type, WorldType::Hall | WorldType::Manyfold | WorldType::Realm(_)) {
         return Place::default();
     }
     if cfg.world_type == WorldType::Nether {
         return if cfg.is_hell() { biome_place(Biome::VolcanicField) } else { Place::default() };
     }
-    if !s.grounded && s.underground < 0.1 && s.water < 0.1 { return Place::default(); }
+    if !s.grounded && burial == 0.0 && !sacred && cosmos == 0.0 && s.water < 0.1 { return Place::default(); }
     let canopy = s.canopy.iter().sum::<f32>() / 8.0;
     let [flowers, fungi, crystals, hot] = s.flora;
     let mut out = Place { name: biome_place(biomes[0]).name, tint: [0.0; 3], ..Place::default() };
@@ -115,23 +131,12 @@ pub fn place(cfg: &WorldSampleConfig, biomes: [Biome; 5], s: &Surroundings) -> P
         for i in 0..4 { out.motes[i] += p.motes[i] * w; out.drift[i] += p.drift[i] * w; }
         for i in 0..3 { out.tint[i] += p.tint[i] * w; }
     }
-    if s.underground > 0.55 {
-        out = if crystals > 0.0 {
-            Place { name: "Crystal grotto", vitality: 0.65 + crystals * 0.25,
-                sparkles: 0.70, mist: 0.20, tint: [0.95, 1.02, 1.10], ..Place::default() }
-        } else if fungi > 0.0 {
-            Place { name: "Fungal hollow", vitality: 0.60 + fungi * 0.25,
-                motes: [0.25, 0.0, 0.0, 0.0], drift: [0.0, 0.75, 0.0, 0.0],
-                sparkles: 0.30, mist: 0.40, tint: [0.96, 1.04, 1.06] }
-        } else {
-            Place { name: "Stone cavern", ..Place::default() }
-        };
-    } else {
+    {
         // Real cover distinguishes a bare room from its regional biome, while
         // a canopy admits sheltered woodland ambience below the leaves.
         let outdoors = (s.sky + canopy * 1.4).clamp(0.0, 1.0);
-        out.vitality *= outdoors;
-        out.vitality += canopy * 0.16 + flowers * 0.30 + fungi * 0.16
+        out.vitality *= outdoors * 1.12;
+        out.vitality += canopy * 0.23 + flowers * 0.45 + s.greenery * 0.28 + fungi * 0.13
             + s.water * 0.10 + s.water * s.water_motion * 0.10 + s.exposure * 0.10;
         out.drift[0] = (out.drift[0] + flowers * 0.65) * outdoors;
         out.drift[1] = (out.drift[1] + fungi * 0.55) * outdoors;
@@ -144,16 +149,77 @@ pub fn place(cfg: &WorldSampleConfig, biomes: [Biome; 5], s: &Surroundings) -> P
         out.drift[3] *= outdoors;
         for mote in &mut out.motes { *mote *= outdoors; }
         out.mist *= outdoors;
-        out.sparkles = (out.sparkles + flowers * 0.35 + canopy * s.water * 0.25) * outdoors;
+        out.sparkles = (out.sparkles + flowers * 0.35 + s.greenery * 0.12 + canopy * s.water * 0.25) * outdoors;
         if flowers >= 0.35 { out.name = "Flower garden"; }
         else if s.water_motion > 0.65 && s.water > 0.35 { out.name = "Riverbank"; }
         else if out.vitality > 0.30 && biomes[0] == Biome::Desert { out.name = "Oasis"; }
+    }
+    if burial > 0.0 {
+        let cavern = if crystals > 0.0 {
+            Place { name: "Crystal grotto", vitality: crystals * 0.10,
+                sparkles: crystals * 0.35, tint: [0.95, 1.02, 1.10], ..Place::default() }
+        } else {
+            Place { name: if fungi > 0.0 { "Fungal hollow" } else { "Stone cavern" },
+                vitality: fungi * 0.15, drift: [0.0, fungi * 0.85, 0.0, 0.0],
+                mist: fungi * 0.24, tint: [0.96, 1.04, 1.06], ..Place::default() }
+        };
+        out = blend_place(out, cavern, burial);
+    }
+    if sacred {
+        out = Place { name: "Sacred ground", vitality: 0.79,
+            sparkles: 0.64, mist: 0.31, tint: [1.09, 1.04, 0.92], ..Place::default() };
+    }
+    if cosmos > 0.0 {
+        out = blend_place(out, Place { name: "Hall of Wandering Stars", vitality: 1.0,
+            tint: [0.88, 0.95, 1.20], ..Place::default() }, cosmos);
     }
     // Hot material reduces the refuge bonus. Mere high mana never does.
     out.vitality = (out.vitality * (1.0 - hot)).clamp(0.0, 1.0);
     out.sparkles *= 1.0 - hot;
     out.motes[3] = out.motes[3].max(hot * 0.7);
     out
+}
+
+fn blend_place(from: Place, to: Place, weight: f32) -> Place {
+    let mix = |a, b| a + (b - a) * weight;
+    Place {
+        name: if weight >= 0.5 { to.name } else { from.name },
+        vitality: mix(from.vitality, to.vitality),
+        motes: std::array::from_fn(|i| mix(from.motes[i], to.motes[i])),
+        drift: std::array::from_fn(|i| mix(from.drift[i], to.drift[i])),
+        tint: lerp_color(from.tint, to.tint, weight),
+        mist: mix(from.mist, to.mist),
+        sparkles: mix(from.sparkles, to.sparkles),
+    }
+}
+
+pub(crate) fn uses_surface_mana(kind: WorldType) -> bool {
+    matches!(kind, WorldType::Hills | WorldType::Ridged | WorldType::Planet)
+}
+
+pub(crate) fn burial(s: &Surroundings, below_surface: f32) -> f32 {
+    let depth = ((below_surface - 2.0) / 11.0).clamp(0.0, 1.0);
+    let roof = ((s.underground - 0.24) / 0.46).clamp(0.0, 1.0);
+    let covered = (1.0 - s.sky).mul_add(0.5, 0.5);
+    let t = depth * roof.max(depth * covered);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn realm_place(kind: engine_voxel::RealmKind, biome: Biome) -> Place {
+    use engine_voxel::RealmKind::{Gloaming, Highfold};
+    use Biome::*;
+    let (name, tint, mist, motes, drift) = match (kind, biome) {
+        (Gloaming, Marsh) => ("Mistwater Fen", [0.71, 1.12, 1.12], 0.86, [0.88, 0.0, 0.0, 0.0], [0.0, 0.22, 0.18, 0.0]),
+        (Gloaming, FungalGrove) => ("Sporewood", [1.12, 0.79, 1.22], 0.56, [0.32, 0.0, 0.0, 0.0], [0.0, 0.92, 0.0, 0.0]),
+        (Gloaming, OvergrownGardens) => ("Flooded Shrine", [0.77, 1.08, 1.20], 0.46, [0.65, 0.0, 0.0, 0.0], [0.0, 0.28, 0.26, 0.0]),
+        (Gloaming, _) => ("Old Growth", [1.05, 1.04, 0.91], 0.28, [0.72, 0.0, 0.0, 0.0], [0.12, 0.26, 0.0, 0.0]),
+        (Highfold, Alpine) => ("Windcut Crags", [0.83, 0.96, 1.17], 0.18, [0.0, 0.04, 0.62, 0.0], [0.0, 0.0, 0.0, 0.40]),
+        (Highfold, CloudForest) => ("Cloudwood", [0.79, 1.09, 1.15], 0.56, [0.0, 0.23, 0.16, 0.0], [0.10, 0.40, 0.0, 0.0]),
+        (Highfold, Coast) => ("Open Sky", [0.86, 0.98, 1.13], 0.08, [0.0, 0.0, 0.12, 0.0], [0.0; 4]),
+        (Highfold, _) => ("Sky Meadows", [1.16, 1.05, 0.88], 0.12, [0.0, 0.55, 0.12, 0.0], [0.66, 0.0, 0.0, 0.0]),
+        _ => return Place::default(),
+    };
+    Place { name, tint, mist, motes, drift, ..Place::default() }
 }
 
 #[derive(Clone, Copy)]
@@ -166,6 +232,8 @@ pub struct Reading {
     pub label: &'static str,
     pub regional_air: [f32; 2],
     pub cosmos: f32,
+    pub burial: f32,
+    pub sacred: bool,
 }
 
 #[derive(Default)]
@@ -177,14 +245,116 @@ pub struct State {
     received: Option<Instant>,
     requested: Option<Instant>,
     pub shielded: bool,
+    /// Planet `mana` constant from `assets/planets.ron` (W08); 0 while system `dimensions` is off.
+    planet_mana: f32,
+    /// Planet `radiation` constant from `assets/planets.ron` (W08); 0 while system `dimensions` is off.
+    planet_radiation: f32,
+    /// Planet `magnetic` constant from `assets/planets.ron` (W08); 0 while system `dimensions` is off.
+    planet_magnetic: f32,
+    /// Fixed steps since the last probe request (step cadence only).
+    steps_since_request: u32,
+    /// A step-cadence request has been made since the last reset.
+    step_primed: bool,
+    /// Fixed steps since the last reading arrived (step cadence only).
+    steps_since_received: u32,
+}
+
+/// `SAMPLE_LIFETIME_S` in 120 Hz fixed steps, used when `VOXEL_AMBIENCE_STEP_CADENCE=1`.
+pub const SAMPLE_LIFETIME_STEPS: u32 = (SAMPLE_LIFETIME_S * 120.0) as u32;
+
+/// `VOXEL_AMBIENCE_STEP_CADENCE=1` paces probe requests by fixed steps; read once.
+fn step_cadence() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VOXEL_AMBIENCE_STEP_CADENCE").is_ok_and(|v| v == "1"))
+}
+
+/// Day clock rate from the planet constants: 1200 s / `day_length_s`, exactly 1 for the
+/// default 1200 or while world system `dimensions` is off. Bounded to 0.1..=10.
+pub fn planet_day_rate(world: &World) -> f32 {
+    if !world.rules.systems.enabled("dimensions") {
+        return 1.0;
+    }
+    let length = engine_content::climate::planet("home").map_or(1_200.0, |p| p.day_length_s);
+    if !length.is_finite() || length <= 0.0 || length == 1_200.0 {
+        return 1.0;
+    }
+    (1_200.0 / length).clamp(0.1, 10.0) as f32
+}
+
+/// Player fall gravity factor from the `overworld` row of `assets/dimensions.ron`:
+/// exactly 1 for the default 1.0 or while world system `dimensions` is off. Bounded to 0.1..=4.
+pub fn dimension_gravity_factor(world: &World) -> f32 {
+    if !world.rules.systems.enabled("dimensions") {
+        return 1.0;
+    }
+    let gravity = engine_content::dimension_def("overworld").map_or(1.0, |d| d.gravity);
+    if !gravity.is_finite() || gravity <= 0.0 {
+        return 1.0;
+    }
+    gravity.clamp(0.1, 4.0)
 }
 
 impl State {
-    pub fn update(&mut self, world: &mut World, eye_m: Vec3, shielded: bool) {
+    /// Magnet reach factor from the planet constants: 1 + `magnetic`, exactly 1 for the default 0.
+    pub fn planet_magnetic_factor(&self) -> f32 {
+        1.0 + self.planet_magnetic.clamp(0.0, 1.0)
+    }
+
+    /// Hazard build-up factor from the planet constants: 1 + `radiation`, exactly 1 for the default 0.
+    pub fn planet_hazard_factor(&self) -> f32 {
+        1.0 + self.planet_radiation.clamp(0.0, 1.0)
+    }
+
+    /// Mana recovery factor from the planet constants: 1 + `mana`, exactly 1 for the default 0.
+    pub fn planet_mana_factor(&self) -> f32 {
+        1.0 + self.planet_mana.clamp(0.0, 1.0)
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.sample = None;
+        self.probe = Probe::default();
+        self.requested = None;
+        self.steps_since_request = 0;
+        self.step_primed = false;
+    }
+
+    /// Advances the step cadence by `n` fixed steps; true when a probe request is due.
+    /// A zero-step call never requests; the first non-zero call after a reset does.
+    pub fn advance_steps(&mut self, n: u32) -> bool {
+        if n == 0 {
+            return false;
+        }
+        self.steps_since_request = self.steps_since_request.saturating_add(n);
+        if !self.step_primed || self.steps_since_request >= crate::soundscape::ambience::PROBE_STEPS {
+            self.step_primed = true;
+            self.steps_since_request = 0;
+            return true;
+        }
+        false
+    }
+
+    /// True when the held reading is older than its lifetime: fixed steps with the
+    /// step cadence switch on, wall time otherwise.
+    fn sample_expired(&self) -> bool {
+        if step_cadence() {
+            self.received.is_none() || self.steps_since_received > SAMPLE_LIFETIME_STEPS
+        } else {
+            self.received.is_none_or(|t| t.elapsed().as_secs_f32() > SAMPLE_LIFETIME_S)
+        }
+    }
+
+    /// `steps` is the number of fixed steps this call covers (0 for presentation refreshes).
+    pub fn update(&mut self, world: &mut World, eye_m: Vec3, shielded: bool, steps: u32) {
         self.shielded = shielded;
+        (self.planet_mana, self.planet_radiation, self.planet_magnetic) = if world.rules.systems.enabled("dimensions") {
+            engine_content::climate::planet("home").map_or((0.0, 0.0, 0.0), |p| (p.mana, p.radiation, p.magnetic))
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         let cfg = world.sample_config();
+        self.steps_since_received = self.steps_since_received.saturating_add(steps);
         if self.config != Some(cfg) || self.position.distance_squared(eye_m) > SAMPLE_REACH_M.powi(2)
-            || self.received.is_none_or(|t| t.elapsed().as_secs_f32() > SAMPLE_LIFETIME_S) {
+            || self.sample_expired() {
             self.sample = None;
         }
         if let Some(reading) = self.probe.poll(world, eye_m) {
@@ -192,8 +362,13 @@ impl State {
             self.config = Some(cfg);
             self.position = reading.position;
             self.received = Some(Instant::now());
+            self.steps_since_received = 0;
         }
-        if self.requested.is_none_or(|t| t.elapsed().as_secs_f32() >= crate::soundscape::ambience::PROBE_SECONDS) {
+        if step_cadence() {
+            if self.advance_steps(steps) {
+                self.probe.request(world, (eye_m / world.voxel_scale.meters()).floor().as_ivec3());
+            }
+        } else if self.requested.is_none_or(|t| t.elapsed().as_secs_f32() >= crate::soundscape::ambience::PROBE_SECONDS) {
             self.requested = Some(Instant::now());
             self.probe.request(world, (eye_m / world.voxel_scale.meters()).floor().as_ivec3());
         }
@@ -206,20 +381,26 @@ impl State {
     pub fn reading_at(&self, cfg: WorldSampleConfig, point_m: Vec3) -> Option<Reading> {
         if self.config != Some(cfg)
             || self.position.distance_squared(point_m) > SAMPLE_REACH_M.powi(2)
-            || self.received.is_none_or(|t| t.elapsed().as_secs_f32() > SAMPLE_LIFETIME_S)
+            || self.sample_expired()
         { return None; }
         self.sample
     }
 
     pub fn density(&self, seed: u32, feet: Vec3) -> f32 {
-        if self.shielded { return 1.0; }
+        if self.shielded || self.config.is_some_and(|cfg| cfg.world_type.realm().is_some()) { return 1.0; }
         let Some(s) = self.sample else { return 1.0; };
-        if s.place.name == "Still air" { return 1.0; }
-        if s.place.vitality > 0.05 {
-            1.0 + (tuning().natural_density_max - 1.0) * s.place.vitality
-        } else {
-            affinity::multiplier(seed, feet)
-        }
+        let max = tuning().natural_density_max;
+        let natural = 1.0 + (max - 1.0) * s.place.vitality;
+        if s.sacred { return natural; }
+        if s.place.name == "Still air" && s.burial == 0.0 { return 1.0; }
+        let raw = affinity::multiplier(seed, feet);
+        let ecology = (s.place.vitality * 5.0).clamp(0.0, 1.0);
+        let surface = raw + (natural - raw) * ecology;
+        if !self.config.is_some_and(|cfg| uses_surface_mana(cfg.world_type)) { return surface; }
+        // Scarcity slows recovery while keeping ordinary caves above the blight threshold.
+        let scarce = affinity::BLIGHT_BELOW + 0.12 * (raw.min(1.4) - 0.4) + s.place.vitality * 0.12;
+        let local = surface + (scarce - surface) * s.burial;
+        local + (max - local) * s.cosmos
     }
 }
 
@@ -231,9 +412,10 @@ pub fn refresh(world: &mut World, player: &crate::player::Player) {
     let eye = player.precise_eye(world.voxel_scale) * f64::from(scale);
     let shielded = shielded(world, player, eye);
     let mut state = std::mem::take(&mut world.adventure.location);
-    state.update(world, eye.as_vec3(), shielded);
+    state.update(world, eye.as_vec3(), shielded, 0);
     let density = state.density(world.seed, player.pos * scale);
     world.adventure.observe_mana_density(density);
+    world.adventure.hedron_exposure = super::adventure::hedrons::exposure(world, eye.as_vec3());
     world.adventure.location = state;
 }
 
@@ -283,29 +465,13 @@ impl Presentation {
         let state = &world.adventure.location;
         let tuning = tuning();
         let sample = state.reading();
-        let realm_air = match world.world_type.realm() {
-            Some(engine_voxel::RealmKind::Highfold) => Some(Place {
-                name: "Highfold",
-                motes: [0.0, 0.25, 0.32, 0.0],
-                drift: [0.45, 0.0, 0.12, 0.0],
-                mist: 0.12,
-                ..Place::default()
-            }),
-            Some(engine_voxel::RealmKind::Gloaming) => Some(Place {
-                name: "Gloaming",
-                motes: [0.85, 0.0, 0.0, 0.0],
-                drift: [0.0, 0.77, 0.0, 0.0],
-                mist: 0.4,
-                ..Place::default()
-            }),
-            _ => None,
-        };
-        let mut p = realm_air.unwrap_or_else(|| sample.map_or_else(Place::default, |s| s.place));
+        let pocket_sky = world.world_type.realm().is_some_and(|kind| kind.has_sky());
+        let mut p = sample.map_or_else(Place::default, |s| s.place);
         let day = lighting.daylight;
         let night = 1.0 - day;
         let winter = ((lighting.foliage_tint[2] - lighting.foliage_tint[0] - 0.10) / 0.20).clamp(0.0, 1.0);
         let rain = ((rain - 0.10) / 0.65).clamp(0.0, 1.0);
-        let cave = sample.is_some_and(|s| s.around.underground > 0.55);
+        let cave = sample.is_some_and(|s| s.burial > 0.55 || s.around.underground > 0.55);
         p.motes[0] *= if cave { 1.0 } else { night * night * (1.0 - winter) * (1.0 - rain) };
         p.motes[1] *= day * (1.0 - winter) * (1.0 - rain);
         p.motes[2] *= 0.3 + 0.7 * day;
@@ -322,12 +488,14 @@ impl Presentation {
         } else if density >= affinity::POISON_AT {
             mana[2] = (0.4 + density - affinity::POISON_AT).min(1.0);
         }
-        let suppressed = underwater || state.shielded || (sample.is_none() && realm_air.is_none());
-        for weight in p.motes.iter_mut().chain(p.drift.iter_mut()) { *weight *= tuning.particles; }
+        let suppressed = underwater || state.shielded || sample.is_none();
+        for weight in p.motes.iter_mut() { *weight *= tuning.particles; }
+        for weight in p.drift.iter_mut() { *weight *= tuning.particles; }
         for weight in &mut mana[..3] { *weight *= tuning.particles; }
         if !tuning.sparkles { mana[0] = 0.0; p.motes[2] = 0.0; self.mana[0] = 0.0; self.motes[2] = 0.0; }
         mana[3] *= tuning.mist;
-        let mut tint = [p.tint[0], p.tint[1], p.tint[2], p.vitality * 0.45 * tuning.colour_grade];
+        let grade_weight = if pocket_sky { 0.72 } else { p.vitality * 0.45 };
+        let mut tint = [p.tint[0], p.tint[1], p.tint[2], grade_weight * tuning.colour_grade];
         if suppressed {
             p.motes = [0.0; 4]; p.drift = [0.0; 4]; mana = [0.0; 4]; tint = [1.0, 1.0, 1.0, 0.0];
             // Clear immediately on invalidation, submersion or realm travel.
@@ -347,5 +515,31 @@ impl Presentation {
         let grade = |c: [f32; 3]| lerp_color(c, [c[0] * self.tint[0], c[1] * self.tint[1], c[2] * self.tint[2]], self.tint[3]);
         lighting.ambient_color = grade(lighting.ambient_color);
         lighting.fog_color = grade(lighting.fog_color);
+    }
+}
+
+#[cfg(test)]
+mod step_cadence_tests {
+    use super::State;
+
+    fn requests(per_frame: u32, total: u32) -> Vec<u32> {
+        let mut state = State::default();
+        let mut out = Vec::new();
+        let mut step = 0;
+        while step < total {
+            if state.advance_steps(per_frame) { out.push(step); }
+            assert!(!state.advance_steps(0));
+            step += per_frame;
+        }
+        out
+    }
+
+    #[test]
+    fn grouping_does_not_change_request_ticks() {
+        let single = requests(1, 1200);
+        let grouped = requests(4, 1200);
+        assert_eq!(single.len(), grouped.len());
+        assert_eq!(single, grouped);
+        assert_eq!(single.len() as u32, 1200 / crate::soundscape::ambience::PROBE_STEPS);
     }
 }

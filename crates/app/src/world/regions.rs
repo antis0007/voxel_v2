@@ -56,10 +56,12 @@ pub struct RegionIndex {
     groups: [Groups; INDEX_BUCKETS],
     columns: [Columns; INDEX_BUCKETS],
     count: usize,
+    dirty_groups: std::collections::HashSet<IVec3>,
 }
 impl Default for RegionIndex {
     fn default() -> Self {
         Self {
+            dirty_groups: Default::default(),
             groups: std::array::from_fn(|_| Arc::default()),
             columns: std::array::from_fn(|_| Arc::default()),
             count: 0,
@@ -149,6 +151,39 @@ impl RegionIndex {
         if Arc::make_mut(group).insert(c, r).is_none() {
             self.count += 1;
         }
+        self.dirty_groups.insert(key);
+    }
+    /// Group keys whose records changed since the last call; a split-index
+    /// commit rewrites only these group tables.
+    pub fn take_dirty_groups(&mut self) -> Vec<IVec3> {
+        let mut keys: Vec<IVec3> = self.dirty_groups.drain().collect();
+        keys.sort_by_key(|k| (k.x, k.y, k.z));
+        keys
+    }
+    /// Sorted group table bytes (records then FNV-1a footer); `None` if the group is empty.
+    pub fn group_table_bytes(&self, key: IVec3) -> Option<Vec<u8>> {
+        let group = self.group(key)?;
+        let mut rows: Vec<(&IVec3, &Record)> = group.iter().collect();
+        rows.sort_by_key(|(c, _)| (c.x, c.y, c.z));
+        let mut out = Vec::with_capacity(4 + rows.len() * 52 + 8);
+        out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        for (c, r) in rows {
+            for v in [c.x, c.y, c.z] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend_from_slice(&r.generation.to_le_bytes());
+            out.extend_from_slice(&r.offset.to_le_bytes());
+            out.extend_from_slice(&r.len.to_le_bytes());
+            out.extend_from_slice(&r.checksum.to_le_bytes());
+            out.extend_from_slice(&r.version.to_le_bytes());
+            out.extend_from_slice(&r.resident_bytes.to_le_bytes());
+        }
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in &out {
+            h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+        out.extend_from_slice(&h.to_le_bytes());
+        Some(out)
     }
 }
 impl From<HashMap<IVec3, Record>> for RegionIndex {
@@ -158,12 +193,6 @@ impl From<HashMap<IVec3, Record>> for RegionIndex {
             index.insert(c, r);
         }
         index
-    }
-}
-impl std::ops::Index<&IVec3> for RegionIndex {
-    type Output = Record;
-    fn index(&self, c: &IVec3) -> &Record {
-        self.get(c).expect("Missing region record")
     }
 }
 #[derive(Clone)]
@@ -178,6 +207,82 @@ pub struct RegionView {
     cache: Arc<read_cache::SharedCache>,
     error: Arc<Mutex<Option<String>>>,
     store: Arc<maintenance::Store>,
+    /// Disk timing readout; measurement only, never read by simulation.
+    io: Arc<Mutex<IoStats>>,
+}
+const IO_RING: usize = 128;
+/// Region file read/write counters with the last 128 durations per direction.
+#[derive(Default)]
+pub struct IoStats {
+    pub reads: u64,
+    pub writes: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    read_ms: VecDeque<f64>,
+    write_ms: VecDeque<f64>,
+}
+/// Result of a scratch-store save round trip (measurement only).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SaveRoundTrip {
+    pub chunks: u64,
+    pub bytes: u64,
+    pub hash_before: u64,
+    pub hash_after: u64,
+    pub io: IoReport,
+}
+/// Snapshot of `IoStats` with p50/p95 durations in milliseconds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IoReport {
+    pub reads: u64,
+    pub writes: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub read_ms_p50: f64,
+    pub read_ms_p95: f64,
+    pub write_ms_p50: f64,
+    pub write_ms_p95: f64,
+}
+fn ring_push(ring: &mut VecDeque<f64>, ms: f64) {
+    if ring.len() >= IO_RING {
+        ring.pop_front();
+    }
+    ring.push_back(ms);
+}
+fn ring_quantile(ring: &VecDeque<f64>, q: f64) -> f64 {
+    if ring.is_empty() {
+        return 0.0;
+    }
+    let mut v: Vec<f64> = ring.iter().copied().collect();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let i = ((v.len() - 1) as f64 * q).round() as usize;
+    v.get(i.min(v.len() - 1)).copied().unwrap_or(0.0)
+}
+impl IoStats {
+    fn record_read(&mut self, bytes: usize, elapsed: Duration) {
+        self.reads += 1;
+        self.read_bytes += bytes as u64;
+        ring_push(&mut self.read_ms, elapsed.as_secs_f64() * 1000.0);
+    }
+    fn record_write(&mut self, bytes: usize, elapsed: Duration) {
+        self.writes += 1;
+        self.write_bytes += bytes as u64;
+        ring_push(&mut self.write_ms, elapsed.as_secs_f64() * 1000.0);
+    }
+    pub fn report(&self) -> IoReport {
+        IoReport {
+            reads: self.reads,
+            writes: self.writes,
+            read_bytes: self.read_bytes,
+            write_bytes: self.write_bytes,
+            read_ms_p50: ring_quantile(&self.read_ms, 0.5),
+            read_ms_p95: ring_quantile(&self.read_ms, 0.95),
+            write_ms_p50: ring_quantile(&self.write_ms, 0.5),
+            write_ms_p95: ring_quantile(&self.write_ms, 0.95),
+        }
+    }
+}
+fn record_io(io: &Mutex<IoStats>, f: impl FnOnce(&mut IoStats)) {
+    f(&mut io.lock().unwrap_or_else(|p| p.into_inner()));
 }
 #[cfg(test)]
 mod backlog_tests;
@@ -189,7 +294,8 @@ pub(super) fn checkpoint_id() -> u64 {
     maintenance::unique_id()
 }
 fn chunk_bytes(chunk: &ChunkData) -> usize {
-    VOXELS * 2 + chunk.torches.capacity() * (std::mem::size_of::<IVec3>() + 1) * 2
+    size_of::<ChunkData>() + VOXELS * size_of::<BlockId>() + chunk.light.allocated_bytes()
+        + chunk.torches.capacity() * (size_of::<IVec3>() + 1) * 2
 }
 fn disk_bytes(data: &DiskChunk) -> usize {
     chunk_bytes(&data.chunk) + data.water.capacity() * (std::mem::size_of::<(IVec3, u8)>() + 1) * 2
@@ -245,16 +351,14 @@ fn take_varint(input: &mut &[u8]) -> Result<u32> {
     }
     anyhow::bail!("Truncated region varint")
 }
-fn put_runs<T: Copy + PartialEq>(out: &mut Vec<u8>, values: &[T], raw: impl Fn(T) -> u32) {
-    let mut i = 0;
-    while i < values.len() {
-        let start = i;
-        let value = values[i];
-        i += 1;
-        while i < values.len() && values[i] == value {
-            i += 1;
+fn put_runs<T: Copy + PartialEq>(out: &mut Vec<u8>, values: impl Iterator<Item = T>, raw: impl Fn(T) -> u32) {
+    let mut values = values.peekable();
+    while let Some(value) = values.next() {
+        let mut count = 1;
+        while values.next_if_eq(&value).is_some() {
+            count += 1;
         }
-        put_varint(out, (i - start) as u32);
+        put_varint(out, count);
         put_varint(out, raw(value));
     }
 }
@@ -264,11 +368,15 @@ fn encode(coord: IVec3, version: u64, data: &ChunkData, water: &HashMap<IVec3, u
         put(&mut out, c as u32);
     }
     out.extend_from_slice(&version.to_le_bytes());
-    put_runs(&mut out, &data.blocks[..], BlockId::as_u32);
-    put_runs(&mut out, &data.light[..], u32::from);
+    put_runs(&mut out, data.blocks.iter().copied(), BlockId::as_u32);
+    put_runs(&mut out, data.light.packed(), u32::from);
     put_varint(&mut out, water.len() as u32);
-    for (&p, &v) in water {
-        put_varint(&mut out, ChunkData::local_index(p.x, p.y, p.z) as u32);
+    // Sorted so equal chunks encode to equal bytes and checksums, whatever the map's order.
+    let mut cells: Vec<(u32, u8)> =
+        water.iter().map(|(&p, &v)| (ChunkData::local_index(p.x, p.y, p.z) as u32, v)).collect();
+    cells.sort_unstable();
+    for (index, v) in cells {
+        put_varint(&mut out, index);
         put_varint(&mut out, v as u32);
     }
     out
@@ -353,10 +461,7 @@ fn decode(coord: IVec3, record: &Record, bytes: &[u8]) -> Result<DiskChunk> {
                 .into_boxed_slice()
                 .try_into()
                 .map_err(|_| anyhow::anyhow!("Invalid block array"))?,
-            light: light
-                .into_boxed_slice()
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("Invalid light array"))?,
+            light: engine_voxel::ChunkLight::from_packed(&light),
             torches,
         }),
         water: Arc::new(water),
@@ -379,13 +484,32 @@ impl RegionView {
             cache: Arc::default(),
             error: Arc::default(),
             store,
+            io: Arc::default(),
         }
     }
+    /// Region file read/write counts, bytes and p50/p95 durations.
+    pub fn io_stats(&self) -> IoReport {
+        self.io.lock().unwrap_or_else(|p| p.into_inner()).report()
+    }
     pub fn error(&self) -> Option<String> {
-        self.error.lock().unwrap().clone()
+        self.error.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+    pub(crate) fn probe_poison_error(&self) {
+        let m = self.error.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = m.lock();
+            panic!("probe: poison region error mutex");
+        })
+        .join();
+    }
+    pub(crate) fn probe_report(&self, msg: &str) {
+        self.report(msg);
+    }
+    pub(crate) fn error_poisoned(&self) -> bool {
+        self.error.is_poisoned()
     }
     fn report(&self, e: impl std::fmt::Display) {
-        *self.error.lock().unwrap() = Some(e.to_string());
+        *self.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
     }
     pub fn load(&self, coord: IVec3) -> Result<Option<DiskChunk>> {
         let Some(record) = self.records.get(&coord) else {
@@ -395,6 +519,7 @@ impl RegionView {
             read_cache::Lookup::Hit(data) => return Ok(Some(data)),
             read_cache::Lookup::Claimed(claim) => claim,
         };
+        let started = Instant::now();
         let result = (|| -> Result<DiskChunk> {
             ensure!(record.len as usize <= MAX_RECORD, "Oversized region record");
             let mut file = fs::File::open(region_path(&self.root, coord, record.generation))?;
@@ -410,6 +535,10 @@ impl RegionView {
             file.read_exact(&mut bytes)?;
             decode(coord, record, &bytes)
         })();
+        let elapsed = started.elapsed();
+        if result.is_ok() {
+            record_io(&self.io, |s| s.record_read(record.len as usize, elapsed));
+        }
         match result {
             Ok(data) => {
                 self.cache.lock().insert(
@@ -427,7 +556,7 @@ impl RegionView {
         }
     }
     pub fn session_name(&self) -> &str {
-        self.root.file_name().and_then(|s| s.to_str()).unwrap()
+        self.root.file_name().and_then(|s| s.to_str()).unwrap_or("world")
     }
 }
 struct WriteJob {
@@ -493,13 +622,16 @@ fn write_backoff(failures: u32) -> Duration {
 /// Dirty chunks cannot be evicted, so new chunks stop becoming resident for
 /// edits past four resident budgets (256 MiB by default) of unwritten data.
 fn dirty_ceiling_chunks() -> usize {
-    (edited_budget_mib() * 4 * 1024 * 1024 / (VOXELS * 2 + 1024)).max(64)
+    (edited_budget_mib() * 4 * 1024 * 1024 / EDITED_CHUNK_RESERVATION).max(64)
 }
+const EDITED_CHUNK_RESERVATION: usize =
+    VOXELS * size_of::<BlockId>() + engine_voxel::ChunkLight::BYTE_CAP + 1024;
 fn io_worker(view: &RegionView) -> (mpsc::SyncSender<Command>, mpsc::Receiver<Completion>) {
     let (tx, commands) = mpsc::sync_channel::<Command>(IO_CAPACITY);
     let (done, rx) = mpsc::sync_channel(IO_CAPACITY);
     let root = Arc::clone(&view.root);
     let store = Arc::clone(&view.store);
+    let io = Arc::clone(&view.io);
     if let Err(e) = std::thread::Builder::new()
         .name("world-region-io".into())
         .spawn(move || {
@@ -530,23 +662,81 @@ fn io_worker(view: &RegionView) -> (mpsc::SyncSender<Command>, mpsc::Receiver<Co
                         )
                     })
                     .unwrap_or(0);
-                let command = queued.remove(index).unwrap();
+                let Some(command) = queued.remove(index) else {
+                    continue;
+                };
                 let result = match command {
-                    Command::Write(job) => {
+                    Command::Write(first) => {
                         reads = 0;
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            write_record(&root, &store, &job)
-                        }))
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Region write job panicked")));
-                        Completion::Written(job.coord, job.version, result)
+                        // Group commit: append up to WRITE_BATCH_MAX queued writes, then sync each
+                        // touched region file once before any completion is reported.
+                        let mut jobs = vec![first];
+                        let mut i = 0;
+                        while i < queued.len() && jobs.len() < WRITE_BATCH_MAX {
+                            if matches!(queued[i], Command::Write(_)) {
+                                if let Some(Command::Write(j)) = queued.remove(i) {
+                                    jobs.push(j);
+                                }
+                            } else {
+                                i += 1;
+                            }
+                        }
+                        let mut results: Vec<Result<Record>> = jobs
+                            .iter()
+                            .map(|job| {
+                                let started = Instant::now();
+                                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    write_record_inner(&root, &store, job, false)
+                                }))
+                                .unwrap_or_else(|_| Err(anyhow::anyhow!("Region write job panicked")));
+                                if let Ok(record) = &result {
+                                    let elapsed = started.elapsed();
+                                    record_io(&io, |s| s.record_write(record.len as usize, elapsed));
+                                }
+                                result
+                            })
+                            .collect();
+                        let mut synced: HashMap<std::path::PathBuf, bool> = HashMap::new();
+                        for (job, result) in jobs.iter().zip(results.iter_mut()) {
+                            let Ok(record) = result else { continue };
+                            let path = region_path(&root, job.coord, record.generation);
+                            let ok = *synced.entry(path.clone()).or_insert_with(|| {
+                                OpenOptions::new()
+                                    .append(true)
+                                    .open(&path)
+                                    .and_then(|f| f.sync_data())
+                                    .is_ok()
+                            });
+                            if !ok {
+                                *result = Err(anyhow::anyhow!("Region sync failed"));
+                            }
+                        }
+                        let mut closed = false;
+                        for (job, result) in jobs.iter().zip(results) {
+                            if done
+                                .send(Completion::Written(job.coord, job.version, result))
+                                .is_err()
+                            {
+                                closed = true;
+                                break;
+                            }
+                        }
+                        if closed {
+                            break;
+                        }
+                        continue;
                     }
                     Command::Read(coord, view) => {
                         reads += 1;
-                        let version = view.records[&coord].version;
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            view.load(coord)
-                        }))
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Region read job panicked")));
+                        let version = view.records.get(&coord).map_or(0, |r| r.version);
+                        let result = if view.records.get(&coord).is_none() {
+                            Err(anyhow::anyhow!("Region record is missing"))
+                        } else {
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                view.load(coord)
+                            }))
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("Region read job panicked")))
+                        };
                         Completion::Loaded(coord, version, result)
                     }
                 };
@@ -560,6 +750,9 @@ fn io_worker(view: &RegionView) -> (mpsc::SyncSender<Command>, mpsc::Receiver<Co
     }
     (tx, rx)
 }
+/// Upper bound on writes grouped under one sync pass.
+const WRITE_BATCH_MAX: usize = 256;
+pub fn write_batch_max() -> usize { WRITE_BATCH_MAX }
 fn write_record(root: &Path, store: &maintenance::Store, job: &WriteJob) -> Result<Record> {
     write_record_inner(root, store, job, true)
 }
@@ -599,6 +792,10 @@ fn write_record_inner(
     })
 }
 impl RegionStream {
+    pub(super) fn terrain_version(&self, c: IVec3) -> Option<u64> {
+        self.dirty.get(&c).copied().or_else(|| self.view.records.get(&c).map(|record| record.version))
+    }
+
     pub fn new() -> Self {
         Self::new_in(&super::storage::save_directory())
     }
@@ -676,8 +873,22 @@ impl RegionStream {
     pub(crate) fn source_version(&self, c: IVec3) -> Option<u64> {
         self.dirty.get(&c).copied().or_else(|| self.view.records.get(&c).map(|r| r.version))
     }
+    pub fn dirty_count(&self) -> usize { self.dirty.len() }
     pub fn pending(&self) -> usize {
         self.pending.len() + self.reading.len()
+    }
+    pub fn dirty_limit(&self) -> usize { self.dirty_ceiling() }
+    /// Read-only integers for the `region_state` engine op: write queue and failure counters.
+    pub(crate) fn observe_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "dirty": self.dirty.len(),
+            "dirty_limit": self.dirty_ceiling(),
+            "backlog_full": self.backlog_full(),
+            "pending": self.pending(),
+            "write_queue": self.write_queue.len(),
+            "write_failures": self.write_failures as u64,
+            "next_version": self.next_version,
+        })
     }
     fn dirty_ceiling(&self) -> usize {
         #[cfg(test)]
@@ -737,7 +948,7 @@ impl World {
                 water_levels: Arc::new(self.water_levels.snapshot(chunks.keys().copied())
                     .with_precision(&self.environment.water_deficit)
                     .with_ca(self.ca_view.as_deref(), engine_core::environment::cell_volume(self.voxel_scale))),
-                chunks: Arc::new(chunks),
+                chunks: chunks.into(),
                 regions: self.regions.view.clone(),
                 cfg: self.sample_config(),
             };
@@ -760,7 +971,76 @@ impl World {
         self.chunks.allocation_bytes()
             + self.water_levels.capacity() * (std::mem::size_of::<(IVec3, u8)>() + 1) * 2
     }
+    /// Per-chunk voxel bytes (same sum as `ring_chunk_memory`) and whether every
+    /// cell holds one block, over the ring that the headless memory step walks.
+    pub(crate) fn resident_chunk_stats(&self, centre: IVec3, radius: u8) -> Vec<(u64, bool)> {
+        let r = i32::from(radius.min(8));
+        let mut out = Vec::with_capacity(((2 * r + 1) * (2 * r + 1) * 3) as usize);
+        for z in -r..=r { for x in -r..=r { for y in -1..=1 {
+            let c = centre + IVec3::new(x, y, z);
+            let mut bytes = self.water_levels.chunk_heap_bytes(c) as u64;
+            let single = if let Some(chunk) = self.chunks.get(&c) {
+                bytes += super::edited_chunk_heap_bytes(chunk) as u64;
+                chunk.blocks.first().is_some_and(|b0| chunk.blocks.iter().all(|b| b == b0))
+            } else {
+                let base = c * CHUNK_SIZE;
+                let first = self.get(base);
+                let mut same = true;
+                'cells: for ly in 0..CHUNK_SIZE { for lz in 0..CHUNK_SIZE { for lx in 0..CHUNK_SIZE {
+                    if self.get(base + IVec3::new(lx, ly, lz)) != first { same = false; break 'cells; }
+                } } }
+                same
+            };
+            out.push((bytes, single));
+        } } }
+        out
+    }
+    /// Writes the resident edited chunks within `radius` of `centre` to a scratch
+    /// region store at `root` with the production writer, reads each back through
+    /// the production reader and hashes blocks plus water before and after.
+    /// The live save directory and the record format are untouched.
+    pub(crate) fn measure_save_round_trip(&self, root: &Path, centre: IVec3, radius: u8) -> Result<SaveRoundTrip> {
+        fn mix(h: u64, c: IVec3, blocks: &[BlockId], water: &HashMap<IVec3, u8>) -> u64 {
+            let mut cells: Vec<(i32, i32, i32, u8)> = water.iter().map(|(p, v)| (p.x, p.y, p.z, *v)).collect();
+            cells.sort_unstable();
+            let mut h = h;
+            let mut eat = |x: u64| { h = (h ^ x).wrapping_mul(0x0000_0100_0000_01b3); };
+            eat(c.x as u32 as u64); eat(c.y as u32 as u64); eat(c.z as u32 as u64);
+            for b in blocks { eat(*b as u8 as u64); }
+            for (x, y, z, v) in cells { eat(x as u32 as u64); eat(y as u32 as u64); eat(z as u32 as u64); eat(u64::from(v)); }
+            h
+        }
+        let r = u32::from(radius.min(16));
+        let mut coords: Vec<IVec3> = self.chunks.iter().map(|(&c, _)| c)
+            .filter(|c| c.x.abs_diff(centre.x).max(c.z.abs_diff(centre.z)) <= r)
+            .collect();
+        coords.sort_unstable_by_key(|c| (c.x, c.y, c.z));
+        coords.truncate(4096);
+        let _ = fs::remove_dir_all(root);
+        let mut view = RegionView::new(root.to_path_buf());
+        let water = Arc::new(self.water_levels.snapshot(coords.iter().copied()));
+        let (mut before, mut after) = (0xcbf2_9ce4_8422_2325u64, 0xcbf2_9ce4_8422_2325u64);
+        let mut bytes = 0u64;
+        for (i, &c) in coords.iter().enumerate() {
+            let Some(chunk) = self.chunks.get(&c).cloned() else { continue };
+            let job = WriteJob { coord: c, version: i as u64 + 1, chunk, water: Arc::clone(&water) };
+            before = mix(before, c, &job.chunk.blocks[..], &job.water_cells());
+            let started = Instant::now();
+            let record = write_record(&view.root, &view.store, &job)?;
+            record_io(&view.io, |s| s.record_write(record.len as usize, started.elapsed()));
+            bytes += u64::from(record.len);
+            Arc::make_mut(&mut view.records).insert(c, record);
+        }
+        for &c in &coords {
+            let data = view.load(c)?.ok_or_else(|| anyhow::anyhow!("Scratch record missing at {c}"))?;
+            after = mix(after, c, &data.chunk.blocks[..], &data.water);
+        }
+        Ok(SaveRoundTrip { chunks: view.records.len() as u64, bytes, hash_before: before, hash_after: after, io: view.io_stats() })
+    }
     fn evict_edited_chunk(&mut self, c: IVec3) {
+        if let (Some(chunk), Some(record)) = (self.chunks.get(&c), self.regions.view.records.get(&c)) {
+            self.factory.archive_thermal_contacts(c, record.version, chunk);
+        }
         self.chunks.remove(&c);
         self.water_levels.remove_chunk(c);
 
@@ -937,7 +1217,9 @@ impl World {
                 if dirty.len() >= slots {
                     break;
                 }
-                let c = self.regions.write_queue.pop_front().unwrap();
+                let Some(c) = self.regions.write_queue.pop_front() else {
+                    break;
+                };
                 self.regions.write_queued.remove(&c);
                 let Some(&v) = self.regions.dirty.get(&c) else {
                     continue;
@@ -983,7 +1265,7 @@ impl World {
             }
         }
         let byte_limit = edited_budget_mib() * 1024 * 1024;
-        let max_resident = byte_limit / (VOXELS * 2 + 1024);
+        let max_resident = byte_limit / EDITED_CHUNK_RESERVATION;
         let eviction_plan = (
             if radius == 0 { IVec3::ZERO } else { center },
             radius,
@@ -1079,7 +1361,10 @@ impl World {
             if self.chunks.contains_key(&c) || self.regions.reading.contains(&c) {
                 continue;
             }
-            let incoming = self.regions.view.records[&c].resident_bytes as usize;
+            let Some(record) = self.regions.view.records.get(&c) else {
+                continue;
+            };
+            let incoming = record.resident_bytes as usize;
             let read_reserved = self
                 .regions
                 .reading
@@ -1187,6 +1472,38 @@ mod encoding {
         }
     }
 
+    #[test]
+    fn decode_survives_seeded_garbage_and_mutations() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let (coord, data, water) = sample_chunk();
+        let valid = encode(coord, 1, &data, &water);
+        for round in 0..300usize {
+            let mut bytes = if round % 3 == 0 {
+                (0..(next() % 96) as usize).map(|_| next() as u8).collect::<Vec<u8>>()
+            } else {
+                let mut b = valid.clone();
+                for _ in 0..1 + next() % 4 {
+                    let at = (next() as usize) % b.len();
+                    b[at] = next() as u8;
+                }
+                b.truncate((next() as usize) % (b.len() + 1));
+                b
+            };
+            if round % 7 == 0 && bytes.len() >= 8 {
+                bytes[..8].copy_from_slice(&valid[..8]);
+            }
+            for version in [0u64, 1] {
+                let _ = decode(coord, &record(&bytes, version), &bytes);
+            }
+        }
+    }
+
     /// The pre-varint writer, kept to prove old saves still load.
     fn encode_v1(
         coord: IVec3,
@@ -1211,7 +1528,7 @@ mod encoding {
             }
         };
         runs(data.blocks.iter().map(|b| b.as_u32()).collect());
-        runs(data.light.iter().map(|&l| l as u32).collect());
+        runs(data.light.packed().map(u32::from).collect());
         put(&mut out, water.len() as u32);
         for (&p, &v) in water {
             put(&mut out, ChunkData::local_index(p.x, p.y, p.z) as u32);
@@ -1225,8 +1542,8 @@ mod encoding {
         let coord = IVec3::new(1, 1, -2);
         let mut data = engine_worldgen::generate(&cfg, coord);
         let mut water = HashMap::new();
-        for (i, light) in data.light.iter_mut().enumerate() {
-            *light = (i % 300 / 20) as u8;
+        for i in 0..VOXELS {
+            assert!(data.light.set(i, (i % 300 / 20) as u8));
         }
         let i = ChunkData::local_index(3, 4, 5);
         data.blocks[i] = BlockId::Water;
@@ -1236,7 +1553,7 @@ mod encoding {
 
     fn assert_same(decoded: &DiskChunk, data: &ChunkData, water: &HashMap<IVec3, u8>) {
         assert!(decoded.chunk.blocks[..] == data.blocks[..]);
-        assert!(decoded.chunk.light[..] == data.light[..]);
+        assert_eq!(decoded.chunk.light, data.light);
         assert_eq!(*decoded.water, *water);
     }
 

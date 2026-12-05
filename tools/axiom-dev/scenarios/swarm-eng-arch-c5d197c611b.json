@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-c5d197c611b",
+ "parity": [
+  "ENG-ARCH-C5D197C611B"
+ ],
+ "note": "Smoke: Crusher machine_test steps the factory power loop without panic and still processes input. The generator-to-storage fill path is not observed directly.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Tin dust": 64
+   }
+  }
+ ]
+}

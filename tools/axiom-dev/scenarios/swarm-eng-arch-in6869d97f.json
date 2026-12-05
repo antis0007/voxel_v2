@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in6869d97f",
+ "parity": [
+  "ENG-ARCH-IN6869D97F"
+ ],
+ "note": "Replays 600 ticks of factory state and expects same and restored true; the hash trace has no op, so this is a determinism proxy for the repeat check.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 600,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-inbd9849da",
+ "parity": [
+  "ENG-ARCH-INBD9849DA"
+ ],
+ "note": "Checks gameplay_mark save hash is stable and nonempty (determinism baseline); trace-diff tooling itself not reachable by an op.",
+ "steps": [
+  {
+   "op": "gameplay_mark",
+   "expect": {
+    "stable": true,
+    "nonempty": true
+   }
+  }
+ ]
+}

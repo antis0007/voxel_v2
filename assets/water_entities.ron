@@ -1,0 +1,11 @@
+// Entity water interaction parameters (ENG-SIM-24).
+// Read by crates/app/src/simulation/water_entities.rs under `water_buoyancy`.
+(
+    fall_mps: 4.0,
+    rise_mps: 1.5,
+    float_depth_m: 0.12,
+    max_surface_scan: 4,
+    splash_strength: 0.35,
+    splash_radius_m: 0.4,
+    splash_life_s: 0.5,
+)

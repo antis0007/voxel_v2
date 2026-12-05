@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in72ae652e",
+ "parity": [
+  "ENG-ARCH-IN72AE652E"
+ ],
+ "note": "/gamerule counted_debt toggles COUNTED_DEBT (session-only, off by default) and shows carried cells. Check red only from peer shader_sources.rs wgpu import. counted_debt.ron TraceMatches NOT measured",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule counted_debt true"
+  },
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "counted_debt": true
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule counted_debt false"
+  },
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "counted_debt": false
+   }
+  }
+ ]
+}

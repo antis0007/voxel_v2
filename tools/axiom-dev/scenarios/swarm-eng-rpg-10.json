@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-rpg-10",
+ "parity": [
+  "ENG-RPG-10"
+ ],
+ "note": "Checks section already emits count/repeatable/varies; compiles. Scenario expectation fixed (count>0). Not run or measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "checks"
+   ],
+   "expect": {
+    "data.checks.count": {
+     "gt": 0
+    },
+    "data.checks.repeatable": true,
+    "data.checks.varies": true
+   }
+  }
+ ]
+}

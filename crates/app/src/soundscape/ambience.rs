@@ -5,6 +5,8 @@ use glam::IVec3;
 
 /// Seconds between probes; beds cross-fade over a few seconds anyway.
 pub const PROBE_SECONDS: f32 = 0.5;
+/// The same cadence in 120 Hz fixed steps, used when `VOXEL_AMBIENCE_STEP_CADENCE=1`.
+pub const PROBE_STEPS: u32 = (PROBE_SECONDS * 120.0) as u32;
 /// How far up a column is searched for a roof, metres.
 const SKY_REACH_M: f32 = 24.0;
 /// Horizontal offset of the four outer sky columns, metres.
@@ -59,6 +61,8 @@ pub struct Surroundings {
     /// Nearby sector coverage: flowers, fungi, crystals, lava. Counts are
     /// bounded per direction; stacking blocks never multiplies the bonus.
     pub flora: [f32; 4],
+    /// Visible crop and understory coverage, independent of flowering plants.
+    pub greenery: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -170,7 +174,8 @@ pub(super) fn sample(get: impl Fn(IVec3) -> BlockId, eye: IVec3, meters: f32, se
             let column = eye + IVec3::new(dx * r, 0, dz * r);
             let mut hits = 0;
             for k in CANOPY_STEPS {
-                if matches!(get(column + IVec3::Y * (k * canopy_step)), BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush) {
+                if matches!(get(column + IVec3::Y * (k * canopy_step)),
+                    BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::GloamingLeaves | BlockId::Bush) {
                     hits += 1;
                     if canopy[sector] + weight * hits as f32 >= 2.0 { break; }
                 }
@@ -192,11 +197,12 @@ pub(super) fn sample(get: impl Fn(IVec3) -> BlockId, eye: IVec3, meters: f32, se
         })
         .count() } else { 0 };
     let mut flora = [0.0; 4];
+    let mut greenery = 0.0;
     let flora_stride = (0.25 / meters).round().max(1.0) as i32;
     let flora_down = (3.0 / (flora_stride as f32 * meters)).ceil() as i32;
     let flora_up = (4.0 / (flora_stride as f32 * meters)).ceil() as i32;
     for (dx, dz) in std::iter::once((0, 0)).chain(DIRECTIONS) {
-        let mut seen = [false; 4];
+        let mut seen = [false; 5];
         for radius in [2.0, 5.0, 9.0] {
             let r = (radius / meters).round() as i32;
             for height in -flora_down..=flora_up {
@@ -207,6 +213,8 @@ pub(super) fn sample(get: impl Fn(IVec3) -> BlockId, eye: IVec3, meters: f32, se
                         | BlockId::SporeBlossom | BlockId::GlowBerries | BlockId::CaveVine => Some(1),
                     BlockId::Crystal => Some(2),
                     BlockId::Lava => Some(3),
+                    BlockId::Cattail | BlockId::Sugarcane | BlockId::BerryBush | BlockId::WheatCrop
+                        | BlockId::CarrotCrop | BlockId::BeetCrop | BlockId::Potato | BlockId::RiceCrop => Some(4),
                     _ => None,
                 };
                 if let Some(i) = family && !seen[i] {
@@ -221,6 +229,7 @@ pub(super) fn sample(get: impl Fn(IVec3) -> BlockId, eye: IVec3, meters: f32, se
             }
         }
         for i in 0..4 { flora[i] += f32::from(u8::from(seen[i])) / 9.0; }
+        greenery += f32::from(u8::from(seen[4])) / 9.0;
     }
     let surroundings = Surroundings {
         exposure: drops as f32 / 8.0,
@@ -230,6 +239,7 @@ pub(super) fn sample(get: impl Fn(IVec3) -> BlockId, eye: IVec3, meters: f32, se
         altitude_m: eye.y as f32 * meters - sea_level_m,
         canopy,
         flora,
+        greenery,
         ..Default::default()
     };
     Sample { surroundings, sources }

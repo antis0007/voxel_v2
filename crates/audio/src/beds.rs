@@ -3,7 +3,7 @@ use crate::binaural::{Cues, Ears};
 use crate::dsp::{advance, coefficient, sine, Noise, OnePole, Svf};
 use crate::suit::Suit;
 
-pub const BED_COUNT: usize = 7;
+pub const BED_COUNT: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bed {
@@ -20,10 +20,13 @@ pub enum Bed {
     Suit,
     /// Express lift drive: a hum that climbs with speed and a wash that follows load.
     Drive,
+    /// Raw hedron radiation: a beating sub drone, a glassy overtone and a
+    /// crackle whose density follows how unstable the nearest crystal is.
+    Resonance,
 }
 
 impl Bed {
-    pub const ALL: [Bed; BED_COUNT] = [Bed::Wind, Bed::Cave, Bed::Water, Bed::Rain, Bed::Insects, Bed::Suit, Bed::Drive];
+    pub const ALL: [Bed; BED_COUNT] = [Bed::Wind, Bed::Cave, Bed::Water, Bed::Rain, Bed::Insects, Bed::Suit, Bed::Drive, Bed::Resonance];
 }
 
 /// Below this level a bed is skipped entirely, so silent beds cost nothing.
@@ -83,6 +86,15 @@ pub(crate) struct Beds {
     /// Wash band per channel, then the braking whine.
     drive_bands: [Svf; 3],
     drive_smooth: [f32; 2],
+    /// Instability of the nearest exposed hedron, 0 stabilised to 1 raw.
+    pub(crate) resonance_instability: f32,
+    resonance_smooth: f32,
+    /// Drone, its detuned twin, the glass overtone and the slow swell, in turns.
+    resonance: [f32; 4],
+    /// Crackle burst state: samples left in the burst, its gain, and the band.
+    zap_left: u32,
+    zap_gain: f32,
+    zap_band: [Svf; 2],
 }
 
 /// One stream bubble: a short sine whose pitch rises as its cavity closes.
@@ -151,6 +163,12 @@ impl Beds {
             drive: [0.0, 0.0, 0.0],
             drive_bands: [Svf::new(400.0, 1.2, rate), Svf::new(420.0, 1.2, rate), Svf::new(2400.0, 6.0, rate)],
             drive_smooth: [0.0; 2],
+            resonance_instability: 0.0,
+            resonance_smooth: 0.0,
+            resonance: [0.0, 0.31, 0.0, 0.0],
+            zap_left: 0,
+            zap_gain: 0.0,
+            zap_band: [Svf::new(3200.0, 1.6, rate), Svf::new(3500.0, 1.6, rate)],
             suit: Suit::new(rate),
             cuts: [90.0, 7.0].map(|hz| coefficient(hz, rate)),
         }
@@ -180,7 +198,7 @@ impl Beds {
             out[1] += pair[1] * gain;
             if enclosed { send += (pair[0] + pair[1]) * 0.5 * gain; }
         };
-        let [wind, cave, water, rain, insects, suit, drive] = self.level;
+        let [wind, cave, water, rain, insects, suit, drive, resonance] = self.level;
         self.wind_pan += (self.wind_pan_target - self.wind_pan) * self.fade;
         if wind > AUDIBLE {
             let [left, right] = self.wind(l, r, wind);
@@ -205,6 +223,9 @@ impl Beds {
         }
         if drive > AUDIBLE {
             add(drive, self.drive(l, r), true);
+        }
+        if resonance > AUDIBLE {
+            add(resonance, self.resonance(l, r), true);
         }
         self.room_send = send;
         out
@@ -367,6 +388,43 @@ impl Beds {
         let braking = (-load).clamp(0.0, 1.0);
         let whine = self.drive_bands[2].band((l + r) * 0.5) * 0.05 * braking;
         [hum + wash[0] + whine, hum + wash[1] + whine]
+    }
+
+    /// Hedron radiation. A stabilised crystal is a calm 55 Hz drone with a
+    /// glass overtone; instability widens the beat, adds a wavering upper
+    /// partial and fires short band-passed noise crackles.
+    fn resonance(&mut self, l: f32, r: f32) -> [f32; 2] {
+        self.resonance_smooth += (self.resonance_instability.clamp(0.0, 1.0) - self.resonance_smooth) * 0.0006;
+        let raw = self.resonance_smooth;
+        let hz = 55.0;
+        advance(&mut self.resonance[0], hz, self.rate);
+        advance(&mut self.resonance[1], hz * (1.0 + 0.006 + 0.03 * raw), self.rate);
+        advance(&mut self.resonance[3], 0.13 + 0.9 * raw, self.rate);
+        let swell = 0.75 + 0.25 * sine(self.resonance[3]);
+        let waver = 1.0 + 0.012 * raw * sine(self.resonance[3] * 7.0);
+        advance(&mut self.resonance[2], hz * 12.0 * waver, self.rate);
+        let drone = (sine(self.resonance[0]) * 0.5 + sine(self.resonance[1]) * 0.42 + sine(self.resonance[0] * 2.0) * 0.16)
+            * 0.09 * swell;
+        let glass = sine(self.resonance[2]) * (0.010 + 0.022 * raw) * swell;
+        // Crackle: Poisson-like starts from the shared event noise, more often when raw.
+        if self.zap_left == 0 {
+            let chance = (2.0 + 38.0 * raw * raw) / self.rate;
+            if self.events.unit() < chance {
+                self.zap_left = (self.rate * (0.004 + 0.02 * self.events.unit())) as u32;
+                self.zap_gain = 0.05 + 0.20 * raw;
+            }
+        }
+        let zap = if self.zap_left > 0 {
+            self.zap_left -= 1;
+            // Gated, not enveloped: the hard edges are what read as electric.
+            let gate = if self.events.unit() < 0.6 { 1.0 } else { 0.0 };
+            [self.zap_band[0].band(l) * self.zap_gain * gate, self.zap_band[1].band(r) * self.zap_gain * gate]
+        } else {
+            self.zap_band[0].band(0.0);
+            self.zap_band[1].band(0.0);
+            [0.0, 0.0]
+        };
+        [drone + glass + zap[0], drone * 0.96 + glass + zap[1]]
     }
 }
 

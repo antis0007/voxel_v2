@@ -1,0 +1,29 @@
+// Field-crop agronomy. Rows key on the crop block from crops.ron; a crop with no row
+// grows at its crops.ron rate and shows no soil fit. Read by crates/app/src/world/farming/agronomy.rs.
+//
+// ph:       soil pH band the crop grows best in.
+// demand:   (N, P, K) draw, 0 none to 3 heavy. A heavy feeder wants richer ground and drains
+//           neighbouring plots; ground richness comes from `fertility::fertility_at`.
+// fixes_n:  nitrogen fixer: neighbouring plots gain nitrogen.
+// moisture: Dry, Moist or Wet. Water within reach makes ground Moist; water touching the
+//           plot or mud under it makes it Wet (waterlogged).
+// ideal_c:  day-mean °C band for full speed. Outside it growth slows; crops.ron `grow_c`
+//           still decides when growth stops.
+[
+    (crop: WheatCrop, ph: (6.0, 7.5), demand: (3, 2, 1), fixes_n: false, moisture: Moist, ideal_c: (10, 24)),
+    (crop: CarrotCrop, ph: (5.8, 7.0), demand: (1, 2, 3), fixes_n: false, moisture: Moist, ideal_c: (12, 24)),
+    (crop: BeetCrop, ph: (6.2, 7.8), demand: (2, 2, 3), fixes_n: false, moisture: Moist, ideal_c: (10, 22)),
+    (crop: Potato, ph: (4.8, 6.5), demand: (2, 2, 3), fixes_n: false, moisture: Moist, ideal_c: (12, 22)),
+    (crop: Onion, ph: (6.0, 7.5), demand: (1, 2, 2), fixes_n: false, moisture: Moist, ideal_c: (12, 26)),
+    (crop: Cabbage, ph: (6.5, 7.5), demand: (3, 1, 2), fixes_n: false, moisture: Moist, ideal_c: (8, 22)),
+    (crop: Tomato, ph: (6.0, 7.0), demand: (2, 3, 3), fixes_n: false, moisture: Moist, ideal_c: (18, 30)),
+    (crop: Pumpkin, ph: (6.0, 7.5), demand: (3, 2, 2), fixes_n: false, moisture: Moist, ideal_c: (18, 32)),
+    (crop: Melon, ph: (6.0, 7.5), demand: (2, 2, 3), fixes_n: false, moisture: Moist, ideal_c: (20, 34)),
+    (crop: RiceCrop, ph: (5.0, 7.0), demand: (3, 2, 2), fixes_n: false, moisture: Wet, ideal_c: (20, 34)),
+    (crop: Sugarcane, ph: (6.0, 7.8), demand: (3, 1, 2), fixes_n: false, moisture: Wet, ideal_c: (20, 35)),
+    (crop: Grapes, ph: (5.5, 7.0), demand: (1, 1, 2), fixes_n: false, moisture: Dry, ideal_c: (16, 30)),
+    (crop: SweetBerries, ph: (4.5, 6.0), demand: (1, 1, 1), fixes_n: false, moisture: Moist, ideal_c: (10, 24)),
+    (crop: Lavender, ph: (6.5, 8.0), demand: (0, 1, 1), fixes_n: false, moisture: Dry, ideal_c: (14, 30)),
+    (crop: Cactus, ph: (6.5, 8.5), demand: (0, 0, 1), fixes_n: false, moisture: Dry, ideal_c: (22, 40)),
+    (crop: Agave, ph: (6.5, 8.5), demand: (0, 1, 1), fixes_n: false, moisture: Dry, ideal_c: (20, 38)),
+]

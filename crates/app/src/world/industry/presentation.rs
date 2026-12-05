@@ -21,6 +21,20 @@ pub fn player_exposure(world: &mut World, player: &crate::player::Player, dt: f3
     let contaminated_water = contamination != 0 && world.get(feet) == B::Water;
     if contaminated_water {
         dose += contamination as f32 / 2000.0;
+    } else if contamination != 0 && world.rules.systems.enabled("automation") {
+        // Fallout on land: each block overhead halves the dose.
+        let mut shield = 0;
+        for dy in 2..6 {
+            let b = world.get(feet + IVec3::new(0, dy, 0));
+            if b == B::Stone {
+                shield += 2; // dense rock attenuates twice as much
+            } else if b == B::Water {
+                shield += 2; // water is a good radiation shield
+            } else if b != B::Air {
+                shield += 1;
+            }
+        }
+        dose += contamination as f32 / 4000.0 / (1u32 << shield) as f32;
     }
     if world.rules.mode.interacts() && dose > 1.0 {
         world.adventure.environment_damage(
@@ -79,6 +93,14 @@ fn unit(h: u32) -> f32 {
     (h & 0xff) as f32 / 255.0
 }
 
+#[derive(Default)]
+struct PlumeCell {
+    density: f32,
+    weighted_color: [f32; 3],
+    dominant_species: usize,
+    dominant_weight: f32,
+}
+
 pub fn draw(mesh: &mut Model, world: &World, viewer: Vec3) {
     let scale = world.voxel_scale.meters();
     let mut cells: Vec<_> = world
@@ -92,11 +114,11 @@ pub fn draw(mesh: &mut Model, world: &World, viewer: Vec3) {
         })
         .collect();
     cells.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    // Industry gas is drawn as the engine's own smoke and steam: voxel-grid
-    // cubes in shader kinds 43/44 (billowed, dithered rims, top-lit). Each puff
-    // hops up the grid in whole voxels, like the cellular gas it stands for, and
-    // enters and leaves through the ordered screen dither of `fade_since`.
-    let mut puffs_left = 900usize;
+    // Splat the continuous visual flow into one density field. A single
+    // proxy per cell can join its neighbors, even where source plumes meet.
+    const MAX_GAS_CELLS: usize = 900;
+    let mut puffs_left = MAX_GAS_CELLS;
+    let mut plume = BTreeMap::<[i32; 3], PlumeCell>::new();
     let previous_kind = mesh.set_surface_kind(0.0);
     for (_, k, m, _) in cells.into_iter().take(192) {
         if puffs_left == 0 {
@@ -117,7 +139,6 @@ pub fn draw(mesh: &mut Model, world: &World, viewer: Vec3) {
             continue;
         }
         let species = &CONFIG.species[i];
-        mesh.set_surface_kind(if i == STEAM { 44.0 } else { 43.0 });
         // Steam is brief; soot and dust hang about.
         let life = if i == STEAM { 3.2 } else { 6.5 };
         // Visual climb speed (voxels per second); heavy species sink slowly.
@@ -132,32 +153,68 @@ pub fn draw(mesh: &mut Model, world: &World, viewer: Vec3) {
             let h = hash4(k, j as u32);
             let phase = (world.adventure.time / life + unit(h)).fract();
             let age = phase * life;
-            // Whole-voxel hops keep every puff on the grid the gas shader samples.
-            let climb = (age * speed).floor() as i32;
-            let drift = (age * 0.45).floor() as i32;
-            let wind = IVec3::new(
-                (unit(h >> 8) * 3.0) as i32 - 1,
-                0,
-                (unit(h >> 12) * 3.0) as i32 - 1,
+            let wind = Vec3::new(
+                unit(h >> 8) * 2.0 - 1.0,
+                0.0,
+                unit(h >> 12) * 2.0 - 1.0,
             );
-            let cell = origin
-                + IVec3::new(
-                    (unit(h >> 4) * span as f32) as i32,
-                    (unit(h >> 16) * span as f32) as i32,
-                    (unit(h >> 20) * span as f32) as i32,
-                )
-                + IVec3::Y * climb
-                + wind * drift;
-            let center = (cell.as_vec3() + Vec3::splat(0.5)) * scale;
+            let at = origin.as_vec3()
+                + Vec3::new(unit(h >> 4), unit(h >> 16), unit(h >> 20)) * (span - 1) as f32
+                + Vec3::Y * (age * speed)
+                + wind * (age * 0.32 / scale);
             let coverage = (wanted - j as f32).clamp(0.0, 1.0)
                 * smoothstep(0.0, 0.18, phase)
                 * (1.0 - smoothstep(0.55, 1.0, phase));
             if coverage < 0.04 {
                 continue;
             }
-            let mark = mesh.mark();
-            mesh.cuboid(center, Vec3::splat(scale), Quat::IDENTITY, species.color, 0.0);
-            mesh.fade_since(mark, coverage);
+            let base = at.floor().as_ivec3();
+            let frac = at - base.as_vec3();
+            for corner in 0..8 {
+                let offset = IVec3::new(corner & 1, (corner >> 1) & 1, corner >> 2);
+                let weight = Vec3::ONE - (frac - offset.as_vec3()).abs();
+                let mass = coverage * weight.x * weight.y * weight.z;
+                if mass < 0.015 { continue; }
+                let entry = plume.entry((base + offset).to_array()).or_default();
+                entry.density += mass;
+                for (sum, component) in entry.weighted_color.iter_mut().zip(species.color) {
+                    *sum += mass * component;
+                }
+                if mass > entry.dominant_weight {
+                    entry.dominant_species = i;
+                    entry.dominant_weight = mass;
+                }
+            }
+        }
+    }
+    let mut visible: Vec<_> = plume.into_iter().filter(|(_, value)| value.density >= 0.045).collect();
+    let centre = |cell: [i32; 3]| (IVec3::from_array(cell).as_vec3() + Vec3::splat(0.5)) * scale;
+    if visible.len() > MAX_GAS_CELLS {
+        visible.sort_unstable_by(|a, b| {
+            centre(a.0).distance_squared(viewer).total_cmp(&centre(b.0).distance_squared(viewer))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+    }
+    let visible: Vec<_> = visible.into_iter()
+        .filter(|(cell, _)| !world.get(IVec3::from_array(*cell)).is_solid())
+        .take(MAX_GAS_CELLS)
+        .collect();
+    let occupied: std::collections::HashSet<_> = visible.iter().map(|(cell, _)| *cell).collect();
+    for (cell, gas) in visible {
+        let position = IVec3::from_array(cell);
+        let mut links = 0u32;
+        for (bit, direction) in crate::mesh::GAS_LINK_DIRECTIONS.into_iter().enumerate() {
+            if occupied.contains(&(position + direction).to_array()) {
+                links |= 1 << bit;
+            }
+        }
+        let mark = mesh.mark();
+        mesh.set_surface_kind(if gas.dominant_species == STEAM { 44.0 } else { 43.0 });
+        let color = gas.weighted_color.map(|v| v / gas.density);
+        mesh.cuboid(centre(cell), Vec3::splat(scale), Quat::IDENTITY, color, 0.0);
+        for vertex in &mut mesh.vertices[mark..] {
+            vertex.surface[1] = (64 + links) as f32;
+            vertex.surface[3] = gas.density.min(1.5);
         }
     }
     mesh.set_surface_kind(previous_kind);

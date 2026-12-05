@@ -42,6 +42,9 @@ pub(crate) async fn run(root: &Path) -> Result<()> {
         ("title-high", 1600, 900, 8.0, false, super::themes::DEFAULT),
         ("title-high-dawn", 1600, 900, 8.0, false, super::themes::DEFAULT),
         ("title-high-night", 1600, 900, 8.0, false, super::themes::DEFAULT),
+        ("title-tempest", 1600, 900, 8.0, false, super::themes::DEFAULT),
+        ("title-river-tempest", 1600, 900, 8.0, false, super::themes::DEFAULT),
+        ("title-high-tempest", 1600, 900, 8.0, false, super::themes::DEFAULT),
         ("title-page", 1600, 900, 8.0, false, super::themes::DEFAULT),
         ("title-compact", 640, 480, 8.0, false, super::themes::DEFAULT),
         ("title-narrow", 360, 640, 8.0, false, super::themes::DEFAULT),
@@ -63,6 +66,11 @@ pub(crate) async fn run(root: &Path) -> Result<()> {
         ("world-load-planet-seam", 1600, 900, 8.0, false, 0),
         ("world-load-solved", 1600, 900, 8.0, false, 0),
         ("world-load-survey-stream", 1600, 900, 8.0, false, 0),
+        ("world-load-solved-elevation", 1600, 900, 8.0, false, 0),
+        ("world-load-solved-temperature", 1600, 900, 8.0, false, 0),
+        ("world-load-solved-moisture", 1600, 900, 8.0, false, 0),
+        ("world-load-solved-probe", 1600, 900, 8.0, false, 0),
+        ("world-load-planet-probe", 1600, 900, 8.0, false, 0),
         ("world-load-compact", 640, 720, 8.0, false, 0),
         ("world-load-planet-map", 1600, 900, 8.0, false, 0),
         ("world-load-history-0", 1600, 900, 8.0, false, 0),
@@ -70,6 +78,10 @@ pub(crate) async fn run(root: &Path) -> Result<()> {
         ("world-load-history-2", 1600, 900, 8.0, false, 0),
         ("world-load-history-3", 1600, 900, 8.0, false, 0),
         ("world-load-history-4", 1600, 900, 8.0, false, 0),
+        ("world-load-history-5", 1600, 900, 8.0, false, 0),
+        ("world-load-history-6", 1600, 900, 8.0, false, 0),
+        ("world-load-history-7", 1600, 900, 8.0, false, 0),
+        ("world-load-history-8", 1600, 900, 8.0, false, 0),
         ("theme-minecraft", 1600, 900, 8.0, false, 1),
         ("theme-noita", 1600, 900, 8.0, false, 5),
         ("theme-ftl", 1600, 900, 8.0, false, 9),
@@ -90,7 +102,7 @@ pub(crate) async fn run(root: &Path) -> Result<()> {
         let ctx = egui::Context::default();
         super::menu_scene::force(
             if label.contains("night") { 1 } else if label.contains("dawn") { 2 }
-                else if label.contains("day") { 3 } else { 0 },
+                else if label.contains("day") { 3 } else if label.contains("tempest") { 4 } else { 0 },
             if label.contains("river") { 1 } else if label.contains("high") { 2 } else { 0 });
         super::presentation::apply_theme(&ctx);
         super::themes::set(&ctx, theme);
@@ -180,12 +192,14 @@ pub(crate) async fn run(root: &Path) -> Result<()> {
                         let now = seconds + frame as f64 * 0.016;
                         super::world_loader::preview::seed_clocks(ctx, &report, now);
                         super::world_loader::preview::pin_history(ctx, &report, myr, now);
+                        super::world_loader::preview::set_view(ctx, &report, label);
                         super::world_loader::draw(ctx, &report);
                     } else if label == "world-load-planet-map" {
                         super::world_loader::preview::planet_map(ctx);
                     } else if label.starts_with("world-load") {
                         let report = super::world_loader::preview::report(label);
                         super::world_loader::preview::seed_clocks(ctx, &report, seconds + frame as f64 * 0.016);
+                        super::world_loader::preview::set_view(ctx, &report, label);
                         super::world_loader::draw(ctx, &report);
                     } else if loading {
                         super::loading_screen::draw(
@@ -297,5 +311,11 @@ pub(crate) async fn run(root: &Path) -> Result<()> {
         println!("[menu-capture] {label} {width}x{height} {} ms", label_started.elapsed().as_millis());
     }
     println!("[menu-capture] total {:.1} s", run_started.elapsed().as_secs_f64());
+    if let Ok(dir) = std::env::var("VOXEL_GOLDEN_VERIFY") {
+        let rules = Path::new("assets/goldens/menu_goldens.ron");
+        if !super::image_golden::verify(root, Path::new(&dir), rules) {
+            anyhow::bail!("menu goldens failed");
+        }
+    }
     Ok(())
 }

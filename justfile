@@ -11,6 +11,20 @@ filter := "python -I scripts/filter.py --"
 check crate="":
     {{filter}} cargo check -q --all-targets --message-format=short
 
+# Nightly fast-iteration lane (.cargo/fast.toml): parallel rustc frontend,
+# shared generics, private target/fast that peer stable builds cannot evict.
+# Dev loop only; verify perf, benches and shipping on stable.
+fast := "cargo +nightly --config .cargo/fast.toml"
+
+fast-check:
+    {{filter}} {{fast}} check -q --all-targets --message-format=short
+
+fast-build pkg="minecraft_style_voxel_prototype":
+    {{filter}} {{fast}} build -q -p {{pkg}} --message-format=short
+
+fast-run *args:
+    {{fast}} run -p minecraft_style_voxel_prototype -- {{args}}
+
 # Validate authored tooltip copy without launching the game or running tests.
 lint-descriptions file="assets/descriptions.ron":
     cargo run --offline --quiet -p engine_content --example validate_descriptions -- "{{file}}"

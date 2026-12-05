@@ -21,25 +21,47 @@ pub(crate) fn deposit(
     below: f32,
     rock: BlockId,
     mineral_species: bool,
+    profile: Option<[u8; engine_voxel::DEPOSIT_KINDS]>,
 ) -> Option<BlockId> {
     if rock == BlockId::Lava || below < 1.5 {
         return None;
     }
-    // Cheap rejects first: the cell tests below cost a few hashes each.
-    geode(seed, m, below, rock)
-        .or_else(|| copper_stock(seed, tect, m, below).map(|ore| match (ore, mineral_species) {
+    let family = |kind: usize| match kind {
+        0 => geode(seed, m, below, rock),
+        1 => copper_stock(seed, tect, m, below).map(|ore| match (ore, mineral_species) {
             (BlockId::CopperOre, true) if below < 10.0 => BlockId::Malachite,
             (BlockId::CopperOre, true) => BlockId::Chalcopyrite,
             (BlockId::IronOre, true) => BlockId::Magnetite,
             _ => ore,
-        }))
-        .or_else(|| tin_lode(seed, tect, m, below).map(|ore| {
+        }),
+        2 => tin_lode(seed, tect, m, below).map(|ore| {
             if mineral_species { BlockId::Cassiterite } else { ore }
-        }))
-        .or_else(|| iron_bands(seed, tect, m, below).map(|ore| {
+        }),
+        3 => iron_bands(seed, tect, m, below).map(|ore| {
             if mineral_species { BlockId::Hematite } else { ore }
-        }))
-        .or_else(|| coal_seam(seed, tect, m, below))
+        }),
+        _ => coal_seam(seed, tect, m, below),
+    };
+    if let Some(weights) = profile {
+        return weighted_family(seed, m, weights).and_then(family);
+    }
+    // Cheap rejects first: the cell tests below cost a few hashes each.
+    (0..engine_voxel::DEPOSIT_KINDS).find_map(family)
+}
+
+/// Seeded weighted choice of the one ore body family a 48 m cell may hold.
+/// `None` when every weight is zero.
+fn weighted_family(seed: u32, m: Vec3, weights: [u8; engine_voxel::DEPOSIT_KINDS]) -> Option<usize> {
+    let total: u32 = weights.iter().map(|w| u32::from(*w)).sum();
+    if total == 0 {
+        return None;
+    }
+    let cell = (m / 48.0).floor().as_ivec3();
+    let mut pick = ((hash3(cell.x, cell.y, cell.z, seed ^ 0x0646_0d01) * total as f32) as u32).min(total - 1);
+    weights.iter().position(|w| {
+        let w = u32::from(*w);
+        if pick < w { true } else { pick -= w; false }
+    })
 }
 
 /// Folded, tilted bedding coordinate shared by the sedimentary ores.

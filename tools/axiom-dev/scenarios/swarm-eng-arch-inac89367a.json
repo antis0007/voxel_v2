@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-inac89367a",
+ "parity": [
+  "ENG-ARCH-INAC89367A"
+ ],
+ "note": "viewmodel_observe: wand move clip is off by default and no move pose is stored headless (default-off gating holds).",
+ "steps": [
+  {
+   "op": "viewmodel_observe",
+   "expect": {
+    "move_clip_enabled": false,
+    "move_pose_present": false
+   }
+  }
+ ]
+}

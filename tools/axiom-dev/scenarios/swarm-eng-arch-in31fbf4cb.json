@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-in31fbf4cb",
+ "parity": [
+  "ENG-ARCH-IN31FBF4CB"
+ ],
+ "note": "No code change: air relax pass exists. Proof failed because water_probe needs probe_ice_melt:true; scenario fixed. Owner must measure off/on melt_ticks, NOT measured here.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule thermalairrelax true"
+  },
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_air_relax.relax": 0.25,
+    "ice_melt_air_relax.deterministic": true,
+    "ice_melt_air_relax.enabled": true
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule thermalairrelax false"
+  },
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_air_relax.enabled": false
+   }
+  }
+ ]
+}

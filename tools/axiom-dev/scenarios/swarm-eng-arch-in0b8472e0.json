@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in0b8472e0",
+ "parity": [
+  "ENG-ARCH-IN0B8472E0"
+ ],
+ "note": "Probe metric single_bed_risers (riser matches uphill surface) in planet_terrain_probe + baseline/delta; gate 737 snap already wired. Owner must measure 736 vs 737; NOT measured here.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "baseline": 736,
+   "radius_m": 256,
+   "step_m": 4,
+   "x": 0,
+   "z": 0,
+   "expect": {
+    "generator": 737,
+    "baseline.generator": 736,
+    "single_bed_risers": {
+     "ge": 0
+    },
+    "baseline.single_bed_risers": {
+     "le": 1
+    }
+   }
+  }
+ ]
+}

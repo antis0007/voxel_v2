@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-ine90bbeee",
+ "parity": [
+  "ENG-ARCH-INE90BBEEE"
+ ],
+ "note": "Planet terrain probe with explicit seed and generator 737 (so a Planet config is built); checks micro_ledges_ab applies and that slope_variance on is at least off.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 128,
+   "step_m": 4,
+   "micro_ledges_ab": true,
+   "expect": {
+    "samples": {
+     "gt": 0
+    },
+    "micro_ledges_ab.applies": true
+   }
+  }
+ ]
+}

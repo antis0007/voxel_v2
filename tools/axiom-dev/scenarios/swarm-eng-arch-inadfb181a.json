@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-inadfb181a",
+ "parity": [
+  "ENG-ARCH-INADFB181A"
+ ],
+ "note": "inspect player section returns steps.since_last_report with max_all_us, p95_within_budget and budget_us. Load p95 and digest equality are not covered.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "player"
+   ],
+   "expect": {
+    "player.steps.since_last_report.budget_us": {
+     "gt": 0
+    },
+    "player.steps.since_last_report.max_all_us": {
+     "ge": 0
+    },
+    "player.steps.since_last_report.p95_within_budget": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs06c6f9cf",
+ "parity": [
+  "ENG-ARCH-OBS06C6F9CF"
+ ],
+ "note": "Added profile_probe to describe operations list (op already dispatched). Fields: count; replies written,rewritten,loaded_ok,migrated,legacy_renamed,count,error. Compiles; NOT run/measured.",
+ "steps": [
+  {
+   "op": "profile_probe",
+   "count": 3,
+   "expect": {
+    "loaded_ok": 3,
+    "error": ""
+   }
+  }
+ ]
+}

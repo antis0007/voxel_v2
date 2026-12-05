@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs59bccedf",
+ "parity": [
+  "ENG-ARCH-OBS59BCCEDF"
+ ],
+ "note": "plan_probe gear from 2 iron_ingot: ok true, all_runs_positive and all_ticks_positive true (prior run likely used an unplannable item).",
+ "steps": [
+  {
+   "op": "plan_probe",
+   "item": "gear",
+   "count": 1,
+   "stock": {
+    "iron_ingot": 2
+   },
+   "expect": {
+    "ok": true,
+    "all_runs_positive": true,
+    "all_ticks_positive": true
+   }
+  }
+ ]
+}

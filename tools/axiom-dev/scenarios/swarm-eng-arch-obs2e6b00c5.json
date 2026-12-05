@@ -1,0 +1,56 @@
+{
+ "id": "swarm-eng-arch-obs2e6b00c5",
+ "parity": [
+  "ENG-ARCH-OBS2E6B00C5"
+ ],
+ "note": "op digest_probe req:{tick?,chunks?,gameplay_text?} reply:{tick,terrain,gameplay,gameplay_bytes,chunk_count,order_independent,line,flag_enabled}; runtime headless proof NOT measured here.",
+ "steps": [
+  {
+   "op": "digest_probe",
+   "expect": {
+    "order_independent": true,
+    "flag_enabled": false,
+    "line": {
+     "has": "digest tick="
+    }
+   }
+  },
+  {
+   "op": "digest_probe",
+   "tick": 7,
+   "chunks": [
+    [
+     [
+      0,
+      0,
+      1
+     ],
+     [
+      1,
+      2
+     ]
+    ],
+    [
+     [
+      2,
+      0,
+      0
+     ],
+     [
+      3
+     ]
+    ]
+   ],
+   "gameplay_text": "abc",
+   "expect": {
+    "tick": 7,
+    "chunk_count": 2,
+    "gameplay_bytes": 3,
+    "order_independent": true,
+    "line": {
+     "has": "digest tick=7 terrain="
+    }
+   }
+  }
+ ]
+}

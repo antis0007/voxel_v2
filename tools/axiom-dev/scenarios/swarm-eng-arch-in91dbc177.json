@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in91dbc177",
+ "parity": [
+  "ENG-ARCH-IN91DBC177"
+ ],
+ "note": "--compact-ground-detail-mesh now counts plan staging-vector reuse (plan_scratch reused/fresh in pooled_split). Memory + rebuild p95 A/B within 64 m NOT measured.",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "pooled_split.ground_detail_plan_scratch_fresh": {
+     "eq": 0
+    },
+    "pooled_split.ground_detail_plan_scratch_reused": {
+     "eq": 0
+    }
+   }
+  }
+ ]
+}

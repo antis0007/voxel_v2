@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in243c0cd0",
+ "parity": [
+  "ENG-ARCH-IN243C0CD0"
+ ],
+ "note": "--lazy-globe-tile-pipelines (default off) skips globe shader+3 pipelines at startup; built on first globe draw, counted in lazy_secondary ledger. Owner must A/B cold startup ms; not measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_secondary_pipelines": false,
+    "lazy_secondary_deferred": 0,
+    "lazy_secondary_built": 0
+   }
+  }
+ ]
+}

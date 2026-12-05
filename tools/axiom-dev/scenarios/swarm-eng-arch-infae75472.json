@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-infae75472",
+ "parity": [
+  "ENG-ARCH-INFAE75472"
+ ],
+ "note": "Engine chunk_memory previous now pairs near/coarse bytes_per_mesh with deltas across calls. Read-only. Owner must measure at view 64 before/after LOD change; not measured.",
+ "steps": [
+  {
+   "op": "chunk_memory"
+  },
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "chunk_report.previous.resident_chunks": {
+     "ge": 0
+    },
+    "chunk_report.previous.delta_near_bytes_per_mesh": {
+     "eq": null
+    },
+    "chunk_report.previous.delta_coarse_bytes_per_mesh": {
+     "eq": null
+    }
+   }
+  }
+ ]
+}

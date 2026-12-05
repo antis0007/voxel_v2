@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-inc06ef6f9",
+ "parity": [
+  "ENG-ARCH-INC06EF6F9"
+ ],
+ "note": "machine_test places a Crusher, fills 64 Tin ingots, runs 600 ticks, and expects 64 Tin dust in the output buffer.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Tin dust": 64
+   }
+  }
+ ]
+}

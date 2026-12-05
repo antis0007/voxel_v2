@@ -72,7 +72,9 @@ pub(super) fn service(w: &mut World, feet: Vec3, j: &mut State, pile: IVec3, lim
         return false;
     };
     let elapsed=if j.routine.needs_at == 0 { PULSE } else { now.saturating_sub(j.routine.needs_at) };
-    j.routine.fatigue=j.routine.fatigue.saturating_add(elapsed);
+    let hungry_now=j.production.as_ref().is_some_and(|p|now>=p.next_meal.get(&id).copied().unwrap_or(0));
+    let fatigue_gain=elapsed.saturating_mul(j.routine.work_percent_for(hungry_now))/100;
+    j.routine.fatigue=j.routine.fatigue.saturating_add(fatigue_gain);
     j.routine.social_need=j.routine.social_need.saturating_add(elapsed);
     j.routine.needs_at=now;
     if j.routine.due == 0 {

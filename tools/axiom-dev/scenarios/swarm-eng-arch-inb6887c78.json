@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-inb6887c78",
+ "parity": [
+  "ENG-ARCH-INB6887C78"
+ ],
+ "note": "Opt-in --tilted-scarp-asymmetry: tilted bench lift x0.45 dip..x1.35 scarp on gate 736/737 + gate 740 >64 m; scarp_asym_ab probe. Default identical. Owner measures scarp/dip riser A/B; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1234,
+   "radius_m": 64,
+   "step_m": 8,
+   "scarp_asym_ab": true,
+   "expect": {
+    "scarp_asym_ab.applies": true,
+    "scarp_asym_ab.scarp_samples": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

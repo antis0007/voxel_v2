@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in9d658253",
+ "parity": [
+  "ENG-ARCH-IN9D658253"
+ ],
+ "note": "Weak --background-workers=N now sets terrain workers (budget minus mesh); default unchanged; bench_profile adds four_thread_terrain [1,1,1,2]. Catch-up/p99 at N=1/2/3 NOT measured.",
+ "steps": [
+  {
+   "op": "switches",
+   "expect": {
+    "bench_profile.four_thread_terrain": [
+     1,
+     1,
+     1,
+     2
+    ],
+    "bench_profile.four_thread_mesh": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "bench_profile.explicit_budget": false
+   }
+  }
+ ]
+}

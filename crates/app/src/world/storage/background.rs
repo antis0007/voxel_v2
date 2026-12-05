@@ -12,6 +12,24 @@ mod liveness;
 
 static AUTOSAVE: AtomicBool = AtomicBool::new(true);
 static INTERVAL: AtomicUsize = AtomicUsize::new(30);
+/// Set once by `--review-save`; every save, autosave and region collection is refused.
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+pub(crate) const READ_ONLY_REFUSAL: &str = "Review session is read-only; saving is turned off";
+pub fn read_only() -> bool {
+    READ_ONLY.load(Ordering::Relaxed)
+}
+pub(crate) fn set_read_only() {
+    READ_ONLY.store(true, Ordering::Relaxed);
+}
+/// Typed refusal for library edits (import, rename, delete) during a read-only review.
+pub(crate) fn ensure_writable(action: &str) -> Result<()> {
+    ensure!(!read_only(), "{READ_ONLY_REFUSAL}: {action} refused");
+    Ok(())
+}
+/// True when a read-only review must not touch this path (anything under the save folder).
+fn write_refused(path: &Path) -> bool {
+    read_only() && path.starts_with(save_directory())
+}
 pub fn autosave_enabled() -> bool {
     AUTOSAVE.load(Ordering::Relaxed)
 }
@@ -42,8 +60,12 @@ struct Job {
     progression: Vec<u8>,
     stats: Vec<u8>,
     goals: Vec<u8>,
+    cities: Vec<u8>,
     gates: Vec<u8>,
+    failure_ledger: Vec<u8>,
+    radiation_lots: Vec<u8>,
     lightless: Vec<u8>,
+    scripts: Vec<u8>,
     manual: bool,
     publish_slot: bool,
     id: u64,
@@ -137,6 +159,13 @@ impl SaveService {
         }
     }
     pub fn request(&mut self, manual: bool) {
+        if read_only() {
+            // Quit and save-all requests end here so a review never writes the save folder.
+            self.pending = false;
+            self.manual = false;
+            self.status = Some(READ_ONLY_REFUSAL.into());
+            return;
+        }
         // Requested saves include quitting; map tiles otherwise wait for their own timer.
         crate::egui_ui::map::flush();
         self.retry_capture = Instant::now();
@@ -148,6 +177,11 @@ impl SaveService {
     pub fn busy(&self) -> bool {
         self.active || self.pending || self.applying.is_some()
     }
+    pub(crate) fn json_state(&self) -> serde_json::Value {
+        serde_json::json!({"active":self.active,"pending":self.pending,
+            "applying":self.applying.as_ref().map_or(0, |done| done.changed.len()),
+            "manual":self.manual,"failed":self.failed,"busy":self.busy(),"status":self.status})
+    }
     pub(crate) fn diagnostic_state(&self) -> String {
         format!("active={} pending={} applying={} status={:?}", self.active, self.pending,
             self.applying.as_ref().map_or(0, |done| done.changed.len()), self.status)
@@ -155,6 +189,12 @@ impl SaveService {
     /// Called from AboutToWait, including while minimized. Acknowledgements are
     /// incremental so a large compacted index cannot monopolize a frame.
     pub fn tick(&mut self, mut world: Option<&mut World>, player: &Player, day: &DayNightCycle) {
+        if read_only() {
+            // No autosave and no region reclamation: nothing is ever sent to the worker.
+            self.pending = false;
+            self.manual = false;
+            return;
+        }
         if self.applying.is_none() && self.active {
             match self.rx.try_recv() {
                 Ok(Finished::Saved(Ok(done))) => self.applying = Some(done),
@@ -253,8 +293,12 @@ impl SaveService {
                 progression: super::super::progression::sidecar::encode(&w.progression, &w.inventory),
                 stats: super::super::stats::sidecar::encode(&w.stats),
                 goals: super::super::goals::sidecar::encode(&w.goals.completed),
+                cities: super::super::city_trade::encode(&w.city_trade),
                 gates: super::super::portals::sidecar::encode(&w.portals),
+                failure_ledger: super::super::factory::industry::failure::encode(&w.factory.stats.ledger, &w.factory.stats.cooling),
+                radiation_lots: super::super::industry::radiation::encode_with(&w.industry.radiation, &w.industry.nuclear, &super::super::industry::radiation::table().ids),
                 lightless: super::super::lightless_life::encode(&w.lightless),
+                scripts: super::super::factory::script::encode(&w.factory.scripts),
                 manual: self.manual,
                 publish_slot: self.publish_slot,
                 id: id(),
@@ -294,6 +338,7 @@ impl SaveService {
     }
 }
 pub(super) fn write_atomic(path: &Path, bytes: &[u8], serial: u64) -> Result<()> {
+    ensure!(!write_refused(path), "{READ_ONLY_REFUSAL}: {}", path.display());
     let temporary = path.with_extension(format!("{serial}.tmp"));
     let mut file = OpenOptions::new()
         .write(true)
@@ -304,6 +349,35 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8], serial: u64) -> Result<()>
     drop(file);
     fs::rename(&temporary, path)
         .with_context(|| format!("Cannot publish checkpoint {}", path.display()))?;
+    sync_parent_dir(path)
+}
+/// Writes a whole file through a temporary name, fsync and rename; a crash leaves the old or new file.
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if write_refused(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+            format!("{READ_ONLY_REFUSAL}: {}", path.display())));
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    let temporary = std::path::PathBuf::from(name);
+    let _ = fs::remove_file(&temporary);
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)?;
+    sync_parent_dir(path).map_err(|e| std::io::Error::other(e.to_string()))
+}
+/// Flushes the directory entry so a power loss cannot drop the rename.
+pub(super) fn sync_parent_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+        fs::File::open(parent)?.sync_all()?;
+    }
+    // Other platforms cannot open directories as files; nothing to do.
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 fn persist(job: Job) -> Result<Completed> {
@@ -314,16 +388,21 @@ fn persist(job: Job) -> Result<Completed> {
     let bytes = manifest(job.header, &view, &footer, job.id)?;
     let commits = view.root.join("checkpoints");
     fs::create_dir_all(&commits)?;
-    job.rules.save(&view.root)?;
+    let commit = commits.join(format!("commit-{:020}.vxw", job.id));
+    write_atomic(&commit, &bytes, job.id)?;
+    // Side files follow the manifest so a crash never leaves them newer than the world.
     // Residents and travel are in the checksummed manifest with block inventories.
     // Do not overwrite legacy sidecars: older checkpoints must remain recoverable.
+    job.rules.save(&view.root)?;
     super::super::progression::sidecar::save(&view.root, &job.progression)?;
     super::super::stats::sidecar::save(&view.root, &job.stats)?;
     super::super::goals::sidecar::save(&view.root, &job.goals)?;
+    super::super::city_trade::save(&view.root, &job.cities)?;
     super::super::portals::sidecar::save(&view.root, &job.gates)?;
+    super::super::factory::industry::failure::save(&view.root, &job.failure_ledger)?;
+    super::super::industry::radiation::save(&view.root, &job.radiation_lots)?;
     super::super::lightless_life::save(&view.root, &job.lightless)?;
-    let commit = commits.join(format!("commit-{:020}.vxw", job.id));
-    write_atomic(&commit, &bytes, job.id)?;
+    super::super::factory::script::save(&view.root, &job.scripts)?;
     if job.publish_slot {
         publish_slot(job.manual, job.id, &bytes)?;
     }
@@ -492,7 +571,7 @@ fn segment(root: &Path, c: IVec3, g: u64) -> PathBuf {
 pub(super) fn validate_extents(view: &RegionView) -> Result<()> {
     let mut sizes = HashMap::new();
     for &c in view.records.keys() {
-        let r = &view.records[&c];
+        let Some(r) = view.records.get(&c) else { continue };
         let path = segment(&view.root, c, r.generation);
         let size = match sizes.get(&path) {
             Some(s) => *s,

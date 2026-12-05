@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs5350e857",
+ "parity": [
+  "ENG-ARCH-OBS5350E857"
+ ],
+ "note": "New read-only op appearance_state {head,body,accessory,primary,secondary} replies validated ids, hash, changed, catalog. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "appearance_state",
+   "head": 250,
+   "expect": {
+    "changed": true,
+    "head": 0
+   }
+  }
+ ]
+}

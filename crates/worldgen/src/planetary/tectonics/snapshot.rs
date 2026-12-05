@@ -6,10 +6,11 @@ impl Plates {
         // New plate state must trigger an explicit snapshot-completeness review.
         let Self { cfg: _, plates: _, seed: _, scale: _, ocean: _, relief: _,
             coastal: _, shape_shelf: _, faults: _, traverse: _, rifted_margins: _,
-            prior_spins: _, motion_history: _, parents: _, drift: _, assembly: _ } = self;
+            prior_spins: _, motion_history: _, relief_frames: _, parents: _, drift: _, assembly: _ } = self;
         let n = self.plates.len();
         require((18..=40).contains(&n) && self.parents.len() == n
-            && self.prior_spins.len() == n && self.motion_history.len() == usize::from(crate::planetary::DEEP_TIME_MYR),
+            && self.prior_spins.len() == n
+            && self.motion_history.len() == usize::from(crate::planetary::history_duration_myr(&self.config())),
             "incomplete plate snapshot")?;
         e.u32(self.seed)?;
         for x in [self.scale, self.ocean, self.relief] { e.f64(x)?; }
@@ -68,7 +69,8 @@ impl Plates {
         for (i, &parent) in result.parents.iter().enumerate() {
             require(if i < 18 { parent == i } else { parent < i }, "invalid plate ancestry")?;
         }
-        let count = d.count(usize::from(crate::planetary::DEEP_TIME_MYR), usize::from(crate::planetary::DEEP_TIME_MYR), 12 + 18 * 24)?;
+        let duration = crate::planetary::history_duration_myr(cfg);
+        let count = d.count(usize::from(duration), usize::from(duration), 12 + 18 * 24)?;
         let mut previous = 18;
         result.motion_history = d.items(count, 12 + 18 * 24, |d| {
             let radians = d.f64()?;
@@ -78,10 +80,14 @@ impl Plates {
             Ok((radians, d.items(count, 24, Decoder::v3)?))
         })?;
         require(previous == n, "incomplete final motion stage")?;
+        // Derived from the recorded stages, so it needs no bytes of its own.
+        result.lock_relief();
         require(d.flag()?, "missing assembly state")?;
         result.assembly = Some(assembly::Assembly::snapshot_read(d)?);
         require(d.flag()?, "missing completed drift")?;
-        result.drift = Some(Drift::snapshot_read(d)?);
+        let drift = Drift::snapshot_read(d)?;
+        require(drift.snapshot_history_myr() == Some(duration), "history duration mismatch")?;
+        result.drift = Some(drift);
         Ok(result)
     }
 }

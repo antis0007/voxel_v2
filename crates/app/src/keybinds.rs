@@ -43,11 +43,12 @@ actions!(
     Forward, Back, Left, Right, Jump, Sneak, Sprint, Dash, Break, Place, Pick, Cast,
     Inspect, Zoom,
     Interact, SwapHands, NextSpell, Lamp, ToolHand, ToolBrush, ToolBuilders, ToolDestructor,
-    ToolArea, ToolExplosive, RangeDown, RangeUp, Inventory, CreativePanel, WandAtelier,
-    QuickSelect, Map, Waypoint, Minimap, ToggleHud, Screenshot, Debug, Fullscreen, Hotbar1, Hotbar2, Hotbar3,
+    ToolArea, ToolExplosive, ToolGrab, RangeDown, RangeUp, Inventory, CreativePanel, WandAtelier,
+    QuickSelect, Map, Waypoint, Minimap, ToggleHud, Screenshot, Debug, PerfReport, PhotoMode, Fullscreen, Hotbar1, Hotbar2, Hotbar3,
     Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9, HotbarPrev, HotbarNext, Undo, Redo,
     BlueprintCorner, BlueprintCopy, BlueprintCut, BlueprintPaste, BlueprintRotate, BlueprintMirror,
     Blueprints, Records, GoalTrack, SystemMap, NavTarget, RecipeLookup, UsesLookup,
+    CommandView, FertilityView, ReloadChunks,
 );
 
 /// Actions `Input` tracks per frame; only these accept mouse buttons.
@@ -207,6 +208,27 @@ impl Bindings {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum PhotoKey { PhotoMode, ToggleHud, Escape }
+#[derive(Clone, Copy)]
+pub struct PhotoState { pub show_hud: bool, pub freeze: bool }
+/// Photo-mode key logic: returns the new state and whether a screenshot is taken.
+/// Escape only acts while frozen; callers treat an unchanged state as not handled.
+pub fn photo_key(s: PhotoState, k: PhotoKey) -> (PhotoState, bool) {
+    match k {
+        PhotoKey::Escape if s.freeze => (PhotoState { show_hud: true, freeze: false }, false),
+        PhotoKey::Escape => (s, false),
+        PhotoKey::ToggleHud => {
+            let show_hud = !s.show_hud;
+            (PhotoState { show_hud, freeze: if show_hud { false } else { s.freeze } }, false)
+        }
+        PhotoKey::PhotoMode => {
+            let show_hud = !s.show_hud;
+            (PhotoState { show_hud, freeze: !show_hud }, !show_hud)
+        }
+    }
+}
+
 pub fn current() -> Bindings {
     ACTIVE.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
@@ -329,6 +351,10 @@ pub fn load() {
 }
 
 fn save(bindings: &Bindings) -> Result<()> {
+    // A read-only review keeps binding changes for this session only.
+    if crate::world::storage::read_only() {
+        return Ok(());
+    }
     let path = path();
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;

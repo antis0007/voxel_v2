@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-ver3bfb10da",
+ "parity": [
+  "ENG-ARCH-VER3BFB10DA"
+ ],
+ "note": "Runs replay op for 120 ticks and expects deterministic same:true and restored:true, covering the checkpoint roundtrip.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 120,
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

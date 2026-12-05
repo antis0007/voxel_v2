@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-infa048e88",
+ "parity": [
+  "ENG-ARCH-INFA048E88"
+ ],
+ "note": "frames.csv gains terrain_ring_sort (0/1 per frame, from ring_sort_on) to split ring-sort A/B when toggled live. Owner: view-64 terrain_ms+runs on vs off; NOT measured",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "terrain_ring_sort": true
+   },
+   "expect": {
+    "indirect.ring_sort": true
+   }
+  },
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "terrain_ring_sort": false
+   },
+   "expect": {
+    "indirect.ring_sort": false
+   }
+  }
+ ]
+}

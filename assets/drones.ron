@@ -1,0 +1,24 @@
+// Programmable drone classes, widgets and charging station. Edit here, not in Rust.
+// Widgets are bounded action requests a program may queue; the drone runs at most
+// `max_requests_per_step` of them per fixed step and only while charged.
+// `body` (optional, default "drone") names the bodies.ron kind a class drives.
+// Saved per drone body: queue (empty if absent), battery (full if absent), cargo.
+(
+    drones: [
+        (name: "Basic drone", cargo_slots: 4, battery_capacity: 2000, idle_draw: 0, max_requests_per_step: 2),
+        (name: "Heavy drone", cargo_slots: 9, battery_capacity: 6000, idle_draw: 1, max_requests_per_step: 4),
+        (name: "Robot", cargo_slots: 27, battery_capacity: 20000, idle_draw: 2, max_requests_per_step: 8, tool_slots: 3, body: "robot"),
+    ],
+    widgets: [
+        (name: "Use tool", cost: 30, needs_tool: true),
+        (name: "Mine", cost: 40, needs_tool: true),
+        (name: "Move to", cost: 20),
+        (name: "Pick up", cost: 10),
+        (name: "Drop off", cost: 10),
+        (name: "Wait", cost: 0),
+        (name: "Return to charger", cost: 5),
+    ],
+    charging_station: Some((charge_rate: 40, range: 8)),
+    // Roboport: charges and dispatches robots whose role matches, within a cube reach.
+    roboport: Some((charge_rate: 60, reach: 16, roles: ["Logistic", "Construction"])),
+)

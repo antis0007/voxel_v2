@@ -101,7 +101,9 @@ pub fn clear(world: &mut World, p: IVec3) -> bool {
         if stock == mass {
             world.environment.sediment.remove(&key(p));
         } else {
-            world.environment.sediment.get_mut(&key(p)).unwrap().remove(mass);
+            if let Some(s) = world.environment.sediment.get_mut(&key(p)) {
+                s.remove(mass);
+            }
         }
         world.environment.ledger.removed_sediment_mg += mass;
         world.environment.wake(p);

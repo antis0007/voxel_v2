@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-obsd67daed4",
+ "parity": [
+  "ENG-ARCH-OBSD67DAED4"
+ ],
+ "note": "New read-only op emp_probe {cell,chemical?} -> found,chemical,reagent,radius,drain_bonus,drain_per_tick. Compiles; not measured. Scenario needs a tower placed first.",
+ "steps": [
+  {
+   "op": "emp_probe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "chemical": 500,
+   "expect": {
+    "found": {
+     "eq": false
+    }
+   }
+  }
+ ]
+}

@@ -2,9 +2,101 @@
 use super::*;
 use std::sync::OnceLock;
 
+static REVIEW_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Folder opened by `--review-save`, if any. Read-only: see `background::read_only`.
+pub fn review_directory() -> Option<PathBuf> {
+    REVIEW_ROOT.get().cloned()
+}
+
+/// Folder for screenshots, captures and log copies. Normally `save_directory()/sub`; during a
+/// read-only review it moves to the system temp folder so the reviewed save stays untouched.
+pub fn output_directory(sub: &str) -> PathBuf {
+    if review_directory().is_some() {
+        std::env::temp_dir().join("voxel-review-output").join(sub)
+    } else {
+        save_directory().join(sub)
+    }
+}
+
+/// Points the save folder at a player's save for a read-only review and turns saving off.
+/// Must run before the first `save_directory` call; fails if the folder was already chosen.
+pub(crate) fn begin_review(dir: &Path) -> Result<()> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let dir = cwd.join(dir);
+    ensure!(dir.join("quicksave.vxw").is_file(), "Review save needs {}", dir.join("quicksave.vxw").display());
+    super::background::set_read_only();
+    ensure!(REVIEW_ROOT.set(dir.clone()).is_ok(), "Review save was already set");
+    ensure!(save_directory() == dir, "Save folder was chosen before the review save was set");
+    let _ = REVIEW_OPEN_PRINT.set(folder_fingerprint(&dir));
+    Ok(())
+}
+
+/// File count, total bytes and a hash over (relative path, size, mtime) of a folder tree.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FolderPrint {
+    pub files: u64,
+    pub bytes: u64,
+    pub hash: u64,
+}
+
+static REVIEW_OPEN_PRINT: OnceLock<FolderPrint> = OnceLock::new();
+const PRINT_MAX_ENTRIES: usize = 200_000;
+
+/// Bounded, read-only walk; entries are sorted so the hash is order independent.
+pub fn folder_fingerprint(root: &Path) -> FolderPrint {
+    let mut rows: Vec<(String, u64, u128)> = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        for entry in read.flatten() {
+            seen += 1;
+            if seen > PRINT_MAX_ENTRIES {
+                break;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let path = entry.path();
+            if meta.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+                let mtime = meta.modified().ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                rows.push((rel, meta.len(), mtime));
+            }
+        }
+    }
+    rows.sort();
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut mix = |bytes: &[u8]| {
+        for b in bytes {
+            hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    let mut bytes = 0u64;
+    for (rel, len, mtime) in &rows {
+        mix(rel.as_bytes());
+        mix(&len.to_le_bytes());
+        mix(&mtime.to_le_bytes());
+        bytes = bytes.saturating_add(*len);
+    }
+    FolderPrint { files: rows.len() as u64, bytes, hash }
+}
+
+/// Review folder print taken at open and now; `None` outside a `--review-save` run.
+pub fn review_prints() -> Option<(FolderPrint, FolderPrint)> {
+    let dir = REVIEW_ROOT.get()?;
+    Some((*REVIEW_OPEN_PRINT.get()?, folder_fingerprint(dir)))
+}
+
 pub fn save_directory() -> PathBuf {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
+        if let Some(dir) = REVIEW_ROOT.get() {
+            return dir.clone();
+        }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         if let Some(dir) = std::env::var_os("VOXEL_SAVE_DIR").filter(|s| !s.is_empty()) {
             return cwd.join(dir);
@@ -108,6 +200,7 @@ pub(super) fn import_world(id: &str) -> Result<()> {
     if source == target || !source.is_dir() {
         return Ok(());
     }
+    super::background::ensure_writable("world import")?;
     fs::create_dir_all(target.parent().context("Missing region parent")?).with_context(|| {
         format!(
             "Cannot create save directory {}",
@@ -135,7 +228,10 @@ pub(super) fn import_world(id: &str) -> Result<()> {
                     || name == super::super::progression::sidecar::FILE
                     || name == super::super::stats::sidecar::FILE
                     || name == super::super::goals::sidecar::FILE
+                    || name == super::super::city_trade::FILE
                     || name == super::super::portals::sidecar::FILE
+                    || name == super::super::factory::industry::failure::FILE
+                    || name == super::super::industry::radiation::FILE
                     || name == super::super::lightless_life::FILE)
             {
                 copy_writable(&p, &temporary.join(&name))?;
@@ -155,6 +251,7 @@ pub(super) fn import_world(id: &str) -> Result<()> {
             }
         }
         fs::rename(&temporary, &target)?;
+        super::background::sync_parent_dir(&target)?;
         Ok(())
     };
     let result = copy().with_context(|| format!("Cannot import world into {}", target.display()));

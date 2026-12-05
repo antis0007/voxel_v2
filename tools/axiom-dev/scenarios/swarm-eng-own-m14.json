@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-own-m14",
+ "parity": [
+  "ENG-OWN-M14"
+ ],
+ "note": "M14: 4 Hazmat survival recipes in new 'appended' recipe section (after all indices, saves stable). Compile only; crafting in game NOT measured. Left: icon sprite, sim-side lots/decay owner.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.radiation.sealed_tier": "Hazmat",
+    "world.radiation.sealed_recipes": 4
+   }
+  }
+ ]
+}

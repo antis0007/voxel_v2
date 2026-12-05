@@ -1,0 +1,22 @@
+{
+ "id": "swarm-b-de-08",
+ "parity": [
+  "B-DE-08"
+ ],
+ "note": "chi op: reactor_containment sequence has 5 steps (recheck_field added) and id matches.",
+ "steps": [
+  {
+   "op": "chi",
+   "recipe": 0,
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "id": "reactor_containment",
+    "steps": 5
+   }
+  }
+ ]
+}

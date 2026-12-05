@@ -1,0 +1,22 @@
+// Seeded action log for `--replay-check`: 600 kernel steps run straight and again through a
+// checkpoint at step 300. Kept in a subfolder so `--headless-verify` does not load it.
+ReplayScenario(
+    name: "replay_check",
+    seed: 1234,
+    steps: 600,
+    checkpoint_at: 300,
+    capacity: 4096,
+    // Extra split points: the very start, just before the log's late edits, and the last step.
+    extra_checkpoints: [0, 41, 419, 599],
+    actions: [
+        (tick: 0, lo: (0, 0, 0), hi: (24, 1, 24), block: "Stone"),
+        (tick: 0, lo: (0, 1, 0), hi: (1, 12, 24), block: "Stone"),
+        (tick: 0, lo: (23, 1, 0), hi: (24, 12, 24), block: "Stone"),
+        (tick: 0, lo: (6, 10, 6), hi: (12, 16, 12), block: "Sand"),
+        (tick: 40, lo: (14, 8, 4), hi: (20, 14, 10), block: "Water"),
+        (tick: 150, lo: (8, 18, 14), hi: (16, 22, 20), block: "Sand"),
+        (tick: 290, lo: (2, 12, 2), hi: (8, 16, 8), block: "Water"),
+        (tick: 300, lo: (10, 1, 10), hi: (14, 4, 14), block: "Air"),
+        (tick: 420, lo: (16, 16, 16), hi: (22, 20, 22), block: "Water"),
+    ],
+)

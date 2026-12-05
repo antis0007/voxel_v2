@@ -1,6 +1,6 @@
 //! Brewing stand: a timed brew in fixed steps, stored in the block-data sidecar.
 use super::table::{BREWING, Brew};
-use crate::world::block_data::Stand;
+use crate::world::block_data::{Stand, key};
 use crate::world::inventory::{Item, ItemStack, SlotAddr};
 use crate::world::{BlockId, World};
 use glam::IVec3;
@@ -69,17 +69,50 @@ pub fn advance(stand: &mut Stand, water: bool) -> bool {
     true
 }
 
+/// Whether stands in this world must burn `BREWING.fuel` to brew.
+pub fn needs_fuel(world: &World) -> bool {
+    BREWING.fuel.is_some() && BREWING.fuel_brews > 0 && world.rules.systems.enabled("brewing_fuel")
+}
+
+/// Brews left on the stand's burnt fuel.
+pub fn fuel_charges(world: &World, p: IVec3) -> u16 {
+    world.block_data.stand_fuel.get(&key(p)).copied().unwrap_or(0)
+}
+
+/// Burns fuel from `stack` into charges, up to 64 items' worth; returns the items burnt.
+fn burn_fuel(world: &mut World, p: IVec3, stack: &mut ItemStack) -> u32 {
+    let per = u32::from(BREWING.fuel_brews);
+    let have = u32::from(fuel_charges(world, p));
+    let cap = (per * 64).min(u32::from(u16::MAX));
+    let burnt = stack.count.min(cap.saturating_sub(have) / per.max(1));
+    if burnt > 0 {
+        stack.count -= burnt;
+        let charges = (have + burnt * per).min(cap) as u16;
+        world.block_data.stand_fuel.insert(key(p), charges);
+    }
+    burnt
+}
+
 /// Advances every brewing stand by one fixed step.
 pub fn tick(world: &mut World) {
+    let fuelled = needs_fuel(world);
     let keys: Vec<_> = world.block_data.stands.iter().copied().collect();
     for (x, y, z) in keys {
         let p = IVec3::new(x, y, z);
         if world.get(p) != BlockId::BrewingStand {
             continue;
         }
+        let charges = fuel_charges(world, p);
+        if fuelled && charges == 0 {
+            continue;
+        }
         let water = has_water(world, p);
         let mut stand = world.block_data.stand(p);
+        let before = stand.output.map_or(0, |o| o.count);
         if advance(&mut stand, water) {
+            if fuelled && stand.output.map_or(0, |o| o.count) > before {
+                world.block_data.stand_fuel.insert(key(p), charges - 1);
+            }
             world.block_data.set_stand(p, stand);
         }
     }
@@ -91,6 +124,15 @@ pub fn store(world: &mut World, p: IVec3, addr: SlotAddr) {
         return;
     }
     let Some(mut stack) = world.inventory.slot(addr) else { return };
+    if needs_fuel(world) && BREWING.fuel == Some(stack.item) && role(stack.item).is_none() {
+        if burn_fuel(world, p, &mut stack) > 0 {
+            if let Some(cell) = world.inventory.slot_mut(addr) {
+                *cell = (stack.count > 0).then_some(stack);
+            }
+            world.sync_from_inventory();
+        }
+        return;
+    }
     let Some(role) = role(stack.item) else { return };
     let mut stand = world.block_data.stand(p);
     let slot = match role {

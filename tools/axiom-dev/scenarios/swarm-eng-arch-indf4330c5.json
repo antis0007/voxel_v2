@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-indf4330c5",
+ "parity": [
+  "ENG-ARCH-INDF4330C5"
+ ],
+ "note": "Planet terrain probe with an explicit seed (no Planet session needed) runs box_folds_ab and checks the A/B reply exists and applies.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "radius_m": 256,
+   "step_m": 16,
+   "box_folds_ab": true,
+   "expect": {
+    "box_folds_ab.applies": true,
+    "box_folds_ab.delta.identical": false
+   }
+  }
+ ]
+}

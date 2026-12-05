@@ -236,7 +236,7 @@ pub fn panel(ui: &mut egui::Ui) {
                         ..Style::default_for(active)
                     };
                 }
-                if ui.small_button("Reset").clicked() {
+                if ui.small_button(crate::text::tr("ui.common.reset", "Reset")).clicked() {
                     *style = Style::default_for(active);
                 }
             });

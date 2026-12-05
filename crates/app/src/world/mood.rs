@@ -6,11 +6,12 @@
 //! suited to its hour (night, dawn, day, dusk) and the event fades in and out
 //! inside the window, so there is never a hard cut at a window edge.
 use super::{LightingState, hash_u32, hash01, lerp_color, smoothstep};
+use crate::simulation::climate::{LocalSeason, YEAR_DAYS};
 
 const SLOTS_PER_DAY: f32 = 6.0;
 const EVENT_CHANCE: f32 = 0.34;
 /// Days per season. Four seasons make a twenty-day year.
-const SEASON_DAYS: f32 = 5.0;
+pub(crate) const SEASON_DAYS: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkyEvent {
@@ -93,6 +94,7 @@ pub fn active_event(weather_seed: u32, day_index: u32, time_of_day: f32) -> Opti
 pub struct SeasonGrade {
     pub grass: [f32; 3],
     pub foliage: [f32; 3],
+    pub foliage_season: [f32; 2],
     /// -1 cold and clean .. +1 warm and hazy. Nudges sky, fog and sun.
     pub warmth: f32,
 }
@@ -102,27 +104,77 @@ const SEASONS: [SeasonGrade; 4] = [
     SeasonGrade {
         grass: [0.96, 1.12, 0.80],
         foliage: [0.98, 1.14, 0.84],
+        foliage_season: [0.0, 0.0],
         warmth: -0.15,
     },
     // Summer: deep and saturated, a little haze.
     SeasonGrade {
         grass: [0.94, 1.02, 0.86],
         foliage: [0.92, 1.00, 0.88],
+        foliage_season: [0.0, 0.0],
         warmth: 0.30,
     },
     // Autumn: amber leaves, rust in the canopy, low gold light.
     SeasonGrade {
         grass: [1.18, 0.98, 0.70],
         foliage: [1.42, 0.84, 0.50],
+        foliage_season: [1.0, 0.0],
         warmth: 0.75,
     },
     // Winter: frost-bleached, cool.
     SeasonGrade {
         grass: [0.90, 1.00, 1.10],
         foliage: [0.86, 0.98, 1.10],
+        foliage_season: [0.0, 1.0],
         warmth: -0.70,
     },
 ];
+
+/// Season name and day within it (1-based) for the fixed-length calendar.
+pub fn season_label(day_index: u32) -> (&'static str, u32) {
+    let len = SEASON_DAYS as u32;
+    let name = ["Spring", "Summer", "Autumn", "Winter"][(day_index / len % 4) as usize];
+    (name, day_index % len + 1)
+}
+
+/// Calendar day as lived at `local`: south of the climate equator the seasons
+/// run half a year apart, so its spring is the north's autumn.
+fn local_day(day_index: u32, local: Option<LocalSeason>) -> u32 {
+    match local {
+        Some(l) if l.hemisphere < 0.0 => day_index.wrapping_add(YEAR_DAYS / 2),
+        _ => day_index,
+    }
+}
+
+/// `season_label` for the place in `local`.
+pub fn local_season_label(day_index: u32, local: Option<LocalSeason>) -> (&'static str, u32) {
+    season_label(local_day(day_index, local))
+}
+
+fn blend(a: SeasonGrade, b: SeasonGrade, t: f32) -> SeasonGrade {
+    SeasonGrade {
+        grass: lerp_color(a.grass, b.grass, t),
+        foliage: lerp_color(a.foliage, b.foliage, t),
+        foliage_season: std::array::from_fn(|i| a.foliage_season[i] + (b.foliage_season[i] - a.foliage_season[i]) * t),
+        warmth: a.warmth + (b.warmth - a.warmth) * t,
+    }
+}
+
+/// `season_grade` as the year turns at `local`. Where the mean air barely
+/// swings (the tropics) the grade stays evergreen; frost needs a freezing
+/// winter and never lifts where even summer stays below freezing. `None`
+/// (no climate: superflat, sandboxes) keeps the plain calendar grade.
+pub fn local_season_grade(day_index: u32, time_of_day: f32, local: Option<LocalSeason>) -> SeasonGrade {
+    let calendar = season_grade(local_day(day_index, local), time_of_day);
+    let Some(l) = local else { return calendar };
+    let turn = smoothstep(2.0, 10.0, l.swing_c);
+    let mut grade = blend(SEASONS[1], calendar, turn);
+    let winter_c = l.mean_c - l.swing_c;
+    let summer_c = l.mean_c + l.swing_c;
+    let frost = grade.foliage_season[1] * (1.0 - smoothstep(-2.0, 6.0, winter_c));
+    grade.foliage_season[1] = frost.max(1.0 - smoothstep(-6.0, 2.0, summer_c));
+    grade
+}
 
 pub fn season_grade(day_index: u32, time_of_day: f32) -> SeasonGrade {
     let year = (day_index as f32 + time_of_day.rem_euclid(1.0)) / SEASON_DAYS;
@@ -130,20 +182,17 @@ pub fn season_grade(day_index: u32, time_of_day: f32) -> SeasonGrade {
     let a = wrapped.floor() as usize % 4;
     let b = (a + 1) % 4;
     let t = smoothstep(0.55, 1.0, wrapped - wrapped.floor());
-    let (sa, sb) = (SEASONS[a], SEASONS[b]);
-    SeasonGrade {
-        grass: lerp_color(sa.grass, sb.grass, t),
-        foliage: lerp_color(sa.foliage, sb.foliage, t),
-        warmth: sa.warmth + (sb.warmth - sa.warmth) * t,
-    }
+    blend(SEASONS[a], SEASONS[b], t)
 }
 
 impl LightingState {
     /// Layer the season and any running sky event over the weather-driven base.
-    pub fn with_mood(mut self, weather_seed: u32, day_index: u32, time_of_day: f32) -> Self {
-        let grade = season_grade(day_index, time_of_day);
+    /// `local` is the year at the viewer (`Climate::season_at`).
+    pub fn with_mood(mut self, weather_seed: u32, day_index: u32, time_of_day: f32, local: Option<LocalSeason>) -> Self {
+        let grade = local_season_grade(day_index, time_of_day, local);
         self.grass_tint = grade.grass;
         self.foliage_tint = grade.foliage;
+        self.foliage_season = grade.foliage_season;
         let day = self.daylight;
         // Warmth reads in the daytime horizon and the sun; it should not tint night.
         let warm = grade.warmth * day * 0.55;

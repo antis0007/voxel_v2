@@ -131,10 +131,10 @@ fn reinforce_weapon(world: &mut World) -> bool {
     }
     false
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 #[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
 pub struct Expedition {
-    #[cfg_attr(feature = "multiplayer", serde(deserialize_with = "super::factory::read_resources"))]
+    #[cfg_attr(feature = "multiplayer", serde(serialize_with = "super::factory::write_resources", deserialize_with = "super::factory::read_resources"))]
     pub resources: [u32; super::factory::RESOURCE_COUNT],
     pub tool_tier: u32,
     pub workshop_found: bool,
@@ -152,6 +152,12 @@ pub struct Expedition {
     /// Counts messages so the log sees a repeat of the same text.
     #[cfg_attr(feature = "multiplayer", serde(default))]
     pub serial: u32,
+}
+impl Default for Expedition {
+    fn default() -> Self {
+        Self { resources: [0; super::factory::RESOURCE_COUNT], tool_tier: 0, workshop_found: false, lamp: false,
+            lamp_disabled: false, message: String::new(), message_seconds: 0.0, detail: String::new(), at: None, serial: 0 }
+    }
 }
 impl Expedition {
     pub fn lamp_enabled(&self) -> bool {
@@ -327,10 +333,13 @@ pub fn harvest(
         return true;
     }
 
+    // Creative terrain edits neither require inventory room nor award drops.
+    // Special assemblies and containers keep their teardown paths above.
+    let collect = !world.rules.mode.creative_tools();
     let units = harvest_units(world.voxel_scale.meters());
 
     // Pre-check inventory capacity before destroying the block so a full pack never loses items.
-    if matches!(block, B::SalvageCrate | B::SurveyCache | B::CultivatorCache) {
+    if collect && matches!(block, B::SalvageCrate | B::SurveyCache | B::CultivatorCache) {
         let (_, loot) = container_loot(block, p);
         let mut probe = world.inventory.clone();
         for &(i, amount) in loot {
@@ -352,7 +361,7 @@ pub fn harvest(
                 }
             }
         }
-    } else if let Some(i) = resource(block) {
+    } else if collect && let Some(i) = resource(block) {
         let add_whole = (world.inventory.resource_remainders[i] + units) / UNIT;
         if add_whole > 0
             && !world.inventory.can_insert(super::inventory::ItemStack {
@@ -368,7 +377,7 @@ pub fn harvest(
                 .say("Inventory Full");
             return false;
         }
-    } else if let Some(drop_block) = super::inventory::Item::canonical_block(block) {
+    } else if collect && let Some(drop_block) = super::inventory::Item::canonical_block(block) {
         let item = super::inventory::Item::Block(drop_block);
         if !world
             .inventory
@@ -393,6 +402,7 @@ pub fn harvest(
             commit.publish(world, blocks, chunks);
         }
     }
+    if !collect { return true; }
     if let Some(seed) = super::farming::wild_seed(world, p, block) {
         give_or_drop(world, p, seed, 1);
     }
@@ -644,7 +654,7 @@ pub fn hint(block: B, tier: u32) -> &'static str {
 pub fn interact(
     world: &mut World,
     p: IVec3,
-    _player: Vec3,
+    player: Vec3,
     blocks: &mut HashSet<IVec3>,
     chunks: &mut HashSet<IVec3>,
 ) {
@@ -656,11 +666,16 @@ pub fn interact(
     if super::factory::Kind::from_block(b).is_some() {
         let anchor = super::factory::anchor(p, super::factory::step(world));
         world.factory.focus = Some(anchor);
-        if super::factory::Kind::from_block(b) == Some(super::factory::Kind::Storage) {
+        if super::factory::Kind::from_block(b) == Some(super::factory::Kind::Storage)
+            && !world.factory.nodes.get(&anchor).is_some_and(super::factory::bin::is_bin) {
             super::containers::open(world, anchor);
         } else { world.inventory.container = None; }
         if let Some(node) = world.factory.nodes.get(&anchor) {
-            world.expedition.say(format!("{} | {} | E  Open",node.kind.name(),node.status));
+            if super::factory::bin::is_bin(node) {
+                world.expedition.say(super::factory::bin::name(node.upgrade));
+            } else {
+                world.expedition.say(format!("{} | {} | E  Open",node.kind.name(),node.status));
+            }
         }
         return;
     }
@@ -671,7 +686,7 @@ pub fn interact(
             world.expedition.workshop_found = true;
             world.factory.bench = Some(p);
             world.expedition.say("E  Craft");
-            super::workshop::use_bench(world, _player);
+            super::workshop::use_bench(world, player);
         }
         B::Smelter => {
             use super::factory::GOLD_INGOT;
@@ -700,8 +715,17 @@ pub fn interact(
                 }
             }
             world.sync_from_inventory();
-            if processed > 0 {
+            // `world.goals` is never swapped per actor: a guest's smelt on the
+            // host must not credit the host's personal goal track.
+            #[cfg(feature = "multiplayer")]
+            let own_goals = world.multiplayer.as_ref()
+                .is_none_or(|c| c.actor == crate::multiplayer::HOST_ID);
+            #[cfg(not(feature = "multiplayer"))]
+            let own_goals = true;
+            if processed > 0 && own_goals {
                 world.goals.note_production(super::goals::Event::FieldSmelted);
+            }
+            if processed > 0 {
                 world.adventure.sounds.push(crate::audio::Event {
                     cue: crate::audio::Cue::Smelt, pos: Some((p.as_vec3() + Vec3::splat(0.5)) * world.voxel_scale.meters()),
                     gain: 0.55, pitch: 1.0,
@@ -732,7 +756,7 @@ pub fn interact(
             }
         }
         B::LockedDoor | B::BossDoor => {
-            super::dungeon_quest::try_open(world, p, blocks, chunks);
+            super::dungeon_quest::try_open(world, p, player, blocks, chunks);
         }
         B::GlowCap | B::RedCap | B::MushroomStem | B::AmberCap | B::UmberCap => {
             harvest(world, p, blocks, chunks);
@@ -795,9 +819,8 @@ pub fn interact(
 }
 
 /// Explicit mining action; ordinary interaction never excavates terrain.
-/// `budget` bounds the flood fill; the windowed game passes 2 ms, headless
-/// runs pass `Budget::UNBOUNDED` so the result depends only on the world.
-pub fn bore_targets(world: &mut World, p: IVec3, player: Vec3, time_budget: crate::simulation::Budget) -> Vec<IVec3> {
+/// A fixed cell budget bounds the flood fill, so the result depends only on the world.
+pub fn bore_targets(world: &mut World, p: IVec3, player: Vec3) -> Vec<IVec3> {
     let b = world.get(p);
     if engine_content::ore::family(b).is_none() && !matches!(b, B::Stone | B::Limestone | B::Basalt) {
         return Vec::new();
@@ -822,9 +845,7 @@ pub fn bore_targets(world: &mut World, p: IVec3, player: Vec3, time_budget: crat
     let mut visited = HashSet::new();
     let mut targets = Vec::new();
     while let Some(cell) = queue.pop_front() {
-        if !targets.is_empty() && !time_budget.has_time() {
-            break;
-        }
+        // Bounded by `budget` (a fixed cell count), not wall-clock time, so the result is deterministic.
         if visited.len() >= budget || !visited.insert(cell) {
             continue;
         }

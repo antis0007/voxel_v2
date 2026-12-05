@@ -6,6 +6,21 @@ use std::{collections::VecDeque, time::Instant, future::Future, pin::Pin,
 
 type Check = Pin<Box<dyn Future<Output=Option<String>>>>;
 
+/// `VOXEL_HORIZON_UPLOAD_BYTES`, read once: `write_batch` runs every frame and
+/// an environment lookup locks the process environment and allocates.
+fn upload_bytes_override() -> Option<usize> {
+    static BYTES: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        std::env::var("VOXEL_HORIZON_UPLOAD_BYTES").ok().and_then(|v| v.parse::<usize>().ok())
+    })
+}
+
+/// `VOXEL_HORIZON_CULL=0` disables horizon page culling (A/B), read once.
+fn cull_enabled() -> bool {
+    static CULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CULL.get_or_init(|| std::env::var("VOXEL_HORIZON_CULL").as_deref() != Ok("0"))
+}
+
 const FRAME_BYTES: usize = 8 * 1024 * 1024;
 const LIVE_FRAME_BYTES: usize = 2 * 1024 * 1024;
 const LIVE_WRITE_BYTES: usize = 1024 * 1024;
@@ -101,18 +116,28 @@ impl Upload {
         // Review-only pressure injection uses the normal queue-ordered path.
         // It never introduces a device-idle wait or early partial publication.
         let limit = if self.live { LIVE_FRAME_BYTES } else { FRAME_BYTES };
-        let frame_bytes = std::env::var("VOXEL_HORIZON_UPLOAD_BYTES")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
+        let frame_bytes = upload_bytes_override()
             .unwrap_or(limit)
             .clamp(4, limit)
             / 4
             * 4;
+        // `--horizon-adaptive-budget`: halved under frame-pacer pressure; identity when off.
+        let frame_bytes = super::budget::horizon_upload_quota(frame_bytes);
         let mut budget = frame_bytes;
+        // Identity (unlimited) unless the same flag reports pressure this frame.
+        let mut page_starts_left = super::budget::horizon_page_start_quota();
+        // Same flag: live time slice halved under pressure; LIVE_TIME when off.
+        let live_time = super::budget::horizon_live_time_quota(LIVE_TIME);
         let started = Instant::now();
-        let write_limit = if self.live { LIVE_WRITE_BYTES } else { frame_bytes };
+        // Same flag: live per-write cap halved under pressure; LIVE_WRITE_BYTES when off.
+        let write_limit = if self.live { super::budget::horizon_live_write_quota(LIVE_WRITE_BYTES) } else { frame_bytes };
         while budget > 0 {
             if self.current.is_none() {
+                if page_starts_left == 0 {
+                    if !self.waiting.is_empty() { super::budget::note_page_start_capped(); }
+                    return;
+                }
+                page_starts_left -= 1;
                 let Some(source) = self.waiting.pop_front() else {
                     return;
                 };
@@ -145,7 +170,9 @@ impl Upload {
                     index_offset: 0,
                 });
             }
-            let current = self.current.as_mut().unwrap();
+            let Some(current) = self.current.as_mut() else {
+                return;
+            };
             let vertices: &[u8] = bytemuck::cast_slice(&current.source.mesh.vertices);
             let indices: &[u8] = bytemuck::cast_slice(&current.source.mesh.indices);
             // Every size and offset is four-byte aligned. The final slice may
@@ -160,13 +187,15 @@ impl Upload {
                     *offset += count;
                     budget -= count;
                     self.bytes += count;
-                    if self.live && started.elapsed() >= LIVE_TIME { break; }
+                    if self.live && started.elapsed() >= live_time { break; }
                 }
             }
             if current.vertex_offset == vertices.len() && current.index_offset == indices.len() {
-                self.finished.push(self.current.take().unwrap().gpu);
+                if let Some(done) = self.current.take() {
+                    self.finished.push(done.gpu);
+                }
             }
-            if self.live && started.elapsed() >= LIVE_TIME { break; }
+            if self.live && started.elapsed() >= live_time { break; }
         }
     }
 
@@ -185,7 +214,7 @@ impl Upload {
             GpuMesh {
                 collared:false,
                 pages: self.finished,
-                cull: std::env::var("VOXEL_HORIZON_CULL").as_deref() != Ok("0"),
+                cull: cull_enabled(),
             },
             self.samples,
             self.center,

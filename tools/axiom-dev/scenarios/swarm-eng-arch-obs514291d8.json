@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs514291d8",
+ "parity": [
+  "ENG-ARCH-OBS514291D8"
+ ],
+ "note": "ripple_probe replies ripples_cut_seen (static mirror of governor ripple cut, set once). Compiles; not run or measured; flips only in windowed play with AXIOM_CPU_CUTS=1.",
+ "steps": [
+  {
+   "op": "ripple_probe",
+   "expect": {
+    "ripples_cut_seen": false,
+    "cpu_cuts": false
+   }
+  }
+ ]
+}

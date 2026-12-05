@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in623580e9",
+ "parity": [
+  "ENG-ARCH-IN623580E9"
+ ],
+ "note": "Tune shadow_single_cascade_budget live (revision 0) and check the reply's single_cascade_budget reports on:true with a live override.",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "shadow_single_cascade_budget": true
+   },
+   "expect": {
+    "applied": "live",
+    "single_cascade_budget.on": true,
+    "single_cascade_budget.live_override": true
+   }
+  }
+ ]
+}

@@ -99,36 +99,52 @@ pub fn encode(world: &World) -> Vec<u8> {
         out.extend_from_slice(&freight.pause_until.to_le_bytes());
     }
     if f.jobs.used() {
-        let text = ron::to_string(&f.jobs.checkpoint(&world.adventure.enemies, f.clock)).expect("serializable settler jobs");
-        let bytes = text.as_bytes();
-        out.extend_from_slice(b"JOB1");
-        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-        out.extend_from_slice(bytes);
+        match ron::to_string(&f.jobs.checkpoint(&world.adventure.enemies, f.clock)) {
+            Ok(text) => {
+                out.extend_from_slice(b"JOB1");
+                out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+            }
+            Err(e) => eprintln!("farming sidecar: settler jobs skipped: {e}"),
+        }
     }
     if let Some(bounds) = f.base.bounds {
-        let text = ron::to_string(&bounds).expect("serializable base bounds");
-        out.extend_from_slice(b"BAS1");
-        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
-        out.extend_from_slice(text.as_bytes());
+        if let Ok(text) = ron::to_string(&bounds) {
+            out.extend_from_slice(b"BAS1");
+            out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
     }
     if f.base.stakes.used() {
-        let text = ron::to_string(&f.base.stakes).expect("serializable stake claims");
-        out.extend_from_slice(b"STK1");
-        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
-        out.extend_from_slice(text.as_bytes());
+        match ron::to_string(&f.base.stakes) {
+            Ok(text) => {
+                out.extend_from_slice(b"STK1");
+                out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+            }
+            Err(e) => eprintln!("farming sidecar: stake claims skipped: {e}"),
+        }
     }
     if f.communities.used() {
-        let text = ron::to_string(&f.communities.checkpoint(&world.adventure.enemies, f.clock))
-            .expect("serializable settlement communities");
         use std::io::Write;
-        let mut encoder=flate2::write::ZlibEncoder::new(Vec::new(),flate2::Compression::fast());
-        encoder.write_all(text.as_bytes()).expect("memory community encoder");
-        let packed=encoder.finish().expect("memory community encoder");
-        out.extend_from_slice(b"COM2");
-        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&packed);
+        let packed = ron::to_string(&f.communities.checkpoint(&world.adventure.enemies, f.clock))
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+                encoder.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+                encoder.finish().map(|p| (text.len(), p)).map_err(|e| e.to_string())
+            });
+        match packed {
+            Ok((raw_len, packed)) => {
+                out.extend_from_slice(b"COM2");
+                out.extend_from_slice(&(raw_len as u32).to_le_bytes());
+                out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+                out.extend_from_slice(&packed);
+            }
+            Err(e) => eprintln!("settlement communities not saved: {e}"),
+        }
     }
+    f.orchard.encode(&mut out);
     let sum = hash(&out);
     out.extend_from_slice(&sum.to_le_bytes());
     out
@@ -276,6 +292,10 @@ pub fn decode(bytes: &[u8]) -> Result<(State, &[u8])> {
         state.communities = ron::de::from_bytes(r.take(len)?)?;
         ensure!(state.communities.valid(&state.jobs, state.clock), "Invalid settlement communities");
     }
+    if r.bytes.get(r.at..r.at + 4) == Some(b"ORC1") {
+        r.take(4)?;
+        state.orchard = super::orchard::Orchard::decode(&mut r, COORD_LIMIT)?;
+    }
     ensure!(r.at == r.bytes.len(), "Trailing bytes in farming file");
     super::jobs::crew::migrate_legacy_commitments(&mut state.jobs, state.clock);
     state.communities.migrate_legacy_commitments(state.clock);
@@ -307,7 +327,11 @@ pub fn save(dir: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))
+    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))?;
+    // Flush the directory entry so a power loss cannot drop the rename.
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 pub(super) fn herd_bytes(world: &World) -> Vec<u8> {

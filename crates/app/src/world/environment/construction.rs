@@ -30,6 +30,12 @@ impl World {
             .map_or(0, |law| law.capacity(self.voxel_scale))
             .min(soil_before + free_before);
         let mut water = soil_before + free_before - retain;
+        // Damp soil and trace films are absorbed by the build: spreading them
+        // into the open neighbours drew visible water films around every new
+        // block on wet ground and in caves.
+        if water < self.environment.water_capacity_ul(p) / 8 {
+            water = 0;
+        }
         let mut grains = self.environment.sediment_at(p);
         let mut plan = Vec::new();
         for d in [IVec3::Y, IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z, IVec3::NEG_Y] {
@@ -68,9 +74,9 @@ impl World {
             water -= wet;
             grains -= dry;
         }
-        if water + grains > 0 {
-            return false;
-        }
+        // Water and sediment with nowhere to go (building underwater or in a
+        // full pool) leave the world, as placing into water does in play,
+        // instead of refusing the placement.
         let positions: Vec<_> =
             std::iter::once(p).chain(plan.iter().flat_map(|(q, _, _, _)| [*q, *q - IVec3::Y])).collect();
         let amounts: Vec<_> = plan.iter().map(|(q, existing, wet, _)| (*q, existing + wet)).collect();

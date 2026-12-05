@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obscbee889e",
+ "parity": [
+  "ENG-ARCH-OBSCBEE889E"
+ ],
+ "note": "guide_probe{pos,size?} reply adds complete (missing==0). Hammer message text still not exposed. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "guide_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": false
+   }
+  }
+ ]
+}

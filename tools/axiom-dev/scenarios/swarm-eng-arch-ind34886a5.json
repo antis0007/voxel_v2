@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-ind34886a5",
+ "parity": [
+  "ENG-ARCH-IND34886A5"
+ ],
+ "note": "sim_thread_probe on a fresh world: group_size 1 and per_step_unbounded true. This only partly covers the trace-comparison change, which is otherwise checked only by the .ron run.",
+ "steps": [
+  {
+   "op": "sim_thread_probe",
+   "expect": {
+    "group_size": 1,
+    "per_step_unbounded": true
+   }
+  }
+ ]
+}

@@ -20,6 +20,11 @@ fn mesh_hash(mesh: &Mesh) -> u64 {
 }
 
 impl Drift {
+    /// History length of the stored columns, checked against the world on restore.
+    pub(in crate::planetary) fn snapshot_history_myr(&self) -> Option<u16> {
+        self.history.as_ref().and_then(history::Field::snapshot_duration)
+    }
+
     pub(in crate::planetary) fn snapshot_write(&self, e: &mut Encoder) -> Result<()> {
         require(!self.mesh.is_irregular() && self.mesh.directions.len() == NODES
             && self.mesh.face_vertices().len() == 6 * 85 * 85 && self.crust.len() == NODES,

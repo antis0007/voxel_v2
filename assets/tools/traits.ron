@@ -98,4 +98,10 @@
         ]),
         stacking: Once,
     ),
+    (
+        effect: Resonant,
+        display_name: "Resonant",
+        when: Flag(Magnetic),
+        stacking: Synergy,
+    ),
 ]

@@ -1,0 +1,86 @@
+{
+ "id": "swarm-a14-001",
+ "parity": [
+  "A14-001"
+ ],
+ "note": "ports op: expr over vars gates transfer (allowed/Condition not met), Mul/Lt eval, script set computes vars, bad line reported.",
+ "steps": [
+  {
+   "op": "ports",
+   "vars": [
+    [
+     "a",
+     3
+    ],
+    [
+     "b",
+     5
+    ]
+   ],
+   "expr": "a<b",
+   "expect": {
+    "expr.parsed": true,
+    "expr.value": 1,
+    "expr.transfer": "allowed"
+   }
+  },
+  {
+   "op": "ports",
+   "vars": [
+    [
+     "a",
+     7
+    ],
+    [
+     "b",
+     5
+    ]
+   ],
+   "expr": "a<b",
+   "expect": {
+    "expr.value": 0,
+    "expr.transfer": "Condition not met"
+   }
+  },
+  {
+   "op": "ports",
+   "vars": [
+    [
+     "a",
+     3
+    ],
+    [
+     "b",
+     5
+    ]
+   ],
+   "expr": "a*b",
+   "expect": {
+    "expr.value": 15,
+    "expr.transfer": "allowed"
+   }
+  },
+  {
+   "op": "ports",
+   "vars": [
+    [
+     "a",
+     4
+    ]
+   ],
+   "script": "set b = a*a\nset c = b+1",
+   "expect": {
+    "script.ran": 2,
+    "vars.b": 16,
+    "vars.c": 17
+   }
+  },
+  {
+   "op": "ports",
+   "script": "bogus",
+   "expect": {
+    "script.bad_line": 1
+   }
+  }
+ ]
+}

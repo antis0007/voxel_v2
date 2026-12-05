@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Deserialize)]
+struct MoodTier { mood_min: u64, work_percent: u64 }
+#[derive(Deserialize)]
+struct MoodTable { fatigue_per_point: u64, social_per_point: u64, #[serde(default)] hunger_penalty: u64, tiers: Vec<MoodTier> }
+fn mood_table()->&'static MoodTable {
+    static T: std::sync::OnceLock<MoodTable> = std::sync::OnceLock::new();
+    T.get_or_init(|| ron::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../assets/resident_mood.ron")))
+        .unwrap_or(MoodTable{fatigue_per_point:1200,social_per_point:1200,hunger_penalty:0,tiers:Vec::new()}))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in super::super) enum Phase { #[default] Work, Meal, Rest, Social }
 
@@ -24,6 +34,20 @@ pub(in super::super) struct Resident {
     #[serde(default)] pub resumed: u32,
 }
 impl Resident {
+    /// Derived mood 0..=100 from fatigue and social need; pure and order-independent.
+    pub fn mood(&self)->u64 {
+        let t=mood_table();
+        let f=(self.fatigue/t.fatigue_per_point.max(1)).min(50);
+        let s=(self.social_need/t.social_per_point.max(1)).min(50);
+        100-f-s
+    }
+    /// Percent applied to fatigue accrual at the current mood (100 = unchanged).
+    pub fn work_percent(&self)->u64 { self.work_percent_for(false) }
+    /// Same, with a food input: a hungry resident loses `hunger_penalty` mood points (0 = unchanged).
+    pub fn work_percent_for(&self,hungry:bool)->u64 {
+        let m=self.mood().saturating_sub(if hungry {mood_table().hunger_penalty} else {0});
+        mood_table().tiers.iter().filter(|t|m>=t.mood_min).max_by_key(|t|t.mood_min).map_or(100,|t|t.work_percent)
+    }
     pub fn valid(&self)->bool { self.target.is_none_or(|p|p.iter().all(|n|n.unsigned_abs()<1<<28)) }
     pub fn enter(&mut self, phase:Phase, now:u64) {
         self.phase=phase; self.since=now; self.last=now; self.dwell=0; self.target=None;

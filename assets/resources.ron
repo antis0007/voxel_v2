@@ -3,17 +3,22 @@
 // rows. `key` is a stable lowercase id; `name` is the player-visible label.
 // Plan: docs/design/RESOURCE_REGISTRY_PLAN_20261113.md
 (
+    // Authored rows skip the slots supplied by material_forms.
+    material_forms: Some([
+        ("copper", "Copper", [("ore", 0), ("ingot", 6), ("dust", 9)]),
+        // Tin and iron keep their authored rows below; declaring them here
+        // only links the forms so processes are checked from the definition.
+        ("tin", "Tin", [("ore", 1), ("ingot", 7), ("dust", 10)]),
+        ("iron", "Iron", [("ore", 2), ("ingot", 8), ("dust", 11)]),
+    ]),
     resources: [
-        (key: "copper_ore", name: "Copper ore"),
         (key: "tin_ore", name: "Tin ore"),
         (key: "iron_ore", name: "Iron ore"),
         (key: "coal", name: "Coal"),
         (key: "lumen_fibre", name: "Lumen fibre"),
         (key: "resonant_crystal", name: "Resonant crystal"),
-        (key: "copper_ingots", name: "Copper ingots"),
         (key: "tin_ingots", name: "Tin ingots"),
         (key: "iron_ingots", name: "Iron ingots"),
-        (key: "copper_dust", name: "Copper dust"),
         (key: "tin_dust", name: "Tin dust"),
         (key: "iron_dust", name: "Iron dust"),
         (key: "circuit_boards", name: "Circuit boards"),
@@ -29,5 +34,22 @@
         (key: "gold_concentrate", name: "Gold Concentrate"),
         (key: "gold_ingot", name: "Gold Ingot"),
         (key: "feathers", name: "Feathers"),
+        (key: "charcoal", name: "Charcoal"),
+        (key: "cordwood", name: "Cordwood"),
+        // Save version 85 (factory format 28): washer brine and electrolysis chemicals (parity A13-02).
+        (key: "brine", name: "Brine"),
+        (key: "hydrogen", name: "Hydrogen"),
+        (key: "chlorine", name: "Chlorine"),
+        (key: "lithium", name: "Lithium"),
+        // Same shared format 28: tree sap and cured rubber (parity MP20-20).
+        (key: "tree_sap", name: "Tree sap"),
+        (key: "rubber", name: "Rubber"),
+        // Same shared format 28: crude oil from reservoir wells (parity PK-20).
+        (key: "crude_oil", name: "Crude oil"),
+        // Same shared format 28: coke-oven oil processing products (parity A10-11).
+        (key: "heavy_oil", name: "Heavy oil"),
+        (key: "light_oil", name: "Light oil"),
+        (key: "sulfur", name: "Sulfur"),
+        (key: "plastic", name: "Plastic"),
     ],
 )

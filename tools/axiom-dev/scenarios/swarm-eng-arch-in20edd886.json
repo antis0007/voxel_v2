@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in20edd886",
+ "parity": [
+  "ENG-ARCH-IN20EDD886"
+ ],
+ "note": "Backthrust steps (240m/18m/±34m clamp) in tilted fold behind --tilted-backthrust-steps (off); planet_terrain_probe backthrust_ab A/B. Owner must measure riser/band/bed deltas; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "generator": 737,
+   "seed": 1,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "backthrust_ab": true,
+   "expect": {
+    "backthrust_ab.applies": true,
+    "backthrust_ab.switch_on": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsd843dae3",
+ "parity": [
+  "ENG-ARCH-OBSD843DAE3"
+ ],
+ "note": "detmath_probe{angle?} reply gains atan2_odd (detmath atan2 odd symmetry, bit exact). Compiles; not run or measured. Body hash still not observed.",
+ "steps": [
+  {
+   "op": "detmath_probe",
+   "angle": 0.5,
+   "expect": {
+    "atan2_odd": true
+   }
+  }
+ ]
+}

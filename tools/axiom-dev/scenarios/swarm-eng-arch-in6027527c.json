@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in6027527c",
+ "parity": [
+  "ENG-ARCH-IN6027527C"
+ ],
+ "note": "/gamerule shadedicewake toggles existing shaded/ground-contact ice wake in-session (no launch flag needed). Owner: measure water_probe melt ticks on; NOT measured",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule shadedicewake true"
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_shaded_wake.enabled": true,
+    "ice_melt_shaded_floor_block.deterministic": true,
+    "ice_melt_shaded_floor_block.on_all_water": true,
+    "ice_melt_shaded_floor_block.cells": 8
+   }
+  }
+ ]
+}

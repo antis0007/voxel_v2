@@ -1,0 +1,55 @@
+// Access rules checked by crates/net/src/security.rs. Read by
+// crates/app/src/local_commands.rs (the /access chat command).
+//
+// id:             stable key; never reuse or rename.
+// label:          name shown to players.
+// min_role:       lowest role admitted: Guest, Member, Admin or Owner.
+// needs_key_item: an item that must be in the inventory, by display name.
+// log:            whether each check is added to the access log.
+// code:           optional keypad code; a check must enter it (/access <rule> code <digits>).
+// lockout:        optional; refused checks in a row after which the rule stays locked for
+//                 roles below Admin (an Admin or Owner check, or /access log clear, releases it).
+// alarm:          optional; refused checks in a row at which the rule's alarm is raised
+//                 (/access alarms lists raised alarms; an admitted check or a cleared log ends it).
+//                 The count needs log: true.
+// /access signals lists the level each rule's reader outputs: 0 ready, 1 locked, 2 alarm.
+// While the signal network system is on, the highest of those levels is fed to signal
+// programs on input channel 22 (an Input node with arg: 22) every signal step.
+// A reader check names a player key instead of a role (/access <rule> key <64 hex digits>);
+// the role is the one the world's roster grants that key, Guest when it has no grant.
+// handshake_ticks: fixed steps before an unfinished session handshake is abandoned;
+//                /access handshake <steps> [done <steps>] runs the limit.
+//                /access hello <world> [as <role>] [at <world>] [tamper] signs and checks
+//                one handshake hello; key agreement is not built.
+//                /access admit <world> [as <role>] [at <world>] [tamper] runs the host check
+//                on a hello: it must verify and the roster must grant its key the role.
+// replay_window: width (1 to 64) of the frame-counter window; /access replay <counters>
+//                runs counters through it. Frame sealing itself is not built.
+// field_pass:    optional rule id, e.g. field_pass: Some("door_staff"). When set, a player
+//                whose role that rule admits walks through up forcefields; a rule with a
+//                key item or a code never admits here. Unset: every field holds every
+//                player. /access field shows the setting.
+// machine_place: optional rule id, e.g. machine_place: Some("door_staff"). When set, a player
+//                whose role that rule does not admit places no machine; a rule with a key
+//                item or a code never admits here. Unset: every role places machines.
+//                /access placing shows the setting.
+// machine_dismantle: optional rule id, e.g. machine_dismantle: Some("door_staff"). When set,
+//                a player whose role that rule does not admit dismantles no machine; a rule
+//                with a key item or a code never admits here. Unset: every role dismantles
+//                machines. /access dismantling shows the setting.
+// machine_use:   optional rule id, e.g. machine_use: Some("door_staff"). When set, a player
+//                whose role that rule does not admit operates no machine panel (recipe,
+//                target, toggle, slots); a rule with a key item or a code never admits here.
+//                Unset: every role operates machines. /access operating shows the setting.
+(
+    rules: [
+        (id: "door_basic", label: "Basic Door", min_role: Member, needs_key_item: None, log: true),
+        (id: "door_staff", label: "Staff Door", min_role: Admin, needs_key_item: None, log: true),
+        (id: "door_armory", label: "Armory Door", min_role: Member, needs_key_item: Some("Steel Sword"), log: true),
+        (id: "door_keypad", label: "Keypad Door", min_role: Guest, needs_key_item: None, log: true, code: Some("4821")),
+        (id: "door_vault", label: "Vault Door", min_role: Guest, needs_key_item: None, log: true, code: Some("7306"), lockout: 3),
+        (id: "door_alarm", label: "Alarm Door", min_role: Admin, needs_key_item: None, log: true, alarm: 2),
+    ],
+    handshake_ticks: 120,
+    replay_window: 64,
+)

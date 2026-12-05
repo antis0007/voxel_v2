@@ -1,0 +1,22 @@
+// Upper bounds on .unwrap()/.expect( outside test modules, per crate.
+// Run `just test unwrap_count` and copy the printed "lower X to N" values here.
+UnwrapRatchet(crates: {
+    "app": 5000,
+    "art_refiner": 1000,
+    "audio": 1000,
+    "chip": 1000,
+    "civ": 1000,
+    "content": 1000,
+    "core": 1000,
+    "factory": 1000,
+    "gpu": 1000,
+    "lobby": 1000,
+    "net": 1000,
+    "netcode": 1000,
+    "sim": 1000,
+    "sim_gpu": 1000,
+    "space": 1000,
+    "tools": 1000,
+    "voxel": 1000,
+    "worldgen": 2000,
+})

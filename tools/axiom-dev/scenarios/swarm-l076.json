@@ -1,0 +1,25 @@
+{
+ "id": "swarm-l076",
+ "parity": [
+  "L076"
+ ],
+ "note": "tool_workshop_probe: reforge on missing tool fails Unknown Tool without paying; tier-3 loot row is read from loot.ron and the tool bank is reported.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "tool": 250,
+   "reforge": true,
+   "loot": [
+    1,
+    3
+   ],
+   "expect": {
+    "reforge.ok": false,
+    "reforge.error": "Unknown Tool",
+    "reforge.paid": false,
+    "loot.tier": 3,
+    "tool": null
+   }
+  }
+ ]
+}

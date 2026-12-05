@@ -10,7 +10,7 @@ use std::{
 struct SnapshotIdentity {
     cfg: WorldSampleConfig,
     root: Weak<PathBuf>,
-    chunks: Weak<FastMap<IVec3, Arc<ChunkData>>>,
+    chunks: Weak<crate::world::ShardList>,
     records: crate::world::regions::RegionStorageIdentity,
     water: Weak<WaterSnapshot>,
 }
@@ -20,7 +20,7 @@ impl SnapshotIdentity {
         Self {
             cfg: snapshot.cfg,
             root: Arc::downgrade(&snapshot.regions.root),
-            chunks: Arc::downgrade(&snapshot.chunks),
+            chunks: Arc::downgrade(snapshot.chunks.identity()),
             records: snapshot.regions.records.storage_identity(),
             water: Arc::downgrade(&snapshot.water_levels),
         }
@@ -29,7 +29,7 @@ impl SnapshotIdentity {
     fn matches(&self, snapshot: &WorldSnapshot) -> bool {
         self.cfg == snapshot.cfg
             && self.root.as_ptr() == Arc::as_ptr(&snapshot.regions.root)
-            && self.chunks.as_ptr() == Arc::as_ptr(&snapshot.chunks)
+            && self.chunks.as_ptr() == Arc::as_ptr(snapshot.chunks.identity())
             && self.water.as_ptr() == Arc::as_ptr(&snapshot.water_levels)
             && snapshot
                 .regions

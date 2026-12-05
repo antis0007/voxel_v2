@@ -8,10 +8,11 @@ fn empty(chunk: IVec3) -> GeneratedChunk {
     GeneratedChunk {
         voxel_meters: 1.0,
         generator_version: 0,
+        material_config: None,
         flora_config: None,
         manyfold_shell: false,
         water_levels: Default::default(),
-        water_deficit: Default::default(), water_motion: Default::default(),
+        water_deficit: Default::default(), water_motion: Default::default(), surface_frame: Vec::new(),
         chunk,
         blocks: vec![BlockId::Air; (PADDED_CHUNK_SIZE as usize).pow(3)],
         sky_ceiling: vec![0; (PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE) as usize],
@@ -46,7 +47,12 @@ fn channel(chunk: IVec3, x0: i32, x1: i32, step_x: i32, upper: i32, drop: i32) -
 
 fn mesh_of(c: &GeneratedChunk) -> ChunkMesh {
     let never = AtomicBool::new(false);
-    MeshPlan::for_chunk(c, &never, 0).unwrap().build_lod(c, 0)
+    let mesh = MeshPlan::for_chunk(c, &never, 0).unwrap().build_lod(c, 0);
+    for v in water(&mesh) {
+        assert!(Vec3::from_array(v.pos).is_finite(), "non-finite water position");
+        assert!(Vec3::from_array(v.normal).is_finite(), "non-finite water normal");
+    }
+    mesh
 }
 
 fn water(mesh: &ChunkMesh) -> impl Iterator<Item = &Vertex3> {
@@ -64,12 +70,32 @@ fn walls_on(mesh: &ChunkMesh, plane: f32) -> usize {
 /// Top-surface heights at the corners on x = `plane`, keyed by z.
 fn tops_on(mesh: &ChunkMesh, plane: f32) -> Vec<(i32, f32)> {
     let mut tops: Vec<(i32, f32)> = water(mesh)
-        .filter(|v| v.normal[1] > 0.9 && (v.pos[0] - plane).abs() < 1e-4)
+        // Side walls have zero Y normal. The sand-bottomed channel must have
+        // only upward non-wall faces, including slope-shaded ramp corners.
+        .filter(|v| v.normal[1] != 0.0 && (v.pos[0] - plane).abs() < 1e-4)
         .filter(|v| v.pos[2] > -19.5 && v.pos[2] < -12.5)
-        .map(|v| (v.pos[2].round() as i32, v.pos[1]))
+        .map(|v| {
+            let normal = Vec3::from_array(v.normal);
+            assert!(normal.y > 0.0, "water top must face upward: {normal:?}");
+            assert!(
+                (normal.length_squared() - 1.0).abs() < 1e-5,
+                "non-unit water normal: {normal:?}"
+            );
+            let expected = Vec3::new(1.0, 1.0, 0.0).normalize();
+            assert!(
+                (normal - expected).length() < 1e-5,
+                "one-cell downhill slope: {normal:?}"
+            );
+            (v.pos[2].round() as i32, v.pos[1])
+        })
         .collect();
     tops.sort_by(|a, b| a.partial_cmp(b).unwrap());
     tops.dedup_by(|a, b| a.0 == b.0 && (a.1 - b.1).abs() < 1e-5);
+    assert_eq!(
+        tops.iter().map(|&(z, _)| z).collect::<Vec<_>>(),
+        (-19..=-13).collect::<Vec<_>>(),
+        "every interior corner must have exactly one surface height"
+    );
     tops
 }
 

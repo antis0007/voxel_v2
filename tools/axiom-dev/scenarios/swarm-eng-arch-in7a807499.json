@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in7a807499",
+ "parity": [
+  "ENG-ARCH-IN7A807499"
+ ],
+ "note": "Recipe book plan line (VOXEL_RECIPE_PLAN_LINE=1, default off): plan_checked over carried stock shows step count or first missing input. Compile only; owner checks 2-step recipe in game.",
+ "steps": [
+  {
+   "op": "switches",
+   "names": [
+    "VOXEL_RECIPE_PLAN_LINE"
+   ],
+   "expect": {
+    "unset": {
+     "has": "VOXEL_RECIPE_PLAN_LINE"
+    }
+   }
+  }
+ ]
+}

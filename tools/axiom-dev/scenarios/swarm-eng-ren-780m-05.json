@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-ren-780m-05",
+ "parity": [
+  "ENG-REN-780M-05"
+ ],
+ "note": "Doc-only row: no preset activated. Scenario only checks that quality_probe replies and auto_enabled is true by default.",
+ "steps": [
+  {
+   "op": "quality_probe",
+   "expect": {
+    "auto_enabled": true
+   }
+  }
+ ]
+}

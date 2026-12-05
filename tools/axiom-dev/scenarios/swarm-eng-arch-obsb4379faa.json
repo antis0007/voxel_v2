@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsb4379faa",
+ "parity": [
+  "ENG-ARCH-OBSB4379FAA"
+ ],
+ "note": "night_probe also replies bodies_lit (night bodies standing in light). Compiles; not run or measured. Owner: 0 after reset, <= night_bodies after spawning.",
+ "steps": [
+  {
+   "op": "night_probe",
+   "expect": {
+    "night_bodies": 0,
+    "bodies_lit": 0
+   }
+  }
+ ]
+}

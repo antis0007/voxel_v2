@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs1e98ce8a",
+ "parity": [
+  "ENG-ARCH-OBS1E98CE8A"
+ ],
+ "note": "Builds an all-iron sword via tool_workshop_probe with string materials; checks built.ok and built.distinct_materials is 1.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "schema": "sword",
+   "materials": [
+    "iron",
+    "iron",
+    "iron"
+   ],
+   "expect": {
+    "built.ok": true,
+    "built.distinct_materials": 1
+   }
+  }
+ ]
+}

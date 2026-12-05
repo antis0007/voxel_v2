@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in8de21b30",
+ "parity": [
+  "ENG-ARCH-IN8DE21B30"
+ ],
+ "note": "Loads a Planet world and runs planet_terrain_probe with glacial_whalebacks_ab. Checks the A/B block replies (applies not null). Variance and asymmetry are not asserted.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "world": "planet",
+   "glacial_whalebacks_ab": true,
+   "expect": {
+    "glacial_whalebacks_ab.applies": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

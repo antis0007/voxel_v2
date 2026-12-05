@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-inb481b628",
+ "parity": [
+  "ENG-ARCH-INB481B628"
+ ],
+ "note": "Session /gamerule freezeSurfaceWater true|false sets the existing sub-zero surface-water freeze switch (default off, not saved). Freeze tick counts/cost NOT measured.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule freezeSurfaceWater true"
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "freeze_surface_water": true
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule freezeSurfaceWater false"
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "freeze_surface_water": false
+   }
+  }
+ ]
+}

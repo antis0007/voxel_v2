@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-indb050aea",
+ "parity": [
+  "ENG-ARCH-INDB050AEA"
+ ],
+ "note": "planet_terrain_probe op gets scarp_notches_ab flag: same-grid off/on riser_fraction, exposed_bed_variety, digest delta, notched count. Default output unchanged. Riser/bed deltas NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 64,
+   "step_m": 4,
+   "scarp_notches_ab": true,
+   "expect": {
+    "scarp_notches_ab.applies": true,
+    "scarp_notches_ab.off.riser_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

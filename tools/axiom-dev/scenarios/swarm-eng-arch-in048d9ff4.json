@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in048d9ff4",
+ "parity": [
+  "ENG-ARCH-IN048D9FF4"
+ ],
+ "note": "startup op reports parallel_shader_modules true by default.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "parallel_shader_modules": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "id": "swarm-a01-02",
+ "parity": [
+  "A01-02"
+ ],
+ "note": "biome_probe reports 3 wreck table rows, and wrecks for seeds 1 and 1 again have matching ids (seeded determinism).",
+ "steps": [
+  {
+   "op": "biome_probe",
+   "seeds": [
+    1,
+    1
+   ],
+   "expect": {
+    "wreck_table_rows": 3,
+    "wrecks.0.seed": 1,
+    "wrecks.0.id": {
+     "ne": null
+    },
+    "wrecks.1.id": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

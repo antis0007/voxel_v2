@@ -74,6 +74,22 @@ pub(crate) fn draw(ctx: &egui::Context, w: &mut World, p: &mut Player) {
                         "Complexity: {} ┬╖ Layer: {}",
                         lot.complexity, lot.layer
                     ));
+                    let t = &rows[lot.tradition];
+                    for (item, n) in super::culture_demand(t, 4) {
+                        let supplier = city
+                            .lots
+                            .iter()
+                            .map(|l| &rows[l.tradition])
+                            .find(|o| o.offers.iter().any(|g| g.item == item));
+                        match supplier {
+                            Some(s) => ui.label(format!("Needs: {item} x{n} (from {})", s.name)),
+                            None => ui.label(format!("Needs: {item} x{n} (no supplier)")),
+                        };
+                    }
+                    ui.label(format!("Daily trade balance: {:+} coins", super::culture_balance(t, 4)));
+                    for g in &t.offers {
+                        ui.label(format!("Offers: {} ({} each)", g.item, g.price));
+                    }
                 }
             }
         });

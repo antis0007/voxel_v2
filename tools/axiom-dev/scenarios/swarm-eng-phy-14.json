@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-phy-14",
+ "parity": [
+  "ENG-PHY-14"
+ ],
+ "note": "Weak check: inspect world reports resident_chunks 0 headless. The debris_budget cap (fracture.rs) is not reachable by any op.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.resident_chunks": 0
+   }
+  }
+ ]
+}

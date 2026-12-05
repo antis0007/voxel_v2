@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs4dc07ab7",
+ "parity": [
+  "ENG-ARCH-OBS4DC07AB7"
+ ],
+ "note": "New read-only op soil_field {x,z} returns soil order/texture/ph from live world via soil_at; compiles, not run or measured.",
+ "steps": [
+  {
+   "op": "soil_field",
+   "x": 0,
+   "z": 0,
+   "expect": {
+    "has_table": true
+   }
+  }
+ ]
+}

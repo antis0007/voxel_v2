@@ -10,11 +10,49 @@ pub struct Snapshot {
     pub region_total: u32,
 }
 
-pub struct Progress(Mutex<Snapshot>);
+pub struct Progress(Mutex<Snapshot>, Mutex<Phases>);
+
+struct Phases {
+    started: std::time::Instant,
+    current: Option<(&'static str, std::time::Instant)>,
+    done: Vec<(&'static str, f64)>,
+    totals: Vec<(&'static str, f64, u32)>,
+}
+
+impl Phases {
+    fn close(&mut self, name: &'static str, ms: f64) {
+        self.done.push((name, ms));
+        if let Some(t) = self.totals.iter_mut().find(|t| t.0 == name) { t.1 += ms; t.2 += 1; }
+        else { self.totals.push((name, ms, 1)); }
+    }
+}
 
 impl Progress {
     pub fn new(region_total: u32) -> Self {
-        Self(Mutex::new(Snapshot { name: "Planet Cover", region_total, ..Snapshot::default() }))
+        let now = std::time::Instant::now();
+        Self(Mutex::new(Snapshot { name: "Planet Cover", region_total, ..Snapshot::default() }),
+            Mutex::new(Phases { started: now, current: None, done: Vec::new(), totals: Vec::new() }))
+    }
+
+    /// Summed wall time per phase name, largest first, as "name=msxcount".
+    pub fn phase_totals(&self) -> String {
+        let Ok(p) = self.1.lock() else { return String::new() };
+        let mut sorted = p.totals.clone();
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
+        sorted.iter().map(|(name, ms, n)| format!(" {}={:.0}x{}", name.replace(' ', "_"), ms, n)).collect()
+    }
+
+    /// Wall time per phase, closing the open one, as "name=ms" pairs for logs.
+    pub fn phase_report(&self) -> String {
+        let Ok(mut p) = self.1.lock() else { return String::new() };
+        if let Some((name, at)) = p.current.take() {
+            p.close(name, at.elapsed().as_secs_f64() * 1000.0);
+        }
+        let mut out = String::new();
+        for (name, ms) in &p.done {
+            out.push_str(&format!(" {}={:.0}", name.replace(' ', "_"), ms));
+        }
+        out
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -22,6 +60,14 @@ impl Progress {
     }
 
     pub fn begin(&self, name: &'static str, total: u64) {
+        if let Ok(mut p) = self.1.lock() {
+            let now = std::time::Instant::now();
+            if let Some((prev, at)) = p.current.take() {
+                p.close(prev, now.duration_since(at).as_secs_f64() * 1000.0);
+            }
+            p.current = Some((name, now));
+            let _ = p.started;
+        }
         if let Ok(mut s) = self.0.lock() {
             s.name = name;
             s.done = 0;

@@ -40,6 +40,10 @@ pub(super) const NOTICE_S: f32 = 2.5;
 const NOTICE_M: f32 = 42.0;
 /// They hold at this distance from a lit body.
 pub const LIGHT_EDGE_M: f32 = 8.0;
+/// Stare rule (`stalker_gaze` system): view cone cosine, range and retreat time.
+const GAZE_COS: f32 = 0.94;
+const GAZE_RANGE_M: f32 = 24.0;
+const GAZE_RETREAT_S: f32 = 1.5;
 const BITE_M: f32 = 1.7;
 const BITE_DAMAGE: f32 = 14.0;
 const BITE_COOLDOWN_S: f32 = 1.1;
@@ -67,6 +71,9 @@ pub struct Hush {
     /// Closing on an unlit body; the change is what makes a sound.
     #[serde(default)]
     hunting: bool,
+    /// Seconds left of backing away after the player stared at it.
+    #[serde(default)]
+    gazed: f32,
 }
 
 /// A harvested living block that grows back on the day clock.
@@ -89,7 +96,7 @@ pub fn regrow_days(kind: engine_voxel::RealmKind, block: BlockId) -> Option<f64>
         (K::Gloaming, BlockId::AmberCap) => Some(2.0),
         (K::Gloaming, BlockId::GloamingLeaves) => Some(4.0),
         (K::Highfold, BlockId::Vines) => Some(1.0),
-        (K::Highfold, BlockId::Leaves) => Some(3.0),
+        (K::Highfold, BlockId::Leaves | BlockId::PineLeaves) => Some(3.0),
         (K::Highfold, BlockId::Crystal) => Some(8.0),
         _ => None,
     }
@@ -196,7 +203,7 @@ impl Life {
                     }
                     let jitter = Vec3::new(i as f32 * 1.7, 0.0, -(i as f32) * 1.3);
                     let pos = if passable(world, seed, h + jitter) { h + jitter } else { h };
-                    self.hush.push(Hush { region: r, pos: pos.to_array(), target: pos.to_array(), rest: 0.0, bite: 0.0, orbit: i as f32 * 2.1, hunting: false });
+                    self.hush.push(Hush { region: r, pos: pos.to_array(), target: pos.to_array(), rest: 0.0, bite: 0.0, orbit: i as f32 * 2.1, hunting: false, gazed: 0.0 });
                 }
             }
         }
@@ -260,6 +267,8 @@ impl Life {
         self.step = self.step.wrapping_add(1);
         let step = self.step as u32;
         let body = player.map(|(p, lit)| (p.pos * scale + Vec3::Y * 1.0, lit, p.dark_seconds));
+        let gaze = world.rules.systems.enabled("stalker_gaze");
+        let fwd = player.map_or(Vec3::ZERO, |(p, _)| p.flat_forward());
         let mut bites = 0.0;
         let mut snuffs = Vec::new();
         let mut cues: Vec<(Vec3, f32, f32)> = Vec::new();
@@ -273,9 +282,18 @@ impl Life {
             let mut speed = WANDER_SPEED;
             let mut target = Vec3::from_array(h.target);
             let near_body = body.filter(|(b, _, _)| b.distance(pos) < NOTICE_M);
+            h.gazed = (h.gazed - dt).max(0.0);
+            if gaze && let Some((b, _, _)) = near_body {
+                let d = pos - b;
+                if d.length() <= GAZE_RANGE_M && fwd.dot(d.normalize_or_zero()) >= GAZE_COS
+                    && super::collision::raycast_block(world, (b / scale).into(), d.normalize_or_zero() / 1.0, d.length() / scale).is_none()
+                {
+                    h.gazed = GAZE_RETREAT_S;
+                }
+            }
             if let Some((b, lit, dark)) = near_body {
                 let away = (pos - b).try_normalize().unwrap_or(Vec3::X);
-                if h.rest > 0.0 {
+                if h.rest > 0.0 || h.gazed > 0.0 {
                     target = b + away * (LIGHT_EDGE_M + 4.0);
                     speed = HUNT_SPEED;
                 } else if !lit && dark >= NOTICE_S {
@@ -481,6 +499,8 @@ pub fn save(world_dir: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension("ron.tmp");
     std::fs::write(&temporary, bytes)?;
     std::fs::rename(&temporary, &path)?;
+    #[cfg(unix)]
+    std::fs::File::open(world_dir)?.sync_all()?;
     Ok(())
 }
 

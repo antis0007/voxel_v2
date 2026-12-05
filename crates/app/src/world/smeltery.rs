@@ -11,9 +11,31 @@ pub struct Metal {pub solid:B,pub liquid:B,pub resource:usize,pub feeds:Vec<usiz
 #[derive(serde::Deserialize)]
 pub struct Definition {pub fuel:usize,pub fuel_units:u32,pub fuel_ticks:u32,pub temperature_c:f32,pub heat_per_tick:f32,pub metals:Vec<Metal>}
 pub static DEF:LazyLock<Definition>=LazyLock::new(||{
-    let d:Definition=ron::from_str(include_str!("../../../../assets/tools/smeltery.ron")).expect("smeltery rows");
+    let d:Definition=match ron::from_str(include_str!("../../../../assets/tools/smeltery.ron")) {
+        Ok(d)=>d,
+        Err(e)=>{
+            // Safe fallback: no metals, so nothing melts and the smeltery stays inert.
+            eprintln!("assets/tools/smeltery.ron failed to parse: {e}");
+            return Definition{fuel:0,fuel_units:u32::MAX,fuel_ticks:1,temperature_c:0.0,heat_per_tick:0.0,metals:Vec::new()};
+        }
+    };
     assert!(d.fuel<factory::RESOURCE_COUNT && d.fuel_units>0 && d.fuel_ticks>0 && d.fuel_ticks<=2400);
     for m in &d.metals {assert!(m.resource<factory::RESOURCE_COUNT && m.feeds.iter().all(|&r|r<factory::RESOURCE_COUNT));assert_eq!(m.liquid.material().sim.cools_into,Some(m.solid));}
+    // Declared material forms (assets/resources.ron) bind dust, ore and ingot to one
+    // material, so a melt casts that material's ingot and its parts get its traits.
+    let forms=engine_content::factory_resources::resource_table();
+    for m in &d.metals {
+        let key=forms.material_for_resource(m.resource);
+        if let Some(key)=key {
+            assert_eq!(forms.material_form_id(key,"ingot"),Some(m.resource),"assets/tools/smeltery.ron: {:?} must cast the {key} ingot form",m.solid);
+            assert!(engine_tools::material(key).is_some() && engine_tools::material_for_resource(m.resource).map(|t|t.id.0.as_str())==Some(key),"assets/tools/smeltery.ron: {:?} melts {key}, which has no tool material row",m.solid);
+        }
+        for &feed in &m.feeds {
+            if let Some(feed_key)=forms.material_for_resource(feed) {
+                assert_eq!(key,Some(feed_key),"assets/tools/smeltery.ron: {:?} accepts resource {feed}, a {feed_key} form",m.solid);
+            }
+        }
+    }
     d
 });
 pub fn interactive(b:B)->bool {matches!(b,B::SmelteryController|B::SmelteryDrain|B::SmelteryFaucet|B::CastingTable|B::CastingBasin)}
@@ -119,6 +141,35 @@ pub(super) fn installed_cast(n: &Node) -> Option<Item> {
         Mold::Basin | Mold::Ingots => None,
     }
 }
+/// A02-06 / C-MC3 casting specification (MOD_ADDENDUM A.2).
+/// Start with a reachable faucet on a formed drain, an installed `head` mold
+/// with an empty, clear cavity below it, and one drain-accessible cell of molten
+/// copper (four ingots). Keep the table installed and let the cavity lose heat
+/// to cooler surroundings. Use the faucet to pour, see the molten cell above
+/// the table, wait for it to become a solid copper cell, then use the table
+/// with space in inventory. The mold selects the head kind and the feedstock
+/// selects copper.
+///
+/// `interact` handles player use via `expedition::interact`. `Mold::cells`
+/// derives the cavity from the factory node and the authored part cost.
+/// `pour` and `transfer` move material and heat into world and sandbox cells.
+/// `simulation::thermal` cools the charge in place. `Mold::outputs` creates
+/// the inventory part. A standalone shaped body still needs a creation and
+/// retrieval path from collection.
+///
+/// Required ledger in ingot equivalents: two of the four ingots move from
+/// source to cavity, then from cavity to one copper head. Two stay in the
+/// source. Process metal loss and byproducts are both zero. A blocked pour
+/// leaves the source and cavity as they were. Closing the faucet or suspending
+/// updates preserves the last committed transfer. A cooling or solid charge
+/// remains in the cavity until collection succeeds.
+///
+/// Current transfers move whole four-ingot cells. A part mold therefore holds
+/// all four ingots and collection returns the two excess ingots to inventory.
+/// Exact source retention needs persisted quantities smaller than a cell and
+/// a transfer that debits the accepted amount while retaining the remainder.
+/// Current collection also consumes the installed clay mold.
+///
 /// The mold region retains poured cells until collection or removal of its table.
 pub fn contained(w:&World,p:IVec3)->bool{
     let size=factory::step(w);let base=factory::anchor(p,size);
@@ -130,6 +181,10 @@ pub fn contained(w:&World,p:IVec3)->bool{
 }
 pub(crate) fn material_for(solid:B)->Option<u8>{
     let resource=DEF.metals.iter().find(|m|m.solid==solid).map(|m|m.resource);
+    // Declared material form of the melted metal wins over block/supply matching.
+    if let Some(t)=resource.and_then(engine_tools::material_for_resource) {
+        if let Some(i)=engine_tools::MATERIALS.iter().position(|m|m.id==t.id) {return Some(i as u8);}
+    }
     engine_tools::MATERIALS.iter().enumerate().find(|(i,m)|{
         m.block.as_ref().is_some_and(|name|ron::from_str::<B>(name).ok()==Some(solid))
         || (resource.is_some() && super::tool_workshop::supply(*i).is_some_and(|r|r.resource==resource))
@@ -203,7 +258,19 @@ pub fn interact(w:&mut World,cell:IVec3,blocks:&mut HashSet<IVec3>,chunks:&mut H
         }
     }else{
         let p=if n.kind==Kind::SmelteryDrain {SIDES.iter().map(|d|p+*d*size).find(|q|w.factory.nodes.get(q).is_some_and(|n|n.kind==Kind::SmelteryFaucet)).unwrap_or(p)}else{p};
-        if let Some(n)=w.factory.nodes.get_mut(&p){if n.kind==Kind::SmelteryFaucet {n.enabled=!n.enabled;}}
+        if let Some(faucet) = w.factory.nodes.get(&p).filter(|node| node.kind == Kind::SmelteryFaucet) {
+            let enabled = !faucet.enabled;
+            let status = if enabled {
+                pour_target(w, p, size).err().unwrap_or("Faucet Open")
+            } else {
+                "Paused"
+            };
+            if let Some(faucet) = w.factory.nodes.get_mut(&p) {
+                faucet.enabled = enabled;
+                faucet.status = status;
+            }
+            w.expedition.say(status);
+        }
     }
     true
 }
@@ -212,30 +279,88 @@ fn prepare(w: &mut World, sources: &mut Residency, cells: &[IVec3]) -> bool {
         && sources.prepare(w, cells)
 }
 
-fn pour(w:&mut World,p:IVec3,n:&Node,sources:&mut Residency,blocks:&mut HashSet<IVec3>,chunks:&mut HashSet<IVec3>) -> &'static str {
-    if !n.enabled{return "Paused";}
-    let size=factory::step(w);
-    let table=(1..=9).map(|d|p-IVec3::Y*d*size).find_map(|q|w.factory.nodes.get(&q).filter(|n|matches!(n.kind,Kind::CastingTable|Kind::CastingBasin)).map(|n|(q,n.clone())));
-    let Some((table,cast))=table else{return "No Mold";};
-    let Some(mold) = Mold::at(&cast) else { return "No Mold"; };
-    let cells: Vec<_> = mold.cells(table, size).collect();
-    let filled=cells.iter().find_map(|&q|{let b=w.get(q);metal(b).map(|(solid,_,_)|solid).or_else(||b.material().sim.melts_into.map(|_|b))});
-    let Some(to)=cells.into_iter().find(|&q|w.get(q)==B::Air)else{return "Mold Full";};
-    if to.y >= p.y || (to.y + 1..p.y).any(|y| w.get(IVec3::new(to.x, y, to.z)) != B::Air) {
-        return "Pour Blocked";
+fn in_pool(centre: IVec3, size: i32, q: IVec3) -> bool {
+    let q = q - centre;
+    (-size..2 * size).contains(&q.x)
+        && (0..2 * size).contains(&q.y)
+        && (-size..2 * size).contains(&q.z)
+}
+
+// A side drain can serve only the formed bath on its inward face.
+fn has_drain_owner(w: &World, drain: IVec3, into: IVec3, size: i32) -> bool {
+    let across = IVec3::new(into.z, 0, into.x);
+    for layer in 0..=1 {
+        for offset in -1..=1 {
+            let centre = drain + (into * 2 + across * offset - IVec3::Y * layer) * size;
+            for facing in SIDES {
+                let controller = centre + facing * 2 * size;
+                if w.factory.nodes.get(&controller).is_some_and(|n|
+                    n.kind == Kind::SmelteryController && n.formed && n.facing == facing)
+                {
+                    return true;
+                }
+            }
+        }
     }
+    false
+}
+
+fn pour_target(w: &World, p: IVec3, size: i32) -> Result<(Mold, IVec3, Option<B>), &'static str> {
+    let table=(1..=9).map(|d|p-IVec3::Y*d*size).find_map(|q|w.factory.nodes.get(&q).filter(|n|matches!(n.kind,Kind::CastingTable|Kind::CastingBasin)).map(|n|(q,n.clone())));
+    let (table, cast) = table.ok_or("No Mold")?;
+    let mold = Mold::at(&cast).ok_or("No Mold")?;
+    let filled = mold.cells(table, size).find_map(|q| {
+        let b = w.get(q);
+        metal(b).map(|(solid, _, _)| solid)
+            .or_else(|| b.material().sim.melts_into.map(|_| b))
+    });
+    let to = mold.cells(table, size).find(|&q| w.get(q) == B::Air).ok_or("Mold Full")?;
+    if to.y >= p.y || (to.y + 1..p.y).any(|y| w.get(IVec3::new(to.x, y, to.z)) != B::Air) {
+        return Err("Pour Blocked");
+    }
+    Ok((mold, to, filled))
+}
+
+fn pour(w:&mut World,p:IVec3,n:&Node,sources:&mut Residency,blocks:&mut HashSet<IVec3>,chunks:&mut HashSet<IVec3>) -> &'static str {
+    if !n.enabled { return "Paused"; }
+    let size = factory::step(w);
+    let (mold, to, filled) = match pour_target(w, p, size) {
+        Ok(target) => target,
+        Err(status) => return status,
+    };
     let mut connected = false;
+    let mut blocked = false;
     for d in SIDES {
         let drain=p+d*size;
-        if !w.factory.nodes.get(&drain).is_some_and(|n|n.kind==Kind::SmelteryDrain && n.formed){continue;}
+        if !w.factory.nodes.get(&drain).is_some_and(|n|n.kind==Kind::SmelteryDrain && n.formed)
+            || !has_drain_owner(w, drain, d, size)
+        {
+            continue;
+        }
         connected = true;
         // Read the whole drain face, not a single arbitrary fine voxel.
         for from in factory::cells(drain+d*size,size){
-            if metal(w.get(from)).is_some_and(|(solid,_,_)|filled.is_none_or(|f|f==solid))
-                && prepare(w,sources,&[from,to]) && transfer(w,from,to,blocks,chunks){return "Pouring";}
+            let Some((solid, _, _)) = metal(w.get(from)) else { continue; };
+            if filled.is_some_and(|existing| existing != solid) {
+                continue;
+            }
+            let Some(catalog_metal) = DEF.metals.iter().find(|metal| metal.solid == solid) else { continue; };
+            if mold.outputs(catalog_metal).is_none() {
+                continue;
+            }
+            if prepare(w, sources, &[from, to]) && transfer(w, from, to, blocks, chunks) {
+                return "Pouring";
+            }
+            blocked = true;
         }
     }
-    if connected { "No Molten Metal" } else { "No Drain" }
+    if blocked {
+        "Pour Blocked"
+    } else if connected {
+        "No Molten Metal"
+    } else {
+        "No Drain"
+    }
 }
 #[derive(Default)]
 pub(crate) struct Work {
@@ -272,21 +397,43 @@ pub(crate) fn tick(w:&mut World,dt:f32,sources:&mut Residency,work:&mut Work,dea
                 (n.input[resource] >= cost).then_some((metal, resource, cost))
             })
         });
+        let fuel = [DEF.fuel, factory::COKE].into_iter()
+            .find(|&resource| n.input[resource] >= DEF.fuel_units);
         if let Some((metal, resource, cost)) = feed
-            && let Some(&q) = cells.iter().find(|&&q| w.get(q) == B::Air)
-            && prepare(w, sources, &[q])
-            && let Ok(commit) = effects::replace(w, q, B::Air, metal.solid)
+            && (n.burn > 0 || fuel.is_some())
         {
-            commit.publish(w, blocks, chunks);
-            n.input[resource] -= cost;
-            n.target = resource as u32 + 1;
-            w.activity.wake(q);
+            let centre = p - n.facing * 2 * size;
+            let empty = |q| w.get(q) == B::Air && w.sandbox.can_admit(&[q]);
+            let drain_on_face = |q, side| {
+                let drain = factory::anchor(q, size) + side * size;
+                (!in_pool(centre, size, drain) && w.factory.nodes.get(&drain)
+                    .is_some_and(|node| node.kind == Kind::SmelteryDrain && node.formed))
+                    .then_some(drain)
+            };
+            // A lone molten cell settles on the floor, so prefer a floor cell
+            // that an installed faucet can reach through its drain.
+            let q = cells.iter().copied().take_while(|q| q.y == centre.y).find(|&q| {
+                empty(q) && SIDES.into_iter().any(|side| {
+                    drain_on_face(q, side).is_some_and(|drain| {
+                        w.factory.nodes.get(&(drain + side * size))
+                            .is_some_and(|node| node.kind == Kind::SmelteryFaucet)
+                    })
+                })
+            }).or_else(|| cells.iter().copied().find(|&q| {
+                empty(q) && SIDES.into_iter().any(|side| drain_on_face(q, side).is_some())
+            })).or_else(|| cells.iter().copied().find(|&q| empty(q)));
+            if let Some(q) = q
+                && prepare(w, sources, &[q])
+                && batch(w, &[(q, metal.solid)], blocks, chunks)
+            {
+                n.input[resource] -= cost;
+                n.target = resource as u32 + 1;
+                w.activity.wake(q);
+            }
         }
         let charged=cells.iter().any(|&q|w.get(q).material().sim.melts_into.is_some() || metal(w.get(q)).is_some());
         if charged && n.burn == 0 {
-            // Both solid fuels accepted by the controller can fire the bath.
-            let fuel = [DEF.fuel, factory::COKE].into_iter()
-                .find(|&resource| n.input[resource] >= DEF.fuel_units);
+            // Debit fuel only once a charge exists in the bath.
             if let Some(resource) = fuel {
                 n.input[resource] -= DEF.fuel_units;
                 n.burn = DEF.fuel_ticks;

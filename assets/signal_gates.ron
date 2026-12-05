@@ -1,0 +1,21 @@
+// Signal network gates (owner system M09). Read by crates/content/src/lib.rs
+// and crates/app/src/world/factory/signal.rs. Signal levels are 0..=15.
+//
+// id:          stable key used by graph rows (display_programs.ron `nodes`).
+// op:          evaluator operation.
+// inputs:      how many of the two input slots the gate reads.
+// delay_steps: steps a register holds its value before it shows (0 = same step).
+// cost:        build cost in signal parts.
+[
+    (id: "const", op: Const, inputs: 0, delay_steps: 0, cost: 1),
+    (id: "input", op: Input, inputs: 0, delay_steps: 0, cost: 1),
+    (id: "clock", op: Clock, inputs: 0, delay_steps: 0, cost: 2),
+    (id: "and", op: And, inputs: 2, delay_steps: 0, cost: 1),
+    (id: "or", op: Or, inputs: 2, delay_steps: 0, cost: 1),
+    (id: "not", op: Not, inputs: 1, delay_steps: 0, cost: 1),
+    (id: "xor", op: Xor, inputs: 2, delay_steps: 0, cost: 1),
+    (id: "add", op: Add, inputs: 2, delay_steps: 0, cost: 2),
+    (id: "gt", op: Gt, inputs: 2, delay_steps: 0, cost: 2),
+    (id: "latch", op: Latch, inputs: 2, delay_steps: 1, cost: 2),
+    (id: "delay", op: Delay, inputs: 1, delay_steps: 1, cost: 2),
+]

@@ -37,8 +37,12 @@ pub(super) fn block(c: &WorldSampleConfig, t: &TreeProfile, p: IVec3) -> B {
     } else {
         (0.32 + age * 0.22, 0.45, 1.8, 6)
     };
-    let stem = (stem_radius + (1.0-q.y/flare_height).max(0.0)*flare) * (1.0 - 0.5*q.y/h);
-    if q.y < h * 0.95 && q.xz().length() < stem.max(v * 0.56) { return B::Log; }
+    // Gate 716: the stem thins to a point inside the leader and bough wood
+    // stays in the lower crown, so the top reads as needles, not log crosses.
+    let slender = !redwood && engine_voxel::uses_slender_conifers(c.generator_version);
+    let (taper, stem_top) = if slender { (0.85, 0.88) } else { (0.5, 0.95) };
+    let stem = (stem_radius + (1.0-q.y/flare_height).max(0.0)*flare) * (1.0 - taper*q.y/h);
+    if q.y < h * stem_top && q.xz().length() < stem.max(v * 0.56) { return B::Log; }
     let base = (t.branch_start_y-t.ground_y) as f32*v;
     let spacing = (h-base)/tiers as f32;
     let fan_variation = if redwood { 0.20 } else { 0.12 };
@@ -60,8 +64,20 @@ pub(super) fn block(c: &WorldSampleConfig, t: &TreeProfile, p: IVec3) -> B {
             let asymmetry = 0.82 + fan_variation * (a*1.7+age*5.0).sin();
             let tip = leader + dir*reach*asymmetry + Vec3::Y*0.18;
             // The branch ends inside a pad; fine worlds expose its underside.
-            let (distance,u) = distance_to_segment(q,leader,tip*0.72+leader*0.28);
-            if distance < (branch_radius*(1.0-u*0.5)).max(v*0.90) { return B::Log; }
+            if slender {
+                // Level bough on one voxel layer: a flat line stays face-connected
+                // at 0.72 of a voxel, where a sloped one needs 0.90 and two layers.
+                if f < 0.5 {
+                    let level = (cy / v).round() * v;
+                    let from = Vec3::new(0.0, level, 0.0);
+                    let to = from + dir * reach * asymmetry * (0.62 - 0.3 * f);
+                    let (distance,u) = distance_to_segment(q,from,to);
+                    if distance < (branch_radius*(1.0-0.6*f)*(1.0-u*0.5)).max(v*0.72) { return B::Log; }
+                }
+            } else {
+                let (distance,u) = distance_to_segment(q,leader,tip*0.72+leader*0.28);
+                if distance < (branch_radius*(1.0-u*0.5)).max(v*0.90) { return B::Log; }
+            }
             let centre = leader + dir*reach*0.48 + Vec3::Y*0.36;
             let d = q-centre;
             let radii = Vec3::new(reach*0.60+v*0.25, 0.65+spacing*0.22, reach*0.40+v*0.25);

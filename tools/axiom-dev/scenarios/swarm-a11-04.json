@@ -1,0 +1,24 @@
+{
+ "id": "swarm-a11-04",
+ "parity": [
+  "A11-04"
+ ],
+ "note": "Switches default-off bees system on via systems op and checks the reply lists it in the catalog; no tick caller or hive block exists yet, so production is not observable.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "bees": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

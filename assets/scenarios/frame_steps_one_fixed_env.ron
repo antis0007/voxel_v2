@@ -1,0 +1,27 @@
+// Fixed environment quota, reference run: frame_steps_one.ron with
+// FixedEnvQuota on, so each 120 Hz step services up to the fixed event cap
+// instead of stopping on the shared wall-clock budget. Save this summary and
+// point the TraceMatches path in frame_steps_four_fixed_env.ron at it.
+// StepCountedResidency waits for chunk sources by step count, so the
+// environment's source_deferrals no longer follow worker timing.
+Scenario(
+    name: "frame_steps_one_fixed_env",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedEnvQuota(on: true),
+        StepCountedResidency(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        MeasureCheckpoint(expect_equal: false),
+        Expect(Finite),
+    ],
+)

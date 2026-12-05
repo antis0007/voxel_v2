@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsd08b3e01",
+ "parity": [
+  "ENG-ARCH-OBSD08B3E01"
+ ],
+ "note": "inventory_probe slots gains equipment_filled count. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "inventory_probe",
+   "expect": {
+    "slots.equipment_filled": 0
+   }
+  }
+ ]
+}

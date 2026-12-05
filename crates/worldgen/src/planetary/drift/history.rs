@@ -127,6 +127,17 @@ impl Column {
         self.block_at(depth, self.duration)
     }
 
+    /// Depth range, metres below the column top, of the bed holding `depth`.
+    pub(in crate::planetary) fn bed_span(&self, depth: f64) -> Option<(f64, f64)> {
+        if depth < 0.0 { return None; }
+        let mut at = 0.0;
+        for bed in self.layers().rev().filter(|b| b.depth > 0.0) {
+            if depth < at + bed.depth { return Some((at, at + bed.depth)); }
+            at += bed.depth;
+        }
+        None
+    }
+
     pub(in crate::planetary) fn trim(&mut self, depth: f64) { self.erode(depth.max(0.0)); }
 
     pub(in crate::planetary) fn fit(&mut self, top: f64, fit: impl Fn(f64) -> f64) {
@@ -171,22 +182,91 @@ pub(in crate::planetary) struct RockColumn {
 }
 
 impl RockColumn {
+    /// Retain resistant rock and preserve benches at exposed bed contacts.
+    pub(in crate::planetary) fn canyon_retention(&self, cut: f64, original: f64) -> f64 {
+        let resistance = self.resistance(cut.min(self.top));
+        let mut retained = 0.32 * (original - cut).min(16.0) * smooth(0.50, 1.40, resistance);
+        let mut contact = self.top;
+        let layers = std::iter::once(self.lava_m)
+            .chain(self.beds.layers().rev().map(|bed| bed.depth))
+            .chain(std::iter::once(f64::INFINITY));
+        for thickness in layers {
+            let lift = contact - cut;
+            if lift <= 0.0 { break; }
+            if thickness > 1.0 && lift < 18.0 {
+                // The bed must be stronger than the material just above it.
+                // Fade a buried contact in as the uncut surface covers it.
+                let contrast = self.resistance(contact - 0.25) - self.resistance(contact + 0.25);
+                let support = smooth(0.15, 0.65, contrast)
+                    * smooth(1.0, 4.0, thickness)
+                    * smooth(0.0, 5.0, original - contact);
+                let bench = lift * (1.0 - smooth(3.0, 18.0, lift)) * support;
+                retained = retained.max(bench);
+            }
+            contact -= thickness;
+        }
+        retained
+    }
+
     pub(in crate::planetary) fn block(&self, height: f64) -> BlockId {
         if self.lava_m > 0.0 && height > self.top - self.lava_m { return BlockId::Basalt; }
         self.beds.block(self.top - self.lava_m - height).unwrap_or(
             if self.carbonate > 0.58 { BlockId::Limestone } else { BlockId::Stone })
     }
 
+    /// `block` through gate 740: a thin interbed inside a thick history bed
+    /// shows the rock of the bed above or below it. The lookup is the shared
+    /// `strata::interbed` on absolute height, so beds stay level between
+    /// neighbouring columns. Older generators and the erosion solve are unchanged.
+    pub(in crate::planetary) fn block_for(&self, seed: u32, generator: u32, height: f64) -> BlockId {
+        if engine_voxel::uses_thin_interbeds(generator)
+            && let Some(inside) = self.interbed_height(seed, height)
+        {
+            return self.block(inside);
+        }
+        self.block(height)
+    }
+
+    fn interbed_height(&self, seed: u32, height: f64) -> Option<f64> {
+        let surface = self.top - self.lava_m;
+        if height > surface { return None; }
+        let (base, top, above) = crate::planetary::strata::interbed(seed, height)?;
+        let (upper, lower) = self.beds.bed_span(surface - height)?;
+        // The top bed has no sediment above it to repeat.
+        if above && upper <= 0.0 { return None; }
+        let (lo, hi) = (surface - lower, surface - upper);
+        if !crate::planetary::strata::interbed_fits(base, top, lo, hi) { return None; }
+        Some(if above { hi + 0.25 } else { lo - 0.25 })
+    }
+
     pub(in crate::planetary) fn resistance(&self, height: f64) -> f64 {
         if self.lava_m > 0.0 && height > self.top - self.lava_m { return 2.6; }
-        let fresh = match self.block(height) {
-            BlockId::Basalt => 2.6,
-            BlockId::CoalOre | BlockId::Clay | BlockId::Dirt => 0.65,
-            BlockId::Sandstone | BlockId::Sand => 1.05,
-            BlockId::Limestone => 1.65,
-            _ => 1.9,
-        };
-        fresh * (1.0 - 0.48 * smooth(15.0, 150.0, self.weathered_myr))
+        bed_resistance(self.block(height)) * (1.0 - 0.48 * smooth(15.0, 150.0, self.weathered_myr))
+    }
+
+    /// `resistance` through gate 740: a thin interbed resists like the bed it
+    /// repeats, read through the same `interbed_height` lookup as `block_for`,
+    /// so the rock relief risers step at the interbeds too. Older generators
+    /// are unchanged.
+    pub(in crate::planetary) fn resistance_for(&self, seed: u32, generator: u32, height: f64) -> f64 {
+        if engine_voxel::uses_thin_interbeds(generator)
+            && let Some(inside) = self.interbed_height(seed, height)
+        {
+            return self.resistance(inside);
+        }
+        self.resistance(height)
+    }
+}
+
+/// Fresh (unweathered) resistance of one bed rock, the value
+/// `RockColumn::resistance` scales by weathering.
+pub(in crate::planetary) fn bed_resistance(block: BlockId) -> f64 {
+    match block {
+        BlockId::Basalt => 2.6,
+        BlockId::CoalOre | BlockId::Clay | BlockId::Dirt => 0.65,
+        BlockId::Sandstone | BlockId::Sand => 1.05,
+        BlockId::Limestone => 1.65,
+        _ => 1.9,
     }
 }
 
@@ -258,7 +338,7 @@ impl Field {
 
     /// Fills the next generation of records from the current ones, one
     /// destination at a time, then `finish` scales each and `commit` swaps.
-    pub(super) fn gather_into(&mut self, workers: usize, sources: impl Fn(usize) -> Vec<(usize, f64)> + Sync) {
+    pub(super) fn gather_into(&mut self, workers: usize, sources: impl Fn(usize, &mut dyn FnMut(usize, f64)) + Sync) {
         let duration = self.records.first().map_or(DRIFT_MYR, |r| r.column.duration);
         let blank = Record { column: Column { duration, ..Column::default() }, ..Record::default() };
         let records = &self.records;
@@ -267,7 +347,7 @@ impl Field {
             *new = blank;
             // Sources arrive in ascending parcel order: the serial scatter's
             // float summation order, independent of the worker count.
-            for (from, area) in sources(to) {
+            sources(to, &mut |from, area| {
                 let old = &records[from];
                 new.column.add(&old.column, area);
                 new.weathered_myr += old.weathered_myr * area;
@@ -275,7 +355,7 @@ impl Field {
                 new.magma += old.magma * area;
                 new.quake_m += old.quake_m * area;
                 new.eruption_m += old.eruption_m * area;
-            }
+            });
         });
     }
 

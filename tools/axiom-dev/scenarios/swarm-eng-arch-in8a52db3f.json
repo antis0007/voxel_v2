@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in8a52db3f",
+ "parity": [
+  "ENG-ARCH-IN8A52DB3F"
+ ],
+ "note": "headless_proof runs MeasureEdits (8 edits, radius 1); checks edit_fanout.edits==8 and dirty_chunks>=1, so the new mesh.edit_fanout JSON is emitted.",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "radius_chunks": 1,
+   "passes": 1,
+   "edits": 8,
+   "edit_radius": 1,
+   "frame_steps": 1,
+   "ticks": 10,
+   "expect": {
+    "edit_fanout.edits": 8,
+    "edit_fanout.dirty_chunks": {
+     "ge": 1
+    },
+    "edit_fanout.chunks_per_edit_milli": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

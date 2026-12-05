@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs8506415a",
+ "parity": [
+  "ENG-ARCH-OBS8506415A"
+ ],
+ "note": "claims_roundtrip_probe reply gains text_lines_match_rules (lines>=rules). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "claims_roundtrip_probe",
+   "expect": {
+    "text_lines_match_rules": true,
+    "round_trip_equal": true
+   }
+  }
+ ]
+}

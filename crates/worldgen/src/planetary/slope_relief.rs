@@ -12,6 +12,7 @@ mod inflow;
 pub(super) mod watershed;
 mod debris;
 mod persistence;
+mod parent_reuse;
 pub use persistence::ReliefCacheStats;
 
 pub(super) fn configure_cache(directory: std::path::PathBuf) -> bool {
@@ -41,6 +42,7 @@ struct Levels {
     cover: OnceLock<Tile>,
     detail: OnceLock<Tile>,
     rift_detail: OnceLock<Tile>,
+    pending_parent: parent_reuse::Pending,
 }
 
 type Slot = Arc<Levels>;
@@ -63,9 +65,14 @@ pub(super) struct Tiles {
     regions: watershed::Regions,
     distant_regions: watershed::Regions,
     persistence: Option<persistence::Context>,
+    publication: Option<Arc<()>>,
 }
 
 impl Tiles {
+    pub(super) fn seal_publication(&mut self) {
+        self.publication = Some(Arc::new(()));
+    }
+
     // Called only on the completed local World immediately before Arc publication.
     pub(super) fn attach_cache(&mut self, cfg: &WorldSampleConfig, shelf: bool, checksum: u64) {
         self.persistence = persistence::sealed_context(cfg, shelf, checksum);
@@ -113,8 +120,27 @@ impl Tiles {
         let connected = super::connected_relief(cfg.generator_version);
         let canyons = cfg.generator_version == super::LAYERED_CANYON_GENERATOR;
         let evolved = super::evolved_watersheds(cfg.generator_version);
+        // Generator 326 lowers the river with its valley. Earlier generators
+        // skipped wet columns, so tiles that cut the dry banks below the solve
+        // left the routed water standing on a ridge above them.
+        // Lakes keep a level surface and stay untouched.
+        // Generator 711 fixes the river in the tiles instead, so its water
+        // stays the level datum the banks were graded to.
+        let valleys = super::river_valleys(cfg.generator_version) && ground.riparian > 0.05
+            && !engine_voxel::uses_seated_rivers(cfg.generator_version);
+        let water = if valleys { ground.water_m.take() } else { None };
         let weight = exposure(ground, focused, rifted || connected, canyons, evolved)
             * (1.0 - smooth(36.0, if connected { 148.0 } else { 96.0 }, f64::from(footprint)));
+        if !valleys { return self.apply_weighted(world, cfg, dir, footprint, ground, weight, connected); }
+        let before = ground.top_m;
+        let applied = self.apply_weighted(world, cfg, dir, footprint, ground, weight, connected);
+        ground.water_m = water.map(|head| head + (ground.top_m - before));
+        applied
+    }
+
+    fn apply_weighted(&self, world: &World, cfg: &WorldSampleConfig, dir: DVec3, footprint: f32,
+        ground: &mut geo::Ground, weight: f64, connected: bool) -> Option<(f64, DVec3)>
+    {
         if weight <= 0.0 { return None; }
         let (face, s, t) = Projection::Tangent.from_sphere(dir);
         let (x, z) = (s * atlas::HALF_M, t * atlas::HALF_M);
@@ -301,19 +327,20 @@ impl Levels {
         } else { 0.0 };
         if fine_weight > 0.0 {
             let near = sample(self.rift_detail.get_or_init(|| {
-                let parent = solve_detail();
+                let parent = self.pending_parent.begin_fine(world, cfg, key).unwrap_or_else(|| solve_detail());
                 let fine = persistence::solve_cached(world, cfg, key, 4.0, 5, Some(&parent), false);
                 let _ = self.detail.set(Tile::new(parent.grid, parent.rock_delta, parent.soil, parent.base, evolved));
                 Tile::new(fine.grid, fine.rock_delta, fine.soil, fine.base, evolved)
             }));
             if fine_weight >= 1.0 { return near; }
-            let mid = sample(self.detail.get().expect("fine detail publishes its parent"));
+            let Some(detail) = self.detail.get() else { return near; };
+            let mid = sample(detail);
             return (mid.0 + (near.0 - mid.0) * fine_weight, mid.1.lerp(near.1, fine_weight),
                 mid.2 + (near.2 - mid.2) * fine_weight, mid.3.lerp(near.3, fine_weight));
         }
         let (height, gradient, talus, base) = sample(self.detail.get_or_init(|| {
             let fine = solve_detail();
-            Tile::new(fine.grid, fine.rock_delta, fine.soil, fine.base, evolved)
+            self.pending_parent.finish_detail(world, cfg, key, fine, evolved)
         }));
         if coarse_weight <= 0.0 {
             return (height, gradient, talus, base);
@@ -420,7 +447,18 @@ struct Stage {
 
 impl Stage {
     fn solve(world: &World, cfg: &WorldSampleConfig, key: Key, spacing: f64, passes: usize, parent: Option<&Self>, distant: bool) -> Self {
+        let profile = std::env::var_os("AXIOM_STAGE_ROUTE_PROFILE").is_some_and(|v| v == "1");
+        let total_clock = profile.then(std::time::Instant::now);
+        let elapsed_ms = |t: Option<std::time::Instant>| t.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+        let setup_clock = profile.then(std::time::Instant::now);
+        let mut route_ms = 0.0;
+        let mut fluvial_ms = 0.0;
+        let mut talus_ms = 0.0;
+        let mut pass_prepare_ms = 0.0;
         let focused = super::watershed_erosion(cfg.generator_version);
+        let erosion = if engine_voxel::uses_watershed_habitats(cfg.generator_version) {
+            cfg.planet_settings().map_or(1.0, engine_voxel::PlanetSettings::erosion_strength)
+        } else { 1.0 };
         let composed = super::composed_drainage(cfg.generator_version);
         let connected = super::connected_relief(cfg.generator_version);
         let grid = Grid {
@@ -446,13 +484,21 @@ impl Stage {
         let branching = super::branching_watersheds(cfg.generator_version);
         let historical = super::geological_history(cfg.generator_version);
         let evolved = super::evolved_watersheds(cfg.generator_version);
+        let regional_clock = profile.then(std::time::Instant::now);
         let regional = evolved.then(|| {
             let regions = if distant { &world.slope_tiles.distant_regions } else { &world.slope_tiles.regions };
             regions.window(world, cfg, face, grid)
         });
+        let regional_ms = elapsed_ms(regional_clock);
         let mut outlets = evolved.then(|| Vec::with_capacity(grid.len()));
         let mut history_beds = historical.then(|| Vec::with_capacity(grid.len()));
         let mut repose = vec![0.0; if canyons || historical { grid.len() } else { 0 }];
+        let setup_ms = elapsed_ms(setup_clock);
+        let input_clock = profile.then(std::time::Instant::now);
+        // Generator 711: a channel narrower than the grid still fixes every
+        // cell it crosses, so slopes grade to the river and never below it.
+        let raster = engine_voxel::uses_seated_rivers(cfg.generator_version)
+            .then(|| super::alluvium::rasterise(0.75 * spacing));
         for (i, point) in mesh.points.iter().enumerate() {
             let dir = Projection::Tangent.to_sphere(face, point.x / atlas::HALF_M, point.y / atlas::HALF_M);
             let surface = world.surface_query(dir);
@@ -522,6 +568,9 @@ impl Stage {
             };
             uplift.push(uplift_rate);
         }
+        drop(raster);
+        let input_ms = elapsed_ms(input_clock);
+        let post_input_clock = profile.then(std::time::Instant::now);
         let mut height = vec![0.0; grid.len()];
         let mut load = vec![0.0; grid.len()];
         let local_runoff: Vec<_> = if branching {
@@ -538,13 +587,19 @@ impl Stage {
         } else if coupled {
             inflow::add(world, face, &mesh, &fixed, &mut rain, None);
         }
+        let post_input_ms = elapsed_ms(post_input_clock);
         for _ in 0..passes {
+            let prepare_clock = profile.then(std::time::Instant::now);
             for i in 0..height.len() {
                 rock[i] += uplift[i];
                 height[i] = rock[i] + soil[i];
             }
+            pass_prepare_ms += elapsed_ms(prepare_clock);
+            let route_clock = profile.then(std::time::Instant::now);
             let flow = if let Some(momentum) = &momentum { mesh.route_momentum(&height, drainage_outlets, &rain, momentum) }
                 else { mesh.route(&height, drainage_outlets, &rain) };
+            route_ms += elapsed_ms(route_clock);
+            let fluvial_clock = profile.then(std::time::Instant::now);
             load.fill(0.0);
             bank_support.fill(1.0);
             for &i in flow.order.iter().rev() {
@@ -556,9 +611,11 @@ impl Stage {
                 }
                 let grade = flow.grade[i];
                 let runoff = (flow.q[i] / 900.0).sqrt();
+                // Gate 740: interbeds resist like the bed they repeat; older
+                // generators read plain `resistance` through the same calls.
                 let resistance = history_beds.as_ref().map_or_else(
-                    || beds.as_ref().map_or(1.0, |beds| beds[i].resistance(rock[i])),
-                    |beds| beds[i].as_ref().map_or(1.0, |b| b.resistance(rock[i])));
+                    || beds.as_ref().map_or(1.0, |beds| beds[i].resistance_for(cfg.generator_version, rock[i])),
+                    |beds| beds[i].as_ref().map_or(1.0, |b| b.resistance_for(cfg.seed, cfg.generator_version, rock[i])));
                 // Routing and other nodes have not changed this rock height.
                 // Keep repose at the same pre-incision height; fixed-node limits
                 // are never read by move_talus, including its neighbour loop.
@@ -572,7 +629,7 @@ impl Stage {
                 } else { 1.0 };
                 let threshold = if connected { 0.043 } else { 0.055 };
                 let shear = (runoff * grade - threshold).max(0.0);
-                let scour = (0.68 * shear * (0.30 + 0.70 * channel)).min(soil[i]);
+                let scour = (0.68 * shear * (0.30 + 0.70 * channel) * erosion).min(soil[i]);
                 soil[i] -= scour;
                 let transport_speed = if branching { (0.60 + 0.36 * flow.speed[i]).clamp(0.6, 1.55) } else { 1.0 };
                 let capacity = mesh.area[i] * 2.8 * runoff * grade * transport_speed;
@@ -588,7 +645,7 @@ impl Stage {
                 let detachment = power * strength[i] * shear * (-soil[i] / 1.3).exp();
                 let incision = if canyons || evolved { 0.74 } else { 0.45 };
                 let limit = if evolved { 120.0 } else { 42.0 };
-                let rock_cut = ((detachment + abrasion) * channel / resistance)
+                let rock_cut = ((detachment + abrasion) * channel / resistance * erosion)
                     .min(grade * incision * spacing)
                     .min((rock[i] - base[i] + limit).max(0.0));
                 rock[i] -= rock_cut;
@@ -608,16 +665,28 @@ impl Stage {
                 soil[i] += deposit / mesh.area[i];
                 transport::forward(routes, sediment - deposit, &mut load);
             }
+            fluvial_ms += elapsed_ms(fluvial_clock);
+            let talus_clock = profile.then(std::time::Instant::now);
             for (repose, support) in repose.iter_mut().zip(&bank_support) { *repose *= support; }
             let limits = if canyons || historical { &repose } else { &rock_limit };
             move_talus(&mesh, &fixed, limits, &mut rock, &mut soil, &mut height, &mut load);
+            talus_ms += elapsed_ms(talus_clock);
         }
-        Self {
+        let final_clock = profile.then(std::time::Instant::now);
+        let result = Self {
             grid,
             base: composed.then(|| mesh.regularize(|i| base[i])),
             rock_delta: mesh.regularize(|i| rock[i] - base[i]),
             soil: mesh.regularize(|i| soil[i]),
+        };
+        let final_regularize_ms = elapsed_ms(final_clock);
+        if profile {
+            eprintln!("[stage-route-profile] face={} x={} z={} spacing={} nodes={} passes={} distant={} moving={} total_ms={:.6} setup_inclusive_ms={:.6} regional_nested_ms={:.6} input_ms={:.6} post_input_ms={:.6} pass_prepare_ms={:.6} route_ms={:.6} fluvial_ms={:.6} talus_ms={:.6} final_regularize_ms={:.6}",
+                key.face, key.x, key.z, spacing, grid.len(), passes, distant, momentum.is_some(),
+                elapsed_ms(total_clock), setup_ms, regional_ms, input_ms, post_input_ms,
+                pass_prepare_ms, route_ms, fluvial_ms, talus_ms, final_regularize_ms);
         }
+        result
     }
 }
 

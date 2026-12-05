@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in257e8fcd",
+ "parity": [
+  "ENG-ARCH-IN257E8FCD"
+ ],
+ "note": "cull op gains live gpu_horizon_cull override (null=--gpu-horizon-cull flag) for one-session A/B; draw list rebuilds on toggle; culling.gpu_horizon_cull.live. NOT measured: view-64 chunks, p50/p95",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 1,
+   "gpu_horizon_cull": true,
+   "expect": {
+    "culling.gpu_horizon_cull.live": true,
+    "culling.gpu_horizon_cull.flag": false
+   }
+  },
+  {
+   "op": "cull",
+   "revision": 2,
+   "expect": {
+    "culling.gpu_horizon_cull.live": null,
+    "culling.gpu_horizon_cull.flag": false
+   }
+  }
+ ]
+}

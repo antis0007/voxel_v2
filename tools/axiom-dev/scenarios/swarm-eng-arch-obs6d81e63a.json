@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs6d81e63a",
+ "parity": [
+  "ENG-ARCH-OBS6D81E63A"
+ ],
+ "note": "land_share_probe doc comment now lists all reply fields. Compiles; not run. Owner: compare land_share to planet_lab climate land_share.",
+ "steps": [
+  {
+   "op": "land_share_probe",
+   "expect": {
+    "land_share": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

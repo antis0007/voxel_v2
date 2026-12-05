@@ -238,11 +238,29 @@ pub enum Action {
 fn cell(world: &World, p: Vec3) -> IVec3 {
     (p / world.voxel_scale.meters()).floor().as_ivec3()
 }
+/// Marine release evidence (wet traversal, hitbox, creative, persistence,
+/// multiplayer) is not yet recorded, so flooded beds stay refused.
+const MARINE_EVIDENCE: bool = false;
+/// A flooded source may release only once the marine evidence is complete.
+fn marine_release_allowed(flooded: bool, evidence: bool) -> bool {
+    !flooded || evidence
+}
+/// DS-08 build-wide marine release evidence. False in production today, so
+/// flooded habitat beds stay refused.
+pub(crate) fn marine_spawns_released() -> bool {
+    marine_release_allowed(true, MARINE_EVIDENCE)
+}
+/// DS-14 natural deep-sea spawns: released in a world that opted into the
+/// `deep_sea_spawns` switch (bit 32, default off, kept in the systems
+/// sidecar). Worlds without it stay as before whatever the build-wide flag.
+pub(crate) fn natural_marine_spawns_released(world: &World) -> bool {
+    world.rules.systems.enabled("deep_sea_spawns")
+}
 fn conditions(world: &World, source: &Source, p: Vec3) -> &'static str {
     if !world.solid(cell(world, p - Vec3::Y * 0.1)) {
         return "Supporting bed missing";
     }
-    if world.get(cell(world, p + Vec3::Y * 0.2)) == B::Water {
+    if !marine_release_allowed(world.get(cell(world, p + Vec3::Y * 0.2)) == B::Water, MARINE_EVIDENCE) {
         return "Source flooded; needs a dry opening";
     }
     if source.family != Family::Spider
@@ -321,6 +339,9 @@ pub(crate) fn tick(world: &mut World, player: Vec3, dt: f32) {
     state.clock += dt as f64;
     while state.clock >= STEP {
         state.clock -= STEP;
+        let mut alive: Vec<Vec3> = state.sources.iter()
+            .filter_map(|s| s.resident.as_ref().map(|r| r.pos))
+            .collect();
         for source in &mut state.sources {
             source.emit_ticks = source.emit_ticks.saturating_sub(1);
             let Some(p) = source.pos else {
@@ -389,9 +410,26 @@ pub(crate) fn tick(world: &mut World, player: Vec3, dt: f32) {
                     source.blocker = "Needs 32 supplied mana";
                     continue;
                 }
+                let powered = automation::powered_spawner(world, source);
+                let essence = if powered { automation::essence_port(world, p) } else { None };
+                if powered {
+                    if alive.iter().filter(|r| r.distance(p) <= automation::POPULATION_RADIUS).count()
+                        >= automation::POPULATION_CAP
+                    {
+                        source.blocker = "Population cap: 4 creatures within 16 m";
+                        continue;
+                    }
+                    if essence.is_none() {
+                        source.blocker = "Needs 1 wild essence in a port";
+                        continue;
+                    }
+                }
                 source.development += 1;
                 source.blocker = "Developing; inputs reserved until emergence";
                 if source.development >= source.family.growth() {
+                    if let Some(q) = essence {
+                        automation::take_essence(world, q);
+                    }
                     let feed = source.family.feed_cost();
                     source.feed -= feed;
                     source.feed_used = source.feed_used.saturating_add(feed);
@@ -401,6 +439,7 @@ pub(crate) fn tick(world: &mut World, player: Vec3, dt: f32) {
                     source.development = 0;
                     source.product_clock = 0;
                     source.resident = Some(Resident::new(p, source.family.kind()));
+                    alive.push(p);
                     source.births = source.births.saturating_add(1);
                 }
             } else {
@@ -453,10 +492,11 @@ pub(crate) fn tick(world: &mut World, player: Vec3, dt: f32) {
                         && s.pos.is_some_and(|p| p.distance(release.pos) <= 6.0)
                 })
                 .min_by(|(_, a), (_, b)| {
-                    a.pos
-                        .unwrap()
-                        .distance_squared(release.pos)
-                        .total_cmp(&b.pos.unwrap().distance_squared(release.pos))
+                    let d2 = |p: Option<Vec3>| {
+                        p.map_or(f32::INFINITY, |p| p.distance_squared(release.pos))
+                    };
+                    d2(a.pos)
+                        .total_cmp(&d2(b.pos))
                         .then(a.id.cmp(&b.id))
                 })
                 .map(|(i, _)| i);

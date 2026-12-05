@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ine43118ba",
+ "parity": [
+  "ENG-ARCH-INE43118BA"
+ ],
+ "note": "water_probe with probe_ice_melt runs the ambient ice sweep A/B on a 25C ice cube. It expects the sweep-on run to enrol cells (the sweep-off run enrols none) and all of them to melt.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_ambient_sweep.on_sweep_enrolled": {
+     "gt": 0
+    },
+    "ice_ambient_sweep.off_sweep_enrolled": 0,
+    "ice_ambient_sweep.on_all_melted": true
+   }
+  }
+ ]
+}

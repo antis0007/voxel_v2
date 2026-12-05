@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-phy-12",
+ "parity": [
+  "ENG-PHY-12"
+ ],
+ "note": "contact_probe: warm cache disabled by default, empty cache, cap (MAX_PATCHES) positive. Cannot enable AXIOM_RIGID_WARM, so eviction itself is not exercised.",
+ "steps": [
+  {
+   "op": "contact_probe",
+   "expect": {
+    "warm_enabled": false,
+    "cache_len": 0,
+    "cache_cap": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

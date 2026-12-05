@@ -1,0 +1,40 @@
+--- a/tools/axiom-dev/improve-cli.mjs
++++ b/tools/axiom-dev/improve-cli.mjs
+@@ -26,6 +26,14 @@
+     paths: ["crates/sim", "crates/app/src/simulation", "crates/worldgen/src"],
+     rule: "Simulation and generation use fixed steps and seeded hashes; no wall-clock time.",
+     ask: "Decide whether this wall-clock read can change simulation or generation results. If it only feeds logging, profiling or a cache age, reply NO CHANGE with the reason. If it can change results, replace it with the step count or budget the caller already has." },
++  { kind: "wall-budget", pattern: String.raw`\.has_time\(\)|Budget::wall\(|\.child\(`, tier: "opus-low",
++    paths: ["crates/app/src/simulation", "crates/app/src/world", "crates/sim"],
++    rule: "Simulation results must not depend on wall time; bound world edits by counted units.",
++    ask: "Decide whether this wall-time bound sits in a loop that edits world or simulation state. If it only bounds read-only work, loading or presentation, reply NO CHANGE with the reason. If it bounds edits, replace it with a counted bound (UnitBudget or an existing per-step constant) that gives the same work on every machine." },
++  { kind: "map-order", pattern: String.raw`for\s+\(?[^)]*\)?\s+in\s+&?(mut\s+)?[\w.]+\.(iter|values|keys|iter_mut|values_mut|drain)\(\)`, tier: "opus-low",
++    paths: ["crates/app/src/simulation", "crates/app/src/world", "crates/sim", "crates/netcode"],
++    rule: "No HashMap iteration order in anything saved, replicated or simulated.",
++    ask: "Find the type of the collection iterated here. If it is a Vec, BTreeMap, slice or other ordered container, or the loop's result does not depend on order (a sum, a max with a total order, a set insert), reply NO CHANGE with the reason. If it is a HashMap, HashSet or FastMap and order can reach saved, replicated or simulated state, sort the keys first or switch to an ordered container." },
+ ];
+
+ const idOf = row => createHash("sha256").update(`${row.kind}\n${row.path}\n${row.text}`).digest("hex").slice(0, 10);
+@@ -191,5 +199,5 @@
+
+ const usage = `Usage: node tools/axiom-dev/improve-cli.mjs <command>
+-  scan [paths...] [--kind unwrap|todo|wall-clock] [--limit 20]   open chores, cheapest tier first
++  scan [paths...] [--kind unwrap|todo|wall-clock|wall-budget|map-order] [--limit 20]   open chores, cheapest tier first
+   scan --by-file [--kind k] [--limit 20]                         files ranked by open chores (batch queue)
+   brief <id> [--max-chars 3000]                                  paste-ready prompt for one chore
+--- a/tools/axiom-dev/swarm-feeder.mjs
++++ b/tools/axiom-dev/swarm-feeder.mjs
+@@ -13,4 +13,6 @@
+   todo: "settle the stale TODO/FIXME note: do the small thing it names, or reword it so it states what is true now",
+   "wall-clock": "remove the wall-clock read from simulation or generation logic; use the fixed step or a positional seeded hash",
++  "wall-budget": "replace the wall-time bound on world or simulation edits with a counted bound that gives the same work on every machine",
++  "map-order": "sort keys or use an ordered container where hash order reaches saved, replicated or simulated state",
+ };
+ const clean = text => String(text ?? "").replace(/[|\r\n`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
+--- a/tools/axiom-dev/IMPROVE_LOOP.md
++++ b/tools/axiom-dev/IMPROVE_LOOP.md
+@@ -23,3 +23,5 @@
+ | opus-low | wall-clock reads in simulation and generation | `improver-opus` |
++| opus-low | wall-time bounds on world or simulation edits (`wall-budget`) | `improver-opus` |
++| opus-low | hash-order iteration in saved, replicated or simulated state (`map-order`) | `improver-opus` |
+

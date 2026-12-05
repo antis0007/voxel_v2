@@ -30,7 +30,8 @@ impl State {
                 for _ in 0..8 { read()?; }
                 continue;
             }
-            ensure!(passive(kind) && (if kind == SALAMANDER { (2..4).contains(&key.2) } else { key.2 < 2 }) && key.0.unsigned_abs() < 1_000_000
+            let valid_slot = key.2 < 2 || kind == SALAMANDER && key.2 < 4;
+            ensure!(passive(kind) && valid_slot && key.0.unsigned_abs() < 1_000_000
                 && key.1.unsigned_abs() < 1_000_000, "Invalid wildlife identity");
             let home = Vec3::new(f32::from_bits(read()?), f32::from_bits(read()?), f32::from_bits(read()?));
             let pos = Vec3::new(f32::from_bits(read()?), f32::from_bits(read()?), f32::from_bits(read()?));

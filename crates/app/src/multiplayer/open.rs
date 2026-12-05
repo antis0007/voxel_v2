@@ -1,7 +1,7 @@
 //! Sessions built at runtime around a world: hosting the open world, joining by code, closing.
 //! Lobby handshakes run on a worker thread, so a slow or missing lobby never stalls a frame.
 use super::*;
-use engine_net::lobby::relay::RendezvousHost;
+use link::Listing;
 use std::{path::PathBuf, sync::mpsc};
 
 /// Everything that differs between the ways a session starts.
@@ -106,6 +106,11 @@ impl Session {
     pub(super) fn assemble(parts: Parts, world: &World) -> Self {
         let mut social = social::Social::default();
         social.code = parts.code;
+        // Off by default: no sidecar read or written. Only a host with a world directory loads it.
+        let looks = std::env::args().any(|a| a == "--multiplayer-remember-looks")
+            .then(|| parts.sidecar.as_deref().and_then(std::path::Path::parent))
+            .flatten()
+            .map(|root| profiles::load_appearances(&profiles::appearance_path(root)));
         Self {
             realms: Default::default(), crossings: Default::default(), realm_loads: Default::default(), realm_joins: Default::default(), crossing_requested: false, incoming_realm: None, contacts: Vec::new(), authority: realm::Authority::new(world), realm_turn: 0, portal_warmup: None, mining_feedback: Default::default(),
             profile: parts.profile, profiles: parts.profiles, join_profiles: Default::default(), joined_at: Default::default(),
@@ -113,10 +118,23 @@ impl Session {
             pending_input: Input::default(), hand: 0, tools: actions::Tools::default(), tools_key: String::new(),
             creative: parts.creative, headless: parts.headless, role: parts.role, remotes: BTreeMap::new(),
             accumulator: 0.0, network_clock: 0.0, pending_mine: false, pending_place: false,
-            failed: false, reset_render: false, save_path: parts.save_path, sidecar: parts.sidecar, profiles_dirty: false,
-            saved_revision: world.revision(), saved_profiles: 0, last_save: Instant::now(), social, name: parts.name, key: parts.key,
+            failed: false, reset_render: false, save_path: parts.save_path, sidecar: parts.sidecar, looks, profiles_dirty: false,
+            saved_revision: world.revision(), saved_profiles: 0, keyed_profiles: None, last_save: Instant::now(), social, name: parts.name, key: parts.key,
             introduced: false, early: Vec::new(), typed: Vec::new(), budgets: BTreeMap::new(), roster_due: Instant::now(), console: Vec::new(),
             stopped: false, correction_ack: 0, pending_damage: 0.0, hold: false, board: BoardWriter::default(), epoch: Instant::now(), review: Default::default(), replica_edits: replica::Queue::default(),
+        }
+    }
+
+    /// Stores a departing joiner's look in the host's sidecar when `--multiplayer-remember-looks` is on.
+    /// Writes only when the look changed; a failed write is logged and the session continues.
+    pub(super) fn remember_look(looks: &mut Option<BTreeMap<String, super::appearance::Appearance>>, sidecar: Option<&std::path::Path>,
+        profile: &str, look: Option<super::appearance::Appearance>) {
+        let (Some(looks), Some(look)) = (looks.as_mut(), look) else { return };
+        if looks.get(profile) == Some(&look) { return; }
+        let Some(root) = sidecar.and_then(std::path::Path::parent) else { return };
+        match profiles::set_appearance(&profiles::appearance_path(root), profile, look) {
+            Ok(()) => { looks.insert(profile.to_owned(), look); }
+            Err(error) => eprintln!("[multiplayer] could not store player look: {error:#}"),
         }
     }
 
@@ -153,7 +171,7 @@ impl Session {
     }
 
     /// Hosts `world` in place; it keeps its own save and its friends' profiles sit beside it.
-    pub fn host_world(world: &mut World, listing: RendezvousHost, options: &OpenOptions) -> Result<Self> {
+    pub fn host_world(world: &mut World, listing: Listing, options: &OpenOptions) -> Result<Self> {
         let sidecar = profiles::path_for(&world.regions.view.root);
         let (profiles, note) = profiles::load_or_set_aside(&sidecar);
         if let Some(note) = note {
@@ -193,7 +211,7 @@ impl Session {
             if !self.introduced && let Some(key) = &self.key {
                 self.introduced = socket.introduce(&self.name, key).unwrap_or(false);
             }
-            if self.introduced && !self.join_sent && let Ok(bytes) = encode(10, &self.profile) {
+            if self.introduced && !self.join_sent && let Ok(bytes) = encode(super::AppTag::JoinProfile, &self.profile) {
                 self.join_sent = socket.send_data(bytes).unwrap_or(false);
             }
             if self.join_sent {
@@ -252,8 +270,22 @@ impl Session {
         let previous = skip_unchanged.then_some(self.saved_profiles);
         self.saved_profiles = profiles::save_if_changed(path, &profiles, previous)?;
         self.profiles_dirty = false;
+        let (mut written, mut skipped) = (0usize, 0usize);
+        if crate::dev_switches::is_set("VOXEL_KEYED_PROFILES") {
+            if let Some(root) = path.parent() {
+                let dir = self.keyed_profiles.get_or_insert_with(|| profiles::ProfileDir::new(root));
+                for (key, entry) in &profiles {
+                    match dir.save_one(key, entry) {
+                        Ok(true) => written += 1,
+                        Ok(false) => skipped += 1,
+                        Err(e) => eprintln!("[multiplayer] keyed profile {key}: {e:#}"),
+                    }
+                }
+                eprintln!("[multiplayer] keyed records on disk={}", dir.count_records());
+            }
+        }
         if previous != Some(self.saved_profiles) {
-            eprintln!("[multiplayer] profiles saved count={} path={}", profiles.len(), path.display());
+            eprintln!("[multiplayer] profiles saved count={} path={} keyed written={written} skipped={skipped}", profiles.len(), path.display());
         }
         Ok(())
     }
@@ -297,6 +329,9 @@ impl Session {
 type Delivery<T> = mpsc::Receiver<std::result::Result<T, String>>;
 
 enum JoinTransport {
+    /// Joined through the lobby relay: the client and the host's world parameters.
+    #[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
+    Relay(Client, engine_net::lobby::relay::Joined),
     #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
     Direct(Target,WorldIdentity,u8),
 }
@@ -327,7 +362,7 @@ fn take<T>(rx: &Delivery<T>) -> Option<std::result::Result<T, String>> {
 
 /// A lobby registration in flight for the open world.
 pub struct HostOpening {
-    rx: Delivery<RendezvousHost>,
+    rx: Delivery<Listing>,
     pub options: OpenOptions,
     started: Instant,
 }
@@ -346,7 +381,7 @@ impl HostOpening {
         })?;
         Ok(Self { rx, options, started: Instant::now() })
     }
-    pub fn poll(&self) -> Option<std::result::Result<RendezvousHost, String>> {
+    pub fn poll(&self) -> Option<std::result::Result<Listing, String>> {
         take(&self.rx).or_else(|| (self.started.elapsed() > Duration::from_secs(30))
             .then(|| Err("Connection timed out. Try Open to Friends again.".into())))
     }
@@ -418,10 +453,6 @@ impl JoinAttempt {
                 return Ok(Self {rx,code:address.to_string(),answer:None,punch:None,prepared:false,started:Instant::now()});
             }
         }
-        #[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
-        anyhow::bail!("Direct UDP needs a native multiplayer build");
-        #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
-        {
         let lobby = lobby_address()?;
         let code: String = code.chars().filter(|c| !c.is_ascii_whitespace() && *c != '-')
             .map(|c| c.to_ascii_uppercase()).collect();
@@ -429,13 +460,27 @@ impl JoinAttempt {
         let wire = code.clone();
         let rx = worker("lobby-join", move || {
             let digest = executable_digest().map_err(|e| e.to_string())?;
-            let (target, offer) = link::resolve_lobby(lobby, &wire, digest)
-                .map_err(|e| e.to_string())?;
-            let world = link::offered_world(offer, digest).map_err(|e| e.to_string())?;
-            Ok(JoinTransport::Direct(target, world, offer.world.kind))
+            #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
+            {
+                let (target, offer) = link::resolve_lobby(lobby, &wire, digest)
+                    .map_err(|e| e.to_string())?;
+                let world = link::offered_world(offer, digest).map_err(|e| e.to_string())?;
+                Ok(JoinTransport::Direct(target, world, offer.world.kind))
+            }
+            #[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
+            {
+                let (mut client, offer) = Client::join(lobby, &wire, digest, Instant::now())
+                    .map_err(|e| e.to_string())?;
+                // The host's handshake timer starts at the lobby join, so hello goes at once.
+                let hello = link::offered_world(offer, digest).map_err(|e| e.to_string())?;
+                client.hello(hello).map_err(|e| e.to_string())?;
+                Ok(JoinTransport::Relay(client, offer))
+            }
         })?;
-        Ok(Self { rx, code, answer: None, punch: None, prepared: false, started: Instant::now() })
-        }
+        Ok(Self { rx, code, answer: None,
+            #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
+            punch: None,
+            prepared: false, started: Instant::now() })
     }
     /// `swap`: the previous world is saved, so the joined one may replace it now.
     pub fn poll(&mut self, swap: bool) -> Option<Result<(Session, World, Player, DayNightCycle)>> {
@@ -454,7 +499,10 @@ impl JoinAttempt {
                 if self.punch.is_none() {
                     self.punch = Some(Client::open(target, *world, now)?);
                 }
-                self.punch.as_mut().expect("invite connection prepared").prepare_punch(now)
+                match self.punch.as_mut() {
+                    Some(punch) => punch.prepare_punch(now),
+                    None => Ok(false),
+                }
             })();
             match ready {
                 Ok(false) => return None,
@@ -468,6 +516,17 @@ impl JoinAttempt {
         }
         let client = self.answer.take()?;
         Some(match client {
+            #[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
+            JoinTransport::Relay(socket, offer) => (|| {
+                let mut world = world_for_join(offer.world, offer.version)?;
+                world.adventure.begin_journey(); world.ensure_starter_wand(); world.sync_from_inventory();
+                let role = Role::Client { socket, receiver: Receiver::default(), sequence: 0,
+                    ready: false, started: Instant::now() };
+                let parts = Parts {role,profile:gameplay::profile()?,profiles:Default::default(),creative:false,headless:false,
+                    save_path:None,sidecar:None,name:gameplay::player_name(),key:Some(gameplay::player_key()?),code:Some(self.code.clone())};
+                let session = Session::assemble(parts, &world);
+                Ok((session, world, Player::new(), DayNightCycle::default()))
+            })(),
             #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
             JoinTransport::Direct(target,description,kind)=>(|| {
                 let mut world=described_world(description,kind)?;

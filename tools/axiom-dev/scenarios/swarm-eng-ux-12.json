@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-ux-12",
+ "parity": [
+  "ENG-UX-12"
+ ],
+ "note": "Checks text op resolves ui.common.reset to 'Reset' in English and that an unknown key is not found.",
+ "steps": [
+  {
+   "op": "text",
+   "key": "ui.common.reset",
+   "expect": {
+    "found": true,
+    "text": "Reset"
+   }
+  },
+  {
+   "op": "text",
+   "key": "ui.common.no_such_key_zz",
+   "expect": {
+    "found": false
+   }
+  }
+ ]
+}

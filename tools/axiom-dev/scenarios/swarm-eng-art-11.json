@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-art-11",
+ "parity": [
+  "ENG-ART-11"
+ ],
+ "note": "gate_probe: dungeon_purpose false at generator 695, true at 696 (purpose gate dormant below 696).",
+ "steps": [
+  {
+   "op": "gate_probe",
+   "generator": 695,
+   "expect": {
+    "dungeon_purpose": false,
+    "generator": 695
+   }
+  },
+  {
+   "op": "gate_probe",
+   "generator": 696,
+   "expect": {
+    "dungeon_purpose": true,
+    "generator": 696
+   }
+  }
+ ]
+}

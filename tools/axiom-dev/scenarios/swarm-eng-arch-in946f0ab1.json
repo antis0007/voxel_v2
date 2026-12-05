@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in946f0ab1",
+ "parity": [
+  "ENG-ARCH-IN946F0AB1"
+ ],
+ "note": "Read-only far_voxel_stats op: columns/chunks/tree_kib/bytes_per_chunk + per-step chunks from far_regions.ron. Compile only; owner must compare against [far-voxels] log with VOXEL_FAR_VOXELS set.",
+ "steps": [
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "chunks": 0,
+    "tree_kib": 0,
+    "columns": 0,
+    "step_rows": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

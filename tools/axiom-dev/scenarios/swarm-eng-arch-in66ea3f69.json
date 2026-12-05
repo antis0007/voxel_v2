@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in66ea3f69",
+ "parity": [
+  "ENG-ARCH-IN66EA3F69"
+ ],
+ "note": "TerrainProbe gains micro_step_density (share of 1-3 m neighbour steps); fine_steps_ab reports off/on/delta. Terrain unchanged. Owner: measure riser + density delta >0 in 64 m; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "x": 0,
+   "z": 0,
+   "radius_m": 64,
+   "step_m": 1,
+   "fine_steps_ab": true,
+   "expect": {
+    "fine_steps_ab.applies": true,
+    "fine_steps_ab.off.micro_step_density": {
+     "ge": 0
+    },
+    "fine_steps_ab.delta.micro_step_density": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

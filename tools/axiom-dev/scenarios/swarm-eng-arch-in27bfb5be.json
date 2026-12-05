@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in27bfb5be",
+ "parity": [
+  "ENG-ARCH-IN27BFB5BE"
+ ],
+ "note": "perf mark with tail:true replies marked:true headless (window closed before slow_tail previous/delta is read)",
+ "steps": [
+  {
+   "op": "perf",
+   "tail": true,
+   "mark": true,
+   "expect": {
+    "marked": true
+   }
+  }
+ ]
+}

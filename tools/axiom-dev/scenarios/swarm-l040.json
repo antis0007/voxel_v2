@@ -1,0 +1,34 @@
+{
+ "id": "swarm-l040",
+ "parity": [
+  "L040"
+ ],
+ "note": "Washer mode 7 Centrifuge turns copper dust into copper dust plus gold concentrate.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "mode": 7,
+    "energy": 5000,
+    "input": {
+     "Copper dust": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Gold Concentrate": {
+     "gt": 0
+    },
+    "end.out.Copper dust": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

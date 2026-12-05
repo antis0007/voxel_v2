@@ -28,6 +28,34 @@ pub fn parse<A: serde::de::DeserializeOwned>(
     }
 }
 
+/// One bounded operation of a composed focus deck.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpellOp {
+    Spend(f32),
+    Launch { id: u32, speed: f32 },
+    Damage(f32),
+}
+
+/// Maximum ops one cast may emit.
+pub const MAX_CAST_OPS: usize = 32;
+
+/// Compile an ordered deck of spell ids into ops. Same deck and order give
+/// identical ops; unknown ids are skipped; output is truncated at the budget.
+pub fn compile_deck<A, T>(rows: &[SpellDef<A, T>], deck: &[u32]) -> Vec<SpellOp> {
+    let mut ops = Vec::new();
+    for id in deck {
+        let Ok(i) = rows.binary_search_by_key(id, |r| r.id) else { continue };
+        let r = &rows[i];
+        if ops.len() + 3 > MAX_CAST_OPS {
+            break;
+        }
+        ops.push(SpellOp::Spend(r.cost));
+        ops.push(SpellOp::Launch { id: r.id, speed: r.speed });
+        ops.push(SpellOp::Damage(r.damage));
+    }
+    ops
+}
+
 /// Returns all semantic errors, with stable spell IDs and field keys suitable
 /// for an inspector to focus. Sparse IDs are valid; row order stays untouched.
 pub fn validate<A>(rows: &[SpellDef<A>]) -> Vec<Diagnostic> {
@@ -49,6 +77,9 @@ pub fn validate<A>(rows: &[SpellDef<A>]) -> Vec<Diagnostic> {
         };
         if index > 0 && rows[index - 1].id >= row.id {
             fail("id", "Spell IDs must be strictly increasing and unique");
+        }
+        if row.ops.len() > crate::spells::MAX_SHOT_OPS || !row.ops.iter().all(|o| o.is_valid()) {
+            fail("ops", "At most 8 ops, with finite numbers and nonnegative caps");
         }
         if row.name.trim().is_empty() {
             fail("name", "Name must not be blank");
@@ -158,12 +189,11 @@ mod tests {
     }
 
     #[test]
-    fn accepted_owned_rows_preserve_the_copyable_runtime_layout_and_values() {
+    fn accepted_owned_rows_preserve_the_runtime_layout_and_values() {
         let rows = parse::<Cue>(SOURCE).unwrap();
         let encoded = ron::ser::to_string(&rows).unwrap();
         let runtime: Vec<_> = rows.into_iter().map(SpellDef::into_runtime).collect();
-        fn copyable<T: Copy>(_: T) {}
-        copyable(runtime[0]);
+        // SpellDef carries `ops: Vec<ShotOp>` since the shot-op rework, so the runtime row is Clone, not Copy.
         assert_eq!(ron::ser::to_string(&runtime).unwrap(), encoded);
         assert_eq!(runtime.binary_search_by_key(&0, |row| row.id), Ok(0));
     }

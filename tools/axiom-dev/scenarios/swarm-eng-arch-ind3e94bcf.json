@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-ind3e94bcf",
+ "parity": [
+  "ENG-ARCH-IND3E94BCF"
+ ],
+ "note": "AXIOM_SHADER_BACKEND=vulkan now falls back to default backends if no adapter; startup op reports backend_fallback. Not measured: owner times warm pipeline_ms per value (<5 s)",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "startup",
+   "expect": {
+    "backend_fallback": false,
+    "shader_backend_switch": "unset"
+   }
+  }
+ ]
+}

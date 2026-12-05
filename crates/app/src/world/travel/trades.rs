@@ -17,6 +17,9 @@ pub struct Trade {
     pub get: Stack,
     /// Uses per day before the row is out of stock.
     pub uses: u16,
+    /// Villager tier (0..=4) needed before the row can be traded.
+    #[serde(default)]
+    pub tier: u8,
     #[serde(default, skip_serializing_if = "Stock::is_daily")]
     stock: Stock,
     #[serde(skip)]
@@ -105,7 +108,8 @@ static COMMUNITY: std::sync::LazyLock<Vec<Trade>> = std::sync::LazyLock::new(|| 
 });
 
 pub fn page_for(world: &World, villager: u32) -> &'static [Trade] {
-    if crate::world::farming::jobs::communities::owner_site(world, villager).is_some() { &COMMUNITY }
+    if crate::world::travel::civilization::politics::resident_trade_closed(world, villager) { &[] }
+    else if crate::world::farming::jobs::communities::owner_site(world, villager).is_some() { &COMMUNITY }
     else { page(villager) }
 }
 
@@ -194,6 +198,7 @@ pub(crate) fn quote(world: &World, villager: u32, row: usize, trade: &Trade) -> 
 /// The quoted stock is still current after the synchronous inventory swap.
 pub(super) fn settle(world: &mut World, villager: u32, row: usize, trade: &Trade, stock: Stock) {
     use Stock::*;
+    crate::world::travel::civilization::politics::resident_standing_event(world, villager, 1);
     match stock {
         Nursery => world.farming.nursery_stock -= trade.get.count,
         FreightSale => world.farming.freight.market -= trade.get.count,
@@ -207,6 +212,7 @@ pub(super) fn settle(world: &mut World, villager: u32, row: usize, trade: &Trade
 
 pub fn name(villager: u32) -> &'static str {
     if crate::world::farming::jobs::crew::is_constructor(villager) { return "Constructor"; }
+    if crate::world::farming::jobs::crew::is_spirit(villager) { return "Spirit worker"; }
     if let Some(name) = super::residents::name(villager) {
         return name;
     }

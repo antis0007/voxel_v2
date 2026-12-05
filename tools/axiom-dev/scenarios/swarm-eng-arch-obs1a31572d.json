@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs1a31572d",
+ "parity": [
+  "ENG-ARCH-OBS1A31572D"
+ ],
+ "note": "power_balance reply adds flux_for_1000_units (units_to_flux(1000)); read-only, compiles, not run or measured. No gameplay effect.",
+ "steps": [
+  {
+   "op": "power_balance",
+   "expect": {
+    "flux_for_1000_units": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

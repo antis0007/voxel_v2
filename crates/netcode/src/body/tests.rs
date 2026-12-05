@@ -84,6 +84,35 @@ fn frame_round_trips_and_costs_bytes_only_when_it_changes() {
 }
 
 #[test]
+fn read_delta_survives_seeded_garbage_truncation_and_mutation() {
+    let mut s = 0x5EC1_1u64;
+    let mut next = move || {
+        s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let base = golden();
+    let mut good = Vec::new();
+    BodyState { frame: 9, state: 77, position: [5, -6, 7], ..base }.write_delta(&base, &mut good);
+    for cut in 0..good.len() {
+        let _ = BodyState::read_delta(&base, &mut Reader::new(&good[..cut]));
+    }
+    for _ in 0..2000 {
+        let mut b = good.clone();
+        for _ in 0..1 + next() % 3 {
+            let i = (next() % b.len() as u64) as usize;
+            b[i] = next() as u8;
+        }
+        let _ = BodyState::read_delta(&base, &mut Reader::new(&b));
+        let n = (next() % 64) as usize;
+        let junk: Vec<u8> = (0..n).map(|_| next() as u8).collect();
+        let _ = BodyState::read_delta(&base, &mut Reader::new(&junk));
+    }
+}
+
+#[test]
 fn assembly_poses_far_out_and_across_chunk_edges_round_trip() {
     // 32-cell chunks at 256 steps per voxel: one chunk is 8192 steps.
     let chunk = 32 * 256;

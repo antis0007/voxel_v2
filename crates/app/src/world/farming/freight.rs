@@ -22,6 +22,172 @@ pub(crate) struct State {
     pub(super) last_crossing: Option<Route>,
     pub(super) cargo_lane: Option<Route>,
     route: Option<Route>,
+    /// One capability slot on the cart body. Runtime only, not saved yet.
+    pub(crate) attachment: Attachment,
+    pub(crate) seed_stock: u32,
+    /// Engine coupled to the cart: a second car doubles the load. Runtime only, not saved yet.
+    pub(crate) coupled: bool,
+}
+
+/// Couple the engine to the cart while the cart is empty and idle.
+pub(crate) fn couple(world: &mut World) -> bool {
+    if !world.rules.systems.enabled("automation") {
+        return false;
+    }
+    let f = &mut world.farming.freight;
+    if f.cargo != 0 || f.progress != 0 || f.coupled {
+        return false;
+    }
+    f.coupled = true;
+    true
+}
+
+/// Read-only view for the dev engine: (attachment, seed_stock, coupled, cargo, progress, market).
+pub(crate) fn snapshot(world: &World) -> (String, u32, bool, u32, u8, u32) {
+    let f = &world.farming.freight;
+    (format!("{:?}", f.attachment), f.seed_stock, f.coupled, f.cargo, f.progress, f.market)
+}
+
+/// Uncouple only when the cart is empty and idle.
+pub(crate) fn uncouple(world: &mut World) -> bool {
+    let f = &mut world.farming.freight;
+    if !f.coupled || f.cargo != 0 || f.progress != 0 {
+        return false;
+    }
+    f.coupled = false;
+    true
+}
+
+/// Dock a counted stack into market stock (saved). Returns the count accepted;
+/// a full dock accepts none and the caller keeps the remainder.
+pub(crate) fn dock_deliver(world: &mut World, count: u32) -> u32 {
+    if !world.rules.systems.enabled("automation") {
+        return 0;
+    }
+    let f = &mut world.farming.freight;
+    let n = count.min(f.free_space());
+    f.market += n;
+    n
+}
+
+/// What the single cart body carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Attachment {
+    #[default]
+    None,
+    /// Takes bigger loads per trip.
+    Loader,
+    /// Powers the cart so a trip takes two steps at a time.
+    Battery,
+    /// Plants from carried seed stock; one unit per completed plant action.
+    Seeder,
+}
+
+/// Seed units a seeder holds at most. Runtime only, not saved yet.
+pub(crate) const SEED_CAPACITY: u32 = 16;
+
+/// Move seed units into the hitched seeder. Returns the number loaded.
+pub(crate) fn load_seed(world: &mut World, units: u32) -> u32 {
+    let f = &mut world.farming.freight;
+    if f.attachment != Attachment::Seeder {
+        return 0;
+    }
+    let want = units.min(SEED_CAPACITY - f.seed_stock);
+    let have = world.inventory.count_item(crate::world::inventory::Item::Block(BlockId::Sapling));
+    let n = want.min(have);
+    if n == 0 || !world.inventory.remove_item(crate::world::inventory::Item::Block(BlockId::Sapling), n) {
+        return 0;
+    }
+    world.farming.freight.seed_stock += n;
+    n
+}
+
+/// Return carried seed units to the player's inventory; leftovers stay aboard.
+pub(crate) fn unload_seed(world: &mut World) -> u32 {
+    let stock = world.farming.freight.seed_stock;
+    if stock == 0 {
+        return 0;
+    }
+    let item = crate::world::inventory::Item::Block(BlockId::Sapling);
+    let (put, _left) = world.inventory.try_insert(crate::world::inventory::ItemStack::new(item, stock));
+    world.farming.freight.seed_stock -= put;
+    put
+}
+
+/// Complete one plant action: spends exactly one seed unit, or refuses.
+pub(crate) fn plant_once(world: &mut World) -> bool {
+    if !world.rules.systems.enabled("automation") {
+        return false;
+    }
+    let f = &mut world.farming.freight;
+    if f.attachment != Attachment::Seeder || f.seed_stock == 0 {
+        return false;
+    }
+    f.seed_stock -= 1;
+    true
+}
+
+/// Plant one sapling in the open cell on solid ground nearest the player's eye;
+/// seed is spent only when the block is committed.
+pub(crate) fn plant_at(world: &mut World, eye: Vec3) -> bool {
+    if !world.rules.systems.enabled("automation") {
+        return false;
+    }
+    let f = &world.farming.freight;
+    if f.attachment != Attachment::Seeder || f.seed_stock == 0 {
+        return false;
+    }
+    let top = (eye / world.voxel_scale.meters()).floor().as_ivec3();
+    for dy in 0..4 {
+        let cell = top - IVec3::Y * dy;
+        if world.get(cell) == BlockId::Air && world.get(cell - IVec3::Y).is_solid() {
+            if super::effects::replace(world, cell, BlockId::Air, BlockId::Sapling).is_err() {
+                return false;
+            }
+            world.farming.freight.seed_stock -= 1;
+            return true;
+        }
+    }
+    false
+}
+
+/// Hitch action from the clerk page: 0 none, 1 loader, 2 battery, 3 seeder, 4 toggle coupling.
+pub(crate) fn hitch(world: &mut World, code: u8, eye: Vec3) -> Result<(), &'static str> {
+    let ok = match code {
+        0 => attach(world, Attachment::None),
+        1 => attach(world, Attachment::Loader),
+        2 => attach(world, Attachment::Battery),
+        3 => attach(world, Attachment::Seeder),
+        4 if world.farming.freight.coupled => uncouple(world),
+        4 => couple(world),
+        5 => load_seed(world, 4) > 0,
+        6 => plant_at(world, eye),
+        7 => unload_seed(world) > 0,
+        _ => false,
+    };
+    if ok { Ok(()) } else { Err("Cart Must Be Empty") }
+}
+
+impl Attachment {
+    fn load(self) -> u32 {
+        if self == Self::Loader { LOAD * 2 } else { LOAD }
+    }
+    fn speed(self) -> u8 {
+        if self == Self::Battery { 2 } else { 1 }
+    }
+}
+
+/// Fit an attachment while the cart is empty. Returns false when refused.
+pub(crate) fn attach(world: &mut World, attachment: Attachment) -> bool {
+    let f = &mut world.farming.freight;
+    if f.cargo != 0 || f.seed_stock != 0 {
+        return false;
+    }
+    if attachment != Attachment::None && !world.rules.systems.enabled("automation") {
+        return false;
+    }
+    world.farming.freight.attachment = attachment;
+    true
 }
 
 impl State {
@@ -147,11 +313,12 @@ pub(super) fn service(world: &mut World) {
     }
     shipment.cargo_lane = Some(route);
     if shipment.cargo == 0 {
-        shipment.cargo = LOAD.min(surplus).min(shipment.free_space());
+        let load = shipment.attachment.load() * if shipment.coupled { 2 } else { 1 };
+        shipment.cargo = load.min(surplus).min(shipment.free_space());
         f.nursery_stock -= shipment.cargo;
         return;
     }
-    shipment.progress += 1;
+    shipment.progress = (shipment.progress + shipment.attachment.speed()).min(TRIP_STEPS);
     if shipment.progress == TRIP_STEPS {
         shipment.market += shipment.cargo;
         shipment.cargo = 0;

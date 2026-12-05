@@ -1,0 +1,24 @@
+// Steps-per-frame replay check, comparison run: the same edits as
+// frame_steps_one.ron, but four steps per frame share one live simulation
+// budget, as the window does. TraceMatches reports the first diverging tick and
+// the trace sections (terrain, water, factory, adventure, player) that differ.
+// The path must be the saved summary of the frame_steps_one run.
+Scenario(
+    name: "frame_steps_four",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one.ron")),
+    ],
+)

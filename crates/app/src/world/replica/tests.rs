@@ -12,7 +12,7 @@ fn air() -> Arc<ChunkData> {
         modified_bounds: None,
         structural_bounds: None,
         blocks: Box::new([BlockId::Air; (CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) as usize]),
-        light: Box::new([0; (CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) as usize]),
+        light: Default::default(),
         torches: HashSet::new(),
     })
 }
@@ -188,7 +188,7 @@ fn repeated_edits_keep_intermediate_water_cleanup_and_revision_count() {
 fn byte_estimate_includes_private_cell_light_torch_and_edit_allocations() {
     let coord = IVec3::new(0, 2, 0);
     let base = air();
-    let payload = base.blocks.len() * size_of::<BlockId>() + base.light.len();
+    let payload = base.blocks.len() * size_of::<BlockId>() + base.light.reserved_bytes();
     let mut staged = StagedChunk::new(coord, base);
     let before = staged.bytes();
     assert!(before > payload);

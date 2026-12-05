@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-obsa00b6ea1",
+ "parity": [
+  "ENG-ARCH-OBSA00B6EA1"
+ ],
+ "note": "New read-only op field_emitter{seed?,cell,one_in?,radius?} -> {seed,one_in,strength,shell_cells,shell_complete}. Compiles; not run or measured. Plane (A04-03) not observable.",
+ "steps": [
+  {
+   "op": "field_emitter",
+   "cell": [
+    0,
+    0,
+    0
+   ],
+   "one_in": 1,
+   "expect": {
+    "strength": {
+     "ge": 1
+    },
+    "shell_complete": true
+   }
+  },
+  {
+   "op": "field_emitter",
+   "cell": [
+    0,
+    0,
+    0
+   ],
+   "one_in": 0,
+   "expect": {
+    "strength": null
+   }
+  }
+ ]
+}

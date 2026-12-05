@@ -1,0 +1,23 @@
+// Shark controller trial (no spawn, no world mutation): two prey, the bleeding one
+// farther away but inside blood_range (48 m), the other inside sense_range (24 m).
+// Expect: picked = 1 (bleeding), telegraph_span = telegraph_ticks, lunge_span = lunge_ticks;
+// the step checks both and fails the scenario on a mismatch.
+Scenario(
+    name: "shark_trial",
+    world: Hills,
+    scale: OneMeter,
+    seed: 7,
+    generator_version: Some(52),
+    steps: [
+        SharkTrial(
+            start: (0.0, 40.0, 0.0),
+            prey: [
+                ((12.0, 40.0, 0.0), false),
+                ((30.0, 40.0, 0.0), true),
+            ],
+            ticks: 600,
+            expect_picked: Some(1),
+            expect_spans_match: true,
+        ),
+    ],
+)

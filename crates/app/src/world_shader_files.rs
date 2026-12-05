@@ -13,6 +13,8 @@ pub const WORLD_SHADER_FILES: &[&str] = &[
     "terrain_detail_shared.wgsl",
     "enchantment_shared.wgsl",
     "terrain_surface.wgsl",
+    "foliage_surface.wgsl",
+    "water_spectrum.wgsl",
     "fluid_surface_shared.wgsl",
     "furnishing_surfaces.wgsl",
     "architectural_surfaces.wgsl",
@@ -20,5 +22,7 @@ pub const WORLD_SHADER_FILES: &[&str] = &[
     "hell_surfaces.wgsl",
     "realm_light.wgsl",
     "sky_volume_shared.wgsl",
+    "crystal_optics.wgsl",
+    "terrain_material_table.wgsl",
     "world_shader.wgsl",
 ];

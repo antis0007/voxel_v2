@@ -23,7 +23,7 @@ pub(super) fn plan(w: &World, site: engine_worldgen::civilization::Settlement) -
         if !enlisted && died_at.is_none() {
             crew::put_worker(&mut jobs, crew::new_worker(id, position, w.farming.clock));
         }
-        people.insert(id, Person { home, enlisted, died_at, experience: [0; 4], grievance: 0 });
+        people.insert(id, Person { home, enlisted, died_at, experience: [0; 4], grievance: 0, trade: None, site: None });
     }
     crew::checkpoint(&mut jobs, &w.adventure.enemies, w.farming.clock);
     let mut fields = Vec::new();
@@ -38,7 +38,7 @@ pub(super) fn plan(w: &World, site: engine_worldgen::civilization::Settlement) -
     fields.sort_unstable(); fields.dedup();
     Community { jobs: Box::new(jobs), people, station: station.to_array(), fields,
         stage: 0, wakes: BTreeMap::new(), blocked: None,
-        development: development::State::default(), next_plan: 0, starter: None, roads: roads::State::default(), work_signature:0 }
+        development: development::State::default(), next_plan: 0, starter: None, roads: roads::State::default(), work_signature:0, claims: BTreeMap::new() }
 }
 
 fn publish(w: &mut World, at: IVec3, expected: B, block: B) -> bool {
@@ -51,7 +51,11 @@ fn publish(w: &mut World, at: IVec3, expected: B, block: B) -> bool {
 
 pub(super) fn advance(w: &mut World, city: &mut Community) -> bool {
     if city.stage == 2 { return true; }
-    let pile = IVec3::from(w.farming.jobs.stockpile.expect("community stockpile"));
+    let Some(stock) = w.farming.jobs.stockpile else {
+        city.blocked = Some("No Stockpile".into());
+        return false;
+    };
+    let pile = IVec3::from(stock);
     let station = IVec3::from(city.station);
     let mut cells = vec![pile, pile - IVec3::Y, station, station - IVec3::Y];
     for p in &city.fields {

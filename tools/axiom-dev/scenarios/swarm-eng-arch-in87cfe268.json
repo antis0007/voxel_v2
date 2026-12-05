@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in87cfe268",
+ "parity": [
+  "ENG-ARCH-IN87CFE268"
+ ],
+ "note": "planet_terrain_probe inverted_buttress_ab:true adds same-grid off/on A/B (riser_fraction, bed variety, digest, riser_share). Off default unchanged. Riser/variety gain NOT measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 32,
+   "inverted_buttress_ab": true,
+   "expect": {
+    "inverted_buttress_ab.applies": true,
+    "inverted_buttress_ab.riser_share": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

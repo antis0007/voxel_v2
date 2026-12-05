@@ -57,6 +57,8 @@ pub struct State {
     pub(crate) stands: BTreeSet<Key>,
     /// Dungeon-bound keys per complex cell id (sidecar version 6).
     pub dungeon_keys: BTreeMap<(i32, i32), KeyRing>,
+    /// Brews left on each brewing stand's burnt fuel (sidecar version 7).
+    pub stand_fuel: BTreeMap<Key, u16>,
 }
 
 /// Keys held for one dungeon complex, and which key rooms are already looted.
@@ -179,8 +181,20 @@ impl State {
         if old == BlockId::Tnt && new == BlockId::Fire {
             tnt::arm(self, p, tnt::FUSE_STEPS);
         }
-        let entry = self.entries.remove(&key(p));
-        if new.chest_tier().is_some() { self.set_chest(p, vec![None; new.chest_slots()]); }
+        let mut entry = self.entries.remove(&key(p));
+        if new.chest_tier().is_some() {
+            // A chest swapped for a larger tier keeps its contents in place.
+            let mut slots = vec![None; new.chest_slots()];
+            if let (Some(a), Some(b)) = (old.chest_tier(), new.chest_tier())
+                && b >= a
+                && let Some(Entry::Chest(old_slots)) = &entry
+            {
+                for (dst, src) in slots.iter_mut().zip(old_slots.iter()) { *dst = *src; }
+                if old_slots.len() <= slots.len() { entry = None; }
+            }
+            self.set_chest(p, slots);
+        }
+        self.stand_fuel.remove(&key(p));
         let Some(entry) = entry else { return };
         self.stands.remove(&key(p));
         let spilled: Vec<ItemStack> = match entry {
@@ -204,6 +218,44 @@ impl State {
 /// Blocks whose use opens a page instead of acting.
 pub fn opens_page(block: BlockId) -> bool {
     shaped::text_limits(block).is_some() || block.chest_tier().is_some() || shaped::STATIONS.contains(&block)
+}
+
+/// Read-only copy of the chest entry's slots at `p`.
+pub(crate) fn chest_slots(world: &World, p: IVec3) -> Option<Vec<Option<ItemStack>>> {
+    match world.block_data.entries.get(&key(p))? {
+        Entry::Chest(slots) => Some(slots.iter().copied().collect()),
+        _ => None,
+    }
+}
+
+/// A bookcase uses slot zero of the existing persisted stack record.
+pub(crate) fn shelf_stack(world: &World, p: IVec3) -> Option<ItemStack> {
+    match world.block_data.entries.get(&key(p))? {
+        Entry::Chest(slots) if world.get(p) == BlockId::Bookcase => {
+            slots.first().copied().flatten()
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn use_shelf(world: &mut World, p: IVec3, slot: usize) {
+    if world.get(p) != BlockId::Bookcase { return; }
+    if let Some(stack) = shelf_stack(world, p) {
+        if !world.inventory.can_insert(stack) { return; }
+        let _ = world.inventory.try_insert(stack);
+        world.block_data.entries.remove(&key(p));
+    } else {
+        let Some(Some(stack)) = world.inventory.hotbar.get(slot).copied() else { return };
+        if !(1..=sidecar::MAX_STACK).contains(&stack.count)
+            || world.block_data.entries.contains_key(&key(p))
+            || !world.block_data.can_store_chest(p)
+        { return; }
+        let mut slots = vec![None; CHEST_SLOTS];
+        slots[0] = Some(stack);
+        world.block_data.set_chest(p, slots);
+        world.inventory.hotbar[slot] = None;
+    }
+    world.sync_from_inventory();
 }
 
 /// Stores edited text for the sign or lectern at `p`, within that block's limits.
@@ -258,7 +310,7 @@ pub fn edit_chest(world: &mut World, p: IVec3, action: ChestAction) {
             }
         }
         ChestAction::Player(addr, gesture) => {
-            if !matches!(addr, SlotAddr::Pack(i) if i < super::inventory::PACK_SLOTS)
+            if !matches!(addr, SlotAddr::Pack(i) if i < world.inventory.pack.len())
                 && !matches!(addr, SlotAddr::Hotbar(i) if i < super::inventory::HOTBAR_SLOTS) { return; }
             match gesture {
                 SlotGesture::Stack => world.inventory.click_slot(addr),

@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-inc5aab1f5",
+ "parity": [
+  "ENG-ARCH-INC5AAB1F5"
+ ],
+ "note": "With deterministic_rigid_quota on, headless trace hashes rigid body state into the terrain section so TraceMatches sees sub-voxel divergence; off = unchanged. Owner: re-record rigid pair; NOT measured",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "deterministic_rigid_quota": true
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "rigid_quota.fixed": true
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "deterministic_rigid_quota": false
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "rigid_quota.fixed": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in6ed36ace",
+ "parity": [
+  "ENG-ARCH-IN6ED36ACE"
+ ],
+ "note": "Cull op with revision supplied replies with last_walk 'none' (no walk headless) and walk_budget_us set; second cull at revision 1 still has last_walk.",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 0,
+   "walk_budget_us": 2000,
+   "expect": {
+    "last_walk": "none",
+    "walk_budget_us": 2000
+   }
+  },
+  {
+   "op": "cull",
+   "revision": 1,
+   "expect": {
+    "last_walk": "none",
+    "walk_budget_us": 3000
+   }
+  }
+ ]
+}

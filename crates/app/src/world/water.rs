@@ -153,6 +153,18 @@ pub struct WaterLevels {
 impl WaterLevels {
     const MAX_MOTION_CELLS: usize = 65_536;
 
+    /// Approximate heap bytes of one chunk's water volume map (0 when absent).
+    pub fn chunk_heap_bytes(&self, c: IVec3) -> usize {
+        self.chunks.get(&c).map_or(0, |m| m.capacity() * (std::mem::size_of::<(IVec3, u8)>() + 1))
+    }
+
+    /// Read-only totals for the memory op: (chunks with water, level map bytes, wave cells, wave bytes).
+    pub fn heap_bytes_summary(&self) -> (usize, usize, usize, usize) {
+        let levels = self.chunks.keys().map(|c| self.chunk_heap_bytes(*c)).sum();
+        let waves = self.motion.values().map(|m| m.capacity() * (std::mem::size_of::<(IVec3, Vec2)>() + 1)).sum();
+        (self.chunks.len(), levels, self.motion_cells, waves)
+    }
+
     pub fn get(&self, p: &IVec3) -> Option<&u8> {
         self.chunks.get(&chunk_coord_from_world_block(*p))?.get(p)
     }

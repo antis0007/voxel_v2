@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs7b2dbc56",
+ "parity": [
+  "ENG-ARCH-OBS7B2DBC56"
+ ],
+ "note": "Op ground_mesh_probe {shapes?} replies faces/inward/outward from Rocks winding; expect inward 0. Compiles; not run.",
+ "steps": [
+  {
+   "op": "ground_mesh_probe",
+   "shapes": 32,
+   "expect": {
+    "inward": 0,
+    "faces": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

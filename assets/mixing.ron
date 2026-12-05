@@ -1,0 +1,5 @@
+// Heated mixer recipes. Heat window in degrees C; the mixer only runs while inside it.
+[
+    (id: "tin_bronze_melt", inputs: [("Tin ingots", 1), ("Copper ingots", 3)], water: 0, output: ("Bronze ingots", 4), byproduct: None, min_c: 900, max_c: 1100, ticks: 200, power: 4),
+    (id: "wet_slurry", inputs: [("Clay", 2)], water: 1, output: ("Slurry", 2), byproduct: None, min_c: 20, max_c: 80, ticks: 100, power: 2),
+]

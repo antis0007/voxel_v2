@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-obsb12996f2",
+ "parity": [
+  "ENG-ARCH-OBSB12996F2"
+ ],
+ "note": "New read-only op ports {kind,beam,position,vars,script,expr} replies domains,kind.{supports,names,conduit,channel_look},node,script,actions,vars,expr. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "ports",
+   "kind": "Cable",
+   "beam": true,
+   "script": "set a = 2+3",
+   "expr": "a<9",
+   "expect": {
+    "kind.channel_look": "Beam",
+    "kind.conduit": "Power",
+    "script.ran": 1,
+    "vars.a": 5,
+    "expr.value": 1,
+    "expr.transfer": "allowed"
+   }
+  },
+  {
+   "op": "ports",
+   "expect": {
+    "domains": {
+     "has": "Essentia"
+    }
+   }
+  }
+ ]
+}

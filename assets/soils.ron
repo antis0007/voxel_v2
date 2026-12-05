@@ -1,0 +1,207 @@
+// Soil profiles (generator gate SOIL_PROFILES_GENERATOR, engine_worldgen::soil).
+// Orders are tried top to bottom; the first whose envelope holds the site wins,
+// so specific orders (peat, permafrost, steep, alluvium) sit above zonal ones and
+// the last row is the catch-all. Envelope inputs, all derived from position:
+//   temperature_c  annual mean (lapse-corrected), degrees C
+//   wet            climate precipitation 0..1
+//   slope          rise over run measured across `catena.neighbour_m`
+//   wetness        topographic wetness 0..1 (hollows, low ground near the water table)
+//   sand           parent-material sandiness 0..1 (1 = quartz sand / sandstone)
+//   age            landscape stability / surface age 0..1 (0 = fresh alluvium)
+// Horizons are listed from the top down (the surface block itself stays the
+// column's cover). Thickness is lerp(min_m, max_m, development) * catena factor.
+// `mottle` blocks replace `mottle_fraction` of a horizon in clustered blobs of
+// `catena.mottle_cell_m`: redox concentrations, calcic nodules, humus pockets,
+// ice lenses. `wavy` is boundary relief as a fraction of horizon thickness
+// (tongued E/Bt boundaries use large values). `cumulic` horizons gain colluvium
+// at footslopes. Properties are the order's modal pedon: texture (%),
+// organic matter (% of the A horizon), pH (1:1 water) and inherent fertility 0..1.
+(
+    // Column fill blocks that weather into a profile. Rock-floored, ore, ice and
+    // authored columns keep their historical fill.
+    applies_to: [Dirt, Mud, Clay, Sand, Gravel],
+    catena: (
+        neighbour_m: 16.0,
+        slope_thin: 0.9,
+        min_factor: 0.18,
+        colluvium_gain: 0.9,
+        hollow_m: 4.0,
+        max_depth_m: 7.0,
+        mottle_cell_m: 0.35,
+        boundary_cell_m: 1.6,
+    ),
+    // Below the seasonal water table horizons turn to a reduced grey matrix;
+    // the capillary fringe above it carries orange iron concentrations.
+    gley: (
+        matrix: GleyClay,
+        mottle: IronMottle,
+        mottle_fraction: 0.2,
+        fringe_m: 0.6,
+        // Water table depth, metres, interpolated from dry (wetness 0) to wet (1).
+        dry_table_m: 12.0,
+        wet_table_m: 0.15,
+    ),
+    orders: [
+        (
+            name: "Histosol",
+            note: "Peat in waterlogged hollows: fibric to sapric organic layers over a gleyed mineral floor.",
+            temperature_c: (-6.0, 40.0), wet: (0.35, 1.0), slope: (0.0, 0.06), wetness: (0.78, 1.0), sand: (0.0, 1.0), age: (0.15, 1.0),
+            horizons: [
+                (name: "Oi", block: Peat, min_m: 0.2, max_m: 0.5, mottle: Some(GroveMoss), mottle_fraction: 0.18, wavy: 0.15),
+                (name: "Oe", block: Peat, min_m: 0.4, max_m: 1.2, wavy: 0.1),
+                (name: "Oa", block: Peat, min_m: 0.4, max_m: 1.6, mottle: Some(MollicLoam), mottle_fraction: 0.12, wavy: 0.1),
+                (name: "Cg", block: GleyClay, min_m: 0.5, max_m: 1.5),
+            ],
+            sand_pct: 10.0, silt_pct: 50.0, clay_pct: 40.0, organic_pct: 55.0, ph: 4.6, fertility: 0.35,
+        ),
+        (
+            name: "Gelisol",
+            note: "Permafrost within two metres; cryoturbated active layer with ice lenses below the table.",
+            temperature_c: (-60.0, -4.0), wet: (0.0, 1.0), slope: (0.0, 0.8), wetness: (0.0, 1.0), sand: (0.0, 1.0), age: (0.0, 1.0),
+            horizons: [
+                (name: "Oe", block: Peat, min_m: 0.05, max_m: 0.25, wavy: 0.6),
+                (name: "Ajj", block: Dirt, min_m: 0.1, max_m: 0.3, mottle: Some(Peat), mottle_fraction: 0.3, wavy: 0.8),
+                (name: "Bgjj", block: GleyClay, min_m: 0.2, max_m: 0.6, mottle: Some(Dirt), mottle_fraction: 0.3, wavy: 0.7),
+                (name: "Bf", block: Loess, min_m: 1.0, max_m: 2.5, mottle: Some(Ice), mottle_fraction: 0.45, wavy: 0.3),
+                (name: "Cf", block: Gravel, min_m: 0.5, max_m: 1.5, mottle: Some(Ice), mottle_fraction: 0.35),
+            ],
+            sand_pct: 35.0, silt_pct: 45.0, clay_pct: 20.0, organic_pct: 12.0, ph: 5.8, fertility: 0.15,
+        ),
+        (
+            name: "Entisol (Orthent)",
+            note: "Steep erosional slopes: a thin A straight over weathering rock rubble.",
+            temperature_c: (-4.0, 60.0), wet: (0.0, 1.0), slope: (0.55, 100.0), wetness: (0.0, 1.0), sand: (0.0, 1.0), age: (0.0, 1.0),
+            horizons: [
+                (name: "A", block: Dirt, min_m: 0.05, max_m: 0.2, wavy: 0.5),
+                (name: "C", block: Gravel, min_m: 0.15, max_m: 0.6, mottle: Some(Dirt), mottle_fraction: 0.3, wavy: 0.6),
+            ],
+            sand_pct: 45.0, silt_pct: 35.0, clay_pct: 20.0, organic_pct: 1.5, ph: 6.5, fertility: 0.3,
+        ),
+        (
+            name: "Entisol (Fluvent)",
+            note: "Young floodplain alluvium: stratified sand, silt and clay laid down flood by flood.",
+            temperature_c: (-4.0, 60.0), wet: (0.15, 1.0), slope: (0.0, 0.05), wetness: (0.5, 0.78), sand: (0.0, 1.0), age: (0.0, 0.3),
+            horizons: [
+                (name: "A", block: Dirt, min_m: 0.1, max_m: 0.3, wavy: 0.1),
+                (name: "C1", block: AlluvialSilt, min_m: 0.15, max_m: 0.5, wavy: 0.05),
+                (name: "C2", block: Clay, min_m: 0.05, max_m: 0.25, wavy: 0.05),
+                (name: "C3", block: AlluvialSilt, min_m: 0.2, max_m: 0.6, wavy: 0.05),
+                (name: "C4", block: Sand, min_m: 0.2, max_m: 0.8, mottle: Some(AlluvialSilt), mottle_fraction: 0.1, wavy: 0.05),
+                (name: "C5", block: Gravel, min_m: 0.4, max_m: 1.5, wavy: 0.1),
+            ],
+            sand_pct: 40.0, silt_pct: 42.0, clay_pct: 18.0, organic_pct: 2.5, ph: 7.0, fertility: 0.85,
+        ),
+        (
+            name: "Aridisol",
+            note: "Desert soil: vesicular crust, weak cambic, calcic nodules over a petrocalcic caliche pan.",
+            temperature_c: (4.0, 60.0), wet: (0.0, 0.28), slope: (0.0, 0.55), wetness: (0.0, 0.6), sand: (0.0, 1.0), age: (0.2, 1.0),
+            horizons: [
+                (name: "Av", block: Loess, min_m: 0.03, max_m: 0.12),
+                (name: "Bw", block: Sand, min_m: 0.1, max_m: 0.35, mottle: Some(Loess), mottle_fraction: 0.2, wavy: 0.2),
+                (name: "Bk", block: Loess, min_m: 0.2, max_m: 0.6, mottle: Some(Caliche), mottle_fraction: 0.35, wavy: 0.3),
+                (name: "Bkm", block: Caliche, min_m: 0.15, max_m: 0.9, mottle: Some(Loess), mottle_fraction: 0.08, wavy: 0.25),
+                (name: "C", block: Gravel, min_m: 0.3, max_m: 1.2, mottle: Some(Caliche), mottle_fraction: 0.15),
+            ],
+            sand_pct: 65.0, silt_pct: 22.0, clay_pct: 13.0, organic_pct: 0.5, ph: 8.3, fertility: 0.2,
+        ),
+        (
+            name: "Oxisol",
+            note: "Humid tropics, old surfaces: deep oxic B of red iron oxides and kaolinite over saprolite.",
+            temperature_c: (20.0, 60.0), wet: (0.62, 1.0), slope: (0.0, 0.4), wetness: (0.0, 0.7), sand: (0.0, 0.8), age: (0.45, 1.0),
+            horizons: [
+                (name: "A", block: Dirt, min_m: 0.1, max_m: 0.25, mottle: Some(OxicEarth), mottle_fraction: 0.15, wavy: 0.2),
+                (name: "Bo1", block: OxicEarth, min_m: 1.0, max_m: 2.5, mottle: Some(IronMottle), mottle_fraction: 0.1, wavy: 0.1),
+                (name: "Bo2", block: OxicEarth, min_m: 0.8, max_m: 2.0, mottle: Some(ArgillicClay), mottle_fraction: 0.08),
+                (name: "Cr", block: Clay, min_m: 0.6, max_m: 2.0, mottle: Some(OxicEarth), mottle_fraction: 0.4, wavy: 0.3),
+            ],
+            sand_pct: 20.0, silt_pct: 15.0, clay_pct: 65.0, organic_pct: 3.0, ph: 4.8, fertility: 0.3,
+        ),
+        (
+            name: "Spodosol",
+            note: "Cool humid sands under conifers: ash-grey albic E over a humus-iron Bhs and ochre Bs.",
+            temperature_c: (-4.0, 13.0), wet: (0.48, 1.0), slope: (0.0, 0.5), wetness: (0.0, 0.75), sand: (0.42, 1.0), age: (0.25, 1.0),
+            horizons: [
+                (name: "Oe", block: Peat, min_m: 0.03, max_m: 0.1, wavy: 0.3),
+                (name: "A", block: MollicLoam, min_m: 0.03, max_m: 0.1, mottle: Some(Dirt), mottle_fraction: 0.3, wavy: 0.4),
+                (name: "E", block: AlbicSilt, min_m: 0.1, max_m: 0.45, mottle: Some(Sand), mottle_fraction: 0.25, wavy: 0.8),
+                (name: "Bhs", block: SpodicHumus, min_m: 0.08, max_m: 0.25, mottle: Some(OxicEarth), mottle_fraction: 0.4, wavy: 0.6),
+                (name: "Bs", block: IronMottle, min_m: 0.2, max_m: 0.6, mottle: Some(ArgillicClay), mottle_fraction: 0.35, wavy: 0.3),
+                (name: "C", block: Sand, min_m: 0.5, max_m: 1.5, mottle: Some(Gravel), mottle_fraction: 0.15),
+            ],
+            sand_pct: 85.0, silt_pct: 10.0, clay_pct: 5.0, organic_pct: 4.0, ph: 4.3, fertility: 0.2,
+        ),
+        (
+            name: "Vertisol",
+            note: "Shrink-swell smectite clays in seasonal climates: dark cracking A, slickensided Bss.",
+            temperature_c: (8.0, 60.0), wet: (0.3, 0.65), slope: (0.0, 0.12), wetness: (0.2, 0.8), sand: (0.0, 0.22), age: (0.2, 1.0),
+            horizons: [
+                (name: "Ap", block: MollicLoam, min_m: 0.15, max_m: 0.3, mottle: Some(Clay), mottle_fraction: 0.3, wavy: 0.5),
+                (name: "Bss1", block: Clay, min_m: 0.4, max_m: 0.9, mottle: Some(MollicLoam), mottle_fraction: 0.3, wavy: 0.9),
+                (name: "Bss2", block: Clay, min_m: 0.4, max_m: 0.9, mottle: Some(MollicLoam), mottle_fraction: 0.15, wavy: 0.5),
+                (name: "Bkss", block: Clay, min_m: 0.3, max_m: 0.8, mottle: Some(Caliche), mottle_fraction: 0.2, wavy: 0.4),
+                (name: "C", block: Clay, min_m: 0.5, max_m: 1.5),
+            ],
+            sand_pct: 12.0, silt_pct: 28.0, clay_pct: 60.0, organic_pct: 2.5, ph: 7.6, fertility: 0.65,
+        ),
+        (
+            name: "Mollisol",
+            note: "Grassland: thick dark mollic A rich in humus, brown cambic B, calcic Bk at depth.",
+            temperature_c: (-2.0, 24.0), wet: (0.28, 0.62), slope: (0.0, 0.35), wetness: (0.0, 0.8), sand: (0.0, 0.7), age: (0.2, 1.0),
+            horizons: [
+                (name: "Ap", block: MollicLoam, min_m: 0.25, max_m: 0.45, mottle: Some(Dirt), mottle_fraction: 0.15, wavy: 0.15, cumulic: true),
+                (name: "A2", block: MollicLoam, min_m: 0.15, max_m: 0.4, mottle: Some(Dirt), mottle_fraction: 0.35, wavy: 0.3, cumulic: true),
+                (name: "Bw", block: Dirt, min_m: 0.3, max_m: 0.7, mottle: Some(MollicLoam), mottle_fraction: 0.15, wavy: 0.4),
+                (name: "Bk", block: Loess, min_m: 0.3, max_m: 0.8, mottle: Some(Caliche), mottle_fraction: 0.2, wavy: 0.3),
+                (name: "C", block: Loess, min_m: 0.5, max_m: 1.5, mottle: Some(Caliche), mottle_fraction: 0.08),
+            ],
+            sand_pct: 25.0, silt_pct: 50.0, clay_pct: 25.0, organic_pct: 5.5, ph: 6.8, fertility: 1.0,
+        ),
+        (
+            name: "Ultisol",
+            note: "Warm humid, long-weathered: thin A and E over a red-yellow mottled argillic Bt.",
+            temperature_c: (13.0, 60.0), wet: (0.52, 1.0), slope: (0.0, 0.5), wetness: (0.0, 0.75), sand: (0.0, 0.85), age: (0.35, 1.0),
+            horizons: [
+                (name: "A", block: Dirt, min_m: 0.08, max_m: 0.2, wavy: 0.3, cumulic: true),
+                (name: "E", block: AlbicSilt, min_m: 0.1, max_m: 0.3, mottle: Some(Dirt), mottle_fraction: 0.3, wavy: 0.6),
+                (name: "Bt1", block: ArgillicClay, min_m: 0.4, max_m: 1.0, mottle: Some(OxicEarth), mottle_fraction: 0.35, wavy: 0.4),
+                (name: "Bt2", block: OxicEarth, min_m: 0.4, max_m: 1.2, mottle: Some(IronMottle), mottle_fraction: 0.4, wavy: 0.3),
+                (name: "C", block: Clay, min_m: 0.5, max_m: 1.5, mottle: Some(IronMottle), mottle_fraction: 0.25),
+            ],
+            sand_pct: 40.0, silt_pct: 25.0, clay_pct: 35.0, organic_pct: 2.0, ph: 5.0, fertility: 0.4,
+        ),
+        (
+            name: "Alfisol",
+            note: "Temperate deciduous forest: ochric A, pale eluvial E tonguing into a clay-enriched Bt.",
+            temperature_c: (2.0, 20.0), wet: (0.45, 1.0), slope: (0.0, 0.5), wetness: (0.0, 0.78), sand: (0.0, 0.75), age: (0.3, 1.0),
+            horizons: [
+                (name: "A", block: Dirt, min_m: 0.1, max_m: 0.25, mottle: Some(MollicLoam), mottle_fraction: 0.2, wavy: 0.3, cumulic: true),
+                (name: "E", block: AlbicSilt, min_m: 0.1, max_m: 0.3, mottle: Some(Dirt), mottle_fraction: 0.4, wavy: 0.9),
+                (name: "Bt", block: ArgillicClay, min_m: 0.5, max_m: 1.1, mottle: Some(IronMottle), mottle_fraction: 0.3, wavy: 0.5),
+                (name: "BC", block: Loess, min_m: 0.3, max_m: 0.8, mottle: Some(Gravel), mottle_fraction: 0.2, wavy: 0.4),
+                (name: "C", block: Gravel, min_m: 0.4, max_m: 1.2, mottle: Some(Dirt), mottle_fraction: 0.25),
+            ],
+            sand_pct: 30.0, silt_pct: 45.0, clay_pct: 25.0, organic_pct: 3.0, ph: 6.2, fertility: 0.75,
+        ),
+        (
+            name: "Entisol (Psamment)",
+            note: "Dune and beach sand too young or too quartz-rich to form horizons.",
+            temperature_c: (-4.0, 60.0), wet: (0.0, 1.0), slope: (0.0, 100.0), wetness: (0.0, 1.0), sand: (0.85, 1.0), age: (0.0, 1.0),
+            horizons: [
+                (name: "A", block: Sand, min_m: 0.05, max_m: 0.15, mottle: Some(Dirt), mottle_fraction: 0.15),
+                (name: "C", block: Sand, min_m: 1.0, max_m: 3.0, mottle: Some(Gravel), mottle_fraction: 0.04),
+            ],
+            sand_pct: 92.0, silt_pct: 5.0, clay_pct: 3.0, organic_pct: 0.4, ph: 6.5, fertility: 0.12,
+        ),
+        (
+            name: "Inceptisol",
+            note: "Young or cool soils with a weak cambic B: the catch-all for moderately developed ground.",
+            temperature_c: (-60.0, 60.0), wet: (0.0, 1.0), slope: (0.0, 100.0), wetness: (0.0, 1.0), sand: (0.0, 1.0), age: (0.0, 1.0),
+            horizons: [
+                (name: "A", block: Dirt, min_m: 0.1, max_m: 0.3, mottle: Some(MollicLoam), mottle_fraction: 0.2, wavy: 0.3, cumulic: true),
+                (name: "Bw", block: Dirt, min_m: 0.25, max_m: 0.7, mottle: Some(ArgillicClay), mottle_fraction: 0.15, wavy: 0.4),
+                (name: "C", block: Gravel, min_m: 0.4, max_m: 1.2, mottle: Some(Dirt), mottle_fraction: 0.3, wavy: 0.4),
+            ],
+            sand_pct: 40.0, silt_pct: 40.0, clay_pct: 20.0, organic_pct: 2.5, ph: 6.0, fertility: 0.55,
+        ),
+    ],
+)

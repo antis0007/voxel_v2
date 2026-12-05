@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inc629a9bb",
+ "parity": [
+  "ENG-ARCH-INC629A9BB"
+ ],
+ "note": "planet_terrain_probe parasitic_folds_ab wired: same-grid off/on A/B (riser/face/bed-variety deltas, moved_evaluations). Default terrain unchanged. Deltas NOT measured here.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "generator": 736,
+   "seed": 1,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "parasitic_folds_ab": true,
+   "expect": {
+    "parasitic_folds_ab.applies": true,
+    "parasitic_folds_ab.switch_on": false
+   }
+  }
+ ]
+}

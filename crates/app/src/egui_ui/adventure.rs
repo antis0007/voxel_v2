@@ -798,8 +798,7 @@ pub(super) fn hud(
         });
     let mut bounds = if creative { hotbar_rect } else { result.response.rect };
     if !creative {
-        let poisoning = (view.affinity >= crate::world::adventure::affinity::POISON_AT).then_some(view.affinity);
-        if let Some(row) = super::progression_hud::effect_bar(ctx, bounds, poisoning, cursor_free) {
+        if let Some(row) = super::progression_hud::effect_bar(ctx, bounds, &view, cursor_free) {
             bounds = bounds.union(row);
         }
     }

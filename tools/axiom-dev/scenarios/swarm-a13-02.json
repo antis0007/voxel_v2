@@ -1,0 +1,50 @@
+{
+ "id": "swarm-a13-02",
+ "parity": [
+  "A13-02"
+ ],
+ "note": "Washer mode 3 boils brine from power alone; mode 5 turns brine into lithium.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "energy": 9000,
+    "mode": 3
+   },
+   "ticks": 300,
+   "expect": {
+    "end.out.Brine": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    6,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "energy": 9000,
+    "mode": 5,
+    "input": {
+     "Brine": 256
+    }
+   },
+   "ticks": 300,
+   "expect": {
+    "end.out.Lithium": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

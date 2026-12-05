@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-ux-10",
+ "parity": [
+  "ENG-UX-10"
+ ],
+ "note": "appearance_state clamps out-of-catalogue ids to 0 (changed true), keeps valid ones (palette 1, changed false), reports catalogue counts.",
+ "steps": [
+  {
+   "op": "appearance_state",
+   "head": 200,
+   "body": 3,
+   "accessory": 9,
+   "primary": 1,
+   "secondary": 250,
+   "expect": {
+    "head": 0,
+    "body": 0,
+    "accessory": 0,
+    "primary": 1,
+    "secondary": 0,
+    "changed": true,
+    "catalog.heads": 1,
+    "catalog.palettes": 2
+   }
+  },
+  {
+   "op": "appearance_state",
+   "head": 0,
+   "body": 0,
+   "accessory": 0,
+   "primary": 1,
+   "secondary": 1,
+   "expect": {
+    "primary": 1,
+    "secondary": 1,
+    "changed": false
+   }
+  }
+ ]
+}

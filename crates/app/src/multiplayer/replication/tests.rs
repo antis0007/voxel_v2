@@ -1,5 +1,6 @@
 use super::*;
 use glam::Vec2;
+use std::io::Write;
 
 fn world() -> World {
     World::with_seed(WorldType::Superflat, VoxelScalePreset::OneMeter, 7)

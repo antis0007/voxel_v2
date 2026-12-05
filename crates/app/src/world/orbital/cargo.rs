@@ -103,7 +103,7 @@ pub fn view(world: &World, p: &Player) -> View {
     let mut v = View { can_collect: state(world).stations.iter().any(|s| collectable(world, p, s)),
         receiver_available: super::receiver::intact(world), ..View::default() };
     let Some(i) = station_at(world, p) else { return v };
-    let s = &state(world).stations[i];
+    let Some(s) = state(world).stations.get(i) else { return v };
     v.at_station = true;
     v.guards = s.guards.len();
     v.paused_seconds = s.pause.div_ceil(120);
@@ -135,14 +135,19 @@ pub fn dispatch(world: &mut World, p: &Player, receiver: bool) -> bool {
     if !view(world, p).can_dispatch { return false; }
     let destination = if receiver {
         if !super::receiver::intact(world) { return false; }
-        super::receiver::position(world).unwrap()
-    } else { state(world).stations[i].berth };
-    let Some(cache) = state(world).stations[i].cache else { return false };
-    let items: Vec<_> = world.caches[cache].slots.iter().flatten().copied().collect();
+        let Some(at) = super::receiver::position(world) else { return false };
+        at
+    } else {
+        let Some(st) = state(world).stations.get(i) else { return false };
+        st.berth
+    };
+    let Some(cache) = state(world).stations.get(i).and_then(|s| s.cache) else { return false };
+    let Some(chest) = world.caches.get(cache) else { return false };
+    let items: Vec<_> = chest.slots.iter().flatten().copied().collect();
     if items.is_empty() { return false; }
     // One synchronous custody transfer. Refresh the open chest's presentation
     // copy so a subsequent UI flush cannot put dispatched items back.
-    world.caches[cache].slots.fill(None);
+    if let Some(c) = world.caches.get_mut(cache) { c.slots.fill(None); }
     containers::refresh(world);
     launch(world, i, Shipment { items, destination, ticks: 0, cell_order: false });
     true
@@ -153,7 +158,7 @@ pub fn order_cell(world: &mut World, p: &Player, supply: Supply, receiver: bool)
         return false;
     }
     let Some(i) = station_at(world, p) else { return false; };
-    let s = &state(world).stations[i];
+    let Some(s) = state(world).stations.get(i) else { return false; };
     if s.shipment.is_some() { return false; }
     let destination = if receiver {
         if !super::receiver::intact(world) { return false; }
@@ -173,7 +178,7 @@ pub fn order_cell(world: &mut World, p: &Player, supply: Supply, receiver: bool)
 }
 
 fn launch(world: &mut World, i: usize, shipment: Shipment) {
-    let s = &mut world.orbital.habitats.cargo.stations[i];
+    let Some(s) = world.orbital.habitats.cargo.stations.get_mut(i) else { return };
     s.shipment = Some(shipment);
     s.produced = 0;
     s.spawn_clock = 0;
@@ -218,8 +223,8 @@ pub fn collect(world: &mut World, p: &Player) -> bool {
     if ids.is_empty() { return false; }
     let mut mithril_delivered = false;
     for i in ids {
-        let s = &mut world.orbital.habitats.cargo.stations[i];
-        let q = s.shipment.as_mut().unwrap();
+        let Some(s) = world.orbital.habitats.cargo.stations.get_mut(i) else { continue; };
+        let Some(q) = s.shipment.as_mut() else { continue; };
         for stack in &mut q.items { stack.count = world.inventory.try_insert(*stack).1; }
         q.items.retain(|s| s.count != 0);
         if q.items.is_empty() {
@@ -252,7 +257,7 @@ pub fn interact(world: &mut World, p: &Player) -> bool {
     if collect(world, p) { return true; }
     if !world.rules.mode.interacts() || world.adventure.is_dead() { return false; }
     let Some(i) = state(world).stations.iter().position(|s| s.ready && focus(world, p, s.origin.as_vec3() + CONTROL)) else { return false };
-    let s = &mut world.orbital.habitats.cargo.stations[i];
+    let Some(s) = world.orbital.habitats.cargo.stations.get_mut(i) else { return false };
     if s.cooldown == 0 {
         s.pause = 12 * 120;
         s.cooldown = 45 * 120;

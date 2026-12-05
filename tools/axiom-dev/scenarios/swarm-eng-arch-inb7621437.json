@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-inb7621437",
+ "parity": [
+  "ENG-ARCH-INB7621437"
+ ],
+ "note": "Heat table now atomics; heat::reload validates all rows then stores, returns changed count; reload_table name=heat (solo world, dev dir). Recording guard pending. Melt probe not measured.",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "heat",
+   "expect": {
+    "name": "heat",
+    "live.ice_melt_c": 0
+   }
+  },
+  {
+   "op": "reload_table",
+   "name": "heat",
+   "revert": true,
+   "expect": {
+    "accepted": false,
+    "live.ice_melt_c": 0
+   }
+  }
+ ]
+}

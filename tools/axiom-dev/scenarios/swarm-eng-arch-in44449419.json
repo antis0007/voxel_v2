@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in44449419",
+ "parity": [
+  "ENG-ARCH-IN44449419"
+ ],
+ "note": "granular_quota adds far_fluid_stride_real_ab: 48-tick real-step A/B of a near and a 170 m pool (stride off/on/on): near same, far visits, deferred, hash, repeat, restored. Hash repeat/CPU NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "expect": {
+    "far_fluid_stride_real_ab.0": 1,
+    "far_fluid_stride_real_ab.1": {
+     "gt": 0
+    },
+    "far_fluid_stride_real_ab.3": {
+     "gt": 0
+    },
+    "far_fluid_stride_real_ab.5": 1,
+    "far_fluid_stride_real_ab.6": 1,
+    "far_fluid_stride": false
+   }
+  }
+ ]
+}

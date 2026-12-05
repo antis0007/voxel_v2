@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-in7e422ba2",
+ "parity": [
+  "ENG-ARCH-IN7E422BA2"
+ ],
+ "note": "capture metrics on saved files (analyzed/compared) now re-analyse read-only and report deterministic. Only cargo check run; overcast/ice before/after deltas NOT measured",
+ "steps": [
+  {
+   "op": "capture",
+   "name": "swarm_ref",
+   "metrics": true,
+   "reference": true,
+   "compare": "speckled",
+   "expect": {
+    "status": "reference_compared",
+    "deterministic": true,
+    "delta.edge_speckle_rate": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "capture",
+   "name": "swarm_ref",
+   "metrics": true,
+   "reference": true,
+   "compare": "lifted",
+   "expect": {
+    "deterministic": true,
+    "delta.grey_lift_ratio": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

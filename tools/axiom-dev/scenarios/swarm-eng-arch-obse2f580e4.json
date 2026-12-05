@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obse2f580e4",
+ "parity": [
+  "ENG-ARCH-OBSE2F580E4"
+ ],
+ "note": "Read-only op nav_observe (no fields) replies enemy_count, flow_enabled, reach_m, routes[{route_len,goal,refresh,goal_safe_floor,next}]. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "nav_observe",
+   "expect": {
+    "enemy_count": {
+     "ge": 0
+    },
+    "flow_enabled": {
+     "eq": false
+    }
+   }
+  }
+ ]
+}

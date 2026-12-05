@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+#[path = "agenda/wheel.rs"]
 mod wheel;
 pub use wheel::Wheel;
 

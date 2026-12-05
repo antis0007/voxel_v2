@@ -2,6 +2,9 @@
 //! simulation runs once per region and its surviving plans are sampled on demand.
 mod fabric;
 mod routes;
+mod web;
+mod watch;
+pub mod city;
 pub mod regional;
 pub mod chronicle;
 
@@ -101,12 +104,19 @@ struct Site {
     shelter: i32,
     landscape: chronicle::Landscape,
     burial_candidate: Burial,
+    /// Gate 737: what lies over the old storehouse; default (empty) before it.
+    store: crate::burial::Summary,
 }
 
 type Region = [Option<Site>; 2];
 struct Plan {
     sites: Region,
     route: Vec<Vec2>,
+    /// Carved stairways on `route`; empty before `routes::CLIFF_STAIRS_GENERATOR`.
+    flights: Vec<routes::Flight>,
+    /// Roads this cell owns to holds of the cells east and north; empty
+    /// before `web::VERSION`.
+    links: Vec<web::Link>,
     chronicle: Option<std::sync::Arc<chronicle::Chronicle>>,
 }
 impl std::ops::Deref for Plan {
@@ -116,8 +126,19 @@ impl std::ops::Deref for Plan {
 type Plans = (Option<WorldSampleConfig>, HashMap<IVec2, Arc<Plan>>);
 type SharedPlan = (WorldSampleConfig, IVec2, Arc<OnceLock<Arc<Plan>>>);
 static SHARED_PLANS: Mutex<Vec<SharedPlan>> = Mutex::new(Vec::new());
+/// Per-thread plan entries kept before the hot cache starts over.
+const HOT_PLANS: usize = 4096;
 thread_local! {
     static PLANS: RefCell<Plans> = RefCell::new((None, HashMap::new()));
+}
+
+/// Drop shared settlement plans for `seed` (and this thread's hot cache).
+pub(crate) fn purge(seed: u32) {
+    SHARED_PLANS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p.0.seed != seed);
+    PLANS.with(|plans| {
+        let mut plans = plans.borrow_mut();
+        if plans.0.is_some_and(|c| c.seed == seed) { *plans = (None, HashMap::new()); }
+    });
 }
 
 pub fn enabled(cfg: &WorldSampleConfig) -> bool {
@@ -161,15 +182,21 @@ fn shared_plan(cfg: &WorldSampleConfig, key: IVec2) -> Arc<OnceLock<Arc<Plan>>> 
 /// One worker and one pending request bound both CPU pressure and queue growth.
 pub fn prepare_settlements_near(cfg: &WorldSampleConfig, point: Vec3, radius: f32) -> bool {
     if !enabled(cfg) || !planetary::landscape_cycles(cfg.generator_version) { return true; }
-    let cfg = WorldSampleConfig { voxel_scale: engine_core::VoxelScalePreset::OneMeter, ..*cfg };
     let keys: Vec<_> = keys_near(point.xz(), radius).collect();
+    prepare_plans(cfg, keys)
+}
+
+fn prepare_plans(cfg: &WorldSampleConfig, keys: Vec<IVec2>) -> bool {
+    let cfg = WorldSampleConfig { voxel_scale: engine_core::VoxelScalePreset::OneMeter, ..*cfg };
     if keys.iter().all(|&key| shared_plan(&cfg, key).get().is_some()) { return true; }
     type Request = (WorldSampleConfig, Vec<IVec2>);
-    static SURVEY: OnceLock<std::sync::mpsc::SyncSender<Request>> = OnceLock::new();
+    static SURVEY: OnceLock<Option<std::sync::mpsc::SyncSender<Request>>> = OnceLock::new();
     let worker = SURVEY.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Request>(1);
         std::thread::Builder::new().name("settlement-survey".into()).spawn(move || {
             while let Ok((cfg, keys)) = rx.recv() {
+                // A world that released its context no longer wants its plans.
+                if crate::context::is_released(cfg.seed) { continue; }
                 for key in keys {
                     let ready = plan(&cfg, key);
                     // The worker's hot cache may outlive a shared-cache entry.
@@ -177,10 +204,9 @@ pub fn prepare_settlements_near(cfg: &WorldSampleConfig, point: Vec3, radius: f3
                     let _ = shared_plan(&cfg, key).set(ready);
                 }
             }
-        }).expect("settlement survey worker");
-        tx
+        }).ok().map(|_| tx)
     });
-    let _ = worker.try_send((cfg, keys));
+    if let Some(worker) = worker { let _ = worker.try_send((cfg, keys)); }
     false
 }
 
@@ -203,7 +229,10 @@ fn plan(cfg: &WorldSampleConfig, key: IVec2) -> Arc<Plan> {
     } else { Arc::new(build_plan(cfg, key)) };
     PLANS.with(|plans| {
         let mut plans = plans.borrow_mut();
-        if plans.0 != Some(*cfg) || plans.1.len() >= 256 {
+        // Settlement ledgers reach 512 sites (one cell each at worst) and are read every
+        // service second. A 256-entry cache that emptied itself rebuilt every plan from
+        // terrain each pass; the entries are shared `Arc`s, so holding more is cheap.
+        if plans.0 != Some(*cfg) || plans.1.len() >= HOT_PLANS {
             *plans = (Some(*cfg), HashMap::new());
         }
         plans.1.insert(key, Arc::clone(&sites));
@@ -214,9 +243,9 @@ fn plan(cfg: &WorldSampleConfig, key: IVec2) -> Arc<Plan> {
 fn build_plan(cfg: &WorldSampleConfig, key: IVec2) -> Plan {
     let survey_cfg = cfg;
     let mut sites = std::array::from_fn(|slot| survey(survey_cfg, key, slot));
-    let route = if planetary::landscape_cycles(cfg.generator_version) {
-        match sites { [Some(left), Some(right)] => routes::find(cfg, left.center, right.center), _ => Vec::new() }
-    } else { Vec::new() };
+    let (route, flights) = if planetary::landscape_cycles(cfg.generator_version) {
+        match sites { [Some(left), Some(right)] => routes::find_with_flights(cfg, left.center, right.center), _ => (Vec::new(), Vec::new()) }
+    } else { (Vec::new(), Vec::new()) };
     let linked = match sites {
         [Some(left), Some(right)] => if planetary::landscape_cycles(cfg.generator_version) { !route.is_empty() }
             else { route_passable(cfg, left.center, right.center) },
@@ -228,12 +257,25 @@ fn build_plan(cfg: &WorldSampleConfig, key: IVec2) -> Plan {
         simulate(cfg, key, &mut sites, linked);
         None
     };
-    for site in sites.iter_mut().flatten() {
-        let cap_y = site.datum - site.history.burial.depth() - 0.5;
+    for (slot, site) in sites.iter_mut().enumerate() {
+        let Some(site) = site else { continue };
+        if engine_voxel::uses_buried_history(cfg.generator_version) {
+            // The storehouse belongs to an older people than the hold above it.
+            let span = crate::burial::SPAN_YEARS - 2_000;
+            let age = 2_000 + hash(cfg, key, 0x5704_0000 + slot as u32) % span;
+            site.store = crate::burial::column_summary(cfg, site.center.x, site.center.y, age);
+        }
+        // Old generators keep their exact expression; 737 caps over the buried roof.
+        let cap_y = if engine_voxel::uses_buried_history(cfg.generator_version) {
+            site.vault() + 3.5
+        } else {
+            site.datum - site.history.burial.depth() - 0.5
+        };
         site.history.cap_rock = rock_at(survey_cfg, site.center, cap_y);
     }
     if let Some(record) = &mut chronicle { record.sites = chronicle::Chronicle::records(key, &sites); }
-    Plan { sites, route, chronicle: chronicle.map(Arc::new) }
+    let links = web::build(cfg, key, &sites);
+    Plan { sites, route, flights, links, chronicle: chronicle.map(Arc::new) }
 }
 
 fn survey(cfg: &WorldSampleConfig, key: IVec2, slot: usize) -> Option<Site> {
@@ -256,6 +298,7 @@ fn survey(cfg: &WorldSampleConfig, key: IVec2, slot: usize) -> Option<Site> {
                 || g.water_m.is_some()
                 || g.permafrost
                 || planetary::trail_reserves(cfg, p.x, p.y, FOOTPRINT.length() + 2.0)
+                || city::covers(cfg, p, city::APRON + FOOTPRINT.length() + 4.0)
             {
                 continue;
             }
@@ -309,6 +352,7 @@ fn survey(cfg: &WorldSampleConfig, key: IVec2, slot: usize) -> Option<Site> {
                 shelter: (g.temperature * 4.0 + g.moisture * 3.0).round() as i32,
                 landscape: chronicle::Landscape::surveyed(g, flood_risk, rock),
                 burial_candidate: burial,
+                store: crate::burial::Summary::default(),
                 history: History {
                     livelihood,
                     founded: founded * STEP_YEARS,
@@ -501,6 +545,7 @@ pub fn history(cfg: &WorldSampleConfig, id: u32) -> Option<History> {
 }
 
 pub(crate) fn home(cfg: &WorldSampleConfig, id: u32) -> Option<Vec3> {
+    if let Some(home) = city::citizens::home(cfg, id) { return Some(home); }
     let (site, lot) = by_id(cfg, id)?;
     Some(site.home(cfg, lot))
 }
@@ -520,6 +565,7 @@ pub(crate) fn nearby(
     player: Vec3,
     out: &mut Vec<crate::households::Household>,
 ) {
+    city::citizens::nearby(cfg, player, out);
     if !enabled(cfg) || !prepare_settlements_near(cfg, player, 100.0) {
         return;
     }
@@ -592,9 +638,11 @@ pub fn roads_near(cfg: &WorldSampleConfig, point: Vec3, radius: f32) -> Vec<Vec<
         return Vec::new();
     }
     keys_near(point.xz(), radius)
-        .filter_map(|key| {
+        .flat_map(|key| {
             let region = plan(cfg, key);
-            (!region.route.is_empty()).then(|| region.route.clone())
+            let own = (!region.route.is_empty()).then(|| region.route.clone());
+            let web: Vec<_> = region.links.iter().map(|link| link.route.clone()).collect();
+            own.into_iter().chain(web)
         })
         .collect()
 }
@@ -607,6 +655,35 @@ pub fn settlement_by_id(cfg: &WorldSampleConfig, id: u32) -> Option<Settlement> 
     let key = IVec2::new((code >> 11) as i32 - 64, ((code >> 4) & 127) as i32 - 64);
     let slot = ((code >> 3) & 1) as usize;
     Some(settlement(cfg, key, slot, plan(cfg, key)[slot]?))
+}
+
+/// Whether settlement `id`'s survey cell is one a `radius` query around `point` reads.
+/// Costs no plan lookup, so a caller can skip far ledgers before resolving near ones.
+pub fn settlement_cell_near(id: u32, point: Vec3, radius: f32) -> bool {
+    if !(BASE..MAX_RESIDENT_ID).contains(&id) { return false; }
+    let code = id - BASE;
+    let key = IVec2::new((code >> 11) as i32 - 64, ((code >> 4) & 127) as i32 - 64);
+    keys_near(point.xz(), radius).any(|near| near == key)
+}
+
+/// An autonomous ledger can retry a cold survey on its next service tick.
+pub fn settlement_by_id_ready(cfg: &WorldSampleConfig, id: u32) -> Option<Settlement> {
+    if !enabled(cfg) || original_settlement(id) != Some(id) {
+        return None;
+    }
+    if planetary::landscape_cycles(cfg.generator_version) {
+        let code = id - BASE;
+        let key = IVec2::new((code >> 11) as i32 - 64, ((code >> 4) & 127) as i32 - 64);
+        let physical = WorldSampleConfig { voxel_scale: engine_core::VoxelScalePreset::OneMeter, ..*cfg };
+        let plan = shared_plan(&physical, key);
+        if let Some(plan) = plan.get() {
+            let slot = ((code >> 3) & 1) as usize;
+            return Some(settlement(cfg, key, slot, plan[slot]?));
+        }
+        prepare_plans(cfg, vec![key]);
+        return None;
+    }
+    settlement_by_id(cfg, id)
 }
 
 /// Shared immutable history; runtime edits and settlement ledgers remain authoritative.
@@ -622,7 +699,16 @@ pub fn generation_record(cfg: &WorldSampleConfig, id: u32) -> Option<std::sync::
 
 pub fn linked(cfg: &WorldSampleConfig, a: Settlement, b: Settlement) -> bool {
     let distance = a.center.distance(b.center);
-    if !distance.is_finite() || distance > CELL { return false; }
+    if !distance.is_finite() { return false; }
+    // Web roads join holds of neighbouring cells, up to a cell and a half apart.
+    if web::active(cfg) && original_settlement(a.id) == Some(a.id) && original_settlement(b.id) == Some(b.id) {
+        let hold = |id: u32| {
+            let code = id - BASE;
+            (IVec2::new((code >> 11) as i32 - 64, ((code >> 4) & 127) as i32 - 64), ((code >> 3) & 1) as usize)
+        };
+        if let Some(joined) = web::joined(cfg, hold(a.id), hold(b.id)) { return joined; }
+    }
+    if distance > CELL { return false; }
     if planetary::landscape_cycles(cfg.generator_version)
         && original_settlement(a.id) == Some(a.id)
         && original_settlement(b.id) == Some(b.id)

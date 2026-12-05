@@ -126,20 +126,35 @@ fn soaked_strike_doubles_damage_on_wet_foes_only() {
 #[test]
 fn skewer_passes_through_two_foes() {
     let (mut w, mut p, eye, mut a) = rig();
+    w.rules.mode = crate::world::rules::GameMode::Survival;
+    w.rules.mob_spawning = false;
+    a.invulnerable = 0.0;
+    // Support all targets at the same integer floor and aim at their centres.
+    let floor_y = 150;
+    for x in -2..=2 {
+        for z in -8..=0 {
+            w.set(IVec3::new(x, floor_y - 1, z), crate::world::BlockId::Stone);
+        }
+    }
+    let mut target = enemy_at(eye, 0);
+    target.pos.y = floor_y as f32;
+    let origin = Vec3::new(eye.x, target.center().y, eye.z);
     a.loadout.slots = [90, 0, EMPTY, EMPTY];
     let eval = evaluate_cast_block(3, !0, 0, 0, &a.loadout, 0);
     assert_eq!(eval.actions[0].mods.pierce, 2);
     let mods = eval.actions[0].mods;
     for (i, z) in [-2.0_f32, -4.0, -6.0].into_iter().enumerate() {
-        let mut e = enemy_at(eye + Vec3::new(0.0, 0.0, z), i as u32);
+        let mut e = enemy_at(origin + Vec3::new(0.0, 0.0, z), i as u32);
         e.health = 500.0;
+        e.stagger = 10.0; // Hold navigation until the projectile reaches each target.
         a.enemies.push(e);
     }
-    a.emit_spell_modified(0, eye, Vec3::NEG_Z, None, mods);
+    a.emit_spell_modified(0, origin, Vec3::NEG_Z, None, mods);
     w.adventure = a;
     run(&mut w, &mut p, 30);
     let hurt = w.adventure.enemies.iter().filter(|e| e.health < 500.0).count();
     assert_eq!(hurt, 3, "the bolt went through two foes and stopped in the third");
+    assert!(w.adventure.projectiles.is_empty(), "the third hit terminates the bolt");
 }
 
 #[test]

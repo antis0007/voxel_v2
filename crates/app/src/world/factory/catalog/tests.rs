@@ -44,7 +44,7 @@ fn dump_machines_ron() {
 
 // Deliberately independent of the declaration: these existing identities are a
 // save/network compatibility contract, not a second production catalogue.
-const EXISTING_IDENTITIES: [(&str, u32); 40] = [
+const EXISTING_IDENTITIES: [(&str, u32); 45] = [
     ("Generator", 0),
     ("Crusher", 1),
     ("Furnace", 2),
@@ -85,12 +85,17 @@ const EXISTING_IDENTITIES: [(&str, u32); 40] = [
     ("GasTank", 37),
     ("GasGenerator", 38),
     ("Quarry", 39),
+    ("TransmissionTower", 40),
+    ("SteelTransmissionTower", 41),
+    ("ResonantTransmissionTower", 42),
+    ("ServiceTransformer", 43),
+    ("ServiceMeter", 44),
 ];
 
 #[test]
 fn saved_ids_and_serialized_names_remain_stable() {
     assert_eq!(std::mem::size_of::<Kind>(), 4);
-    assert_eq!(Kind::COUNT, 40);
+    assert_eq!(Kind::COUNT, 45);
     assert_eq!(Kind::LEGACY_COUNT, 16);
     for (name, id) in EXISTING_IDENTITIES {
         let kind: Kind = ron::from_str(name).unwrap();

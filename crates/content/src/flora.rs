@@ -23,6 +23,8 @@ const WOOD: [f32; 3] = [0.42, 0.30, 0.18];
 pub fn is_flora(b: B) -> bool {
     (B::Kelp as u16..=B::IronFern as u16).contains(&(b as u16)) && !matches!(b, B::Pumpkin | B::Melon)
         || b == B::CropHarvester
+        || b == B::MobGrinder
+        || matches!(b, B::ImpChunk | B::CoalBloom)
 }
 
 /// Plants that occupy a water cell: the mesher keeps the water around and over them.
@@ -48,7 +50,7 @@ pub fn canonical(b: B) -> B {
     }
 }
 
-fn hash(p: IVec3, salt: u32) -> u32 {
+pub(crate) fn hash(p: IVec3, salt: u32) -> u32 {
     engine_core::hash::hash_u32(
         (p.x as u32).wrapping_mul(0x9e37_79b9)
             ^ (p.y as u32).wrapping_mul(0x85eb_ca6b)
@@ -57,7 +59,7 @@ fn hash(p: IVec3, salt: u32) -> u32 {
     )
 }
 
-fn unit(h: u32, bits: u32) -> f32 {
+pub(crate) fn unit(h: u32, bits: u32) -> f32 {
     (h >> bits & 0xFF) as f32 / 255.0
 }
 
@@ -69,30 +71,6 @@ fn part(lo: [f32; 3], hi: [f32; 3], color: Option<[f32; 3]>) -> Part {
 fn post(x: f32, z: f32, w: f32, y0: f32, y1: f32, color: Option<[f32; 3]>) -> Part {
     let h = w * 0.5;
     part([x - h, y0, z - h], [x + h, y1, z + h], color)
-}
-
-/// Small cubes scattered over a region, placed by the cell hash.
-fn dots(out: &mut Vec<Part>, p: IVec3, salt: u32, n: u32, lo: Vec3, hi: Vec3, size: f32, color: [f32; 3]) {
-    for i in 0..n {
-        let h = hash(p, salt + i);
-        let half = Vec3::splat(size * 0.5);
-        let c = (lo + (hi - lo) * Vec3::new(unit(h, 0), unit(h, 8), unit(h, 16))).clamp(half, Vec3::ONE - half);
-        out.push(part((c - half).to_array(), (c + half).to_array(), Some(color)));
-    }
-}
-
-/// Upright blades or stems at hashed spots, `n` of them, heights `h0..h1`.
-fn blades(out: &mut Vec<Part>, p: IVec3, salt: u32, n: u32, w: f32, h0: f32, h1: f32, color: Option<[f32; 3]>) -> Vec<(f32, f32, f32)> {
-    let mut tops = Vec::with_capacity(n as usize);
-    for i in 0..n {
-        let h = hash(p, salt + i);
-        let x = 0.15 + unit(h, 0) * 0.7;
-        let z = 0.15 + unit(h, 8) * 0.7;
-        let top = h0 + unit(h, 16) * (h1 - h0);
-        out.push(post(x, z, w, 0.0, top, color));
-        tops.push((x, z, top));
-    }
-    tops
 }
 
 fn orchard_bough(out: &mut Vec<Part>, p: IVec3, fruit: B) {
@@ -149,10 +127,14 @@ fn leaf(out: &mut Vec<Part>, root: Vec3, tip: Vec3, width: f32, rise: f32, color
     let across = Vec3::Y.cross(tip - root).normalize_or(Vec3::X);
     let mid = root.lerp(tip, 0.45) + Vec3::Y * rise;
     let ridge = (tip - root).cross(across).normalize_or(Vec3::Y) * (width * 0.16);
-    let points = [root, mid - across * width * 0.5, mid + ridge, mid + across * width * 0.5, tip];
-    let (lo, hi) = points.iter().fold((root, root), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    folded(out, [root, mid - across * width * 0.5, mid + ridge, mid + across * width * 0.5, tip], color);
+}
+
+fn folded(out: &mut Vec<Part>, points: [Vec3; 5], color: [f32; 3]) {
+    let (lo, hi) = points.iter().fold((points[0], points[0]), |(lo, hi), &p| (lo.min(p), hi.max(p)));
     let margin = Vec3::splat(0.012);
-    let (lo, hi) = ((lo - margin).max(Vec3::ZERO), (hi + margin).min(Vec3::ONE));
+    let upper = Vec3::new(1.0, hi.y.max(1.0), 1.0);
+    let (lo, hi) = ((lo - margin).max(Vec3::ZERO), (hi + margin).min(upper));
     out.push(Part { leaf: Some(points), ..part(lo.to_array(), hi.to_array(), Some(color)) });
 }
 
@@ -170,6 +152,7 @@ fn berry_bush(out: &mut Vec<Part>, p: IVec3, ripe: bool) {
     let root = plant_root(h);
     let spreading = h & 0x1000 != 0;
     let count = 3 + h % 3;
+    out.push(post(root.x, root.z, 0.065, 0.0, 0.043, Some(WOOD)));
     for i in 0..count {
         let pick = hash(p, 0x87 + i);
         let dir = shoot_direction(h, std::f32::consts::TAU * i as f32 / count as f32);
@@ -184,7 +167,9 @@ fn berry_bush(out: &mut Vec<Part>, p: IVec3, ripe: bool) {
             leaf(out, base, base + limb + Vec3::Y * 0.064, 0.14, 0.02, LEAF.map(|c| c * pigment));
         }
         if ripe && (pick & 3 != 0 || i == 0) {
-            let berry = root.lerp(tip, 0.68) + dir * 0.054 - Vec3::Y * 0.038;
+            let joint = root.lerp(tip, 0.72);
+            let berry = joint + dir * 0.054 - Vec3::Y * 0.058;
+            leaf(out, joint, berry + Vec3::Y * 0.048, 0.014, 0.0, STEM);
             out.push(post(berry.x, berry.z, 0.068, berry.y, berry.y + 0.055, Some([0.68, 0.10, 0.13])));
         }
     }
@@ -195,6 +180,7 @@ fn lavender(out: &mut Vec<Part>, p: IVec3) {
     let root = plant_root(h);
     let spreading = h & 0x1000 != 0;
     let count = 3 + h % 4;
+    out.push(post(root.x, root.z, 0.106, 0.0, 0.045, Some(STEM)));
     for i in 0..count {
         let pick = hash(p, 0x2e + i);
         let spacing = std::f32::consts::TAU * i as f32 / count as f32;
@@ -214,8 +200,8 @@ fn lavender(out: &mut Vec<Part>, p: IVec3) {
         if pick & 7 != 0 || i == 0 {
             let bloom = [0.52, 0.42, 0.65].map(|c| c * (0.83 + 0.26 * unit(pick, 24)));
             let crown = tip + dir * 0.041 + Vec3::Y * (0.085 + 0.07 * unit(pick, 0));
-            leaf(out, tip - Vec3::Y * 0.027, crown, 0.073, 0.012, bloom);
-            leaf(out, tip + cross * 0.032, crown - cross * 0.020, 0.047, 0.0, bloom.map(|c| c * 0.86));
+            leaf(out, tip, crown, 0.073, 0.012, bloom);
+            leaf(out, tip, crown - cross * 0.034 - Vec3::Y * 0.018, 0.047, 0.0, bloom.map(|c| c * 0.86));
         }
     }
 }
@@ -225,6 +211,7 @@ fn agave(out: &mut Vec<Part>, p: IVec3) {
     let root = plant_root(h);
     let compact = h & 0x8000 != 0;
     let count = 6 + h % 4;
+    out.push(post(root.x, root.z, 0.118, 0.0, 0.06, Some(DARK_LEAF)));
     for i in 0..count {
         let pick = hash(p, 0x8e + i);
         let dir = shoot_direction(h, i as f32 * 2.40);
@@ -261,155 +248,70 @@ fn orchid(out: &mut Vec<Part>, p: IVec3) {
     out.push(post(tip.x, tip.z, 0.047, tip.y, tip.y + 0.043, Some([0.94, 0.72, 0.35])));
 }
 
+mod cactus;
+mod cave;
+mod garden;
+mod roots;
 mod grapevine;
+mod wetland;
 
 /// Parts for a flora block at `p`, or `None` for any other block.
 pub fn parts(b: B, p: IVec3) -> Option<Vec<Part>> {
-    if !is_flora(b) {
+    build_parts(b, p, None, true)
+}
+
+/// Draw attached crowns, stems and soil-supported root collars.
+pub fn parts_in_world(b: B, p: IVec3, get: impl Fn(IVec3) -> B) -> Option<Vec<Part>> {
+    let wall = if b == B::CocoaPod {
+        [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X].into_iter()
+            .find(|&side| get(p + side) == B::Log)
+    } else { None };
+    let capped = b != B::Cactus || get(p + IVec3::Y) != B::Cactus;
+    let mut parts = build_parts(b, p, wall, capped)?;
+    roots::append(&mut parts, b, p, get(p - IVec3::Y));
+    Some(parts)
+}
+
+fn build_parts(b: B, p: IVec3, wall: Option<IVec3>, capped: bool) -> Option<Vec<Part>> {
+    if !is_flora(b) && !crate::thin::is_crop(b)
+        && !matches!(b, B::Sapling | B::BambooShoot | B::Sugarcane | B::SugarcaneShoot) {
         return None;
     }
     let mut out = Vec::with_capacity(16);
     let o = &mut out;
     match b {
-        B::Kelp => {
-            o.push(post(0.5, 0.5, 0.1, 0.0, 1.0, None));
-            for i in 0..3u32 {
-                let y = 0.1 + i as f32 * 0.32;
-                let (a, c) = if (hash(p, i) & 1) == 0 { (0.1, 0.46) } else { (0.54, 0.9) };
-                o.push(part([a, y, 0.44], [c, y + 0.2, 0.56], None));
-            }
-        }
-        B::Seagrass => {
-            blades(o, p, 0x5e, 6, 0.06, 0.4, 0.95, None);
-        }
-        B::WaterShoot => {
-            o.push(post(0.5, 0.5, 0.06, 0.0, 0.3, None));
-            o.push(part([0.3, 0.2, 0.46], [0.7, 0.28, 0.54], None));
-        }
-        B::LilyPad => {
-            o.push(part([0.1, 0.0, 0.1], [0.9, 0.04, 0.9], None));
-            if hash(p, 0x11) % 3 == 0 {
-                o.push(part([0.42, 0.04, 0.42], [0.58, 0.14, 0.58], Some([0.92, 0.84, 0.88])));
-            }
-        }
-        B::Cattail => {
-            for (x, z, top) in blades(o, p, 0xca, 4, 0.05, 1.3, 1.8, Some(STEM)) {
-                o.push(post(x, z, 0.1, top - 0.36, top - 0.08, Some([0.40, 0.26, 0.13])));
-            }
-            blades(o, p, 0xcb, 3, 0.04, 1.0, 1.5, Some(LEAF));
-        }
-        B::SeaOats => {
-            for (x, z, top) in blades(o, p, 0x0a, 5, 0.04, 0.6, 1.0, Some([0.62, 0.62, 0.36])) {
-                o.push(post(x, z, 0.08, top - 0.22, top, None));
-            }
-        }
-        B::MangrovePropagule => {
-            o.push(post(0.5, 0.5, 0.08, 0.0, 0.62, Some([0.40, 0.48, 0.22])));
-            o.push(part([0.3, 0.55, 0.46], [0.7, 0.62, 0.54], Some(LEAF)));
-            o.push(part([0.46, 0.55, 0.3], [0.54, 0.62, 0.7], Some(LEAF)));
-        }
-        B::MangroveRoots => {
-            let h = hash(p, 0x40);
-            for (i, (x, z)) in [(0.2, 0.2), (0.8, 0.25), (0.25, 0.8), (0.78, 0.78)].into_iter().enumerate() {
-                if (h >> i) & 1 == 0 || i == 0 {
-                    o.push(post(x, z, 0.12, 0.0, 1.0, None));
-                }
-            }
-            o.push(part([0.2, 0.84, 0.44], [0.8, 0.96, 0.56], None));
-            o.push(part([0.44, 0.6, 0.2], [0.56, 0.72, 0.8], None));
-        }
+        B::Kelp | B::Seagrass | B::WaterShoot => wetland::submerged(o, p, b),
+        B::Cattail | B::SeaOats | B::RiceCrop => wetland::reeds(o, p, b),
+        B::LilyPad => wetland::lily(o, p),
+        B::MangrovePropagule | B::MangroveRoots => wetland::mangrove(o, p, b),
         B::BerryBush | B::SweetBerries => berry_bush(o, p, b == B::SweetBerries),
         B::FruitBud | B::Apple | B::Cherry | B::Fig => orchard_bough(o, p, b),
         B::CocoaPod => {
-            o.push(post(0.5, 0.5, 0.05, 0.7, 1.0, Some(WOOD)));
-            o.push(post(0.5, 0.5, 0.3, 0.24, 0.72, None));
+            let stem = wall.map_or_else(|| post(0.5, 0.5, 0.046, 0.66, 1.0, Some(WOOD)), |wall| {
+                let a = crate::thin::turn(Vec3::new(0.475, 0.65, 0.49), wall);
+                let c = crate::thin::turn(Vec3::new(0.525, 0.70, 1.0), wall);
+                part(a.min(c).to_array(), a.max(c).to_array(), Some(WOOD))
+            });
+            o.push(stem);
+            o.push(post(0.5, 0.5, 0.17, 0.57, 0.702, Some([0.63, 0.38, 0.16])));
+            o.push(post(0.5, 0.5, 0.245, 0.36, 0.609, None));
+            o.push(post(0.5, 0.5, 0.151, 0.285, 0.391, Some([0.53, 0.29, 0.12])));
         }
         B::TrellisVine | B::Grapes => grapevine::build(o, p, b == B::Grapes),
-        B::Tomato => {
-            o.push(post(0.5, 0.5, 0.06, 0.0, 1.0, Some(WOOD)));
-            o.push(part([0.22, 0.1, 0.22], [0.78, 0.86, 0.78], Some(LEAF)));
-            dots(o, p, 0x70, 5, Vec3::new(0.2, 0.18, 0.2), Vec3::new(0.8, 0.8, 0.8), 0.14, [0.86, 0.16, 0.10]);
-        }
-        B::Potato => {
-            o.push(part([0.2, 0.0, 0.2], [0.8, 0.36, 0.8], None));
-            o.push(part([0.3, 0.36, 0.3], [0.7, 0.5, 0.7], Some(DARK_LEAF)));
-            dots(o, p, 0x90, 3, Vec3::new(0.3, 0.5, 0.3), Vec3::new(0.7, 0.54, 0.7), 0.07, [0.92, 0.90, 0.84]);
-        }
-        B::Onion => {
-            o.push(post(0.5, 0.5, 0.26, 0.0, 0.16, Some([0.80, 0.66, 0.46])));
-            blades(o, p, 0x01, 5, 0.05, 0.5, 0.8, None);
-        }
-        B::Cabbage => {
-            o.push(part([0.18, 0.0, 0.18], [0.82, 0.5, 0.82], None));
-            o.push(part([0.06, 0.0, 0.3], [0.94, 0.22, 0.7], Some([0.40, 0.60, 0.28])));
-            o.push(part([0.3, 0.0, 0.06], [0.7, 0.22, 0.94], Some([0.40, 0.60, 0.28])));
-        }
-        B::GourdVine => {
-            o.push(part([0.1, 0.0, 0.46], [0.9, 0.06, 0.54], None));
-            for (x, z) in [(0.22, 0.34), (0.5, 0.62), (0.76, 0.36)] {
-                o.push(part([x - 0.12, 0.04, z - 0.12], [x + 0.12, 0.2, z + 0.12], Some(LEAF)));
-            }
-        }
-        B::RiceCrop => {
-            for (x, z, top) in blades(o, p, 0x21, 7, 0.04, 1.1, 1.5, Some([0.46, 0.60, 0.26])) {
-                o.push(post(x + 0.02, z, 0.07, top - 0.2, top, None));
-            }
-        }
+        B::Tomato => garden::tomato(o, p),
+        B::Potato | B::Onion | B::Cabbage | B::CarrotCrop | B::BeetCrop | B::CropShoot => garden::greens(o, p, b),
+        B::WheatCrop => garden::wheat(o, p),
+        B::GourdVine => garden::gourd(o, p),
+        B::Sapling => garden::sapling(o, p),
+        B::BambooShoot | B::Sugarcane | B::SugarcaneShoot => garden::cane(o, p, b),
         B::Lavender => lavender(o, p),
         B::Orchid => orchid(o, p),
-        B::Cactus => {
-            o.push(post(0.5, 0.5, 0.56, 0.0, 1.0, None));
-            let h = hash(IVec3::new(p.x, 0, p.z), 0xcc);
-            if h % 3 == 0 && p.y.rem_euclid(2) == 0 {
-                let side = if h & 8 == 0 { (0.0, 0.22) } else { (0.78, 1.0) };
-                o.push(part([side.0, 0.34, 0.42], [side.1, 0.5, 0.58], None));
-                let x = (side.0 + side.1) * 0.5;
-                o.push(post(x, 0.5, 0.16, 0.34, 0.86, None));
-            }
-        }
+        B::Cactus => cactus::build(o, p, capped),
         B::Agave => agave(o, p),
-        B::CaveVine | B::GlowBerries => {
-            for i in 0..3u32 {
-                let h = hash(IVec3::new(p.x, 0, p.z), i);
-                let x = 0.2 + i as f32 * 0.3 + (unit(h, 0) - 0.5) * 0.1;
-                let z = 0.3 + unit(h, 8) * 0.4;
-                o.push(post(x, z, 0.06, 0.0, 1.0, Some(STEM)));
-                o.push(part([x - 0.1, 0.4 + unit(h, 16) * 0.3, z - 0.04], [x + 0.1, 0.5 + unit(h, 16) * 0.3, z + 0.04], Some(LEAF)));
-            }
-            if b == B::GlowBerries {
-                dots(o, p, 0x6b, 5, Vec3::new(0.18, 0.1, 0.25), Vec3::new(0.82, 0.9, 0.75), 0.11, [1.0, 0.70, 0.22]);
-            }
-        }
-        B::Dripleaf => {
-            o.push(post(0.5, 0.5, 0.07, 0.0, 0.84, Some(STEM)));
-            o.push(part([0.06, 0.82, 0.06], [0.94, 0.88, 0.94], None));
-        }
-        B::SporeBlossom => {
-            o.push(part([0.2, 0.9, 0.2], [0.8, 1.0, 0.8], Some(LEAF)));
-            for (lo, hi) in [([0.3, 0.76, 0.42], [0.7, 0.9, 0.58]), ([0.42, 0.76, 0.3], [0.58, 0.9, 0.7])] {
-                o.push(part(lo, hi, None));
-            }
-            o.push(post(0.5, 0.5, 0.1, 0.68, 0.78, Some([0.96, 0.82, 0.86])));
-        }
-        B::ManaFlower => {
-            o.push(post(0.5, 0.5, 0.05, 0.0, 0.6, Some(STEM)));
-            o.push(part([0.28, 0.54, 0.42], [0.72, 0.66, 0.58], None));
-            o.push(part([0.42, 0.54, 0.28], [0.58, 0.66, 0.72], None));
-            o.push(post(0.5, 0.5, 0.1, 0.6, 0.72, Some([0.86, 0.94, 1.0])));
-        }
-        B::CollectorFlower => {
-            o.push(post(0.5, 0.5, 0.05, 0.0, 0.5, Some(STEM)));
-            o.push(part([0.26, 0.5, 0.26], [0.74, 0.58, 0.74], None));
-            o.push(part([0.3, 0.58, 0.3], [0.7, 0.74, 0.7], None));
-            o.push(post(0.5, 0.5, 0.16, 0.56, 0.66, Some([0.86, 0.42, 0.10])));
-        }
-        B::IronFern => {
-            for (x, z, top) in blades(o, p, 0x1f, 5, 0.05, 0.5, 0.9, None) {
-                let dx = if x < 0.5 { 0.12 } else { -0.12 };
-                o.push(part([x.min(x + dx), top - 0.3, z - 0.03], [x.max(x + dx), top - 0.24, z + 0.03], None));
-                o.push(post(x, z, 0.07, top - 0.08, top, Some([0.56, 0.34, 0.22])));
-            }
-        }
+        B::CaveVine | B::GlowBerries => cave::vines(o, p, b == B::GlowBerries),
+        B::Dripleaf => cave::dripleaf(o, p),
+        B::SporeBlossom | B::ManaFlower | B::CollectorFlower => cave::flower(o, p, b),
+        B::IronFern => cave::fern(o, p),
         B::CropHarvester => {
             // Post, cross arm and a hanging blade: reads as a tool, not a plant.
             o.push(post(0.5, 0.5, 0.14, 0.0, 0.9, Some(WOOD)));
@@ -417,6 +319,24 @@ pub fn parts(b: B, p: IVec3) -> Option<Vec<Part>> {
             o.push(part([0.1, 0.48, 0.47], [0.18, 0.78, 0.53], None));
             o.push(part([0.82, 0.48, 0.47], [0.9, 0.78, 0.53], None));
             o.push(post(0.5, 0.5, 0.3, 0.0, 0.08, Some([0.34, 0.34, 0.36])));
+        }
+        B::MobGrinder => {
+            // Stone base, an axle and two crossed blades at waist height.
+            o.push(post(0.5, 0.5, 0.36, 0.0, 0.12, Some([0.34, 0.34, 0.36])));
+            o.push(post(0.5, 0.5, 0.08, 0.12, 0.7, Some(WOOD)));
+            o.push(part([0.06, 0.52, 0.46], [0.94, 0.58, 0.54], None));
+            o.push(part([0.46, 0.62, 0.06], [0.54, 0.68, 0.94], None));
+        }
+        B::ImpChunk => {
+            // A low lump of hide with a darker ridge.
+            o.push(part([0.3, 0.0, 0.32], [0.7, 0.18, 0.68], Some([0.48, 0.20, 0.16])));
+            o.push(part([0.38, 0.18, 0.4], [0.62, 0.26, 0.6], Some([0.30, 0.12, 0.10])));
+        }
+        B::CoalBloom => {
+            // Green stem holding a dark, faceted pod.
+            o.push(post(0.5, 0.5, 0.06, 0.0, 0.55, Some(STEM)));
+            o.push(part([0.36, 0.5, 0.36], [0.64, 0.78, 0.64], Some([0.12, 0.11, 0.10])));
+            o.push(part([0.28, 0.28, 0.44], [0.5, 0.34, 0.56], Some(LEAF)));
         }
         _ => return None,
     }

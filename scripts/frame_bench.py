@@ -4,6 +4,7 @@
     python -I scripts/frame_bench.py run   [scene...]   # one pass, delta against the baseline
     python -I scripts/frame_bench.py check [scene...]   # 3 interleaved passes, exit 1 on a regression
     python -I scripts/frame_bench.py save  [scene...]   # 3 interleaved passes, record the baseline
+    python -I scripts/frame_bench.py measure [scene...] # one pass, print summaries as JSON (swarm perf feeder)
     options: --exe <path> (default target/release-fast), --passes N
 
 Each scene is a fixed `--benchmark*` command line (seed, generator, size,
@@ -267,7 +268,7 @@ def main(argv):
     action = args[0] if args else "run"
     names = args[1:] or list(SCENES)
     unknown = [n for n in names if n not in SCENES]
-    if action not in ("run", "check", "save") or unknown:
+    if action not in ("run", "check", "save", "measure") or unknown:
         print(__doc__ + f"\nscenes: {', '.join(SCENES)}")
         return 2
     if not exe.exists():
@@ -277,6 +278,11 @@ def main(argv):
     results = passes(exe, names, count)
     baselines = load_baselines()
     status = 0
+    if action == "measure":
+        meta = provenance(exe)
+        out = {name: summarize(runs, meta) for name, runs in results.items() if runs}
+        print("[measure-json] " + json.dumps(out, sort_keys=True))
+        return 0 if out else 1
     if action == "save":
         meta = provenance(exe)
         for name, runs in results.items():

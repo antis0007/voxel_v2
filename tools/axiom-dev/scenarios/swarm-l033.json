@@ -1,0 +1,50 @@
+{
+ "id": "swarm-l033",
+ "parity": [
+  "L033"
+ ],
+ "note": "quarry_probe shape 3 (Face bucketwheel): footprint non-empty, all cells included, finite face_budget reported.",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "shape": 3,
+   "width": 3,
+   "length": 7,
+   "target": 8,
+   "mode": 0,
+   "facing": 0,
+   "cells": [
+    [
+     0,
+     40,
+     0
+    ],
+    [
+     1,
+     40,
+     3
+    ]
+   ],
+   "expect": {
+    "shape": 3,
+    "included": {
+     "gt": 0
+    },
+    "limit": {
+     "gt": 0
+    },
+    "face_budget": {
+     "gt": 0
+    },
+    "at": {
+     "has": true
+    }
+   }
+  }
+ ]
+}

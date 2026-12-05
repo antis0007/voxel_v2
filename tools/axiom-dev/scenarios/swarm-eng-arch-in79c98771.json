@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in79c98771",
+ "parity": [
+  "ENG-ARCH-IN79C98771"
+ ],
+ "note": "Spell table revert in a solo world is accepted and live table reports built_in; spell_def id 0 is found and built_in matches. Without a world the reload step fails.",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "spells",
+   "revert": true,
+   "expect": {
+    "accepted": true,
+    "live.built_in": true,
+    "live.spell": 0
+   }
+  },
+  {
+   "op": "spell_def",
+   "id": 0,
+   "expect": {
+    "found": true,
+    "built_in": true,
+    "rows": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

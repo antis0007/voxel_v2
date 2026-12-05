@@ -1,0 +1,43 @@
+{
+ "id": "swarm-eng-arch-in0947db20",
+ "parity": [
+  "ENG-ARCH-IN0947DB20"
+ ],
+ "note": "planet_terrain_probe domino_blocks_ab:true adds same-grid off/on A/B (riser_fraction, bed variety, digest, scarp_share) for --tilted-domino-blocks. Default unchanged. A/B NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 1024,
+   "step_m": 32,
+   "domino_blocks_ab": true,
+   "expect": {
+    "domino_blocks_ab.applies": true,
+    "domino_blocks_ab.scarp_share": {
+     "ge": 0
+    },
+    "domino_blocks_ab.off.riser_fraction": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 1024,
+   "step_m": 32,
+   "domino_blocks_ab": true,
+   "expect": {
+    "domino_blocks_ab.scarp_share": {
+     "le": 1
+    }
+   }
+  }
+ ]
+}

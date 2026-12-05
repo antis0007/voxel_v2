@@ -5,7 +5,7 @@ use std::sync::Arc;
 const MACHINE: IVec3 = IVec3::new(-16,128,-16);
 fn world() -> World { World::with_seed(WorldType::Superflat, VoxelScalePreset::OneMeter, 7) }
 fn data(block: BlockId) -> Arc<world::ChunkData> {
-    Arc::new(world::ChunkData { blocks:Box::new([block;32768]), light:Box::new([0;32768]),
+    Arc::new(world::ChunkData { blocks:Box::new([block;32768]), light: Default::default(),
         torches:HashSet::new(), modified_bounds:None, structural_bounds:None })
 }
 fn image(w: &mut World, sequence:u64, ack:u64, frame:&replication::terrain::Frame,
@@ -15,6 +15,45 @@ fn image(w: &mut World, sequence:u64, ack:u64, frame:&replication::terrain::Fram
 }
 fn drain(q:&mut Queue,w:&mut World,now:Instant)->Option<replication::Applied> {
     q.drain(w,&mut Player::new(),&mut DayNightCycle::default(),&mut HashSet::new(),&mut HashSet::new(),now).unwrap()
+}
+
+#[test]
+fn torch_light_is_rebuilt_from_host_frames_for_guest_and_late_join() {
+    let (mut host, mut guest, mut late) = (world(), world(), world());
+    let coord = IVec3::new(0, 4, 0);
+    let torch = coord * engine_core::CHUNK_SIZE + IVec3::splat(7);
+    let near = torch + IVec3::X;
+    for world in [&mut host, &mut guest, &mut late] {
+        world.chunks.insert(coord, data(BlockId::Air));
+    }
+    let level = world::block_light::level_at;
+    let now = Instant::now();
+    let mut guest_mirror = Default::default();
+    let mut late_mirror = Default::default();
+    let mut cache = Default::default();
+    let mut guest_queue = Queue::default();
+    for (sequence, block) in [(1, BlockId::Torch), (2, BlockId::Air)] {
+        host.set(torch, block);
+        let frame = replication::terrain::Frame {
+            cells: vec![(torch.to_array(), block.as_u32())], chunk: None,
+        };
+        let bytes = image(&mut host, sequence, 0, &frame, &mut guest_mirror, &mut cache, now);
+        guest_queue.stage(replication::prepare(&bytes, &guest).unwrap(), now, 0).unwrap();
+        assert!(drain(&mut guest_queue, &mut guest, now).is_some());
+        assert_eq!(guest_queue.receipt(), Some(sequence));
+        guest_queue.receipt_sent();
+        let expected = if block == BlockId::Torch { (14, 13) } else { (0, 0) };
+        assert_eq!((level(&host, torch), level(&host, near)), expected);
+        assert_eq!((level(&guest, torch), level(&guest, near)), expected);
+        if sequence == 1 {
+            let bytes = image(&mut host, sequence, 0, &frame, &mut late_mirror, &mut cache, now);
+            let mut late_queue = Queue::default();
+            late_queue.stage(replication::prepare(&bytes, &late).unwrap(), now, 0).unwrap();
+            assert!(drain(&mut late_queue, &mut late, now).is_some());
+            assert_eq!((level(&late, torch), level(&late, near)), expected);
+        }
+    }
+    assert_eq!(guest.chunks[&coord].light.allocated_bytes(), 0);
 }
 #[test]
 fn fragmented_excavation_and_large_edits_publish_in_one_frame() {

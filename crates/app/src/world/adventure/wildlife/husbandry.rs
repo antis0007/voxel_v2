@@ -147,8 +147,62 @@ impl State {
     }
 }
 
-fn name(kind: u32) -> &'static str {
+pub(crate) fn name(kind: u32) -> &'static str {
     bestiary::species(kind).map_or("Animal", |s| s.name)
+}
+
+/// Soul vial use: an empty vial captures the animal under the crosshair (wild or herd),
+/// a filled one releases it as a grown herd member on `release_m`. True when the use was taken.
+pub(crate) fn vial(world: &mut World, eye_m: Vec3, forward: Vec3, release_m: Option<Vec3>, slot: usize) -> bool {
+    use crate::world::water_tools::{is_soul_vial, soul_kind, soul_payload};
+    let Some(stack) = world.inventory.hotbar.get(slot).copied().flatten() else { return false };
+    let Item::Bucket(amount) = stack.item else { return false };
+    if !is_soul_vial(amount) || stack.count != 1 {
+        return false;
+    }
+    if !world.rules.systems.enabled("automation") || world.adventure.is_dead() {
+        return true;
+    }
+    let a = &mut world.adventure;
+    let next = if let Some(kind) = soul_kind(amount) {
+        let Some(pos) = release_m else { return true };
+        if bestiary::species(kind).is_none() || a.wildlife.herd.members.len() >= MAX_HERD {
+            world.expedition.say(format!("Herd Full: {MAX_HERD}/{MAX_HERD}"));
+            return true;
+        }
+        let health = bestiary::species(kind).map_or(1.0, |s| s.health);
+        let m = Member { kind, home: pos, pos, health, yaw: 0.0,
+            born: None, cooldown_until: 0, ready_until: 0, fleece_at: 0 };
+        if a.wildlife.herd.insert(m).is_none() {
+            return true;
+        }
+        world.expedition.say(format!("{} · Released", name(kind)));
+        soul_payload(None)
+    } else {
+        // Villagers and boats are not creatures a vial can hold.
+        let Some(i) = aimed(a, eye_m, forward, |_| true)
+            .filter(|&i| !vehicle::is_villager(a.enemies[i].kind) && a.enemies[i].kind != vehicle::BOAT)
+        else { return false };
+        let kind = a.enemies[i].kind;
+        let Some(payload) = soul_payload(Some(kind)) else { return true };
+        let Some(id) = adopt(a, i) else {
+            world.expedition.say(format!("Herd Full: {MAX_HERD}/{MAX_HERD}"));
+            return true;
+        };
+        if world.travel.occupied(crate::world::travel::Ride::Mount(id)) {
+            return true;
+        }
+        a.wildlife.herd.members.remove(&id);
+        a.enemies.remove(i);
+        world.expedition.say(format!("{} · Captured", name(kind)));
+        Some(payload)
+    };
+    let Some(next) = next else { return true };
+    if let Some(Some(s)) = world.inventory.hotbar.get_mut(slot) {
+        s.item = Item::Bucket(next);
+    }
+    world.sync_from_inventory();
+    true
 }
 
 /// Feeds the grazer under the crosshair its RON food. True when the use was taken.
@@ -291,18 +345,69 @@ pub(crate) fn service(world: &mut World, feet: Vec3) {
 /// The regrowth clock is the fleece timer, so the herd sidecar keeps its
 /// layout; no species both sheds a fleece and lays.
 fn lay(world: &mut World, clock: u64) {
+    let s = world.voxel_scale.meters();
+    let lit: Vec<u8> = world.adventure.enemies.iter().map(|e| {
+        if world.rules.systems.enabled("lighting") { crate::world::block_light::level_at(world, (e.pos / s).floor().as_ivec3()).min(15) as u8 } else { 15 }
+    }).collect();
+    let wet: Vec<u32> = world.adventure.enemies.iter().map(|e| {
+        if !world.rules.systems.enabled("climate") { return 500; }
+        let c = (e.pos / s).floor().as_ivec3();
+        let mut n = 0u32;
+        for dx in -2..=2 { for dy in -1..=1 { for dz in -2..=2 {
+            if world.get(c + glam::IVec3::new(dx, dy, dz)) == crate::world::BlockId::Water { n += 1; }
+        } } }
+        (200 + n * 40).min(1000)
+    }).collect();
+    let bloom: Vec<bool> = world.adventure.enemies.iter().map(|e| {
+        if !world.rules.systems.enabled("climate") { return false; }
+        let c = (e.pos / s).floor().as_ivec3();
+        for dx in -2..=2 { for dy in -1..=1 { for dz in -2..=2 {
+            if world.get(c + glam::IVec3::new(dx, dy, dz)) == crate::world::BlockId::ManaFlower { return true; }
+        } } }
+        false
+    }).collect();
+    let climate = &world.sandbox.climate;
     let (a, inventory) = (&mut world.adventure, &mut world.inventory);
-    for e in a.enemies.iter().filter(|e| e.health > 0.0) {
+    for (ei, e) in a.enemies.iter().enumerate().filter(|(_, e)| e.health > 0.0) {
+        let light = lit.get(ei).copied().unwrap_or(15);
         let Some(product) = bestiary::species(e.kind).and_then(|s| s.lays) else { continue };
+        let temp_c = if world.rules.systems.enabled("climate") { climate.ambient_c(e.pos.floor().as_ivec3()).round() as i32 } else { 20 };
         let Some(id) = member_id(e) else { continue };
         let Some(m) = a.wildlife.herd.members.get_mut(&id) else { continue };
         if m.born.is_some() || m.fleece_at > clock { continue; }
         m.fleece_at = clock + FLEECE_TICKS;
         let roll = engine_core::hash::hash_u32(id.wrapping_mul(0x9e37_79b9) ^ (clock as u32).wrapping_mul(0x85eb_ca6b) ^ (clock >> 32) as u32);
-        let count = product.min + roll % (product.max.saturating_sub(product.min) + 1);
+        let mut count = product.min + roll % (product.max.saturating_sub(product.min) + 1);
+        count += yield_bonus(id, kind_seed(e.kind), temp_c, light, wet.get(ei).copied().unwrap_or(500), bloom.get(ei).copied().unwrap_or(false));
         if count > 0 && inventory.dropped.len() < 1024 {
             inventory.dropped.push(DroppedStack { pos: e.pos + Vec3::Y * 0.1, stack: ItemStack::new(product.item, count) });
         }
+    }
+}
+
+fn kind_seed(kind: u32) -> u64 {
+    u64::from(kind)
+}
+
+/// Shared genetics evaluator: a layer's parents are derived from its id, the child is
+/// inherited with the shared table, and a dominant "high" yield adds one product.
+fn yield_bonus(id: u32, kind: u64, temp_c: i32, light: u8, humidity: u32, flower: bool) -> u32 {
+    use engine_content::genetics::{GENETICS_RON, Pair, Table, locus_hash};
+    let Ok(table) = Table::parse(GENETICS_RON) else { return 0 };
+    let seed = u64::from(id) ^ kind << 32;
+    let n = table.traits.len();
+    let parent = |salt: u64| -> Vec<Pair> {
+        (0..n).map(|i| {
+            let h = locus_hash(seed, salt + i as u64);
+            let k = table.traits[i].alleles.len().max(1) as u64;
+            Pair((h % k) as u8, ((h >> 16) % k) as u8)
+        }).collect()
+    };
+    let child = table.inherit_all(&parent(100), &parent(200), seed, Some(&engine_content::genetics::Ambient { temp_c, humidity_per_mille: humidity, light: u32::from(light), flower }));
+    let high = table.traits.iter().position(|t| t.name == "yield");
+    match high.and_then(|i| child.get(i).and_then(|p| table.express("yield", *p))) {
+        Some(3) => 1,
+        _ => 0,
     }
 }
 
@@ -355,6 +460,11 @@ fn roll(e: &Enemy, index: usize) -> u32 {
 
 /// Drops a dead grazer's RON loot once; young drop nothing. Forgets a herd member.
 pub(in crate::world::adventure) fn fall(state: &mut State, world: &mut World, e: &Enemy) {
+    fall_looting(state, world, e, 0);
+}
+
+/// `fall` with Looting ranks: 0..=ranks extra per stack from a second seeded roll.
+pub(in crate::world::adventure) fn fall_looting(state: &mut State, world: &mut World, e: &Enemy, looting: u32) {
     super::vehicle::fell(world, e);
     if let Some(id) = member_id(e) {
         state.herd.members.remove(&id);
@@ -364,9 +474,20 @@ pub(in crate::world::adventure) fn fall(state: &mut State, world: &mut World, e:
     }
     let Some(species) = bestiary::species(e.kind) else { return };
     for (i, d) in species.drops.iter().enumerate() {
-        let count = d.min + roll(e, i) % (d.max.saturating_sub(d.min) + 1);
+        let mut count = d.min + roll(e, i) % (d.max.saturating_sub(d.min) + 1);
+        if looting > 0 && d.max > 0 {
+            count += engine_core::hash::hash_u32(roll(e, i) ^ 0x27d4_eb2f) % (looting + 1);
+        }
         if count > 0 && world.inventory.dropped.len() < 1024 {
             world.inventory.dropped.push(DroppedStack { pos: e.center(), stack: ItemStack::new(d.item, count) });
+        }
+    }
+    if let Some((item, mut count)) = bestiary::roll_table(species.pool, world.seed, roll(e, 0x70_01)) {
+        if looting > 0 {
+            count += engine_core::hash::hash_u32(roll(e, 0x70_01) ^ 0x27d4_eb2f) % (looting + 1);
+        }
+        if world.inventory.dropped.len() < 1024 {
+            world.inventory.dropped.push(DroppedStack { pos: e.center(), stack: ItemStack::new(item, count) });
         }
     }
 }

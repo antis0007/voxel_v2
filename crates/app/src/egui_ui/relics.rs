@@ -143,6 +143,35 @@ pub(super) fn expedition_goal(ui: &mut egui::Ui, view: &View) {
 pub(super) fn codex(ui: &mut egui::Ui, view: &View) {
     use crate::world::adventure::inscriptions::INSCRIPTIONS;
     expedition_goal(ui, view);
+    ui.collapsing("Pickup journal", |ui| {
+        let receipts = ui.ctx().data(|d| {
+            d.get_temp::<std::collections::BTreeMap<(u32, u32), u32>>(egui::Id::new("pickup_receipts"))
+        }).unwrap_or_default();
+        if receipts.is_empty() {
+            ui.weak("No walk-over pickups recorded.");
+        }
+        for ((kind, payload), inserted) in receipts {
+            if let Ok(item) = crate::world::inventory::Item::decode_u32(kind, payload) {
+                ui.label(format!("{} · Found ×{inserted} via walk-over pickup", item.name()));
+            }
+        }
+    });
+    let legends_seed = ui.ctx().data(|d| d.get_temp::<Option<u64>>(egui::Id::new("legends_seed"))).flatten();
+    if let Some(seed) = legends_seed {
+        ui.collapsing("Legends", |ui| {
+            let id = egui::Id::new("legends_filter");
+            let mut filter: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+            ui.text_edit_singleline(&mut filter);
+            ui.ctx().data_mut(|d| d.insert_temp(id, filter.clone()));
+            let needle = filter.to_lowercase();
+            for e in engine_content::legends::generate(seed, 3) {
+                if !needle.is_empty() && !format!("{} {}", e.era, e.text).to_lowercase().contains(&needle) {
+                    continue;
+                }
+                ui.label(format!("{} · year {} · {}", e.era, e.year, e.text));
+            }
+        });
+    }
     ui.collapsing(
         format!("Inscriptions  {} / {}", view.discoveries.count_ones(), INSCRIPTIONS.len()),
         |ui| {
@@ -250,7 +279,15 @@ pub(super) fn encounter(ctx: &egui::Context, view: &View) {
                 style::hud_frame(ui.ctx()).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let action = focus.action.strip_prefix("[F]").or_else(|| focus.action.strip_prefix("F "));
-                        if let Some(verb) = action {
+                        if let Some(verb) = focus.action.strip_prefix("[Secondary] ") {
+                            ui.label(RichText::new("[Secondary]").color(style::AMBER).strong().size(12.0));
+                            let label = if verb == "Place" {
+                                format!("{verb} {}", focus.title)
+                            } else {
+                                verb.to_owned()
+                            };
+                            ui.label(RichText::new(label).color(style::PAPER).size(12.0));
+                        } else if let Some(verb) = action {
                             let key = crate::keybinds::hint(crate::keybinds::Action::Interact);
                             ui.label(RichText::new(format!("[{key}]")).color(style::AMBER).strong().size(12.0));
                             let verb = verb.trim();

@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-inffa2714d",
+ "parity": [
+  "ENG-ARCH-INFFA2714D"
+ ],
+ "note": "Replay check adds a second straight run (repeat_equal) and a log decode-reencode byte check (log_reencoded_same); failures add to mismatches. Compiles; not run. Owner: mismatches=0, bytes, steps/s.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 1,
+   "sections": [],
+   "log": "assets/scenarios/replay/replay_check.ron",
+   "expect": {
+    "checkpoint.mismatches": 0,
+    "checkpoint.equal": true,
+    "checkpoint.repeat_equal": true,
+    "checkpoint.log_reencoded_same": true,
+    "checkpoint.steps": 600,
+    "checkpoint.checkpoint_bytes": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

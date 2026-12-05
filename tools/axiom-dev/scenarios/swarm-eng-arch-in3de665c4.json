@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in3de665c4",
+ "parity": [
+  "ENG-ARCH-IN3DE665C4"
+ ],
+ "note": "Lazy globe tile pipeline was already wired; startup op now reports globe_tile_compile {startup_ms,lazy_ms,eager_builds,lazy_hits} for --lazy-secondary-pipelines A/B. Startup ms/ready A/B NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "globe_tile_compile.lazy_hits": 0,
+    "globe_tile_compile.startup_ms": {
+     "ge": 0
+    },
+    "globe_tile_compile.lazy_ms": 0
+   }
+  }
+ ]
+}

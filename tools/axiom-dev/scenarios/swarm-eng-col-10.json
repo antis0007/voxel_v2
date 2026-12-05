@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-col-10",
+ "parity": [
+  "ENG-COL-10"
+ ],
+ "note": "Switches district_tier on via systems op and checks the reply lists it as on. District counts are not observable by any op.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "district_tier": true
+   },
+   "expect": {
+    "data.source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "data.source": "assets/systems.ron"
+   }
+  }
+ ]
+}

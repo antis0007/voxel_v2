@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inc04a00d7",
+ "parity": [
+  "ENG-ARCH-INC04A00D7"
+ ],
+ "note": "Startup report/log add longest-first schedule estimate and order slack for bootstrap pipeline batch (--parallel-pipeline-init A/B). Profiling only; cold-start ms NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "parallel_pipeline_init": false,
+    "bootstrap_longest_first_ms": {
+     "ge": 0
+    },
+    "first_frame_estimate_log_lines": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "id": "swarm-qol-19",
+ "parity": [
+  "QOL-19"
+ ],
+ "note": "crash_log op: reply has uptime_s>=0, frames>=0, profile and context fields (crash record matching the report bundle's uptime_s/frames)",
+ "steps": [
+  {
+   "op": "crash_log",
+   "expect": {
+    "uptime_s": {
+     "ge": 0
+    },
+    "frames": {
+     "ge": 0
+    },
+    "profile": {
+     "ne": ""
+    },
+    "context": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

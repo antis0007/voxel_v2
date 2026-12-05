@@ -1,0 +1,28 @@
+{
+ "id": "swarm-pk-25",
+ "parity": [
+  "PK-25"
+ ],
+ "note": "Cultivator mode 4 at ambient temperature is not stalled by the 60C gate (status is not 'Too hot to ferment'). The hot side is untested because no op sets burn.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Cultivator",
+   "set": {
+    "mode": 4,
+    "energy": 5000
+   },
+   "ticks": 60,
+   "expect": {
+    "end.status": {
+     "ne": "Too hot to ferment"
+    }
+   }
+  }
+ ]
+}

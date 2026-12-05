@@ -25,10 +25,12 @@ impl View {
         let revision = world.block_data.storage_revision;
         if self.anchor == Some(anchor) && revision == self.revision && now < self.next { return; }
         let centre = (anchor.as_vec3() + Vec3::splat(0.5)) * world.voxel_scale.meters();
-        let found = discover(world, centre, RADIUS_M, Some(anchor));
+        let (found, unavailable): (Vec<_>, Vec<_>) = candidates(world, centre, RADIUS_M, Some(anchor))
+            .into_iter().partition(|c| valid(world, c.source));
         let members: std::collections::HashSet<_> = found.iter().map(|c|c.source).collect();
         let removed: Vec<_> = self.contents.keys().copied().filter(|s|!members.contains(s)).collect();
-        let mut changed = found != self.index.containers || revision != self.revision;
+        let mut changed = found != self.index.containers || unavailable != self.index.unavailable
+            || revision != self.revision;
         for source in removed {
             if let Some((_, old)) = self.contents.remove(&source) { self.subtract(&old); changed=true; }
         }
@@ -55,7 +57,7 @@ impl View {
             }).collect();
             stock.sort_by_key(|s|sorting::sort_key(s.item));
             let free_slots=self.contents.values().map(|(s,_)|s.iter().filter(|s|s.is_none()).count()).sum();
-            self.index=Arc::new(Index{containers:found.clone(),stock,free_slots});
+            self.index=Arc::new(Index{containers:found.clone(),unavailable,stock,free_slots});
             self.freed=consolidate_preview(world,&found);
             self.rebuilds+=1;
         }

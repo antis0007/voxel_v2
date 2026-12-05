@@ -30,6 +30,7 @@ struct Result {
     label: &'static str,
     regional_air: [f32; 2],
     cosmos: f32,
+    sacred: bool,
     started: std::time::Instant,
 }
 
@@ -74,9 +75,14 @@ impl Probe {
         }
         let mut around = result.terrain.with_flow(|p| world.water_velocity(p).length());
         around.altitude_m = eye_m.y - cfg.water_level() as f32 * meters;
-        Some(Reading { position: result.eye.as_vec3() * meters,
-            place: crate::world::ambience::place(&cfg, result.biomes, &around), around, voice: result.fauna,
-            ground_m: result.ground_m, label: result.label, regional_air: result.regional_air, cosmos: result.cosmos })
+        let position = (result.eye.as_vec3() + Vec3::splat(0.5)) * meters;
+        let burial = crate::world::ambience::burial(&around, result.ground_m - position.y);
+        let place = crate::world::ambience::place(&cfg, result.biomes, &around, burial, result.sacred, result.cosmos);
+        let label = if cfg.world_type.realm().is_some_and(|kind| kind.has_sky()) { place.name } else { result.label };
+        Some(Reading { position, burial,
+            place, around, voice: result.fauna,
+            ground_m: result.ground_m, label, regional_air: result.regional_air, cosmos: result.cosmos,
+            sacred: result.sacred })
     }
 }
 
@@ -90,17 +96,28 @@ fn sample(world: &WorldSnapshot, eye: IVec3, started: std::time::Instant) -> Res
     trace.mark("soundscape-worker-voxels");
     let reach = (fauna::BLEND_REACH_M / meters).round() as i32;
     let biomes = [(0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)]
-        .map(|(dx, dz)| crate::world::landscape::sample(&cfg, eye.x + dx, eye.z + dz).biome);
+        .map(|(dx, dz)| {
+            let (x, z) = (eye.x + dx, eye.z + dz);
+            engine_worldgen::pocket_biome(&cfg, cfg.world_x(x), cfg.world_z(z))
+                .unwrap_or_else(|| crate::world::landscape::sample(&cfg, x, z).biome)
+        });
     let names = biomes.map(|b| format!("{b:?}"));
     let fauna = fauna::blended([&names[0], &names[1], &names[2], &names[3], &names[4]]);
     trace.mark("soundscape-worker-biomes");
     // Labels, cave grading and regional air used to repeat these cold queries
     // on the UI/render thread. Share the same bounded, position-checked sample
     // as ambience rather than generating remote terrain during an orbital pass.
-    let point_m = eye.as_vec3() * meters;
+    let point_m = (eye.as_vec3() + Vec3::splat(0.5)) * meters;
     let ground_m = crate::world::terrain_height(&cfg, eye.x, eye.z) as f32 * meters;
     let weights = crate::world::biome_weights(&cfg, eye.x, eye.z);
-    let cosmos = crate::world::cosmos_at(&cfg, point_m);
+    let (cosmos, sacred) = if crate::world::ambience::uses_surface_mana(cfg.world_type)
+        && point_m.y < ground_m - 2.0
+    {
+        (crate::world::cosmos_at(&cfg, point_m),
+            crate::world::dungeon::shrine_at(&cfg, point_m) || crate::world::sites::sacred_at(&cfg, point_m))
+    } else {
+        (0.0, false)
+    };
     let label = engine_worldgen::civilization::location(&cfg, eye.as_vec3())
         .or_else(|| crate::world::sites::location(&cfg, eye.as_vec3()))
         .unwrap_or_else(|| {
@@ -110,5 +127,5 @@ fn sample(world: &WorldSnapshot, eye: IVec3, started: std::time::Instant) -> Res
         });
     trace.mark("soundscape-worker-presentation");
     Result { root: world.regions.root.clone(), config: cfg, eye, terrain, fauna, biomes, started,
-        ground_m, label, regional_air: [weights.desert, weights.snow], cosmos }
+        ground_m, label, regional_air: [weights.desert, weights.snow], cosmos, sacred }
 }

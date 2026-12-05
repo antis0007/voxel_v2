@@ -17,6 +17,8 @@ pub mod presets;
 pub mod registry;
 pub mod route;
 pub mod runtime;
+pub mod signal;
+pub mod vm;
 
 #[cfg(test)]
 mod tests;

@@ -9,7 +9,8 @@ fn gpu_far_shadow_gpu_ownership_and_invalidation() {
         label: Some("shadow ownership contract"),
         source: wgpu::ShaderSource::Wgsl(crate::shader_sources::SHADOW_SHADER.into()),
     });
-    let mut renderer = ShadowRenderer::new(&device, &shader, None);
+    let atlas = crate::render::foliage_atlas::Atlas::new(&device, &queue);
+    let mut renderer = ShadowRenderer::new(&device, &shader, &atlas, None);
     let matrix = glam::camera::rh::proj::directx::orthographic(-16.0, 16.0, -16.0, 16.0, 0.1, 40.0)
         * glam::camera::rh::view::look_to_mat4(Vec3::new(16.0, 20.0, 16.0), -Vec3::Y, Vec3::Z);
     let mut vertices = [
@@ -116,6 +117,7 @@ fn gpu_far_shadow_gpu_ownership_and_invalidation() {
                 wind: [0.0; 2],
                 resident_coverage: coverage,
                 render_origin: origin.voxel.extend(0).to_array(),
+                chart: [0.0; 4],
             }),
         );
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -370,6 +372,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                     wind: [0.0; 2],
                     resident_coverage: map,
                     render_origin: [0; 4],
+                    chart: [0.0; 4],
                 }),
             );
             queue.write_buffer(&point_buffer, 0, bytemuck::cast_slice(&points));

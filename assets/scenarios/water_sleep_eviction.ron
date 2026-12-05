@@ -1,0 +1,19 @@
+// Sleep stamp eviction at a small cap: two water drops in separate chunks settle,
+// and with room for one stamp the second sleep drops the oldest. Report-only counts;
+// the water itself is unchanged by stamps.
+Scenario(
+    name: "water_sleep_eviction",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        SleepStamps(on: true, cap: Some(1)),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (40, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Slept(min_slept: 2, min_woken: 0, min_evicted: 1)),
+        Expect(Finite),
+    ],
+)

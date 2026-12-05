@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in5d0ddbb8",
+ "parity": [
+  "ENG-ARCH-IN5D0DDBB8"
+ ],
+ "note": "reload_shaders now checks the 4 restart-only passes (far_voxels/clouds/atmosphere/indirect_cull) via dev_check_modules and returns rebuild_check without blocking swap. reload_ms vs restart NOT measure",
+ "steps": [
+  {
+   "op": "reload_shaders",
+   "expect": {
+    "rebuild_required": {
+     "has": "far_voxels"
+    },
+    "validated_only": {
+     "has": "shadow"
+    },
+    "swaps": {
+     "has": "post"
+    }
+   }
+  }
+ ]
+}

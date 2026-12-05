@@ -5,7 +5,11 @@ use crate::world::{BlockId, CHUNK_SIZE};
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock, Weak};
 use super::streaming::ResidentChunk;
+use engine_core::fast_hash::FastMap;
 use wgpu::util::DeviceExt;
+
+mod far;
+mod optical;
 
 /// Largest edge of the camera window, in voxels. The buffer is sized for it;
 /// world_shader.wgsl `placed_torch_extinguished` uses the same word count.
@@ -29,11 +33,23 @@ const STEPS: i32 = 160;
 /// scales take the large window: 24 m either side at 0.25 m. Its origin moves
 /// in 8-voxel steps so walking does not upload 860 KiB per voxel crossed.
 fn window(scale: f32) -> (i32, i32) {
-    if scale < 0.75 { (MAX_DIM, 8) } else { (96, 1) }
+    // Align both origins to the coarse shadow grid before crossing into a
+    // sparse page, whose 4-voxel cells are anchored to the world grid.
+    if scale < 0.75 { (MAX_DIM, 8) } else { (96, COARSE) }
 }
 
 fn word_count(dim: i32) -> usize {
     (dim as usize).pow(3) / 32
+}
+
+// One 32-bit row per (y,z): 4 KiB per chunk, independent of voxel data.
+// Only chunks intersecting the fixed camera window are retained.
+struct ShadowSource {
+    source: Weak<ResidentChunk>,
+    // Regeneration can replace a CPU allocation without replacing the mesh.
+    // Keep that mesh identity too, so another source eviction stays harmless.
+    mesh_source: Weak<ResidentChunk>,
+    words: Box<[u32]>,
 }
 
 pub struct State {
@@ -42,16 +58,18 @@ pub struct State {
     coarse: Box<[u32; COARSE_WORDS]>,
     origin: IVec3,
     dim: i32,
-    sources: Vec<(IVec3, Weak<ResidentChunk>)>,
+    sources: FastMap<IVec3, ShadowSource>,
     ready: bool,
     extinguished: Vec<[i32; 3]>,
+    far: far::Pages,
+    optical: optical::State,
 }
 
 impl State {
     pub fn new(device: &wgpu::Device) -> Self {
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("torch blockage"),
-            contents: &vec![0u8; EXTINGUISHED_OFFSET + 4 + EXTINGUISHED_CAPACITY * 12],
+            contents: &vec![0u8; far::BUFFER_SIZE + optical::BYTES],
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         Self {
@@ -60,9 +78,11 @@ impl State {
             coarse: Box::new([0; COARSE_WORDS]),
             origin: IVec3::ZERO,
             dim: 96,
-            sources: Vec::new(),
+            sources: FastMap::default(),
             ready: false,
             extinguished: Vec::new(),
+            far: far::Pages::default(),
+            optical: optical::State::default(),
         }
     }
 
@@ -85,24 +105,41 @@ impl State {
     /// a replaced chunk rewrites only its own cells: at 0.25 m the window holds
     /// some 340 chunks, and filling all of it for each one that changed was a
     /// visible hitch.
-    pub fn upload(&mut self, queue: &wgpu::Queue, cache: &super::ChunkCache, eye: Vec3, scale: f32) {
+    pub fn upload(&mut self, queue: &wgpu::Queue, cache: &super::ChunkCache, eye: Vec3, scale: f32, lights: &[super::TorchLight]) {
+        self.optical.upload(queue, &self.buffer, cache, eye);
         let (dim, snap) = window(scale);
         let origin = (eye.floor().as_ivec3() - IVec3::splat(dim / 2)).div_euclid(IVec3::splat(snap)) * snap;
         let max = origin + IVec3::splat(dim);
+        self.far.update(queue, &self.buffer, cache, lights, origin, max, scale);
         if dim != self.dim {
             self.dim = dim;
             self.ready = false;
         }
         let used = word_count(dim);
-        // Only local CPU source identity matters. A distant mesh upload
-        // cannot change any of the bits used by these torch rays.
-        let mut current = cache_sources(cache, origin, max);
-        let same_sources = self.sources.iter().all(|(coord, source)| {
-            current.next().is_some_and(|(next, resident)| {
-                *coord == next && Weak::ptr_eq(source, &Arc::downgrade(resident))
-            })
-        }) && current.next().is_none();
-        if self.ready && self.origin == origin && same_sources {
+        let mut removed = Vec::new();
+        self.sources.retain(|&coord, snapshot| {
+            let base = coord * CHUNK_SIZE;
+            let overlaps = base.cmplt(max).all() && (base + IVec3::splat(CHUNK_SIZE)).cmpgt(origin).all();
+            let keep = overlaps && (cache.cpu_chunks.contains_key(&coord)
+                || cache.retains_shadow_source(coord, &snapshot.source)
+                || cache.retains_shadow_source(coord, &snapshot.mesh_source));
+            if !keep { removed.push(coord); }
+            keep
+        });
+        let mut changed = Vec::new();
+        for (coord, resident) in cache_sources(cache, origin, max) {
+            if self.sources.get(&coord).is_some_and(|old| old.source.as_ptr() == Arc::as_ptr(resident)) {
+                continue;
+            }
+            let base = coord * CHUNK_SIZE;
+            let mut words = vec![0; (CHUNK_SIZE as usize).pow(3) / 32].into_boxed_slice();
+            resident.with_dense(|chunk| stamp(&mut words, CHUNK_SIZE, base, coord, chunk, opaque_lut(), base, base + IVec3::splat(CHUNK_SIZE)));
+            self.sources.insert(coord, ShadowSource {
+                source: Arc::downgrade(resident), mesh_source: cache.shadow_mesh_source(coord), words,
+            });
+            changed.push(coord);
+        }
+        if self.ready && self.origin == origin && changed.is_empty() && removed.is_empty() {
             return;
         }
         let delta = origin - self.origin;
@@ -110,35 +147,22 @@ impl State {
             let words = &mut self.words[..used];
             if delta != IVec3::ZERO {
                 shift_bits(words, dim, delta);
-                refill_slabs(words, dim, self.origin, origin, cache);
+                refill_slabs(words, dim, self.origin, origin, &self.sources);
             }
-            // The held `Weak` keeps each old allocation alive, so an equal
-            // pointer is the same chunk and not a reused address.
-            let old: engine_core::fast_hash::FastMap<IVec3, *const ResidentChunk> =
-                self.sources.iter().map(|(coord, source)| (*coord, source.as_ptr())).collect();
-            let lut = opaque_lut();
             let mut dirty: Option<(usize, usize)> = None;
             let mut touch = |range: Option<(usize, usize)>| {
                 if let Some((lo, hi)) = range {
                     dirty = Some(dirty.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
                 }
             };
-            for (coord, resident) in cache_sources(cache, origin, max) {
-                if old.get(&coord) == Some(&Arc::as_ptr(resident)) {
-                    continue;
-                }
+            for coord in changed {
                 touch(clear_chunk(words, dim, origin, coord));
-                stamp(words, dim, origin, coord, resident, lut, origin, max);
+                stamp_shadow(words, dim, origin, coord, &self.sources[&coord], origin, max);
             }
-            for (coord, _) in &self.sources {
-                if cache.cpu_chunks.get(coord).is_none() {
-                    touch(clear_chunk(words, dim, origin, *coord));
-                }
+            for coord in removed {
+                touch(clear_chunk(words, dim, origin, coord));
             }
             self.origin = origin;
-            self.sources.clear();
-            self.sources.extend(cache_sources(cache, origin, max)
-                .map(|(coord, resident)| (coord, Arc::downgrade(resident))));
             if delta != IVec3::ZERO {
                 self.write(queue);
             } else if let Some((lo, hi)) = dirty {
@@ -148,11 +172,8 @@ impl State {
             return;
         }
         self.words[..used].fill(0);
-        fill_cache(&mut self.words[..used], dim, origin, cache, origin, max);
+        fill_cache(&mut self.words[..used], dim, origin, &self.sources, origin, max);
         self.origin = origin;
-        self.sources.clear();
-        self.sources.extend(cache_sources(cache, origin, max)
-            .map(|(coord, resident)| (coord, Arc::downgrade(resident))));
         self.ready = true;
         self.write(queue);
     }
@@ -224,13 +245,34 @@ fn fill_cache(
     words: &mut [u32],
     dim: i32,
     origin: IVec3,
-    cache: &super::ChunkCache,
+    sources: &FastMap<IVec3, ShadowSource>,
     min: IVec3,
     max: IVec3,
 ) {
-    let lut = opaque_lut();
-    for (coord, resident) in cache_sources(cache, min, max) {
-        stamp(words, dim, origin, coord, resident, lut, min, max);
+    for (&coord, source) in sources {
+        stamp_shadow(words, dim, origin, coord, source, min, max);
+    }
+}
+
+fn stamp_shadow(words: &mut [u32], window: i32, origin: IVec3, coord: IVec3,
+    source: &ShadowSource, min: IVec3, max: IVec3) {
+    let base = coord * CHUNK_SIZE;
+    let lo = min.max(origin).max(base);
+    let hi = max.min(origin + IVec3::splat(window)).min(base + IVec3::splat(CHUNK_SIZE));
+    if lo.cmpge(hi).any() { return; }
+    let dim = window as usize;
+    let width = (hi.x - lo.x) as usize;
+    let dx = (lo.x - origin.x) as usize;
+    let shift = dx & 31;
+    let clip = if width == 32 { u32::MAX } else { (1u32 << width) - 1 };
+    for y in lo.y..hi.y {
+        for z in lo.z..hi.z {
+            let row = ((y - base.y) * CHUNK_SIZE + z - base.z) as usize;
+            let mask = (source.words[row] >> (lo.x - base.x)) & clip;
+            let word = (dx + dim * ((z - origin.z) as usize + dim * (y - origin.y) as usize)) >> 5;
+            words[word] |= mask << shift;
+            if shift + width > 32 { words[word + 1] |= mask >> (32 - shift); }
+        }
     }
 }
 
@@ -484,7 +526,7 @@ fn shift_y(words: &mut [u32], dim: i32, delta_y: i32) {
     }
 }
 
-fn refill_slabs(words: &mut [u32], dim: i32, old: IVec3, new: IVec3, cache: &super::ChunkCache) {
+fn refill_slabs(words: &mut [u32], dim: i32, old: IVec3, new: IVec3, cache: &FastMap<IVec3, ShadowSource>) {
     let d = new - old;
     let hi = new + IVec3::splat(dim);
     if d.x > 0 {

@@ -9,8 +9,10 @@ const STEP: f32 = 960.0 / HEIGHT as f32;
 static SPRITES: LazyLock<Vec<Sprite>> = LazyLock::new(|| {
     // The source sheet is kept under assets/source/wand_ecosystem. Only the
     // three sampled, alpha-thresholded sprites are needed by the executable.
-    let image = image::load_from_memory(include_bytes!("../../../../../assets/runtime/viewmodels/reference-cutouts.png"))
-        .expect("embedded reference cutouts").into_rgba8();
+    let image = match image::load_from_memory(include_bytes!("../../../../../assets/runtime/viewmodels/reference-cutouts.png")) {
+        Ok(image) => image.into_rgba8(),
+        Err(err) => { eprintln!("reference cutouts failed to decode: {err}"); return Vec::new(); }
+    };
     let stride = image.width() as usize * 4;
     [(0,780.0,48),(48,744.0,88),(136,710.0,72)].into_iter().enumerate().map(|(index,(offset,anchor,width))| {
         let grip=(anchor-20.0)/STEP;
@@ -45,13 +47,14 @@ static SPRITES: LazyLock<Vec<Sprite>> = LazyLock::new(|| {
     }).collect()
 });
 
-pub(crate) fn icon(index:usize)->([usize;2],Vec<u8>){let s=&SPRITES[index];([s.width,HEIGHT],s.rgba.clone())}
-pub(crate) fn midpoint(index:usize)->f32 {(SPRITES[index].grip-HEIGHT as f32*0.5)*0.004}
+pub(crate) fn icon(index:usize)->([usize;2],Vec<u8>){match SPRITES.get(index){Some(s)=>([s.width,HEIGHT],s.rgba.clone()),None=>([1,HEIGHT],vec![0;HEIGHT*4])}}
+pub(crate) fn midpoint(index:usize)->f32 {SPRITES.get(index).map_or(0.0,|s|(s.grip-HEIGHT as f32*0.5)*0.004)}
 pub(crate) fn muzzle(index:usize)->Vec3 {if index==1{Vec3::new(0.085,0.266,0.0)}else{Vec3::new(0.0,0.36,0.0)}}
 pub(crate) fn draw(m:&mut Model,frame:Mat4,index:usize,kind:f32){
+    let Some(sprite)=SPRITES.get(index) else {return};
     let transform=Mat4::from_scale(Vec3::splat(1.0/m.scale))*frame;
     let normal=frame.inverse().transpose();
-    m.vertices.extend(SPRITES[index].vertices.iter().map(|v|{let mut out=*v;
+    m.vertices.extend(sprite.vertices.iter().map(|v|{let mut out=*v;
         out.pos=transform.transform_point3(Vec3::from_array(v.pos)).to_array();
         out.normal=normal.transform_vector3(Vec3::from_array(v.normal)).normalize_or_zero().to_array();out.surface[2]=kind;out
     }));

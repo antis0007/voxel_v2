@@ -1,0 +1,30 @@
+{
+ "id": "swarm-a14-021",
+ "parity": [
+  "A14-021"
+ ],
+ "note": "Places a Quarry via quarry_probe live and checks live.mode and live.target round-trip. The 512-cell cap and 'Deposit depleted' status are not asserted: no reply field exposes them.",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Quarry",
+   "shape": 0,
+   "width": 3,
+   "length": 3,
+   "target": 0,
+   "mode": 0,
+   "facing": 0,
+   "live": true,
+   "ticks": 120,
+   "expect": {
+    "live.mode": 0,
+    "live.target": 0
+   }
+  }
+ ]
+}

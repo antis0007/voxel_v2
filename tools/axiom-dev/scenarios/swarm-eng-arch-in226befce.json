@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in226befce",
+ "parity": [
+  "ENG-ARCH-IN226BEFCE"
+ ],
+ "note": "Opt-in --tilted-duplex-horses: 260m dip-spaced imbricate horses, seeded throw, strike-modulated, centred, cap 40m in tilted::fold; planet_terrain_probe duplex_horses_ab A/B. Unmeasured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "duplex_horses_ab": true,
+   "expect": {
+    "duplex_horses_ab.applies": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+// Radio panel hint: one plain sentence per level saying what raises the level next.
+// `enabled: false` keeps the panel unchanged. An empty line shows nothing.
+(
+    enabled: false,
+    steps: [
+        (level: 0, line: "Build a receiver to reach level 1."),
+        (level: 1, line: "Listen to a public beacon, then upgrade to reach level 2."),
+        (level: 2, line: "Complete a handshake, then upgrade to reach level 3."),
+        (level: 3, line: "Build a dish to reach level 4."),
+        (level: 4, line: "Track the relay near the dish, then upgrade to reach level 5."),
+        (level: 5, line: ""),
+    ],
+)

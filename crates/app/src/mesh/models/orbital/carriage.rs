@@ -195,7 +195,7 @@ fn detailed_local(class: Class, signal: [f32; 3]) -> (Model, [Range<usize>; 2], 
     strut(mesh,joint,joint+Vec3::Y*w*0.16,w*0.025,metal);
     part(mesh,joint+Vec3::Y*w*0.10,Vec3::new(w*0.14,w*0.035,w*0.14),Quat::IDENTITY,shell,0.0);
     let collar = collar..mesh.mark();
-    (local, wings.try_into().unwrap(), collar)
+    (local, wings.try_into().unwrap_or_else(|_| [0..0, 0..0]), collar)
 }
 
 /// The distant outline uses the same local-frame and rigid-placement path.
@@ -223,7 +223,7 @@ fn massing_local(class: Class, signal: [f32; 3]) -> (Model, [Range<usize>; 2], R
     let collar=mesh.mark();
     strut(mesh,joint,joint+Vec3::Y*w*0.16,w*0.025,super::palette::STEEL);
     let collar = collar..mesh.mark();
-    (local, wings.try_into().unwrap(), collar)
+    (local, wings.try_into().unwrap_or_else(|_| [0..0, 0..0]), collar)
 }
 
 #[cfg(test)]
@@ -312,8 +312,7 @@ mod tests {
                             let (placed, placement_count, pool) = posed::with_frame(|placements, pool, _| {
                                 let vertices: Vec<Vertex3> = placements.iter().flat_map(|placement| {
                                     pool[placement.first as usize..(placement.first + placement.count) as usize]
-                                        .iter().map(move |v| posed::pose(v, placement.rotation,
-                                            placement.translation, placement.scale))
+                                        .iter().map(move |v| posed::pose(v, placement))
                                 }).collect();
                                 (vertices, placements.len(), pool.len())
                             });

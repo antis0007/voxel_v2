@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in6514a8b9",
+ "parity": [
+  "ENG-ARCH-IN6514A8B9"
+ ],
+ "note": "digest_probe replies with terrain hash, order_independent true, flag_enabled false headless (digest flag off, so published static unused).",
+ "steps": [
+  {
+   "op": "digest_probe",
+   "expect": {
+    "order_independent": true,
+    "flag_enabled": false
+   }
+  }
+ ]
+}

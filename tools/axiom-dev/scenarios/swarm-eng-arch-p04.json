@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-p04",
+ "parity": [
+  "ENG-ARCH-P04"
+ ],
+ "note": "Turns stream_shared_deadline on via systems op; an unknown id would error, so success proves it is registered. Hitch timing needs a render bench and is not covered.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "stream_shared_deadline": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

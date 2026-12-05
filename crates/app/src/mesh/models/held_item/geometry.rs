@@ -25,37 +25,53 @@ impl Out<'_> {
         }
     }
 
-    /// One flame facet. `surface.w` is `-2 - lift`, the same packing as a placed torch.
-    fn flame_quad(&mut self, corners: [Vec3; 4], colors: [[f32; 3]; 4], lifts: [f32; 4], normal: Vec3) {
-        let geometric = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
-        let normal = if normal.length_squared() > 0.5 { normal } else { geometric }.normalize_or_zero();
-        if normal.length_squared() < 0.5 {
-            return;
+    fn torch_effects(&mut self) {
+        use crate::mesh::torch_flame;
+
+        let origin = Vec3::Y * TORCH_FLAME;
+        let scale = HELD_TORCH_SCALE;
+        let wick = torch_flame::wick();
+        for (quads, color, is_wick) in [
+            (wick.as_slice(), [1.0, 0.44, 0.16], true),
+            (torch_flame::QUADS.as_slice(), [1.0, 0.64, 0.26], false),
+        ] {
+            for quad in quads {
+                let normal = self.rotation * (quad[1] - quad[0]).cross(quad[2] - quad[0]).normalize();
+                for i in [0, 1, 2, 0, 2, 3] {
+                    let pos = self.centre + self.rotation * (origin + quad[i] * scale);
+                    let [x, z, tag] = torch_flame::fuel_surface(quad[i], is_wick);
+                    self.m.vertices.push(Vertex3 {
+                        pos: (pos / self.m.scale).to_array(),
+                        color,
+                        normal: normal.to_array(),
+                        surface: [x, z, KIND, tag],
+                        ao_strength: 1.0,
+                    });
+                }
+            }
         }
-        let surface = [0.48, 0.42, KIND, -2.0];
-        let world = corners.map(|c| (self.centre + self.rotation * c) / self.m.scale);
-        let n = self.rotation * normal;
-        let order = if (world[1] - world[0]).cross(world[2] - world[0]).dot(n) > 0.0 { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
-        for i in order {
-            let mut surface = surface;
-            surface[0] = corners[i].x;
-            surface[1] = corners[i].y;
-            surface[3] = -2.0 - lifts[i].clamp(0.0, 1.0);
-            self.m.vertices.push(Vertex3 { pos: world[i].to_array(), color: colors[i], normal: n.to_array(), surface, ao_strength: 1.0 });
+
+        for (spark, seed) in [0.08_f32, 0.24, 0.41, 0.58, 0.76, 0.93].into_iter().enumerate() {
+            let angle = spark as f32 * std::f32::consts::TAU / 6.0;
+            let offset = Vec3::new(angle.cos() * 0.066, 0.015, angle.sin() * 0.066);
+            let center = self.centre + self.rotation * (origin + offset * scale);
+            for kind in 0..2 {
+                let quad = torch_flame::spark_quad(kind);
+                let normal = (quad[1] - quad[0]).cross(quad[2] - quad[0]).normalize();
+                for i in [0, 1, 2, 0, 2, 3] {
+                    self.m.vertices.push(Vertex3 {
+                        pos: (center / self.m.scale).to_array(),
+                        color: torch_flame::SPARK_COLOR,
+                        normal: normal.to_array(),
+                        surface: [seed, scale, KIND, -4.0],
+                        ao_strength: (kind * 4 + i + 1) as f32 / 8.0,
+                    });
+                }
+            }
         }
     }
 
-    /// Closed box on the torch axis from `y0` to `y1`, `half` wide; `w` is the torch surface word.
-    fn torch_box(&mut self, y0: f32, y1: f32, half: f32, color: [f32; 3], w: f32) {
-        let surface = [0.48, 0.42, KIND, w];
-        let p = |x: f32, y: f32, z: f32| Vec3::new(x * half, y, z * half);
-        self.face([p(-1.0, y0, 1.0), p(1.0, y0, 1.0), p(1.0, y1, 1.0), p(-1.0, y1, 1.0)], Vec3::Z, color, surface);
-        self.face([p(-1.0, y0, -1.0), p(1.0, y0, -1.0), p(1.0, y1, -1.0), p(-1.0, y1, -1.0)], Vec3::NEG_Z, color, surface);
-        self.face([p(1.0, y0, -1.0), p(1.0, y0, 1.0), p(1.0, y1, 1.0), p(1.0, y1, -1.0)], Vec3::X, color, surface);
-        self.face([p(-1.0, y0, -1.0), p(-1.0, y0, 1.0), p(-1.0, y1, 1.0), p(-1.0, y1, -1.0)], Vec3::NEG_X, color, surface);
-        self.face([p(-1.0, y1, -1.0), p(1.0, y1, -1.0), p(1.0, y1, 1.0), p(-1.0, y1, 1.0)], Vec3::Y, color, surface);
-        self.face([p(-1.0, y0, -1.0), p(1.0, y0, -1.0), p(1.0, y0, 1.0), p(-1.0, y0, 1.0)], Vec3::NEG_Y, color, surface);
-    }
+
 }
 
 pub(super) fn torch_y(world_y: f32) -> f32 {
@@ -63,84 +79,15 @@ pub(super) fn torch_y(world_y: f32) -> f32 {
 }
 
 /// The standing torch from `append_torch_mesh`, scaled into the fist.
-/// The flame is the same six-sided taper and side tongue, capped so the shell stays closed.
-pub(super) fn torch(out: &mut Out, lit: bool) {
-    use crate::mesh::prop_palette::{IRON, LEATHER, OAK};
-    let s = HELD_TORCH_SCALE;
-    out.torch_box(torch_y(0.06), torch_y(0.72), 0.045 * s, OAK, 0.0);
-    for grip in [0.31_f32, 0.37, 0.43] {
-        out.torch_box(torch_y(grip) - 0.022 * s, torch_y(grip) + 0.022 * s, 0.051 * s, LEATHER, 0.1);
+/// Held and placed torches share the same closed, asymmetric flame tongues.
+pub(super) fn torch(out: &mut Out, lit: bool, tier:u8) {
+    for face in crate::mesh::torch_flame::body(tier).iter() {
+        let corners=face.corners.map(|p| Vec3::new(p.x*HELD_TORCH_SCALE,torch_y(p.y),p.z*HELD_TORCH_SCALE));
+        let normal=(corners[1]-corners[0]).cross(corners[2]-corners[0]).normalize_or_zero();
+        out.face(corners,normal,face.color,[0.48,0.42,KIND,if face.metal {0.27} else {0.25}]);
     }
-    for collar in [0.53_f32, 0.65] {
-        out.torch_box(torch_y(collar) - 0.018 * s, torch_y(collar) + 0.018 * s, 0.061 * s, IRON, 0.4);
-    }
-    let (fuel, detail) = if lit { ([1.00, 0.44, 0.16], -1.0) } else { ([0.12, 0.09, 0.07], 0.0) };
-    out.torch_box(torch_y(0.67), torch_y(0.80), 0.065 * s, fuel, detail);
-    if lit { held_flame(out, TORCH_FLAME); }
-}
-
-pub(super) fn held_flame(out: &mut Out, center: f32) {
-    let s = HELD_TORCH_SCALE;
-    let rings = [(-0.08_f32, 0.045, 0.0), (0.01, 0.10, 0.0), (0.13, 0.055, 0.018), (0.27, 0.003, 0.045)];
-    let colors = [[1.0, 0.88, 0.47], [1.0, 0.64, 0.26], [1.0, 0.42, 0.09], [1.0, 0.29, 0.055]];
-    let span = rings[3].0 - rings[0].0;
-    let lift = |h: f32| ((h - rings[0].0) / span).clamp(0.0, 1.0);
-    let at = |ring: usize, side: usize| {
-        let (h, r, bend) = rings[ring];
-        let angle = side as f32 * std::f32::consts::TAU / 6.0;
-        Vec3::new((angle.cos() * r + bend) * s, center + h * s, angle.sin() * r * s)
-    };
-    let rim = |ring: usize| -> [Vec3; 6] { std::array::from_fn(|side| at(ring, side)) };
-    flame_cap(out, rim(0), colors[0], lift(rings[0].0), false);
-    for band in 0..3 {
-        for side in 0..6 {
-            let next = (side + 1) % 6;
-            let h0 = rings[band].0;
-            let h1 = rings[band + 1].0;
-            out.flame_quad(
-                [at(band, side), at(band + 1, side), at(band + 1, next), at(band, next)],
-                [colors[band], colors[band + 1], colors[band + 1], colors[band]],
-                [lift(h0), lift(h1), lift(h1), lift(h0)],
-                Vec3::ZERO,
-            );
-        }
-    }
-    flame_cap(out, rim(3), colors[3], lift(rings[3].0), true);
-    let place = |x: f32, y: f32, z: f32| Vec3::new(x * s, center + y * s, z * s);
-    let stations = [place(-0.065, 0.025, 0.0), place(-0.105, 0.12, 0.0), place(-0.08, 0.225, 0.015)];
-    let radii = [0.025_f32, 0.035, 0.002];
-    let tongue = [1.0, 0.42, 0.09];
-    let ring = |index: usize, side: usize| {
-        let angle = side as f32 * std::f32::consts::FRAC_PI_2;
-        stations[index] + Vec3::new(angle.cos(), 0.0, angle.sin()) * radii[index] * s
-    };
-    let tongue_rim = |index: usize| -> [Vec3; 4] { std::array::from_fn(|side| ring(index, side)) };
-    flame_cap(out, tongue_rim(0), tongue, lift(0.025), false);
-    for band in 0..2 {
-        let h0 = [0.025_f32, 0.12][band];
-        let h1 = [0.12_f32, 0.225][band];
-        for side in 0..4 {
-            let next = (side + 1) % 4;
-            out.flame_quad(
-                [ring(band, side), ring(band + 1, side), ring(band + 1, next), ring(band, next)],
-                [tongue; 4],
-                [lift(h0), lift(h1), lift(h1), lift(h0)],
-                Vec3::ZERO,
-            );
-        }
-    }
-    flame_cap(out, tongue_rim(2), tongue, lift(0.225), true);
-}
-
-pub(super) fn flame_cap<const N: usize>(out: &mut Out, rim: [Vec3; N], color: [f32; 3], lift: f32, tip: bool) {
-    let center = rim.into_iter().sum::<Vec3>() / N as f32;
-    // The ring walks from +X toward +Z, so a fan cross points down.
-    // Base quads run that rim backwards; the tip runs with it. The cap normal
-    // is chosen so the shared edge is traversed the other way.
-    let normal = if tip { Vec3::Y } else { Vec3::NEG_Y };
-    for i in 0..N {
-        let (a, b) = (rim[i], rim[(i + 1) % N]);
-        out.flame_quad([center, a, b, b], [color; 4], [lift; 4], normal);
+    if lit {
+        out.torch_effects();
     }
 }
 

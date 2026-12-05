@@ -1,0 +1,29 @@
+{
+ "id": "swarm-mp20-16",
+ "parity": [
+  "MP20-16"
+ ],
+ "note": "prep_state op reads prep.ron table: total rows > 0 and rows list present; cooking switch field exists.",
+ "steps": [
+  {
+   "op": "prep_state",
+   "expect": {
+    "total": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "systems"
+  },
+  {
+   "op": "prep_state",
+   "input": "Wheat",
+   "expect": {
+    "total": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

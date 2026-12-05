@@ -4,7 +4,7 @@ mod collar_contract;
 mod quality;
 pub(crate) mod collar;
 pub(crate) mod collar_set;
-mod batches;
+pub(crate) mod batches;
 pub mod clip;
 mod edits;
 mod pages;
@@ -16,6 +16,8 @@ mod refinement;
 mod water;
 mod fine;
 mod columns;
+#[allow(dead_code)]
+mod landmark;
 pub(super) mod parallel;
 pub(crate) mod detail;
 use crate::mesh::{ChunkMesh, Vertex3};
@@ -35,6 +37,20 @@ pub const FAR_PLANE: f32 = 24576.0;
 /// Smallest distant range the settings offer. Below the ordinary view radius
 /// there is nothing left for the horizon to cover.
 pub const MIN_HORIZON_RANGE_M: u32 = 2048;
+
+/// Samples kept from the previous build versus freshly evaluated at a recentre.
+#[derive(Clone, Copy, Debug, Default)]
+struct RecentreStats {
+    reused: usize,
+    evaluated: usize,
+}
+
+impl RecentreStats {
+    fn reuse_fraction(self) -> f32 {
+        let total = self.reused + self.evaluated;
+        if total == 0 { 0.0 } else { self.reused as f32 / total as f32 }
+    }
+}
 static HORIZON_RANGE_M: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4096);
 
 /// Distance in metres out to which the distant terrain mesh is built. Every
@@ -42,6 +58,12 @@ static HORIZON_RANGE_M: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomic
 pub fn horizon_range_m() -> u32 {
     HORIZON_RANGE_M.load(Ordering::Relaxed).clamp(MIN_HORIZON_RANGE_M, FAR_PLANE as u32)
 }
+static LANDMARK_BEACONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Far landmark markers; off by default.
+#[allow(dead_code)]
+pub fn landmark_beacons() -> bool { LANDMARK_BEACONS.load(Ordering::Relaxed) }
+#[allow(dead_code)]
+pub fn set_landmark_beacons(on: bool) { LANDMARK_BEACONS.store(on, Ordering::Relaxed); }
 pub fn set_horizon_range_m(metres: u32) {
     HORIZON_RANGE_M.store(metres.clamp(MIN_HORIZON_RANGE_M, FAR_PLANE as u32), Ordering::Relaxed);
 }
@@ -74,8 +96,20 @@ const SOURCE_REACH: f32 = FAR_PLANE + MAX_CENTER_DISTANCE * std::f32::consts::SQ
 const CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const REBUILD_INTERVAL: Duration = Duration::from_secs(2);
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
+const HORIZON_TRANSITION_TIME: Duration = Duration::from_millis(520);
 /// Upper bound on the wait after repeated failures of the same target.
 const MAX_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Ease the complementary Bayer coverage at both ends of a horizon handoff.
+/// Chunk arrivals keep their own timing.
+fn horizon_transition_phase(started: Instant, now: Instant) -> Option<u32> {
+    let elapsed = now.saturating_duration_since(started);
+    (elapsed < HORIZON_TRANSITION_TIME).then(|| {
+        let t = elapsed.as_secs_f32() / HORIZON_TRANSITION_TIME.as_secs_f32();
+        let eased = t * t * (3.0 - 2.0 * t);
+        ((eased * 64.0) as u32).min(63)
+    })
+}
 
 /// Wait before retrying a target that has failed `streak` times in a row:
 /// 2 s, 4 s, 8 s, 16 s, then 30 s. A deterministic failure, such as a base over
@@ -120,6 +154,20 @@ fn sample_detail(level: usize) -> u8 {
     }
 }
 
+fn env_flag_cached(cell: &'static std::sync::OnceLock<bool>, name: &str) -> bool {
+    *cell.get_or_init(|| std::env::var(name).as_deref() == Ok("1"))
+}
+
+fn horizon_trace() -> bool {
+    static C: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    env_flag_cached(&C, "VOXEL_HORIZON_TRACE")
+}
+
+fn horizon_reject_trace() -> bool {
+    static C: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    env_flag_cached(&C, "VOXEL_HORIZON_REJECT_TRACE")
+}
+
 fn canonical_source() -> bool {
     static CANONICAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CANONICAL.get_or_init(|| std::env::var("VOXEL_HORIZON_SOURCE").as_deref() != Ok("preview"))
@@ -160,6 +208,11 @@ struct BaseCover {
 }
 
 mod budget;
+pub(crate) use budget::{adaptive_horizon_cutoff, adaptive_horizon_report,
+    adaptive_horizon_pref, set_adaptive_horizon_pref, horizon_resident_disc, note_resident_disc_skipped,
+    horizon_batch_budget_cutoff};
+pub(crate) use budget::{adaptive_horizon_enabled, horizon_batch_budget_cap_enabled};
+pub(crate) use budget::{pacer_horizon_batch_trim_enabled, pacer_horizon_trim_cutoff, pacer_horizon_trim_report};
 
 type BaseKey = (bool, (i32,i32), u32, Option<clip::ChartClip>, u32, u32);
 impl BaseCover {
@@ -193,7 +246,7 @@ pub struct GpuPage {
     pub batches: Vec<batches::DrawBatch>,
 }
 
-/// Immutable metadata for one captured world. Every retained fingerprint owns
+/// Immutable metadata for one captured world. Every retained target owns
 /// its snapshot: allocator reuse must not make Arc-based edit identities equal.
 #[derive(Clone)]
 struct BuildTarget {
@@ -206,7 +259,6 @@ struct BuildTarget {
     request_generation: u64,
     source_revision: u64,
     publication_limit: usize,
-    fingerprint: u64,
     snapshot: crate::world::WorldSnapshot,
     eye: Vec3,
     hidden_radius: f32,
@@ -265,7 +317,7 @@ impl BuildTarget {
             && cached.eye==eye_bits && cached.hidden==hidden.to_bits()
                 && cached.coverage.as_ref()==coverage
                 && cached.snapshot.cfg==snapshot.cfg
-                && Arc::ptr_eq(&cached.snapshot.chunks,&snapshot.chunks)
+                && crate::world::ShardedChunks::ptr_eq(&cached.snapshot.chunks,&snapshot.chunks)
                 && Arc::ptr_eq(&cached.snapshot.water_levels,&snapshot.water_levels)
                 && Arc::ptr_eq(&cached.snapshot.regions.root,&snapshot.regions.root)
                 && Arc::ptr_eq(&cached.snapshot.regions.records,&snapshot.regions.records) { return cached.valid; }
@@ -297,7 +349,7 @@ impl BuildTarget {
             && cached.eye==eye_bits && cached.hidden==other.hidden_radius.to_bits()
                 && cached.coverage==other.coverage
                 && cached.snapshot.cfg==other.snapshot.cfg
-                && Arc::ptr_eq(&cached.snapshot.chunks,&other.snapshot.chunks)
+                && crate::world::ShardedChunks::ptr_eq(&cached.snapshot.chunks,&other.snapshot.chunks)
                 && Arc::ptr_eq(&cached.snapshot.water_levels,&other.snapshot.water_levels)
                 && Arc::ptr_eq(&cached.snapshot.regions.root,&other.snapshot.regions.root)
                 && Arc::ptr_eq(&cached.snapshot.regions.records,&other.snapshot.regions.records) { return cached.valid; }
@@ -576,7 +628,9 @@ impl Horizon {
             if self.refinement_eye_y != Some(next) {
                 self.refinement_eye_y = Some(next);
                 self.checked_revision = None;
-                self.last_check = None;
+                // `--horizon-adaptive-budget`: under pacer pressure keep the
+                // last check time so the rebuild waits for the interval.
+                if !budget::horizon_defer_focus_check() { self.last_check = None; }
             }
         }
         self.update_mesh(device, queue, world, revision, eye, hidden_radius, now, fast_start);
@@ -584,7 +638,7 @@ impl Horizon {
 
     pub(super) fn lod_transition(&self, now: Instant) -> Option<(&GpuMesh, u32)> {
         let (mesh, _, started) = self.outgoing.as_ref()?;
-        Some((mesh, super::lod_transition_phase(*started, now)?))
+        Some((mesh, horizon_transition_phase(*started, now)?))
     }
 
     pub fn clear_mesh(&mut self) {
@@ -679,7 +733,7 @@ impl Horizon {
         // its own buffers restores apparent headroom or allowance oscillates.
         // Only a materially different scene/root request can retry it.
         if self.outgoing.as_ref().is_some_and(|(_, previous, started)| {
-            super::lod_transition_phase(*started, now).is_none()
+            horizon_transition_phase(*started, now).is_none()
                 || !previous.valid_for_resident(&world.snapshot(), eye, hidden_radius, &self.resident)
         }) {
             self.outgoing = None;
@@ -790,7 +844,8 @@ impl Horizon {
         let check_due = changed_center
             || self
                 .last_check
-                .is_none_or(|last| now.saturating_duration_since(last) >= CHECK_INTERVAL);
+                // `--horizon-adaptive-budget`: doubled interval under pacer pressure; identity when off.
+                .is_none_or(|last| budget::horizon_rebuild_check_due(now.saturating_duration_since(last), CHECK_INTERVAL));
         // Keep the published terrain as fallback while the next build repairs
         // exposed omissions. Dropping the entire cover for one missing patch
         // leaves every unstreamed column blank. Replacement matching checks
@@ -801,7 +856,6 @@ impl Horizon {
             self.request_generation=self.request_generation.wrapping_add(1);
             // Local changes still request a coalesced proxy update, but they
             // cannot cancel far work while resident GPU geometry owns them.
-            let fingerprint = edits::visible_fingerprint(&snapshot, eye, 0.0);
             self.desired = Some(BuildTarget {
                 startup,
                 collar:self.collar_observation.as_ref().filter(|(_,c,r,_)|*c==cfg && Arc::ptr_eq(r,&world.regions.view.root))
@@ -813,7 +867,6 @@ impl Horizon {
                 request_generation:self.request_generation,
                 source_revision:revision,
                 publication_limit,
-                fingerprint,
                 snapshot,
                 eye,
                 hidden_radius,
@@ -840,7 +893,7 @@ impl Horizon {
             })
         {
             self.rejected_stale += 1;
-            if self.rejected_stale <= 8 && std::env::var("VOXEL_HORIZON_TRACE").as_deref()==Ok("1")
+            if self.rejected_stale <= 8 && horizon_trace()
                 && let Some(target) = &self.active {
                     edits::trace_changes(
                         &target.snapshot,
@@ -889,8 +942,8 @@ impl Horizon {
                     if self.active.as_ref().is_some_and(|target| {
                         !target.valid_for_resident(&world.snapshot(), eye, hidden_radius, &self.resident)
                     }) {
-                        if self.rejected_stale < 8 && (std::env::var("VOXEL_HORIZON_TRACE").as_deref()==Ok("1")
-                            || std::env::var("VOXEL_HORIZON_REJECT_TRACE").as_deref()==Ok("1"))
+                        if self.rejected_stale < 8 && (horizon_trace()
+                            || horizon_reject_trace())
                             && let Some(target) = &self.active {
                                 let snapshot = world.snapshot();
                                 eprintln!("[horizon-reject] eye={eye:?} strict_radius={hidden_radius} omitted={}",target.omitted.len());
@@ -947,10 +1000,9 @@ impl Horizon {
                 debug_assert_eq!(center, Some(target.center));
                 // Publish geometry, cache and its source metadata together.
                 println!(
-                    "[horizon] publish built_center={:?} desired_center={:?} fingerprint={:016x} source_revision={} rejected_stale={} gpu_bytes={} cache_samples={} request_generation={} source_cfg={:?}",
+                    "[horizon] publish built_center={:?} desired_center={:?} source_revision={} rejected_stale={} gpu_bytes={} cache_samples={} request_generation={} source_cfg={:?}",
                     target.center,
                     self.desired.as_ref().map(|t| t.center),
-                    target.fingerprint,
                     target.source_revision,
                     self.rejected_stale,
                     mesh.pages
@@ -1021,7 +1073,9 @@ impl Horizon {
             .filter(|(failed, _)| failed.matches(target))
             .map_or(1, |(_, count)| *count);
         if self.failed.as_ref().is_some_and(|(failed, at)| {
-            failed.matches(target) && now.saturating_duration_since(*at) < retry_wait(streak)
+            // `--horizon-adaptive-budget`: pressured frames double the wait; identity when off.
+            failed.matches(target)
+                && budget::horizon_retry_wait(now.saturating_duration_since(*at), retry_wait(streak), MAX_RETRY_INTERVAL)
         }) {
             return;
         }
@@ -1031,7 +1085,7 @@ impl Horizon {
             .is_some_and(|ready| ready.center == target.center)
             && self
                 .last_build
-                .is_some_and(|last| now.saturating_duration_since(last) < REBUILD_INTERVAL)
+                .is_some_and(|last| budget::horizon_same_center_build_wait(now.saturating_duration_since(last), REBUILD_INTERVAL))
         {
             return;
         }
@@ -1068,8 +1122,9 @@ impl Horizon {
             // The allowance does not enlarge the base or alter its geometry.
             let start = Instant::now();
             let center = target.center;
-            let delay = std::env::var("VOXEL_HORIZON_DELAY_MS").ok()
-                .and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(30000);
+            static DELAY_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+            let delay = *DELAY_MS.get_or_init(|| std::env::var("VOXEL_HORIZON_DELAY_MS").ok()
+                .and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(30000));
             for _ in 0..delay.div_ceil(10) {
                 if cancel.load(Ordering::Relaxed) { return; }
                 std::thread::sleep(Duration::from_millis(10));
@@ -1123,10 +1178,12 @@ impl Horizon {
             // Sampling is immutable until the next base needs to consume old entries.
             let samples = Arc::clone(&base.samples);
             if cancel.load(Ordering::Relaxed) { return; }
+            let mut trees = (*base.trees).clone();
+            if vegetation::refine_near(&mut mesh, &cfg, target.eye, &mut trees, &base.tree_samples, &cancel).is_none() { return; }
             let mut edit_budget_exhausted = false;
             let Some(omitted) = edits::apply_with_budget(
                     &mut mesh, &target.snapshot, center, target.eye,
-                    target.hidden_radius, &target.coverage, &cancel, &base.trees,
+                    target.hidden_radius, &target.coverage, &cancel, &trees,
                     publication_limit, &mut edit_budget_exhausted,
                 ) else {
                     if edit_budget_exhausted && !cancel.load(Ordering::Relaxed) { let _=tx.send(BuildEvent::BudgetExhausted); }
@@ -1181,6 +1238,7 @@ impl Horizon {
             );
             let packed_bytes: usize = pages.iter().map(|p| mesh_bytes(&p.mesh)).sum();
             println!("[horizon] publication_prepared attempt=1 packed_bytes={packed_bytes} limit_bytes={publication_limit}");
+            super::streaming::record_horizon_tier(pages.len(), pages.iter().map(|p| p.mesh.indices.len() / 3).sum());
             let _ = tx.send(BuildEvent::Complete(pages, samples, omitted, publication_limit));
         }) {
             Ok(worker) => self.worker = Some(worker),
@@ -1460,7 +1518,14 @@ fn build_with_focus(
             work.push(((bx, bz), detail, step));
         }
     }
+    let stats = RecentreStats { reused: samples.len(), evaluated: work.len() };
     evaluate_samples(cfg, cancel, work, &mut samples)?;
+    println!(
+        "[horizon-timing] recentre_reused={} recentre_evaluated={} reuse_pct={:.0}",
+        stats.reused,
+        stats.evaluated,
+        stats.reuse_fraction() * 100.0
+    );
     println!("[horizon-timing] prepass_ms={:.0}", lap.elapsed().as_secs_f64() * 1000.0);
     lap = std::time::Instant::now();
 
@@ -1868,7 +1933,6 @@ mod continuity_contract {
             request_generation:0,
             source_revision:world.revision(),
             publication_limit: budget::BASE_LIMIT,
-            fingerprint: edits::visible_fingerprint(&snapshot, eye, 128.0),
             snapshot,
             eye,
             hidden_radius: 128.0,
@@ -2040,9 +2104,9 @@ mod continuity_contract {
         world.set(p, BlockId::Sand);
         let current = world.snapshot();
         let q = crate::world::chunk_coord_from_world_block(p);
-        assert_eq!(current.chunks[&q].modified_bounds,
+        assert_eq!(current.chunks.get(&q).unwrap().modified_bounds,
             Some((IVec3::new(16,0,0), IVec3::new(17,1,1))));
-        assert_eq!(current.chunks[&q].structural_bounds,current.chunks[&q].modified_bounds);
+        assert_eq!(current.chunks.get(&q).unwrap().structural_bounds,current.chunks.get(&q).unwrap().modified_bounds);
         assert!(edits::changes_visible(&old, &current, Vec3::new(400.0,40.0,0.0), 0.0),
             "structural geometry remains represented before a new view exposes it");
         world.set(IVec3::new(400,40,0), BlockId::Stone);
@@ -2062,7 +2126,7 @@ mod continuity_contract {
         world.set_water_volume(IVec3::new(400,40,0),2);
         let current=world.snapshot();
         let q=crate::world::chunk_coord_from_world_block(IVec3::new(400,40,0));
-        assert!(current.chunks[&q].structural_bounds.is_none());
+        assert!(current.chunks.get(&q).unwrap().structural_bounds.is_none());
         assert!(!edits::structural_changed(&old,&current,(0,0),&ResidentCoverage::default()),"fluid microstate is a separate dependency class");
     }
 

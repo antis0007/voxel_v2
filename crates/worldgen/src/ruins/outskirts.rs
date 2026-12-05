@@ -16,7 +16,11 @@ use crate::{BlockId as B, WorldSampleConfig, sample_column, value_noise2};
 use glam::{IVec3, Vec2, Vec3};
 use std::cell::Cell;
 
+mod suburbs;
+
 pub const VERSION: u32 = engine_voxel::ANCHOR_OUTSKIRTS_GENERATOR;
+/// Dormant: the sprawl becomes street blocks of lived-in houses, shops and allotments.
+pub const SUBURBS_VERSION: u32 = engine_voxel::ANCHOR_SUBURBS_GENERATOR;
 
 /// Sprawl ends this far outside the deck, metres.
 pub(super) const REACH: f32 = 230.0;
@@ -44,6 +48,8 @@ struct Lane {
     len: f32,
     half: f32,
     id: u32,
+    /// Suburb streets wear evenly along their length; frayed lanes (`None`) break up toward the far end.
+    wear: Option<f32>,
 }
 
 impl Lane {
@@ -62,6 +68,10 @@ enum Kind {
     Shed,
     Tank,
     Rubble,
+    /// Suburb kinds, built by `suburbs`.
+    Home,
+    Shop,
+    Garden,
 }
 
 #[derive(Clone, Copy)]
@@ -138,7 +148,7 @@ impl Outskirts {
             let len = if main { 150.0 + r * (REACH - 150.0) } else { 26.0 + r * r * (REACH - 40.0) };
             let start = run.unwrap_or(0.0);
             if len > start + 12.0 {
-                lanes.push(Lane { from: from + dir * start, dir, len: len - start, half: if main { 3.2 } else { 2.2 }, id });
+                lanes.push(Lane { from: from + dir * start, dir, len: len - start, half: if main { 3.2 } else { 2.2 }, id, wear: None });
             }
         };
         for (i, &x) in urban::CITY_X.iter().enumerate() {
@@ -174,6 +184,7 @@ impl Outskirts {
                     len: 28.0 + r(30) * 62.0,
                     half: 1.8,
                     id: 64 + trunk.id * 2 + k,
+                    wear: None,
                 });
             }
         }
@@ -212,6 +223,7 @@ impl Outskirts {
                     Kind::Tank => Vec2::splat(2.4 + r(5) * 1.1),
                     Kind::Foundation => Vec2::new(3.2 + r(5) * 3.0, 2.8 + r(6) * 2.2),
                     Kind::Rubble => Vec2::new(2.4 + r(5) * 1.4, 2.2 + r(6) * 1.2),
+                    Kind::Home | Kind::Shop | Kind::Garden => continue,
                 };
                 let lot_half = if r(7) < 0.5 { lot_half } else { Vec2::new(lot_half.y, lot_half.x) };
                 let (lo, hi) = (c - lot_half, c + lot_half);
@@ -238,6 +250,7 @@ impl Outskirts {
                     Kind::Tank => 4.6 + r(9) * 2.0,
                     Kind::Foundation => 0.5 + r(9) * 0.7,
                     Kind::Rubble => 3.8 + r(9) * 1.6,
+                    Kind::Home | Kind::Shop | Kind::Garden => continue,
                 }.min(MAX_HEIGHT);
                 let door = match fronted {
                     Some((across, l)) if l.dir.x != 0.0 => if across > 0.0 { 2 } else { 3 },
@@ -255,6 +268,10 @@ impl Outskirts {
             }
         }
 
+        Self::index(span, lanes, lots)
+    }
+
+    fn index(span: Vec2, lanes: Vec<Lane>, lots: Vec<Lot>) -> Self {
         let lo = -span - Vec2::splat(BUCKET);
         let size = ((span + Vec2::splat(BUCKET)) * 2.0 / BUCKET).ceil().as_ivec2();
         let mut buckets = vec![Vec::new(); (size.x * size.y) as usize];
@@ -316,11 +333,20 @@ impl Outskirts {
                     return Some(B::Log);
                 }
             }
-            if side > lane.half || q.y >= ground || q.y < ground - v {
+            if q.y >= ground || q.y < ground - v {
+                continue;
+            }
+            if side > lane.half {
+                // A suburb street keeps a cobbled footway on both verges.
+                if lane.wear.is_some() && side <= lane.half + 1.2
+                    && value_noise2(q.x / 2.5, q.z / 2.5, seed ^ 0x51de) > 0.38
+                {
+                    return Some(B::Cobblestone);
+                }
                 continue;
             }
             // The surface breaks up toward the far end and at the verges first.
-            let worn = along / lane.len + 0.35 * (side / lane.half).powi(2);
+            let worn = lane.wear.unwrap_or(along / lane.len) + 0.35 * (side / lane.half).powi(2);
             let patch = value_noise2(q.x / 5.0, q.z / 5.0, seed ^ 0x1a9e);
             if patch < worn * 0.95 - 0.12 {
                 continue;
@@ -369,11 +395,21 @@ impl Lot {
             2 => Vec2::new(0.0, inset.y),
             _ => Vec2::new(0.0, -inset.y),
         };
+        if self.suburban() {
+            return Some(site.cell(Vec3::new(self.c.x, floor, self.c.y) + suburbs::stash(self, v)));
+        }
         let at = self.c + back;
         Some(site.cell(Vec3::new(at.x, floor + 0.5 * v, at.y)))
     }
 
+    fn suburban(&self) -> bool {
+        matches!(self.kind, Kind::Home | Kind::Shop | Kind::Garden)
+    }
+
     fn sample(&self, q: Vec3, floor: f32, ground: f32, v: f32) -> Option<B> {
+        if self.suburban() {
+            return suburbs::sample(self, q, floor, ground, v);
+        }
         let d = Vec2::new(q.x - self.c.x, q.z - self.c.y);
         let y = q.y - floor;
         let from_wall = (self.half - d.abs()).min_element();
@@ -479,6 +515,7 @@ impl Lot {
                 }
                 open
             }
+            Kind::Home | Kind::Shop | Kind::Garden => None,
         }
     }
 }

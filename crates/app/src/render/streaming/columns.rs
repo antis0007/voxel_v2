@@ -52,7 +52,23 @@ struct Done {
     range: Option<ColumnRange>,
     failed: bool,
 }
+/// One column plan, on a planner thread or a shared-pool worker. `None` when
+/// the job belongs to an earlier epoch and needs no reply.
+fn plan(job: &Job, epoch: &AtomicU64, interest: &Mutex<Interest>) -> Option<Done> {
+    if job.epoch != epoch.load(Ordering::Relaxed) {
+        return None;
+    }
+    // A teleport can leave a queue full of obsolete work. Skip it
+    // before erosion; at most the currently running workers finish.
+    let relevant = || interest.lock().unwrap_or_else(|e| e.into_inner()).contains(job.c);
+    let result = relevant().then(|| std::panic::catch_unwind(|| column_y_chunk_range(job.c.0, job.c.1, &job.cfg)));
+    let failed = matches!(result, Some(Err(_)));
+    let range = result.and_then(Result::ok).filter(|_| relevant());
+    Some(Done { epoch: job.epoch, c: job.c, range, failed })
+}
 pub(super) struct ColumnPlans {
+    /// Result sender for shared-pool jobs when `VOXEL_JOB_POOL=1`.
+    pooled: Option<mpsc::SyncSender<Done>>,
     ranges: HashMap<(i32, i32), ColumnRange>,
     pending: HashSet<(i32, i32)>,
     backlog: BinaryHeap<PlanPriority>,
@@ -68,9 +84,14 @@ pub(super) struct ColumnPlans {
     lead: Column,
 }
 impl ColumnPlans {
+    pub(super) fn config(&self) -> Option<WorldSampleConfig> {
+        self.cfg
+    }
+
     pub fn new() -> Self {
         let (_, rx) = mpsc::sync_channel(1);
         Self {
+            pooled: None,
             ranges: HashMap::new(),
             pending: HashSet::new(),
             backlog: BinaryHeap::new(),
@@ -186,8 +207,18 @@ impl ColumnPlans {
     fn start(&mut self) {
         let (tx, jobs) = mpsc::sync_channel::<Job>(CAPACITY);
         let (done, rx) = mpsc::sync_channel(CAPACITY);
+        // VOXEL_JOB_POOL=1 with a live pool: no thread starts here. `pump`
+        // submits each column as a generation-class job (ENG-JOB-10). `tx`
+        // stays set only as the "started" marker; nothing is sent on it.
+        if crate::job_pool::enabled() && crate::job_pool::current().is_some() {
+            self.pooled = Some(done);
+            self.tx = Some(tx);
+            self.rx = rx;
+            return;
+        }
+        self.pooled = None;
         let jobs = Arc::new(Mutex::new(jobs));
-        let count = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 2));
+        let count = std::thread::available_parallelism().map_or(1, |n| crate::low_spec::claim_background((n.get() / 4).clamp(1, 2), crate::low_spec::background_budget(n.get())));
         let mut started = 0;
         for i in 0..count {
             let jobs = Arc::clone(&jobs);
@@ -197,36 +228,12 @@ impl ColumnPlans {
             match std::thread::Builder::new()
                 .name(format!("column-plan-{i}"))
                 .spawn(move || {
+                    crate::low_spec::set_background_priority();
                     loop {
                         let job = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv();
                         let Ok(job) = job else { break };
-                        if job.epoch != epoch.load(Ordering::Relaxed) {
-                            continue;
-                        }
-                        // A teleport can leave a queue full of obsolete work. Skip it
-                        // before erosion; at most the currently running workers finish.
-                        let relevant = || {
-                            interest
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .contains(job.c)
-                        };
-                        let result = relevant().then(|| {
-                            std::panic::catch_unwind(|| {
-                                column_y_chunk_range(job.c.0, job.c.1, &job.cfg)
-                            })
-                        });
-                        let failed = matches!(result, Some(Err(_)));
-                        let range = result.and_then(Result::ok).filter(|_| relevant());
-                        if done
-                            .send(Done {
-                                epoch: job.epoch,
-                                c: job.c,
-                                range,
-                                failed,
-                            })
-                            .is_err()
-                        {
+                        let Some(result) = plan(&job, &epoch, &interest) else { continue };
+                        if done.send(result).is_err() {
                             break;
                         }
                     }
@@ -248,6 +255,31 @@ impl ColumnPlans {
         }
         let Some(tx) = &self.tx else { return };
         let Some(cfg) = self.cfg else { return };
+        if let Some(done) = &self.pooled {
+            let Some(pool) = crate::job_pool::current() else { return };
+            while self.pending.len() < MAX_IN_FLIGHT {
+                let Some(entry) = self.backlog.pop() else { break };
+                let Reverse((_, c)) = entry;
+                // A full class queue leaves the column in the backlog for a later frame.
+                let Ok(slot) = pool.try_reserve(crate::job_pool::Class::Generation) else {
+                    self.backlog.push(entry);
+                    break;
+                };
+                let job = Job { epoch: self.epoch.load(Ordering::Relaxed), c, cfg };
+                let (done, epoch, interest) = (done.clone(), Arc::clone(&self.epoch), Arc::clone(&self.interest));
+                slot.submit(Box::new(move |_: &crate::job_pool::Worker<'_>| {
+                    // Results are applied in `begin` on the frame thread, so the
+                    // worker that ran this does not matter. At most MAX_IN_FLIGHT
+                    // results exist, below the channel bound, so send cannot block.
+                    if let Some(result) = plan(&job, &epoch, &interest) {
+                        let _ = done.send(result);
+                    }
+                }));
+                self.waiting.remove(&c);
+                self.pending.insert(c);
+            }
+            return;
+        }
         while self.pending.len() < MAX_IN_FLIGHT {
             let Some(entry) = self.backlog.pop() else {
                 break;

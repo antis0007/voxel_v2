@@ -55,15 +55,32 @@ fn blocked_path(world: &World, player: &Player, pos: Vec3, up: Vec3,
     let r = radius + margin;
     let lo = (a.min(b).min(a + da).min(b + db) - Vec3::splat(r)).floor().as_ivec3();
     let hi = (a.max(b).max(a + da).max(b + db) + Vec3::splat(r)).floor().as_ivec3();
+    // Positions are relative to `origin` (zero for the Manyfold and habitats);
+    // `at` is the world cell, `cell` the same cell in the body's coordinates.
+    let origin = player.mag.origin();
+    // A station drum's hull stops the body at its cylinder, not at each stair.
+    let metres = f64::from(world.voxel_scale.meters());
+    let world_m = |p: Vec3| (p.as_dvec3() + origin.as_dvec3()) * metres;
+    let drum = crate::world::orbital::habitat::drum::at(world, world_m(pos));
+    let ends = [a, b, a + da, b + db].map(world_m);
     for z in lo.z..=hi.z { for y in lo.y..=hi.y { for x in lo.x..=hi.x {
         let cell = IVec3::new(x, y, z);
-        if !world.solid(cell) && !world.ca_reservations.contains(&cell) { continue; }
-        if world.solid(cell)
+        let at = cell + origin;
+        if !world.solid(at) && !world.ca_reservations.contains(&at) { continue; }
+        if let Some(drum) = drum && world.solid(at) && !world.ca_reservations.contains(&at) {
+            let low = at.as_dvec3() * metres;
+            if drum.hull(low + glam::DVec3::splat(metres * 0.5)) {
+                let ball = r * world.voxel_scale.meters();
+                if ends.iter().any(|&end| drum.stops(end, ball, low, low + glam::DVec3::splat(metres))) { return true; }
+                continue;
+            }
+        }
+        if world.solid(at)
             && let Some(curve) = curve
             && let Some(blocks) = shell_blocks(curve, world.voxel_scale.meters(), pos, end, cell)
         {
             if blocks { return true; }
-            if !world.ca_reservations.contains(&cell) { continue; }
+            if !world.ca_reservations.contains(&at) { continue; }
         }
         let hit = |lo, hi| {
             let distance = |t| segment_box(a + da * t, b + db * t, lo, hi);
@@ -80,16 +97,17 @@ fn blocked_path(world: &World, player: &Player, pos: Vec3, up: Vec3,
             }
             distance((left + right) * 0.5) < r * r
         };
-        let block = world.get(cell);
-        if world.ca_reservations.contains(&cell) {
+        let block = world.get(at);
+        if world.ca_reservations.contains(&at) {
             if hit(cell.as_vec3(), cell.as_vec3() + Vec3::ONE) { return true; }
         } else if engine_content::fittings::state(block).is_some() {
             if engine_content::fittings::boxes(block, cell, world.voxel_scale.meters()).iter().any(|&(a,b)| hit(a,b)) { return true; }
         } else if engine_content::shaped::is_shaped(block) {
-            let links = engine_content::shaped::links(block, cell, |p| world.get(p));
+            let links = engine_content::shaped::links(block, at, |p| world.get(p));
             if engine_content::shaped::boxes(block, cell, links).iter().any(|&(a,b)| hit(a,b)) { return true; }
-        } else if let Some(boxes) = crate::world::factory::conduit_bounds(world, cell) {
-            if boxes.iter().any(|&(a,b)| hit(a,b)) { return true; }
+        } else if let Some(boxes) = crate::world::factory::conduit_bounds(world, at) {
+            let shift = origin.as_vec3();
+            if boxes.iter().any(|&(a,b)| hit(a - shift, b - shift)) { return true; }
         } else if hit(cell.as_vec3(), cell.as_vec3() + Vec3::ONE) { return true; }
     } } }
     false
@@ -222,12 +240,34 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
     let fold_start = p.pos;
     p.manyfold_feedback_cooldown = (p.manyfold_feedback_cooldown - dt).max(0.0);
     let scale = world.voxel_scale.meters();
-    let jump = input.jump && !p.jump_was_down;
-    if world.rules.mode.flight() { super::update_flight_toggle(p, input, dt); }
     let acceleration = crate::world::orbital::habitat::acceleration(world, p.pos * scale)
         .unwrap_or_else(|| engine_worldgen::manyfold::acceleration_for(world.generator_version, p.pos * scale)) / scale;
+    let up = (acceleration.length_squared() > 1e-8).then(|| -acceleration.normalize());
+    if walk(p, input, world, dt, Pull { acceleration, up, pace: 1.0 }) {
+        crate::manyfold::weave::step(world, p, fold_start);
+        crate::manyfold::maze_portal::step(world, p, fold_start);
+    }
+}
+
+/// The field one walking step runs in.
+pub(super) struct Pull {
+    /// Blocks per second squared, in world axes.
+    pub acceleration: Vec3,
+    /// Upright direction to turn to before moving; `None` leaves the frame to the caller.
+    pub up: Option<Vec3>,
+    /// Multiplier on walk, sprint and sneak speed.
+    pub pace: f32,
+}
+
+/// One step of the gravity-relative walker. False after a noclip step, which
+/// skips fold crossings; positions are relative to `Player::mag`'s origin.
+pub(super) fn walk(p: &mut Player, input: &mut Input, world: &World, dt: f32, pull: Pull) -> bool {
+    let scale = world.voxel_scale.meters();
+    let jump = input.jump && !p.jump_was_down;
+    if world.rules.mode.flight() { super::update_flight_toggle(p, input, dt); }
+    let acceleration = pull.acceleration;
     unstick(world, p, acceleration, scale);
-    if acceleration.length_squared() > 1e-8 { align(world, p, -acceleration.normalize()); }
+    if let Some(up) = pull.up { align(world, p, up); }
     unstick(world, p, acceleration, scale);
     let up = p.up_dir();
     let grounded = blocked(world, p, p.pos - up * (0.06 / scale), up, p.crouch_t, 0.0);
@@ -239,7 +279,7 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
     p.underwater = false;
     p.step_camera_offset = 0.0;
     p.walk_bob_meters = 0.0;
-    if super::traversal::octo_velocity(p, input, world, dt, IVec3::ZERO, jump) {
+    if super::traversal::octo_velocity(p, input, world, dt, p.mag.origin(), jump) {
         let right = p.right_dir();
         let ahead = p.flat_forward();
         for axis in [right, ahead, up] {
@@ -248,14 +288,12 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
         }
         p.on_ground = false;
         p.precise_pos = p.pos.as_dvec3();
-        crate::manyfold::weave::step(world, p, fold_start);
-        crate::manyfold::maze_portal::step(world, p, fold_start);
-        return;
+        return true;
     }
     let mut wish = p.flat_forward() * (i32::from(input.forward) - i32::from(input.back)) as f32
         + p.right_dir() * (i32::from(input.right) - i32::from(input.left)) as f32;
     wish = wish.normalize_or_zero();
-    let speed = if input.sneak { 2.0 } else if input.sprint { 8.5 } else { 5.5 } / scale;
+    let speed = if input.sneak { 2.0 } else if input.sprint { 8.5 } else { 5.5 } * pull.pace / scale;
     let normal_speed = p.vel.dot(up);
     if !p.glide.available || grounded || p.flying {
         p.glide.deployed=false;
@@ -263,10 +301,14 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
         p.glide.deployed=!p.glide.deployed;
     }
     let tangent = p.vel - up * normal_speed;
+    let sling_carry = p.traversal.keep_sling_carry(tangent.length() * scale);
     // Air control adds bounded acceleration; alignment never rotates momentum.
     let difference = wish * speed - tangent;
     let limit = if grounded { 55.0 } else { 8.0 } * dt / scale;
-    if !p.glide.deployed {
+    if !p.glide.deployed && sling_carry && !grounded {
+        let floor = super::movement::MOMENTUM_SPEED_CAP / scale;
+        p.vel = up * normal_speed + super::traversal::sling_air_velocity(tangent, wish, floor, dt);
+    } else if !p.glide.deployed {
         // Slime launches keep their speed in the air; steering changes only
         // the unclaimed wish speed, rather than braking toward walking pace.
         let carry = !grounded && (p.traversal.slime_boots || p.traversal.sling);
@@ -287,7 +329,7 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
             frame.inverse()*super::glide::glide_air(p.glide.wind),p.yaw,p.pitch,acceleration.length()*scale,dt)/scale;
         p.movement.fall_speed=(-p.vel.dot(up)*scale).max(0.0);
     } else { p.vel += acceleration * dt; }
-    if !p.flying { super::traversal::propel(p, input, world, dt); }
+    let launched = !p.flying && super::traversal::propel(p, input, world, grounded, dt);
     if p.flying {
         let vertical = (i32::from(input.jump) - i32::from(input.sneak)) as f32;
         if world.rules.mode.creative_tools() && world.world_type == crate::world::WorldType::Planet {
@@ -306,11 +348,11 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
             p.pos += p.vel * dt;
             p.precise_pos = p.pos.as_dvec3();
             p.on_ground = false;
-            return;
+            return false;
         }
     }
     let vertical = up * p.vel.dot(up);
-    let was_on_ground = p.on_ground;
+    let was_on_ground = p.on_ground || grounded && launched;
     if !p.flying {
         p.movement.fall_speed = p.movement.fall_speed.max((-p.vel.dot(up) * scale).max(0.0));
     }
@@ -337,7 +379,16 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
             }
         }
     }
-    if !input.sneak || !grounded || blocked(world, p, next - up * (0.15 / scale), up, p.crouch_t, 0.0) { p.pos = next; }
+    if !input.sneak || !grounded || launched || blocked(world, p, next - up * (0.15 / scale), up, p.crouch_t, 0.0) { p.pos = next; }
+    if hit && p.traversal.sling_carry {
+        let moved = p.pos - start;
+        for (axis, blocked) in [(right, hit_right), (ahead, hit_ahead)] {
+            let asked = sideways.dot(axis);
+            if blocked && (moved.dot(axis) - asked).abs() > 0.0001 {
+                p.vel -= axis * p.vel.dot(axis);
+            }
+        }
+    }
     let (next, contact) = sweep(world, p, p.pos, vertical * dt, up);
     p.pos = next;
     p.on_ground = contact && vertical.dot(up) <= 0.0;
@@ -351,12 +402,13 @@ pub(super) fn update(p: &mut Player, input: &mut Input, world: &World, dt: f32) 
         }
         super::traversal::bounce(p, input, world);
         p.movement.fall_speed = 0.0;
+    } else if p.on_ground && !launched {
+        p.traversal.sling_carry = false;
     }
     if p.on_ground || p.flying { p.movement.fall_speed = 0.0; p.glide.deployed=false; }
     if p.on_ground { p.walk_phase = (p.walk_phase + sideways.length() * scale * 2.3).rem_euclid(std::f32::consts::TAU); }
     p.precise_pos = p.pos.as_dvec3();
-    crate::manyfold::weave::step(world, p, fold_start);
-    crate::manyfold::maze_portal::step(world, p, fold_start);
+    true
 }
 
 pub(crate) fn clear_landing(world: &World, p: &Player, at: Vec3, up: Vec3) -> bool {

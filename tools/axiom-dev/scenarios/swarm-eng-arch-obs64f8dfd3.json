@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs64f8dfd3",
+ "parity": [
+  "ENG-ARCH-OBS64F8DFD3"
+ ],
+ "note": "factory_state op (no request fields) now also replies pile_geometry; other replies: autocraft_enabled/active/waiting/max_count, node_count. Compiles; NOT measured. Moderator/Mass Collect not covered.",
+ "steps": [
+  {
+   "op": "factory_state",
+   "expect": {
+    "autocraft_max_count": 64,
+    "node_count": 0
+   }
+  }
+ ]
+}

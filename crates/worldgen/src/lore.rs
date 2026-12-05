@@ -57,7 +57,7 @@ const ARCHIVISTS: &[&str] = &[
 const CHOIR: &[&str] = &[
     "Tuning chart: one note per strand. Strand 31 is struck through.",
     "Hymn sheet. Under the words, in small type, a tension in newtons.",
-    "A crystal reed, still faintly ringing a note nobody here can sing.",
+    "Crystal reed, chipped at one end. Tag: \"Strand 31. Retuned twice.\"",
 ];
 const BALLAST: &[&str] = &[
     "A child's slate: the timetable copied badly, and a ladder drawn up into the sky.",

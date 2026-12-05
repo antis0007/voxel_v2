@@ -488,3 +488,97 @@ fn gen_probe_tree_reach_every_form() {
     }
     assert_eq!(violations, 0);
 }
+
+#[test]
+#[ignore = "profiling probe; run explicitly"]
+fn gen_probe_air_chunk_rest() {
+    let c = cfg(CURRENT_GENERATOR_VERSION);
+    let size = engine_core::PADDED_CHUNK_SIZE;
+    let coord = IVec3::new(8, 10, 0);
+    let origin = coord * CHUNK_SIZE - IVec3::ONE;
+    let cols: Vec<ColumnSample> = (0..size * size).map(|i| sample_column(&c, origin.x + i % size, origin.z + i / size)).collect();
+    let each = |f: &dyn Fn(IVec3, ColumnSample) -> bool| {
+        best(|| {
+            let mut n = 0;
+            for z in 0..size { for x in 0..size {
+                let col = cols[(z * size + x) as usize];
+                for y in 0..size { n += f(origin + IVec3::new(x, y, z), col) as usize; }
+            }}
+            n
+        })
+    };
+    let m = |p: IVec3| (p.as_vec3() + Vec3::splat(0.5)) * c.voxel_meters();
+    let top = |col: ColumnSample| (col.height + 1) as f32 * c.voxel_meters();
+    let rows: [(&str, &dyn Fn(IVec3, ColumnSample) -> bool); 12] = [
+        ("hedrons column+material", &|p, _| hedrons::column(&c, p.x, p.z).and_then(|h| h.material(p, c.voxel_meters())).is_some()),
+        ("reference_relief::block", &|p, col| planetary::reference_relief::block(&c, p, col).is_some()),
+        ("hell_gate::block", &|p, col| hell_gate::block(&c, p, col).is_some()),
+        ("features::shared_line", &|_, _| features::shared_line(&c)),
+        ("settlement_block", &|p, col| settlement_block(&c, p, col, true, false).is_some()),
+        ("surveyor::block", &|p, col| surveyor::block(&c, p, col).is_some()),
+        ("civilization::block", &|p, col| civilization::block(&c, p, col).is_some()),
+        ("habitats_region::sample", &|p, _| habitats_region::sample(&c, m(p)).is_some()),
+        ("cistern::sample", &|p, _| cistern::sample(&c, m(p)).is_some()),
+        ("ruins::block", &|p, col| ruins::block(&c, p, m(p), top(col)).is_some()),
+        ("valley::architecture", &|p, _| valley::architecture(&c, m(p)).is_some()),
+        ("vistas::span_soffit", &|p, _| vistas::span_soffit(&c, m(p).x, m(p).z).is_some()),
+    ];
+    for (name, f) in rows {
+        let (secs, hits) = each(f);
+        println!("{name:28} {:8.2} ms  hits {hits}", secs * 1e3);
+    }
+}
+
+/// Size census of `engine_voxel::ray_tree` on generated terrain: bytes per
+/// chunk, how many distinct brick words exist and their entropy, and how many
+/// voxels are exposed (the ones a far renderer needs a material for).
+#[test]
+#[ignore = "profiling probe; run explicitly"]
+fn gen_probe_ray_tree_census() {
+    use engine_voxel::ray_tree::{RayTree, SIZE};
+    use std::collections::HashMap;
+    for scale in [engine_core::VoxelScalePreset::OneMeter, engine_core::VoxelScalePreset::HalfMeter] {
+        let c = WorldSampleConfig { voxel_scale: scale, ..cfg(CURRENT_GENERATOR_VERSION) };
+        let (mut chunks, mut uniform, mut bytes, mut exposed) = (0u64, 0u64, 0u64, 0u64);
+        let mut words: HashMap<u64, u64> = HashMap::new();
+        for cx in 6..12 {
+            for cz in -3..3 {
+                let centre = sample_column(&c, cx * CHUNK_SIZE + 16, cz * CHUNK_SIZE + 16).height;
+                let cy0 = floor_div(centre, CHUNK_SIZE);
+                for cy in cy0 - 1..=cy0 + 1 {
+                    let data = generate(&c, IVec3::new(cx, cy, cz));
+                    let solid = |p: IVec3| {
+                        p.cmpge(IVec3::ZERO).all() && p.cmplt(IVec3::splat(SIZE)).all()
+                            && data.blocks[engine_voxel::ChunkData::local_index(p.x, p.y, p.z)].is_opaque()
+                    };
+                    let tree = RayTree::build(solid);
+                    chunks += 1;
+                    if tree.mixed_words().is_empty() {
+                        uniform += 1;
+                        continue;
+                    }
+                    bytes += tree.bytes() as u64;
+                    for &word in tree.mixed_words() {
+                        *words.entry(word).or_default() += 1;
+                    }
+                    for y in 0..SIZE { for z in 0..SIZE { for x in 0..SIZE {
+                        let p = IVec3::new(x, y, z);
+                        if solid(p) && [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
+                            .iter().any(|&d| { let q = p + d; q.cmpge(IVec3::ZERO).all() && q.cmplt(IVec3::splat(SIZE)).all() && !solid(q) })
+                        {
+                            exposed += 1;
+                        }
+                    }}}
+                }
+            }
+        }
+        let mixed_chunks = (chunks - uniform).max(1);
+        let total: u64 = words.values().sum();
+        let entropy: f64 = words.values().map(|&n| { let p = n as f64 / total as f64; -p * p.log2() }).sum();
+        println!("{scale:?}: chunks {chunks} uniform {uniform} | tree bytes/chunk {} | mixed bricks/chunk {} | distinct words {} of {total} | entropy {entropy:.2} bits/brick | exposed voxels/chunk {}",
+            bytes / mixed_chunks, total / mixed_chunks, words.len(), exposed / mixed_chunks);
+        let shared = (128.0 + total as f64 / mixed_chunks as f64 * entropy / 8.0) as u64;
+        println!("  with shared bricks at entropy: ~{shared} bytes/chunk + {} bytes of shared table; dense blocks are 32768 bytes/chunk",
+            words.len() * 8);
+    }
+}

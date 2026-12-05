@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inf1410258",
+ "parity": [
+  "ENG-ARCH-INF1410258"
+ ],
+ "note": "Flag on: placing a light enrols nearby lit ice (4-cell box) so it steps; lit meltables never settle-drop. Probe adds torch off/on run. Default off. Melt ticks not measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_block_light.torch_off_enrolled": 0,
+    "ice_melt_block_light.torch_on_enrolled": {
+     "ge": 1
+    },
+    "ice_melt_block_light.torch_off_melt_ticks": null
+   }
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+// Four-step sand column with a tiny per-tick granular cell quota (2 cells), so grains are
+// deferred every tick and drain in (y, x, z) order next step. `TraceDiverge` replays the run
+// with every `FrameSteps` forced to 1 and reports the first diverging tick, if any.
+Scenario(
+    name: "frame_steps_four_granular_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        GranularCellQuota(cells: 2),
+        FrameSteps(steps: 4),
+        TraceDiverge,
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (2, 4, 0), block: "Sand"),
+        Place(offset: (2, 5, 0), block: "Sand"),
+        Place(offset: (2, 6, 0), block: "Sand"),
+        Place(offset: (3, 6, 1), block: "Sand"),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        GranularCellQuota(cells: 0),
+        Expect(Finite),
+    ],
+)

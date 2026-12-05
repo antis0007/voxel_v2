@@ -96,7 +96,7 @@ pub fn availability(w:&World,id:u32,eye:Vec3)->Result<(),&'static str>{target(w,
 
 pub fn perform(w:&mut World,id:u32,eye:Vec3)->Result<(),&'static str>{
     let action=target(w,id,eye)?;
-    w.travel.restock(day(w));
+    super::restock_world(w);
     match action {
         Target::Plots(plots)=>{
             if !w.inventory.remove_item(Item::Resource(13),1){return Err("Items Missing");}

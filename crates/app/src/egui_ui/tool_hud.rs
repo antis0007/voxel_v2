@@ -5,10 +5,16 @@ use egui::{Align2, Color32, FontId, Stroke, pos2, vec2};
 
 pub fn traversal(ctx: &egui::Context, player: &crate::player::Player, voxel_meters: f32) {
     let t = &player.traversal;
-    let readout = if t.sling_charge > 0.0 {
-        let snap = t.sling_charge >= 1.0 && t.sling_full <= crate::player::traversal::SLING_SNAP_WINDOW;
-        Some((t.sling_charge, if snap { "Stretch: Snap".to_owned() }
-            else { format!("Stretch: {:.0}%", t.sling_charge * 100.0) }))
+    let charge = t.sling_charge();
+    let readout = if charge > 0.0 {
+        let label = if t.sling_air_used {
+            "Air release spent".to_owned()
+        } else if charge >= 1.0 {
+            "Full stretch".to_owned()
+        } else {
+            format!("Stretch {:.0}%", charge * 100.0)
+        };
+        Some((charge, label))
     } else if t.thrust || t.hover {
         if t.jet == 1 { Some((t.fuel_seconds / crate::player::traversal::BURN_SECONDS,
             format!("Fuel: {:.1} s", t.fuel_seconds))) }
@@ -30,16 +36,20 @@ pub fn traversal(ctx: &egui::Context, player: &crate::player::Player, voxel_mete
 
 #[derive(Default)]
 pub struct Feedback {
+    pub surface_mode: Option<crate::creative::BrushMode>,
     pub material_budget: Option<u32>,
     pub distance_m: Option<f32>,
     pub out_of_range: bool,
     pub air_placement: bool,
     pub total_cells: usize,
     pub visible_cells: usize,
+    pub placement_held: bool,
     /// Survival break held on the aimed cell, 0..1.
     pub break_progress: Option<f32>,
     /// Tier the aimed cell needs when the held tool is below it.
     pub break_requires: Option<u8>,
+    /// Charged heavy swing preview: dig radius in metres and the most energy it may drain.
+    pub break_area: Option<(f32, Option<u32>)>,
 }
 
 impl Feedback {
@@ -75,21 +85,34 @@ pub fn draw(ctx: &egui::Context, tool: &CreativeState, feedback: &Feedback, top:
             let right = rect.right() - 10.0;
             let top = rect.top();
             let color = feedback.color();
+            let builder = tool.tool == ToolKind::BuildersWand;
             p.text(
                 pos2(left, top + 9.0),
                 Align2::LEFT_TOP,
-                tool.tool.label(),
+                match feedback.surface_mode {
+                    Some(crate::creative::BrushMode::Place) if tool.surface_fill => "Fill to level",
+                    Some(crate::creative::BrushMode::Place) if tool.surface_hollow => "Raise ring",
+                    Some(crate::creative::BrushMode::Place) => "Raise course",
+                    Some(crate::creative::BrushMode::Erase) => "Flatten",
+                    None => tool.tool.label(),
+                },
                 FontId::proportional(12.0),
                 presentation::PAPER,
             );
-            p.text(
-                pos2(right, top + 10.0),
-                Align2::RIGHT_TOP,
-                "B settings",
-                FontId::proportional(10.0),
-                presentation::MUTED,
-            );
-            let size = match tool.tool {
+            if !builder {
+                p.text(
+                    pos2(right, top + 10.0),
+                    Align2::RIGHT_TOP,
+                    if feedback.surface_mode.is_some() { "LMB flatten · RMB raise · Shift+RMB fill" } else { "B settings" },
+                    FontId::proportional(10.0),
+                    presentation::MUTED,
+                );
+            }
+            let size = if feedback.surface_mode.is_some() {
+                format!("Ctrl+Shift+wheel · {} {} · Ctrl+Alt+wheel · {} {} high · Ctrl+H ring", tool.wand_max_blocks,
+                    if tool.size_in_metres { "m²" } else { "faces" }, tool.surface_courses,
+                    if tool.size_in_metres { "m" } else { "blocks" })
+            } else { match tool.tool {
                 ToolKind::Hand => format!(
                     "{:.2} m wide",
                     if tool.size_in_metres {
@@ -98,7 +121,11 @@ pub fn draw(ctx: &egui::Context, tool: &CreativeState, feedback: &Feedback, top:
                         tool.active_voxel_m
                     }
                 ),
-                ToolKind::BuildersWand | ToolKind::DestructorWand => format!(
+                ToolKind::BuildersWand => format!("{} · {} {}",
+                    tool.builder_wand.spread.label(), tool.builder_wand.layers,
+                    if tool.builder_wand.layers == 1 { "layer" } else { "layers" }
+                ),
+                ToolKind::DestructorWand => format!(
                     "{} {} max",
                     tool.wand_max_blocks,
                     if tool.size_in_metres { "m²" } else { "faces" }
@@ -108,8 +135,9 @@ pub fn draw(ctx: &egui::Context, tool: &CreativeState, feedback: &Feedback, top:
                     tool.explosion_radius,
                     if tool.size_in_metres { "m" } else { "cell" }
                 ),
+                ToolKind::Grab => format!("{:.1} m hold", tool.grab_distance_m),
                 _ => format!("{} cells", feedback.total_cells),
-            };
+            } };
             p.text(
                 pos2(left, top + 27.0),
                 Align2::LEFT_TOP,
@@ -124,27 +152,39 @@ pub fn draw(ctx: &egui::Context, tool: &CreativeState, feedback: &Feedback, top:
                 FontId::proportional(11.0),
                 presentation::PAPER,
             );
-            let y = top + 46.0;
-            p.line_segment(
-                [pos2(left, y), pos2(right, y)],
-                Stroke::new(3.0, presentation::EDGE),
-            );
-            p.line_segment(
-                [
-                    pos2(left, y),
-                    pos2(left + (right - left) * tool.placement_distance / 24.0, y),
-                ],
-                Stroke::new(3.0, color),
-            );
-            if let Some(distance) = feedback.distance_m {
-                let x = left + (right - left) * (distance / 24.0).clamp(0.0, 1.0);
+            if builder {
+                for (x, align, action, label) in [
+                    (left, Align2::LEFT_TOP, crate::keybinds::Action::ToolBuilders, "Mode"),
+                    (right, Align2::RIGHT_TOP, crate::keybinds::Action::CreativePanel, "Settings"),
+                ] {
+                    p.text(
+                        pos2(x, top + 63.0), align,
+                        format!("[{}] {label}", crate::keybinds::hint(action)),
+                        FontId::proportional(10.0), presentation::MUTED,
+                    );
+                }
+            } else {
+                let y = top + 46.0;
                 p.line_segment(
-                    [pos2(x, y - 3.0), pos2(x, y + 3.0)],
-                    Stroke::new(1.5, presentation::PAPER),
+                    [pos2(left, y), pos2(right, y)],
+                    Stroke::new(3.0, presentation::EDGE),
                 );
+                p.line_segment(
+                    [pos2(left, y), pos2(left + (right - left) * tool.placement_distance / 24.0, y)],
+                    Stroke::new(3.0, color),
+                );
+                if let Some(distance) = feedback.distance_m {
+                    let x = left + (right - left) * (distance / 24.0).clamp(0.0, 1.0);
+                    p.line_segment(
+                        [pos2(x, y - 3.0), pos2(x, y + 3.0)],
+                        Stroke::new(1.5, presentation::PAPER),
+                    );
+                }
             }
             let status = if tool.pending_cells() > 0 {
                 format!("Applying {} cells", tool.pending_cells())
+            } else if builder && feedback.placement_held {
+                "Placement Held".into()
             } else if let Some(n) = feedback.material_budget {
                 format!("{} / {} cells available", n, feedback.total_cells)
             } else if feedback.air_placement {
@@ -175,7 +215,7 @@ pub fn draw(ctx: &egui::Context, tool: &CreativeState, feedback: &Feedback, top:
                 "Aim at a surface".into()
             };
             p.text(
-                pos2(left, top + 55.0),
+                pos2(left, top + if builder { 45.0 } else { 55.0 }),
                 Align2::LEFT_TOP,
                 status,
                 FontId::proportional(10.0),
@@ -210,6 +250,12 @@ pub fn draw_break_progress(ctx: &egui::Context, feedback: &Feedback) {
                     FontId::proportional(10.0),
                     color,
                 );
+            } else if let Some((radius, drain)) = feedback.break_area {
+                let text = match drain {
+                    Some(units) => format!("Dig: {radius:.1} m · Drain: {}", crate::world::factory::power::fmt_energy(units as f64)),
+                    None => format!("Dig: {radius:.1} m"),
+                };
+                p.text(pos2(rect.center().x, bar.bottom() + 2.0), Align2::CENTER_TOP, text, FontId::proportional(10.0), color);
             }
         });
 }
@@ -233,5 +279,66 @@ pub(super) fn hit_marker(ui: &egui::Ui, center: egui::Pos2, landed: u32) {
     for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         let d = vec2(x, y);
         painter.line_segment([center + d * 5.0, center + d * 10.0], stroke);
+    }
+}
+
+/// Movement readiness around the crosshair, shown only while it matters:
+/// a recharge arc after a dash, a dot per spent air jump, and a shrinking
+/// bar under the cross while a wall run's time runs out. No text.
+pub(super) fn movement_marks(ui: &egui::Ui, center: egui::Pos2, mv: &crate::player::movement::Movement) {
+    let painter = ui.painter();
+    let shadow = Color32::from_rgba_unmultiplied(0, 0, 0, 150);
+    let ready = mv.dash_ready();
+    if ready < 1.0 {
+        // Arc under the cross filling left to right as the dash recharges.
+        let r = 13.0;
+        let (start, sweep) = (std::f32::consts::PI * 0.75, std::f32::consts::PI * 0.5 * ready);
+        let arc = |sweep: f32| -> Vec<egui::Pos2> {
+            let n = 12;
+            (0..=n).map(|i| {
+                let a = start - sweep * i as f32 / n as f32;
+                center + vec2(a.cos(), a.sin()) * r
+            }).collect()
+        };
+        painter.add(egui::Shape::line(arc(std::f32::consts::PI * 0.5), Stroke::new(3.0, shadow)));
+        if sweep > 0.0 {
+            painter.add(egui::Shape::line(arc(sweep), Stroke::new(1.5, presentation::PAPER)));
+        }
+        ui.ctx().request_repaint();
+    }
+    if !mv.air_jump_left() {
+        painter.circle_filled(center + vec2(0.0, -13.0), 2.5, shadow);
+        painter.circle_filled(center + vec2(0.0, -13.0), 1.5, presentation::AMBER);
+    }
+    // Carried speed: a pair of brackets flanking the cross that grow with
+    // momentum and turn amber near the gear cap.
+    let momentum = mv.momentum();
+    if momentum > 0.04 {
+        let alpha = ((momentum - 0.04) * 6.0).clamp(0.0, 1.0);
+        let base = if momentum > 0.85 { presentation::AMBER } else { presentation::PAPER };
+        let color = base.gamma_multiply(alpha);
+        let back = shadow.gamma_multiply(alpha);
+        let half = 3.0 + 9.0 * momentum;
+        let reach = 17.0 + 5.0 * momentum;
+        for side in [-1.0f32, 1.0] {
+            let x = center.x + side * reach;
+            let pts = vec![
+                pos2(x - side * 3.0, center.y - half),
+                pos2(x, center.y),
+                pos2(x - side * 3.0, center.y + half),
+            ];
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(3.0, back)));
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, color)));
+        }
+        ui.ctx().request_repaint();
+    }
+    let left = mv.wallrun_left();
+    if left > 0.0 {
+        let w = 26.0 * left;
+        let y = center.y + 18.0;
+        painter.line_segment([pos2(center.x - 14.0, y), pos2(center.x + 14.0, y)], Stroke::new(3.0, shadow));
+        let color = if left < 0.35 { presentation::AMBER } else { presentation::PAPER };
+        painter.line_segment([pos2(center.x - w / 2.0, y), pos2(center.x + w / 2.0, y)], Stroke::new(1.5, color));
+        ui.ctx().request_repaint();
     }
 }

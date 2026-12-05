@@ -59,6 +59,10 @@ pub(super) fn render_lit(tiles: Vec<TileData>, eye_body: DVec3, view_proj: Mat4,
         focal_px: size as f32,
         flags: 0,
         moon_body,
+        local_sun: [1.0; 4],
+        local_dome: [[0.0; 4]; 4],
+        local_sky: [0.2, 0.2, 0.2, 1.0],
+        moon_disc: [0.0; 4],
         view_proj: view_proj.to_cols_array_2d(),
     });
     assert_eq!((stats.uploaded, stats.dropped, stats.drawn, globe.resident()), (count, 0, count, count));
@@ -214,7 +218,7 @@ fn gpu_globe_matches_cover_heights_at_a_probe_point() {
 #[test]
 fn body_view_proj_keeps_the_local_heading() {
     let eye_chart = DVec3::new(1200.0, 80.0, -300.0);
-    let (eye_body, view_proj) = body_view_proj(eye_chart, Vec3::new(1.0, 0.0, 0.0), Mat4::IDENTITY);
+    let (eye_body, view_proj) = body_view_proj(eye_chart, Vec3::new(1.0, 0.0, 0.0), Vec3::Y, Mat4::IDENTITY);
     assert!((eye_body - chart::to_body(eye_chart)).length() < 1e-6);
     // A point 100 m east of the eye projects onto the view axis.
     let east = chart::to_body(eye_chart + DVec3::new(100.0, 0.0, 0.0)) - eye_body;

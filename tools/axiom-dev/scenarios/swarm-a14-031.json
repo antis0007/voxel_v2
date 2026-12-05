@@ -1,0 +1,21 @@
+{
+ "id": "swarm-a14-031",
+ "parity": [
+  "A14-031"
+ ],
+ "note": "Places a Mining drill (correct display name) and checks the engine accepts it; the Target picker and filter are UI-only, so they aren't covered.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Mining drill",
+   "expect": {
+    "ok": true
+   }
+  }
+ ]
+}

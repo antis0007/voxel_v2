@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-ine12aec15",
+ "parity": [
+  "ENG-ARCH-INE12AEC15"
+ ],
+ "note": "Lighting probe: pixel-count deltas (shadow/edge/ice-edge/bright) in capture stats_delta + whole-frame pixel_diff for before/after PNGs. Not measured; owner must check real fixed-pose pairs.",
+ "steps": [
+  {
+   "op": "capture",
+   "name": "ice_probe_a",
+   "metrics": true,
+   "reference": true,
+   "compare": "ice_speckled",
+   "expect": {
+    "status": "reference_compared",
+    "stats_deterministic": true,
+    "stats_delta.ice_edge_pixels": 9
+   }
+  },
+  {
+   "op": "capture",
+   "name": "ice_probe_b",
+   "metrics": true,
+   "reference": true,
+   "compare": "edge_speckled",
+   "expect": {
+    "status": "reference_compared",
+    "stats_delta.ice_edge_pixels": 2
+   }
+  }
+ ]
+}

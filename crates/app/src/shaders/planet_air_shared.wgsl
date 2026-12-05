@@ -3,26 +3,30 @@
 // and the globe before globe_shader.wgsl, so all three agree at every altitude.
 
 // Coefficients are per metre and larger than Earth's, because the planet is
-// 1/300 of Earth's size. The shell stays near 15% of the radius so it reads as
-// a thin rim; a grazing ray still reaches a blue optical depth near 1, so the
-// limb is blue and only the terminator turns red. `ambience::PLANET_AIR`
-// mirrors the heights.
+// 1/300 of Earth's size. Scale heights are 1/20 of Earth's and Rayleigh and ozone
+// 20 times Earth's, so the column straight up has Earth's optical depth: the sky
+// from the ground is as bright and blue as an Earth sky, and sunsets redden.
+// The values equal the `home_planet` preset in assets/atmosphere.ron, which the
+// ground sky tables are solved with. `ambience::PLANET_AIR` mirrors the heights.
 const CEL_AIR_TOP_M: f32 = 3000.0;
+const CEL_HELL_AIR_TOP_M: f32 = 1850.0;
 const CEL_RAYLEIGH_H_M: f32 = 400.0;
 const CEL_MIE_H_M: f32 = 120.0;
-const CEL_RAYLEIGH: vec3<f32> = vec3<f32>(0.25e-4, 0.59e-4, 1.4e-4);
+// Same band centres (610/545/450 nm) as the surface preset in assets/atmosphere.ron,
+// at this model's scale, so the limb from orbit and the sky from the ground agree.
+const CEL_RAYLEIGH: vec3<f32> = vec3<f32>(1.78e-4, 2.80e-4, 6.02e-4);
 const CEL_MIE: f32 = 0.3e-4;
-const CEL_SUN_E: f32 = 40.0;
+const CEL_SUN_E: f32 = 8.0;
 // Above the air a camera exposes for the sunlit disc, not for the sky. The
 // globe lights ground with unit sun radiance (irradiance pi), so air keyed to
-// the sky's 40 outshone the ocean it lies over about tenfold and the planet
+// the sky's key outshone the ocean it lies over and the planet
 // read as a pastel ball in a neon ring. In orbit the air's source term drops
 // toward that surface scale; inside the air the sky keeps its own key.
 const CEL_SUN_E_ORBIT: f32 = 6.5;
 // Chappuis-band absorber in a raised layer, as ozone: it takes green and red
 // from long limb paths, which deepens the limb's blue and turns the twilight
 // arc violet. Scaled with the air; it scatters nothing.
-const CEL_OZONE: vec3<f32> = vec3<f32>(0.8e-5, 2.3e-5, 0.11e-5);
+const CEL_OZONE: vec3<f32> = vec3<f32>(4.98e-5, 3.62e-5, 0.40e-5);
 const CEL_OZONE_CENTRE_M: f32 = 1250.0;
 const CEL_OZONE_HALF_M: f32 = 750.0;
 // Share of the single-scattered source that returns as second and higher
@@ -143,9 +147,9 @@ struct PlanetAir {
 // Single scattering on the eye ray from the eye to `t_end` metres (or the air's
 // far side), clipped to the air shell and the ground. `jitter` (0..1 per
 // pixel) offsets the samples so steps never show as rings.
-fn planet_air_segment(eye: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, radius: f32, t_end: f32, steps: i32, jitter: f32) -> PlanetAir {
+fn planet_air_segment(eye: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, radius: f32, t_end: f32, steps: i32, jitter: f32, hell: bool) -> PlanetAir {
     var out = PlanetAir(vec3<f32>(0.0), vec3<f32>(1.0), vec3<f32>(0.0));
-    let top = radius + CEL_AIR_TOP_M;
+    let top = radius + select(CEL_AIR_TOP_M, CEL_HELL_AIR_TOP_M, hell);
     let b = dot(eye, dir);
     // Closest-point form avoids subtracting two orbital-distance squares.
     let closest_point = eye - dir * b;
@@ -173,6 +177,21 @@ fn planet_air_segment(eye: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, radius: f3
         let p = eye + dir * mix(start, end, clamp(jitter, 0.0, 1.0));
         let r = length(p);
         let h = r - radius;
+        if hell {
+            let high = max(h, 0.0);
+            let ash = exp(-high / 260.0);
+            let upper = exp(-high / 570.0) * (1.0 - smoothstep(1200.0, CEL_HELL_AIR_TOP_M, high));
+            let tau = (vec3<f32>(0.00017, 0.00025, 0.00037) * ash
+                + vec3<f32>(0.000055, 0.000071, 0.00009) * upper) * ds;
+            let trans = exp(-tau);
+            let day = smoothstep(-0.20, 0.36, dot(p, sun) / max(r, 1.0));
+            let glow = mix(vec3<f32>(0.071, 0.014, 0.027), vec3<f32>(0.30, 0.091, 0.037), day);
+            let forward_glow = vec3<f32>(0.22, 0.064, 0.018) * pow(max(mu, 0.0), 8.0) * day;
+            out.inscatter += out.transmittance * (1.0 - trans) * (glow + forward_glow);
+            out.transmittance *= trans;
+            start = end;
+            continue;
+        }
         let air = cel_air(h);
         let extinction = CEL_RAYLEIGH * air.x + vec3<f32>(CEL_MIE * 1.1 * air.y) + CEL_OZONE * cel_ozone(h);
         let tau = extinction * ds;

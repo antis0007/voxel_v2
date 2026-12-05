@@ -61,6 +61,16 @@ pub enum WorldChange {
     /// Metres; 0 is off.
     WorldBorder(u32),
     Status(StatusOp),
+    City(CityOp),
+}
+
+/// Trade with the walled town the player stands in.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CityOp {
+    Report,
+    Sell { item: String, count: u32 },
+    /// Bread, paid from credit earned by selling.
+    Buy(u32),
 }
 
 /// Clock position of a tick count, as a fraction of the day.
@@ -161,6 +171,23 @@ pub(super) fn give(rest: &[&str]) -> Result<WorldChange, String> {
         return Err(format!("count is 1 to {MAX_GIVE}"));
     }
     Ok(WorldChange::Give { item: name(&words.join(" "))?, count })
+}
+
+pub(super) fn city(rest: &[&str]) -> Result<WorldChange, String> {
+    let usage = "city, city sell <item> [count] or city buy [count]";
+    match rest {
+        [] => Ok(WorldChange::City(CityOp::Report)),
+        [verb, rest @ ..] if verb.eq_ignore_ascii_case("sell") => match give(rest)? {
+            WorldChange::Give { item, count } => Ok(WorldChange::City(CityOp::Sell { item, count })),
+            _ => Err(usage.into()),
+        },
+        [verb] if verb.eq_ignore_ascii_case("buy") => Ok(WorldChange::City(CityOp::Buy(1))),
+        [verb, count] if verb.eq_ignore_ascii_case("buy") => match count.parse::<u32>() {
+            Ok(count) if (1..=MAX_GIVE).contains(&count) => Ok(WorldChange::City(CityOp::Buy(count))),
+            _ => Err(format!("count is 1 to {MAX_GIVE}")),
+        },
+        _ => Err(usage.into()),
+    }
 }
 
 pub(super) fn summon(rest: &[&str]) -> Result<WorldChange, String> {

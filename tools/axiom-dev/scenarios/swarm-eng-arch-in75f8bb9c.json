@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in75f8bb9c",
+ "parity": [
+  "ENG-ARCH-IN75F8BB9C"
+ ],
+ "note": "ledges_ab probe re-centres on a column the low-hill ledge switch changes (16 rings, 512m) and reports centre. Default off. Owner: measure low-hill riser/variety gain; not measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 740,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "ledges_ab": true,
+   "expect": {
+    "ledges_ab.applies": true,
+    "ledges_ab.centre": {
+     "ne": null
+    },
+    "ledges_ab.delta.high_identical": true,
+    "ledges_ab.delta.low_hill_riser_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

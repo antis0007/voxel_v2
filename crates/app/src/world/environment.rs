@@ -43,6 +43,10 @@ pub const MAX_EVENTS: usize = 65_536;
 const EDIT_EVENT_RESERVE:usize=1024;
 pub const MAX_SEDIMENT: usize = 32_768;
 pub const MAX_FRACTIONS: usize = 32_768;
+/// Load bound for saved fractions. Generated river water installs its fractions on chunk load past the soft
+/// MAX_FRACTIONS limit (that path only debug-asserts it), so saves can hold more; refusing them made the save unloadable.
+/// This bound only stops a corrupt count from allocating without limit (an entry is 20 bytes on disk).
+pub const MAX_SAVED_FRACTIONS: usize = MAX_STATE_BYTES / 20;
 pub const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
 const _: () = assert!(
     PATCH_CEILING * 352
@@ -115,6 +119,14 @@ pub struct State {
     /// Last patch the redundancy sweep examined. Transient: a reload restarts
     /// the sweep, which only drops records that regenerate identically.
     pub(crate) prune_cursor: Option<Key>,
+    /// `--env-far-prune` only (empty otherwise): per far owner, the soil water
+    /// and sediment stock at its last service and the consecutive quiet count.
+    /// Transient: a reload restarts the count.
+    pub(crate) far_quiet: BTreeMap<Key, (u64, u64, u8)>,
+    /// `--env-far-prune` only: settled far owners left out of the schedule.
+    /// The sweep reschedules them once the player is within 64 m again.
+    pub(crate) far_parked: BTreeSet<Key>,
+    pub(crate) far_parked_cursor: Option<Key>,
 }
 
 impl Default for State {
@@ -143,6 +155,9 @@ impl Default for State {
             cells_per_metre: 1,
             source_positions: Vec::new(),
             prune_cursor: None,
+            far_quiet: BTreeMap::new(),
+            far_parked: BTreeSet::new(),
+            far_parked_cursor: None,
         }
     }
 }

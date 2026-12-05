@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-in67fc5e49",
+ "parity": [
+  "ENG-ARCH-IN67FC5E49"
+ ],
+ "note": "planet_terrain_probe joints_ab:true: same-grid strike-joint off/on A/B (thread-local, uncached) with riser/variety/bands/joint-step deltas. Riser/variety gain NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 740,
+   "radius_m": 64,
+   "step_m": 4,
+   "joints_ab": true,
+   "expect": {
+    "joints_ab.applies": true,
+    "joints_ab.off.joint_stepped_benches": 0,
+    "generator": 740
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 736,
+   "radius_m": 64,
+   "step_m": 4,
+   "joints_ab": true,
+   "expect": {
+    "joints_ab.applies": false
+   }
+  }
+ ]
+}

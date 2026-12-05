@@ -1,0 +1,17 @@
+{
+ "id": "swarm-a14-002",
+ "parity": [
+  "A14-002"
+ ],
+ "note": "production_probe name 'Sand Flux Reforming' matches 1 op, named Sand Flux Reforming.",
+ "steps": [
+  {
+   "op": "production_probe",
+   "name": "Sand Flux Reforming",
+   "expect": {
+    "matched": 1,
+    "operations.0.name": "Sand Flux Reforming"
+   }
+  }
+ ]
+}

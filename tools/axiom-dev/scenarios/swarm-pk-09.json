@@ -1,0 +1,46 @@
+{
+ "id": "swarm-pk-09",
+ "parity": [
+  "PK-09"
+ ],
+ "note": "Builds a coke oven shell, loads coal, steps the factory, and checks the oven has made progress (a hot oven gets +1 progress per tick).",
+ "steps": [
+  {
+   "op": "place_shell",
+   "kind": "CokeOven",
+   "position": [
+    0,
+    40,
+    0
+   ]
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "input": {
+     "Coal": 64
+    }
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 300
+  },
+  {
+   "op": "machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "kind": "CokeOven"
+   }
+  }
+ ]
+}

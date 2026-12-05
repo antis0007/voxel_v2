@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in8694b0b2",
+ "parity": [
+  "ENG-ARCH-IN8694B0B2"
+ ],
+ "note": "startup op reports lazy_portal_pipeline false by default (flag unchanged default) and no eager portal composite builds or lazy hits in headless.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_portal_pipeline": false,
+    "portal_composite_lazy_hits": 0
+   }
+  }
+ ]
+}

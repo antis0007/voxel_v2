@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-c77450599c5",
+ "parity": [
+  "ENG-ARCH-C77450599C5"
+ ],
+ "note": "Replay factory stepping 200 ticks to check determinism with the residential node get/skip fallbacks (no panic, same result).",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 200,
+   "sections": [
+    "factory"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

@@ -36,7 +36,8 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
     // single worker, so the count only changes wall time.
     let workers = std::thread::available_parallelism()
         .map_or(1, |n| n.get().saturating_sub(1).clamp(1, 12));
-    let crust = mesh.directions.iter().map(|&dir| {
+    let crust = crate::planetary::map_history(mesh.directions.len(), workers, |i| {
+        let dir = mesh.directions[i];
         let continental = plates.initial_crust(dir);
         Crust {
             continental,
@@ -46,17 +47,23 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
             carbonate: plates.at(dir).carbonate,
             ..Crust::default()
         }
-    }).collect();
+    });
     let historical = crate::planetary::geological_history(plates.config().generator_version);
     let resolved = crate::planetary::resolved_history(plates.config().generator_version);
     let clock = super::cadence::Clock::for_generator(plates.config().generator_version);
     let step_myr = clock.plate_myr;
     let deep = crate::planetary::deep_time(plates.config().generator_version);
     let duration = crate::planetary::history_duration_myr(&plates.config());
+    {
+        let cfg = plates.config();
+        eprintln!("[history] solving {duration} Myr: generator={} recipe={} recipe_history={:?}",
+            cfg.generator_version, cfg.planet_settings().is_some(),
+            cfg.planet_settings().map(|s| s.history_myr));
+    }
     let mut field = Drift { mesh, crust, history: historical.then(|| history::Field::with_duration(mesh.directions.len(), duration)), sea_m: SEA,
         ice: crate::planetary::landscape_cycles(plates.config().generator_version).then(|| super::ice::Ice::new(mesh.directions.len())),
         deep: deep.then(|| super::deep_time::Evolution::new(plates.config().seed)) };
-    let warped: Vec<_> = mesh.directions.iter().map(|&dir| plates.warp(dir)).collect();
+    let warped: Vec<_> = crate::planetary::map_history(mesh.directions.len(), workers, |i| plates.warp(mesh.directions[i]));
     let mut transfer = vec![Transfer::default(); mesh.directions.len()];
     let mut runoff = vec![0.0; mesh.directions.len()];
     let mut budget = HistoryBudget::default();
@@ -67,14 +74,18 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
         ClimateBasis::new(plates.config().seed, &PlanetAxis::EARTHLIKE, dir)).collect();
     // Fixed world-space node coordinates and seed, not plate-relative samples.
     // These terms remain valid through splitting, drift and motion relaxation.
-    let province_noise = resolved.then(|| mesh.directions.iter()
-        .map(|&dir| plates.province_noise(dir)).collect::<Vec<_>>());
+    // Generator 323 instead rebuilds them each step at the crust's starting
+    // position (`Plates::province_noise_at`), so relief travels with its plate.
+    let locked = crate::planetary::plate_locked_relief(plates.config().generator_version);
+    plates.lock_relief();
+    let mut province_noise = resolved.then(|| crate::planetary::map_history(mesh.directions.len(), workers,
+        |i| plates.province_noise(mesh.directions[i])));
     let mut events = Vec::new();
     let initial_continent = continent_volume(&field);
     let mut split_plates = Vec::new();
     let faulted = plates.config().generator_version == crate::planetary::LAYERED_CANYON_GENERATOR;
     if historical { surface_step(&mut field, plates, &weather_samples, &climate_basis, &warped, 0, &mut runoff, &mut budget, workers); }
-    publish(&field, plates, progress, &warped, &runoff, 0, budget, initial_continent);
+    publish(&field, plates, progress, &warped, &runoff, 0, budget, initial_continent, workers);
     let mut published_myr = 0;
     for myr in (step_myr..=duration).step_by(usize::from(step_myr)) {
         if !historical && myr == DRIFT_MYR - MOTION_CHANGE_AGE_MYR + STEP_MYR { plates.reorganize(); }
@@ -85,22 +96,28 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
             plates.evolve_continents(mesh, &field.crust, &warped, f64::from(step_myr));
             if myr % 120 == 0 { split_plates.clear(); }
         }
+        progress.note("plates");
         // Classify each material parcel before advancing the plate sites.
         let owners: Vec<_> = crate::planetary::map_history(warped.len(), workers,
             |i| plates.warped_edge(warped[i]).owner);
+        progress.note("owners");
         let inverse = plates.advance(super::motion_radians_per_myr(plates.config().generator_version) * f64::from(step_myr));
+        plates.lock_relief();
         // Resolved histories keep plate sites and spins unchanged until the
         // final relax_motion in episodes::evolve. Cache only that phase; the
         // legacy unresolved path relaxes earlier and keeps its direct queries.
+        progress.note("advance");
         let step_edges = resolved.then(|| crate::planetary::map_history(warped.len(), workers,
             |i| plates.warped_edge(warped[i])));
         // Each parcel spreads over the stencil of its backtraced position.
         // Gather per destination with sources in ascending parcel order, the
         // same float summation order as a serial scatter, so any worker
         // count gives identical bits.
+        progress.note("edges");
         let n = mesh.directions.len();
         let stencils = crate::planetary::map_history(n, workers,
             |i| mesh.stencil(inverse[owners[i]].conjugate() * mesh.directions[i]));
+        progress.note("stencils");
         let mut start = vec![0usize; n + 1];
         for (ids, _) in &stencils { for &j in ids { start[j + 1] += 1; } }
         for j in 0..n { start[j + 1] += start[j]; }
@@ -137,7 +154,9 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
                 }
             });
         }
-        if let Some(history) = &mut field.history { history.gather_into(workers, |j| incoming(j).collect()); }
+        progress.note("transfer");
+        if let Some(history) = &mut field.history { history.gather_into(workers, |j, visit| { for (from, area) in incoming(j) { visit(from, area); } }); }
+        progress.note("gather");
         for (i, next) in transfer.iter().enumerate() {
             let area = mesh.area[i];
             let coverage = next.area / area;
@@ -190,6 +209,7 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
                     (-deformation.max(0.0) / 8.0).exp());
             }
         }
+        progress.note("apply");
         if let Some(history) = &mut field.history { history.commit(); }
         if let Some(history) = &mut field.history.as_mut().filter(|_| !resolved) {
             let mut torque = vec![(DVec3::ZERO, 0.0); plates.count()];
@@ -220,23 +240,36 @@ pub(super) fn solve(plates: &mut Plates, progress: &Progress) -> Drift {
             }
             plates.relax_motion(&torque);
         }
+        progress.note("commit");
         if deep {
-            super::deep_time::advance(&mut field, plates,
-                step_edges.as_deref().expect("deep-time history is resolved"), myr, f64::from(step_myr), &mut budget);
+            if let Some(edges) = step_edges.as_deref() {
+                super::deep_time::advance(&mut field, plates, edges, myr, f64::from(step_myr), &mut budget);
+            } else {
+                eprintln!("coupled drift: deep-time edges missing at {myr} Myr; interval skipped");
+            }
         }
+        progress.note("deep");
         if resolved {
-            let interval_events = surface_step_resolved(&mut field, plates, &weather_samples, &climate_basis,
-                step_edges.as_deref().expect("resolved phase edges"),
-                province_noise.as_deref().expect("resolved province noise"), myr, &mut runoff, &mut budget, workers);
-            if deep { events.extend(interval_events); } else { events = interval_events; }
+            if locked && let Some(edges) = step_edges.as_deref() {
+                province_noise = Some(crate::planetary::map_history(n, workers,
+                    |i| plates.province_noise_at(mesh.directions[i], &edges[i])));
+            }
+            if let (Some(edges), Some(noise)) = (step_edges.as_deref(), province_noise.as_deref()) {
+                let interval_events = surface_step_resolved(&mut field, plates, &weather_samples, &climate_basis,
+                    edges, noise, myr, &mut runoff, &mut budget, workers);
+                if deep { events.extend(interval_events); } else { events = interval_events; }
+            } else {
+                eprintln!("coupled drift: resolved edges or province noise missing at {myr} Myr; interval skipped");
+            }
         } else {
             surface_step(&mut field, plates, &weather_samples, &climate_basis, &warped, myr, &mut runoff, &mut budget, workers);
         }
+        progress.note("surface");
         // Motion has now relaxed. Never use the pre-relax edges for previews
         // or the next interval's ownership, splitting or continental cycle.
         drop(step_edges);
         if (resolved && (!deep || myr % 3 == 0)) || (!resolved && myr % SNAPSHOT_MYR == 0) {
-            let mut frame = make_frame(&field, plates, &warped, &runoff, myr, budget, initial_continent);
+            let mut frame = make_frame(&field, plates, &warped, &runoff, myr, budget, initial_continent, workers);
             frame.motion = interval_motion(plates, myr - published_myr);
             published_myr = myr;
             if deep {
@@ -306,7 +339,7 @@ fn surface_step(field: &mut Drift, plates: &Plates, weather_samples: &WeatherSam
     let mut load = vec![0.0; height.len()];
     let mut carbonate_load = if historical { vec![0.0; height.len()] } else { Vec::new() };
     let mut soil: Vec<_> = field.crust.iter().map(|c| c.sediment_m).collect();
-    let strength = if myr == 0 { 0.0 } else { settings.map_or(1.0, |s| 0.25 + s.unit(3) * 1.5) };
+    let strength = if myr == 0 { 0.0 } else { settings.map_or(1.0, engine_voxel::PlanetSettings::erosion_strength) };
     for &i in flow.order.iter().rev() {
         let receiver = flow.receiver[i];
         let area = mesh.area[i];
@@ -390,9 +423,9 @@ fn surface_step(field: &mut Drift, plates: &Plates, weather_samples: &WeatherSam
 }
 
 fn publish(field: &Drift, plates: &Plates, progress: &Progress, warped: &[DVec3],
-    runoff: &[f64], myr: u16, budget: HistoryBudget, initial_continent: f64)
+    runoff: &[f64], myr: u16, budget: HistoryBudget, initial_continent: f64, workers: usize)
 {
-    progress.publish_drift(make_frame(field, plates, warped, runoff, myr, budget, initial_continent));
+    progress.publish_drift(make_frame(field, plates, warped, runoff, myr, budget, initial_continent, workers));
 }
 
 /// Per-plate rotation over the last `interval_myr`, composed from the recorded
@@ -408,7 +441,7 @@ fn interval_motion(plates: &Plates, interval_myr: u16) -> Vec<[f32; 3]> {
 }
 
 fn make_frame(field: &Drift, plates: &Plates, warped: &[DVec3],
-    runoff: &[f64], myr: u16, mut budget: HistoryBudget, initial_continent: f64) -> super::DriftFrame
+    runoff: &[f64], myr: u16, mut budget: HistoryBudget, initial_continent: f64, workers: usize) -> super::DriftFrame
 {
     budget.plates = plates.count();
     budget.continental_km3 = continent_volume(field);
@@ -417,7 +450,7 @@ fn make_frame(field: &Drift, plates: &Plates, warped: &[DVec3],
         || field.crust.iter().zip(&field.mesh.area).map(|(c, a)| c.sediment_m * a).sum(),
         |h| h.sediment_volume(field.mesh));
     budget.sediment_error_m3 = budget.eroded_m3 - budget.sediment_m3;
-    let mut frame = field.frame(plates, myr, warped);
+    let mut frame = field.frame(plates, myr, warped, workers);
     if crate::planetary::fine_history(plates.config().generator_version) {
         for (texel, i) in frame.texels.iter_mut().zip(super::cadence::frame_indices(field.mesh)) {
             texel.runoff_m2 = runoff[i] as f32;
@@ -437,6 +470,7 @@ fn weather_at(field: &mut Drift, plates: &Plates, weather_samples: &WeatherSampl
     let cfg = plates.config();
     let settings = cfg.planet_settings();
     let profile = crate::planet_profile::profile(cfg.seed);
+    let one_climate = cfg.generator_version >= crate::gates::SETTINGS_TRUTH_GENERATOR;
     let historical = field.history.is_some();
     let energy = crate::planetary::landscape_cycles(cfg.generator_version)
         .then(|| super::climate_cycle::solve(mesh, height, cfg.seed, myr,
@@ -461,11 +495,18 @@ fn weather_at(field: &mut Drift, plates: &Plates, weather_samples: &WeatherSampl
         let dir = mesh.directions[i];
         let mut climate = climate_basis[i].at_land(((height[i] - SEA) / 200.0).clamp(0.0, 1.0));
         if let Some(s) = settings {
-            climate.wet = ((climate.wet - f64::from(profile.rainfall - 0.5) * 0.3)
-                * s.unit(5) * 2.0).clamp(0.0, 1.0);
-            let warming = (s.unit(4) - 0.5) * 40.0;
-            climate.annual_c += warming;
-            climate.winter_c += warming;
+            if one_climate {
+                // The history erodes and glaciates under the climate the
+                // playable world will have: same bias removal, same tilt.
+                climate = climate.with_settings(s, cfg.seed);
+            } else {
+                // Historical history climate: no seed-bias removal, no tilt dial.
+                climate.wet = ((climate.wet - f64::from(profile.rainfall - 0.5) * 0.3)
+                    * s.unit(5) * 2.0).clamp(0.0, 1.0);
+                let warming = (s.unit(4) - 0.5) * 40.0;
+                climate.annual_c += warming;
+                climate.winter_c += warming;
+            }
         }
         let rise = height[i] - weather_samples.sample(height, i, 0);
         let mut wet = (climate.wet + (rise / 320.0).clamp(-0.3, 0.3)).clamp(0.0, 1.0);
@@ -505,9 +546,11 @@ fn surface_step_resolved(field: &mut Drift, plates: &mut Plates, weather_samples
     runoff: &mut Vec<f64>, budget: &mut HistoryBudget, workers: usize) -> Vec<super::HistoryEvent>
 {
     let height = resolved_height(field, plates, edges, noise, workers);
+    crate::geo::solve_note("s.height");
     let weather_time = if crate::planetary::landscape_cycles(plates.config().generator_version) { f64::from(myr) }
         else { f64::from(myr) - f64::from(super::cadence::Clock::for_generator(plates.config().generator_version).plate_myr) * 0.5 };
     let (weather, sea) = weather_at(field, plates, weather_samples, climate_basis, &height, weather_time, workers);
+    crate::geo::solve_note("s.weather");
     field.sea_m = sea;
     super::episodes::evolve(field, plates, edges, height, &weather, f64::from(myr), runoff, budget)
 }

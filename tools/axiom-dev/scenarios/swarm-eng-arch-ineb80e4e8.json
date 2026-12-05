@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-ineb80e4e8",
+ "parity": [
+  "ENG-ARCH-INEB80E4E8"
+ ],
+ "note": "water_probe ice_melt_multiface adds scale_by_faces (0..6 warm faces, edge/corner cases); rest of row already landed. Owner must measure exposed vs recessed melt ticks; NOT measured here",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_multiface.exposed_scale": 2.25,
+    "ice_melt_multiface.recessed_scale": 1,
+    "ice_melt_multiface.scale_by_faces": {
+     "has": 2.25
+    },
+    "ice_melt_multiface.deterministic": true
+   }
+  }
+ ]
+}

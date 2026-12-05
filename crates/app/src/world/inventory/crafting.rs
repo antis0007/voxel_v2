@@ -47,8 +47,25 @@ impl CraftingRecipe {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CraftOutput {
+    Cursor,
+    Inventory,
+    InventoryMax,
+}
+
+impl CraftOutput {
+    pub(super) fn legacy(bulk: bool) -> Self {
+        if bulk { Self::InventoryMax } else { Self::Cursor }
+    }
+}
+
 impl SurvivalInventory {
     pub fn grid_craft_batches(&self, to_pack: bool, bench: bool) -> Result<u32, CraftBlocker> {
+        self.grid_craft_batches_with_output(CraftOutput::legacy(to_pack), bench)
+    }
+
+    pub fn grid_craft_batches_with_output(&self, target: CraftOutput, bench: bool) -> Result<u32, CraftBlocker> {
         let (recipe, available) = self.matching_grid_recipe(bench).ok_or_else(|| {
             if !bench && self.matching_grid_recipe(true).is_some() {
                 CraftBlocker::Workbench
@@ -57,7 +74,7 @@ impl SurvivalInventory {
             }
         })?;
         let output = recipe.output;
-        let room = if to_pack {
+        let room = if target != CraftOutput::Cursor {
             self.remaining_capacity_for(output.item)
         } else {
             match self.cursor {
@@ -69,7 +86,7 @@ impl SurvivalInventory {
             }
         };
         let batches = available.min(room / output.count.max(1));
-        if batches == 0 { Err(CraftBlocker::OutputSpace) } else { Ok(if to_pack { batches } else { 1 }) }
+        if batches == 0 { Err(CraftBlocker::OutputSpace) } else { Ok(if target == CraftOutput::InventoryMax { batches } else { 1 }) }
     }
 
     /// Batches a shaped recipe makes from the grid: the smallest stack under

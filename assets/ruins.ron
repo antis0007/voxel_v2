@@ -1,0 +1,10 @@
+[
+    (name: "Collapsed watch post", history: "abandoned after a long drought", function: "scrap metal and old tools"),
+    (name: "Roadside shelter", history: "left behind when the trade road moved", function: "dry storage and a place to rest"),
+    (name: "Burned granary", history: "emptied in a bad winter", function: "seed grain and rope"),
+    (name: "Flooded pump house", history: "failed when the river rose", function: "pipes and pump parts"),
+    (name: "Empty market hall", history: "closed when the town shrank", function: "crates and trade goods"),
+    (name: "Stranded rover", history: "ran out of charge on a long survey", function: "a battery, wheels and survey logs"),
+    (name: "Lunar dungeon", history: "sealed after its air plant failed", function: "airtight vaults and spare oxygen tanks"),
+    (name: "Alien ruin", history: "worn down by ages of dust", function: "powered machinery still running"),
+]

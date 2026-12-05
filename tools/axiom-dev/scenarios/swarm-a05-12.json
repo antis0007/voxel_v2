@@ -1,0 +1,20 @@
+{
+ "id": "swarm-a05-12",
+ "parity": [
+  "A05-12"
+ ],
+ "note": "Headless can't stream chunks, so the Steam+Leaves reaction isn't directly observable. This only checks that factory replay is deterministic and restores.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

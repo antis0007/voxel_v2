@@ -9,14 +9,19 @@ use engine_voxel::{WorldSampleConfig, WorldType};
 
 pub(in crate::planetary) const NODES: usize = 42_338;
 pub(in crate::planetary) const FRAMES: usize = 241;
+/// Timeline frames of a history: one at the start and one every 3 Myr.
+pub(in crate::planetary) fn frame_count(duration_myr: u16) -> usize { usize::from(duration_myr) / 3 + 1 }
 pub(in crate::planetary) const TEXELS: usize = 6 * 29 * 29;
+/// Fine relief samples per frame: every simulation node of the 85-per-edge mesh.
+pub(in crate::planetary) const FINE_N: usize = 85;
+pub(in crate::planetary) const FINE_TEXELS: usize = 6 * FINE_N * FINE_N;
 // 002: per-texel plate owner and per-frame plate motion for smooth playback.
-const MAGIC: &[u8; 8] = b"AXGEO002";
+// 003: full-resolution height, plate and climate per frame (`DriftFrame::fine`).
+const MAGIC: &[u8; 8] = b"AXGEO003";
 
 fn valid_config(cfg: &WorldSampleConfig) -> Result<()> {
     require(crate::planetary::deep_time(cfg.generator_version) && cfg.world_type == WorldType::Planet,
         "snapshot supports only deep-time planets (287, 288)")?;
-    require(crate::planetary::full_history(cfg), "snapshot stores only the full 720 Myr history")?;
     require(cfg.planet.is_none_or(|p| p.valid()), "invalid snapshot planet recipe")
 }
 
@@ -31,20 +36,25 @@ fn write_config(e: &mut Encoder, cfg: &WorldSampleConfig, shape_shelf: bool) -> 
         e.raw(&p.values)?;
         e.u32(p.civilization.code())?;
     }
-    e.flag(shape_shelf)
+    e.flag(shape_shelf)?;
+    // Appended only for a shortened history, so full-history bytes are unchanged.
+    let duration = crate::planetary::history_duration_myr(cfg);
+    if duration != crate::planetary::DEEP_TIME_MYR { e.u16(duration)?; }
+    Ok(())
 }
 
 pub(super) fn encode(plates: &Plates, progress: &Progress) -> Result<Vec<u8>> {
     let cfg = plates.config();
     valid_config(&cfg)?;
     let frames = progress.drift_frames();
-    require(frames.len() == FRAMES, "incomplete snapshot timeline")?;
+    let duration = crate::planetary::history_duration_myr(&cfg);
+    require(frames.len() == frame_count(duration), "incomplete snapshot timeline")?;
     let mut e = Encoder::new();
     e.raw(MAGIC)?;
     write_config(&mut e, &cfg, plates.shape_shelf)?;
     plates.snapshot_write(&mut e)?;
     e.len(frames.len())?;
-    for (i, frame) in frames.iter().enumerate() { frames::write(&mut e, frame, i)?; }
+    for (i, frame) in frames.iter().enumerate() { frames::write(&mut e, frame, i, duration)?; }
     Ok(e.finish())
 }
 
@@ -59,10 +69,12 @@ pub(super) fn decode(bytes: &[u8], cfg: &WorldSampleConfig, shape_shelf: bool)
     let expected = expected.finish();
     require(d.raw(expected.len())? == expected.as_slice(), "snapshot configuration mismatch")?;
     let plates = Plates::snapshot_read(&mut d, cfg, shape_shelf)?;
-    let count = d.count(FRAMES, FRAMES, 32 + TEXELS * 60)?;
+    let duration = crate::planetary::history_duration_myr(cfg);
+    let expected_frames = frame_count(duration);
+    let count = d.count(expected_frames, expected_frames, 32 + TEXELS * 60 + FINE_TEXELS * 5)?;
     let mut index = 0;
-    let frames = d.items(count, 32 + TEXELS * 60, |d| {
-        let frame = frames::read(d, index)?;
+    let frames = d.items(count, 32 + TEXELS * 60 + FINE_TEXELS * 5, |d| {
+        let frame = frames::read(d, index, duration)?;
         index += 1;
         Ok(frame)
     })?;

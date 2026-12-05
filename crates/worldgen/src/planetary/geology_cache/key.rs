@@ -25,10 +25,18 @@ fn executable_digest() -> Option<[u8; 32]> {
 pub(super) fn for_config(cfg: &WorldSampleConfig, shelf: bool) -> Option<Vec<u8>> {
     // Unsupported old/new worlds continue through their original solver.
     if cfg.world_type != WorldType::Planet || !crate::planetary::deep_time(cfg.generator_version)
-        || cfg.planet.is_some_and(|p| !p.valid())
-        // The snapshot format is fixed at 720 Myr; a shortened history solves live.
-        || !crate::planetary::full_history(cfg) { return None; }
-    Some(canonical(cfg, shelf, &executable_digest()?))
+        || cfg.planet.is_some_and(|p| !p.valid()) { return None; }
+    let mut key = canonical(cfg, shelf, &executable_digest()?);
+    // A recipe's own length is already in the key. A development override
+    // (`VOXEL_HISTORY_MYR`) shortens recipe-less worlds and must not share theirs.
+    let duration = crate::planetary::history_duration_myr(cfg);
+    // Same accessor as `history_duration_myr`, so the key and the solve agree on
+    // whether a recipe owns the history.
+    if cfg.planet_settings().is_none_or(|p| p.history_myr().is_none()) && duration != crate::planetary::DEEP_TIME_MYR {
+        key.extend_from_slice(b"H");
+        key.extend_from_slice(&duration.to_le_bytes());
+    }
+    Some(key)
 }
 
 pub(super) fn canonical(cfg: &WorldSampleConfig, shelf: bool, executable: &[u8; 32]) -> Vec<u8> {

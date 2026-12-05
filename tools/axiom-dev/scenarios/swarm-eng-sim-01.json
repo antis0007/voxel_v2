@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-sim-01",
+ "parity": [
+  "ENG-SIM-01"
+ ],
+ "note": "unit_budget_probe checks that UnitBudget has_units is spent<quota, that a zero default quota gives none, and that the default quota is 0. It does not check the world cellular loop.",
+ "steps": [
+  {
+   "op": "unit_budget_probe",
+   "quota": 10,
+   "spent": 9,
+   "expect": {
+    "quota": 10,
+    "spent": 9,
+    "has_units": true,
+    "has_units_next": false,
+    "zero_quota_has_units": false,
+    "default_quota": 0
+   }
+  },
+  {
+   "op": "unit_budget_probe",
+   "quota": 10,
+   "spent": 10,
+   "expect": {
+    "has_units": false
+   }
+  }
+ ]
+}

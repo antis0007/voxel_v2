@@ -7,10 +7,12 @@ const ATLAS_BYTES: usize = 256 * 256 * 4;
 
 fn unpack_atlas(compressed: &[u8]) -> Box<[u8; ATLAS_BYTES]> {
     let mut pixels = Vec::with_capacity(ATLAS_BYTES);
-    GzDecoder::new(compressed)
-        .read_to_end(&mut pixels)
-        .expect("embedded viewmodel atlas");
-    pixels.into_boxed_slice().try_into().ok().expect("viewmodel atlas size")
+    if let Err(e) = GzDecoder::new(compressed).read_to_end(&mut pixels) {
+        eprintln!("viewmodel atlas decode failed: {e}");
+        pixels.clear();
+    }
+    pixels.resize(ATLAS_BYTES, 0);
+    pixels.into_boxed_slice().try_into().unwrap_or_else(|_| Box::new([0u8; ATLAS_BYTES]))
 }
 
 pub struct Item {

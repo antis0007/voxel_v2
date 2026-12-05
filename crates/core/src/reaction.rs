@@ -62,6 +62,15 @@ impl Reaction {
         self.flags & 1 != 0
     }
 
+    /// Flag bit 1: the row applies only inside a force field that holds heat. The cellular kernels do
+    /// not read it; a caller with world access checks it. No authored row sets it yet.
+    pub const NEEDS_CONTAINMENT: u8 = 2;
+
+    /// Whether the row is gated on force-field containment.
+    pub fn needs_containment(&self) -> bool {
+        self.flags & Self::NEEDS_CONTAINMENT != 0
+    }
+
     /// The same reaction seen from the other cell: roles and products swapped, condition kept on the
     /// cell it was written for.
     fn mirrored(self) -> Self {

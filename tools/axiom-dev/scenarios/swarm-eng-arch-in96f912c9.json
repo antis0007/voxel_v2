@@ -1,0 +1,49 @@
+{
+ "id": "swarm-eng-arch-in96f912c9",
+ "parity": [
+  "ENG-ARCH-IN96F912C9"
+ ],
+ "note": "[rigid-collapse] headless line adds contact_budget, far_sleep_last, state_hash for repeated-run replay hash compare. Owner: sim ms, p95, hash equality NOT measured",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "contact_budget": true,
+   "spawn": {
+    "cells": [
+     [
+      0,
+      60,
+      0
+     ],
+     [
+      1,
+      60,
+      0
+     ]
+    ],
+    "velocity": [
+     0,
+     0,
+     0
+    ]
+   },
+   "expect": {
+    "contact_budget.enabled": true,
+    "contact_budget.pairs_per_tick": 256,
+    "contact_budget.state_hash": {
+     "ne": null
+    },
+    "count": {
+     "ge": 1
+    }
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "contact_budget": false,
+   "expect": {
+    "contact_budget.enabled": false
+   }
+  }
+ ]
+}

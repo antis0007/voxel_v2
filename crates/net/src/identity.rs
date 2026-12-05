@@ -82,6 +82,100 @@ pub fn is_fingerprint(text: &str) -> bool {
     text.len() == FINGERPRINT_BYTES * 2 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+const CERT_DOMAIN: &[u8] = b"VXMP account cert v1";
+
+/// Stable account id issued by an account authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AccountId(pub [u8; 32]);
+
+/// Authority-signed binding of a player key to an account for a tick window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyCert {
+    pub account: AccountId,
+    pub key: [u8; 32],
+    pub serial: u32,
+    pub not_before_tick: u64,
+    pub not_after_tick: u64,
+    pub sig: [u8; 64],
+}
+
+/// Host rule: trust certificates from `authority`; `require_cert` refuses uncertified keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccountPolicy {
+    pub authority: [u8; 32],
+    pub require_cert: bool,
+}
+
+/// Bytes the authority signs for a certificate.
+pub fn cert_bytes(c: &KeyCert) -> Vec<u8> {
+    let mut out = Vec::with_capacity(CERT_DOMAIN.len() + 32 + 32 + 4 + 16);
+    out.extend_from_slice(CERT_DOMAIN);
+    out.extend_from_slice(&c.account.0);
+    out.extend_from_slice(&c.key);
+    out.extend_from_slice(&c.serial.to_le_bytes());
+    out.extend_from_slice(&c.not_before_tick.to_le_bytes());
+    out.extend_from_slice(&c.not_after_tick.to_le_bytes());
+    out
+}
+
+/// Sign a certificate with the authority key (tests and tooling).
+pub fn issue_cert(
+    authority: &PlayerKey,
+    account: AccountId,
+    key: [u8; 32],
+    serial: u32,
+    not_before_tick: u64,
+    not_after_tick: u64,
+) -> KeyCert {
+    let mut c = KeyCert { account, key, serial, not_before_tick, not_after_tick, sig: [0; 64] };
+    c.sig = authority.0.sign(&cert_bytes(&c)).to_bytes();
+    c
+}
+
+/// Account the certificate proves at `tick`, or None when forged, expired or for another key.
+pub fn verify_cert(policy: &AccountPolicy, cert: &KeyCert, key: &[u8; 32], tick: u64) -> Option<AccountId> {
+    if cert.key != *key || tick < cert.not_before_tick || tick > cert.not_after_tick {
+        return None;
+    }
+    let ok = VerifyingKey::from_bytes(&policy.authority).is_ok_and(|a| {
+        a.verify(&cert_bytes(cert), &Signature::from_bytes(&cert.sig)).is_ok()
+    });
+    ok.then_some(cert.account)
+}
+
+const BIND_DOMAIN: &[u8] = b"VXMP channel bind v1";
+
+/// Transcript binding a signature to both ephemeral keys, the challenge and the world.
+/// Signed directly (no separate hash), so no new dependency is needed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelBinding(pub Vec<u8>);
+
+pub fn channel_binding(
+    host_eph: &[u8; 32],
+    guest_eph: &[u8; 32],
+    challenge: &[u8; 32],
+    world: &WorldIdentity,
+) -> ChannelBinding {
+    let mut out = BIND_DOMAIN.to_vec();
+    out.extend_from_slice(host_eph);
+    out.extend_from_slice(guest_eph);
+    out.extend_from_slice(&transcript(challenge, world));
+    ChannelBinding(out)
+}
+
+impl PlayerKey {
+    /// Signature over a channel binding; not yet sent on the wire.
+    pub fn sign_binding(&self, binding: &ChannelBinding) -> [u8; 64] {
+        self.0.sign(&binding.0).to_bytes()
+    }
+}
+
+/// Whether `signature` proves the holder of `public` signed this exact channel.
+pub fn verify_binding(public: &[u8; 32], binding: &ChannelBinding, signature: &[u8; 64]) -> bool {
+    VerifyingKey::from_bytes(public)
+        .is_ok_and(|k| k.verify(&binding.0, &Signature::from_bytes(signature)).is_ok())
+}
+
 fn transcript(challenge: &[u8; 32], world: &WorldIdentity) -> Vec<u8> {
     let mut out = Vec::with_capacity(INTRODUCE_DOMAIN.len() + 32 + 46);
     out.extend_from_slice(INTRODUCE_DOMAIN);

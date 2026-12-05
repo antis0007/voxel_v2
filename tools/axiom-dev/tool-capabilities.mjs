@@ -99,6 +99,12 @@ export const capabilities = [
     read: "help", writes: false,
     flow: "build; review <genA> [genB] --at x,z; read the PNGs and stats JSON; --fast for a 20 Myr planet; orbit look: VOXEL_SHADER_DEV_DIR",
     docs: "PLANET_LAB.md", purpose: "Render, measure and A/B generated Planet terrain (patch, eye view, globe, solve layers) with no window or game" },
+  { id: "identity-bench", label: "Biome identity bench", entry: "python -I scripts/identity_bench.py run",
+    paths: ["crates/app/src/world/ambience.rs", "assets/biomes.ron", "crates/worldgen/src/landscape.rs", "crates/worldgen/src/landscape/",
+      "crates/app/src/shaders/terrain_surface.wgsl", "crates/app/src/shaders/foliage_surface.wgsl", "crates/app/src/shaders/mood_shared.wgsl"],
+    writes: false,
+    flow: "survey (poses per biome); capture --biomes X --conditions noon,golden,overcast (resumable); measure; sheet; compare sheets before and after a change",
+    docs: "CODING_TOOLS.md", purpose: "Fixed-pose stills per biome and light, ground and sky colour per biome, nearest-neighbour distance, hard picture rules, contact sheet" },
   { id: "progression", label: "Material progression", cli: "material-progression-cli.mjs",
     paths: ["assets/tools/"], read: "help", writes: true,
     flow: "inspect; preview; apply; revert published bundle", docs: "README.md",
@@ -116,5 +122,5 @@ export function toolsForPath(path) {
 
 export function toolSummary(tool) {
   return { id: tool.id, purpose: tool.purpose,
-    entry: "node tools/axiom-dev/" + tool.cli + " " + tool.read, writes: tool.writes };
+    entry: tool.entry ?? "node tools/axiom-dev/" + tool.cli + " " + tool.read, writes: tool.writes };
 }

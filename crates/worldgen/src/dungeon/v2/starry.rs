@@ -7,7 +7,80 @@
 //! doors at floor level, so each door reaches each other door, and a fall
 //! into the void lands on ledges that climb back out.
 use super::{Complex, Room, kit::near_line};
-use crate::{BlockId as B, hash2, hash3};
+use crate::{BlockId as B, WorldSampleConfig, hash2, hash3};
+use crate::dungeon::{ASTRAL_GATE_HALF_HEIGHT, ASTRAL_GATE_HALF_WIDTH, AstralLink};
+use glam::{IVec3, Vec3};
+
+pub(in crate::dungeon) fn link(cfg: &WorldSampleConfig, c: &Complex, cell: (i32, i32)) -> Option<AstralLink> {
+    let mut best = None;
+    let mut rank = -1.0;
+    for r in c.rooms.iter().filter(|r| r.kind == super::Kind::Orrery && !r.sealed) {
+        for (i, k) in c.corrs.iter().enumerate().filter(|(_, k)| k.plug.is_none()) {
+            for side in [-1.0f32, 1.0] {
+                let roll = hash2(i as i32, side as i32, r.salt ^ 0xe61b_8905);
+                if roll <= rank {
+                    continue;
+                }
+                let (wall, across, inward) = if k.along_x {
+                    let x = if side > 0.0 { r.x0 } else { r.x1 };
+                    (x, (k.z0 + k.z1) * 0.5, Vec3::X * side)
+                } else {
+                    let z = if side > 0.0 { r.z0 } else { r.z1 };
+                    (z, (k.x0 + k.x1) * 0.5, Vec3::Z * side)
+                };
+                let mouth = if k.along_x { Vec3::new(wall, r.floor, across) }
+                    else { Vec3::new(across, r.floor, wall) };
+                if !r.inside(mouth + inward * 0.3) || !k.inside(mouth + inward * 0.3) {
+                    continue;
+                }
+                let Some(approach) = [2.0, 1.25, 3.0].into_iter().find_map(|distance| {
+                    let mut p = mouth - inward * distance;
+                    p.y = k.floor_at(p.x, p.z);
+                    k.inside(p).then(|| aperture(cfg, c, p, inward)).flatten()
+                }) else {
+                    continue;
+                };
+                let Some(chamber) = [4.5, 3.5, 5.5, 6.5, 8.0].into_iter().find_map(|distance| {
+                    let p = mouth + inward * distance;
+                    (c.cosmos_at(p + Vec3::Y) >= 0.98).then(|| aperture(cfg, c, p, inward)).flatten()
+                }) else {
+                    continue;
+                };
+                rank = roll;
+                best = Some(AstralLink { cell, approach, chamber, inward });
+            }
+        }
+    }
+    best
+}
+
+/// Check support and headroom immediately around the plane. The existing
+/// unlocked passage can ramp or turn between the two apertures.
+fn aperture(cfg: &WorldSampleConfig, c: &Complex, floor_m: Vec3, inward: Vec3) -> Option<Vec3> {
+    let v = cfg.voxel_meters();
+    let across = inward.cross(Vec3::Y).abs() * (ASTRAL_GATE_HALF_WIDTH + 0.04);
+    let extent = inward.abs() * 0.62 + across;
+    let lo = ((floor_m - extent) / v).floor().as_ivec3();
+    let hi = ((floor_m + extent) / v).floor().as_ivec3();
+    let first_air = (floor_m.y / v - 0.5).ceil() as i32;
+    let ceiling = (2.0 * ASTRAL_GATE_HALF_HEIGHT + 0.04) / v;
+    for x in lo.x..=hi.x {
+        for z in lo.z..=hi.z {
+            let floor = IVec3::new(x, first_air - 1, z);
+            let planned = |p: IVec3| c.sample(cfg, (p.as_vec3() + Vec3::splat(0.5)) * v, (c.ground / v) as i32);
+            if !planned(floor).is_some_and(B::is_solid) || !crate::sample_block(cfg, floor).is_solid() {
+                return None;
+            }
+            for y in first_air..first_air + ceiling.ceil() as i32 {
+                let p = IVec3::new(x, y, z);
+                if planned(p) != Some(B::Air) || crate::sample_block(cfg, p) != B::Air {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(floor_m.with_y(first_air as f32 * v + ASTRAL_GATE_HALF_HEIGHT + 0.02))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Plan {

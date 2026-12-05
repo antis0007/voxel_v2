@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in3d4915e7",
+ "parity": [
+  "ENG-ARCH-IN3D4915E7"
+ ],
+ "note": "bounded_fracture_budget: overshoot past 16-shard cap becomes debt that shrinks next drain's cap (avg <=16/step); rigid_probe reports debt. Owner: dense collapse avg spawns, hashes, peak ms; NOT measur",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "fracture_budget.shards_per_tick": 16,
+    "fracture_budget.debt": 0,
+    "fracture_budget.overshoot_total": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

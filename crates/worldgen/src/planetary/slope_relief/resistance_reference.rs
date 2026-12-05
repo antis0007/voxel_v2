@@ -146,7 +146,10 @@ impl Stage {
             bank_support.fill(1.0);
             for &i in flow.order.iter().rev() {
                 let i = i as usize;
-                let visit = visits.get_mut(i).expect("flow order index must be in bounds");
+                let Some(visit) = visits.get_mut(i) else {
+                    debug_assert!(i < visits.len(), "flow order index {i} must be in bounds");
+                    continue;
+                };
                 *visit += 1;
                 assert_eq!(*visit, 1, "flow order visited node {i} more than once");
                 let routes = flow.links[i].as_slice();

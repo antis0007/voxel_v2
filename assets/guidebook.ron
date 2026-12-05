@@ -1,0 +1,10 @@
+[
+    (id: "hand_crafting", title: "Hand crafting", text: "Combine items from your pack into tools.", unlock: Event("crafted_any", 1)),
+    (id: "fuel_run", title: "Fuel runs", text: "A finished fuel run is stored as fuel when pack space allows.", unlock: Event("fuel_run_done", 1)),
+    (id: "many_crafts", title: "Steady crafting", text: "Repeated crafting is faster with the recipe list.", unlock: Event("crafted_any", 10)),
+    (id: "advanced_fuel", title: "Fuel batches", text: "Several fuel runs show how batches resume.", unlock: All(["hand_crafting", "fuel_run"])),
+    (id: "machine_output_full", title: "Full output", text: "A machine stops when its output has nowhere to go. Collect the output or connect storage with an item pipe.", unlock: Event("machine_output_blocked", 1), status: Some("Output blocked")),
+    (id: "machine_no_recipe", title: "No recipe", text: "An assembler waits until a recipe is chosen. Open the machine and pick one.", unlock: Event("machine_no_recipe", 1), status: Some("No recipe")),
+    (id: "machine_exhaust_blocked", title: "Blocked exhaust", text: "A machine pauses when its exhaust has no room. Clear the vent or give the exhaust more space.", unlock: Event("machine_exhaust_blocked", 1), status: Some("Exhaust blocked")),
+    (id: "machine_no_power", title: "No power", text: "A machine without energy stands still. Connect a power source or add fuel.", unlock: Event("machine_no_power", 1), status: Some("No power")),
+]

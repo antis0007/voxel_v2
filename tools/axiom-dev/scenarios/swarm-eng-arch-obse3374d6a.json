@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obse3374d6a",
+ "parity": [
+  "ENG-ARCH-OBSE3374D6A"
+ ],
+ "note": "food_probe reply gains foods_with_returns (count of foods with returns set). Bowl return still unobservable: no food sets returns. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "food_probe",
+   "food": "Bread",
+   "expect": {
+    "foods_with_returns": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

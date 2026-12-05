@@ -1,0 +1,20 @@
+// Coarse-to-fine LOD mesh cost pin at a fixed Hills position (radius 6).
+// NOT measured yet: run `--headless=assets/scenarios/coarse_ratio.ron`, record the
+// first measured `mesh_ratio.triangles_milli` and `mesh_ratio.bytes_milli` here, and
+// tighten `max_triangles_milli` / `max_bytes_milli` to measured + 5%.
+Scenario(
+    name: "coarse_ratio",
+    world: Hills,
+    scale: OneMeter,
+    seed: 1,
+    // Pinned: the hash covers terrain, and each generator bump would move it.
+    generator_version: Some(52),
+    steps: [
+        Teleport(to: (64.0, 48.0, 64.0)),
+        MeshRing(radius: 6),
+        MeshRing(radius: 6, coarse: true),
+        // Tighten to first measured values + 5% once measured locally.
+        Expect(MeshRatio(max_triangles_milli: 1000, max_bytes_milli: 1000)),
+        Expect(Finite),
+    ],
+)

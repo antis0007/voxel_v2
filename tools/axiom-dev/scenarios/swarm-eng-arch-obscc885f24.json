@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obscc885f24",
+ "parity": [
+  "ENG-ARCH-OBSCC885F24"
+ ],
+ "note": "emote_state reply gains has_clip (any emotes.ron row has a clip). Compiles; not run, not measured.",
+ "steps": [
+  {
+   "op": "emote_state",
+   "expect": {
+    "row_count": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

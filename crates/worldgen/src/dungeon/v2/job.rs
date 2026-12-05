@@ -72,6 +72,10 @@ pub const ALL_V72: [Job; 9] = [
 pub const WORKSHOP_VERSION: u32 = crate::gates::CONNECTED_ROOFS_GENERATOR;
 
 impl Job {
+    pub(crate) fn for_seed(seed: u32, version: u32) -> Self {
+        Self::roll_versioned(crate::hash2(1, 77, seed), crate::hash2(8, 77, seed), version)
+    }
+
     pub fn roll(r: f32) -> Self {
         ALL[(r * ALL.len() as f32) as usize % ALL.len()]
     }

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod politics;
+pub(crate) mod incident_director;
+pub(crate) mod raid;
 
 pub(crate) const MAX_SETTLEMENTS: usize = 512;
 const BUILD_BATCH: usize = 32;
@@ -238,7 +240,7 @@ pub(crate) fn physical_settlement(world: &World, resident: u32) -> Option<u32> {
 fn spend(world: &mut World, site: u32, food: u32, timber: u32) -> bool {
     let Some(ledger) = world.travel.settlements.get(&site) else { return false; };
     if ledger.physical { return crate::world::farming::jobs::communities::withdraw(world, site, food, timber); }
-    let ledger = world.travel.settlements.get_mut(&site).unwrap();
+    let Some(ledger) = world.travel.settlements.get_mut(&site) else { return false; };
     if ledger.food < food as i32 || ledger.materials < timber as i32 { return false; }
     ledger.food -= food as i32;
     ledger.materials -= timber as i32;
@@ -367,9 +369,13 @@ pub(crate) fn present(world: &World, id: u32) -> bool {
 
 pub(crate) fn residents(world: &World, feet: Vec3) -> Vec<u32> {
     if !world.sample_config().civilization_enabled() { return Vec::new(); }
+    let cfg = world.sample_config();
     let founders = world.travel.settlements.iter().filter_map(|(&id, ledger)| {
         let founder = ledger.founder?;
-        let site = geo::settlement_by_id(&world.sample_config(), id)?;
+        // Hundreds of ledgers lie far outside this query. Resolving each one read its
+        // survey plan on the simulation thread every second; a cold plan retries next pass.
+        if !geo::settlement_cell_near(id, feet, 100.0) { return None; }
+        let site = geo::settlement_by_id_ready(&cfg, id)?;
         (site.center.distance_squared(feet) < 100.0 * 100.0).then_some(founder)
     });
     world
@@ -455,7 +461,7 @@ fn advance(world: &World, records: &mut BTreeMap<u32, Ledger>, now: u64, nearby:
             continue;
         }
         ledger.charter.get_or_insert_with(|| regional_charter(id));
-        let Some(site) = geo::settlement_by_id(&cfg, id) else {
+        let Some(site) = geo::settlement_by_id_ready(&cfg, id) else {
             continue;
         };
         advanced = true;
@@ -567,7 +573,9 @@ fn advance_journeys(
         let Some(source) = geo::settlement_by_id(cfg, id) else {
             continue;
         };
-        let ledger = records.get_mut(&id).unwrap();
+        let Some(ledger) = records.get_mut(&id) else {
+            continue;
+        };
         let charter = ledger.charter_id(id);
         let journeys = std::mem::take(&mut ledger.journeys);
         let mut candidates = Vec::new();
@@ -613,16 +621,24 @@ fn advance_journeys(
                 if let Some(&(distance, target)) = routes.peek() {
                     let days = (distance / MIGRATION_METRES_PER_DAY).ceil().max(1.0) as u64;
                     journey.route = Some((target.id, now.saturating_add(days)));
-                    let room = openings.get_mut(&target.id).unwrap();
-                    *room -= 1;
-                    if *room == 0 {
-                        routes.next();
+                    match openings.get_mut(&target.id) {
+                        Some(room) => {
+                            *room = room.saturating_sub(1);
+                            if *room == 0 {
+                                routes.next();
+                            }
+                        }
+                        None => {
+                            routes.next();
+                        }
                     }
                 }
             }
             waiting.push(journey);
         }
-        records.get_mut(&id).unwrap().journeys = waiting;
+        if let Some(ledger) = records.get_mut(&id) {
+            ledger.journeys = waiting;
+        }
     }
 }
 
@@ -890,7 +906,7 @@ pub(crate) fn service(world: &mut World, feet: Vec3) {
         .filter(|(_, ledger)| ledger.physical)
         .filter_map(|(&id, _)| (crate::world::farming::jobs::communities::population(world, id).is_none()).then_some(id))
         .next();
-    if let Some(site) = pending.and_then(|id| geo::settlement_by_id(&cfg, id)) {
+    if let Some(site) = pending.and_then(|id| geo::settlement_by_id_ready(&cfg, id)) {
         crate::world::farming::jobs::communities::register(world, site);
     }
     politics::service(world, feet);

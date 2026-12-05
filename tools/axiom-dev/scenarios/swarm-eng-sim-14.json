@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-sim-14",
+ "parity": [
+  "ENG-SIM-14"
+ ],
+ "note": "powder_liquid_probe reads the kernel table: sand density is positive and liquids exist. The swap rule uses these densities.",
+ "steps": [
+  {
+   "op": "powder_liquid_probe",
+   "expect": {
+    "sand_density": {
+     "gt": 0
+    },
+    "liquid_count": {
+     "gt": 0
+    },
+    "lightest_liquid_density": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

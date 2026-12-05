@@ -118,7 +118,7 @@ try {
     if($NormalPresent -and -not ($summary -match 'present_request=auto-(no-)?vsync')){
         throw "Missing actual presentation request: $root"
     }
-    if($Capture -and -not(Test-Path -LiteralPath "$root/camera.png")){throw "Missing resident fixed-pose capture: $root"}
+    if($Capture -and -not((Test-Path -LiteralPath "$root/camera.png") -or (Test-Path -LiteralPath "$root/bench-000.png"))){throw "Missing resident fixed-pose capture: $root"}
     if($Video){
         $frames=@(Get-ChildItem -LiteralPath $root -Filter 'bench-*.png' | Sort-Object Name)
         if($frames.Count -lt 2){throw "Missing motion frames: $root"}

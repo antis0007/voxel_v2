@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inebb2c704",
+ "parity": [
+  "ENG-ARCH-INEBB2C704"
+ ],
+ "note": "Film settle: sub-film micro river absorbs use film-debt remesh hysteresis+settle flush, count in report[4]. Flag default off. Owner A/B report[0..2]/[4]; NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "film_settle": true,
+   "expect": {
+    "drainage_film_settle": true
+   }
+  },
+  {
+   "op": "granular_quota",
+   "film_settle": false,
+   "expect": {
+    "drainage_film_settle": false
+   }
+  }
+ ]
+}

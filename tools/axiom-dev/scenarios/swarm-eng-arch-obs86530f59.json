@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs86530f59",
+ "parity": [
+  "ENG-ARCH-OBS86530F59"
+ ],
+ "note": "New read-only op unit_budget_probe {quota?,spent?} -> quota,spent,has_units,has_units_next,zero_quota_has_units,unbounded_has_time,unbounded_child_has_time,default_quota. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "unit_budget_probe",
+   "quota": 3,
+   "spent": 2,
+   "expect": {
+    "has_units": true,
+    "has_units_next": false,
+    "unbounded_has_time": true,
+    "zero_quota_has_units": false
+   }
+  }
+ ]
+}

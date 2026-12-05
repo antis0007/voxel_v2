@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ineb0e1e75",
+ "parity": [
+  "ENG-ARCH-INEB0E1E75"
+ ],
+ "note": "Default-off --pacer-far-shadow-refit-deadband: >64m outer cascades hold refit/uncovered redraws under pacer pressure (2-voxel, 2-frame, 60-frame cap). View-64 frame-compare NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "far_refit_deadband.enabled": false,
+    "far_refit_deadband.active": false,
+    "far_refit_deadband.check": true,
+    "far_refit_deadband.held_refit": 0,
+    "far_refit_deadband.held_uncovered": 0,
+    "far_refit_deadband.beyond_m": 64
+   }
+  }
+ ]
+}

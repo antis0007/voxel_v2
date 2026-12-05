@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in83a66547",
+ "parity": [
+  "ENG-ARCH-IN83A66547"
+ ],
+ "note": "--lazy-posed-assets-pipeline: reloads counted + resave disk cache; builds_before_first_frame/reloads/cached_reloads in pipelines.posed_assets. Startup/warm compile ms NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "pipelines"
+   ],
+   "expect": {
+    "pipelines.posed_assets.builds_before_first_frame": 0,
+    "pipelines.posed_assets.reloads": 0,
+    "pipelines.posed_assets.lazy_flag": false
+   }
+  }
+ ]
+}

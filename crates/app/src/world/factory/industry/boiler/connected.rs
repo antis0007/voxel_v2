@@ -16,7 +16,8 @@ fn fired_boiler_modes_fuel_acceptance_and_remainder_recovery_are_authoritative()
         assert!(!n.accepts(13));
         factory::action(&mut w, p.as_vec3(), Action::SetRecipe(p, 0));
         assert_eq!(w.factory.nodes[&p].mode, MODE);
-        w.factory.nodes.get_mut(&p).unwrap().burn = 0;
+        let Some(node) = w.factory.nodes.get_mut(&p) else { panic!("boiler node missing") };
+        node.burn = 0;
         let far = p.as_vec3() + glam::Vec3::X * (8.0 / scale.meters());
         factory::action(&mut w, far, Action::SetRecipe(p, 0)); assert_eq!(w.factory.nodes[&p].mode, MODE);
         for mode in [0, 1, 2, 3, 4, MODE, MODE + 1] {
@@ -31,7 +32,7 @@ fn fired_boiler_modes_fuel_acceptance_and_remainder_recovery_are_authoritative()
         factory::action(&mut w, far, Action::Drain(p)); assert_eq!(ledger(&w.factory.nodes[&p]), before);
         factory::action(&mut w, p.as_vec3(), Action::Drain(p));
         assert_eq!(condensate(&w.factory.nodes[&p]), 0);
-        assert_eq!(w.inventory.hotbar[0].as_ref().unwrap().item, Item::Bucket(123));
+        assert_eq!(w.inventory.hotbar[0].as_ref().map(|s| s.item), Some(Item::Bucket(123)));
     }
 }
 
@@ -45,7 +46,8 @@ fn fired_boiler_pipe_fill_respects_exact_capacity_and_pause_at_all_scales() {
         f.nodes.insert(p, source); f.nodes.insert(IVec3::X * size, Node::new(Kind::FluidPipe)); f.nodes.insert(q, n);
         f.tick(0.25, size);
         assert_eq!(f.nodes[&q].water, WATER_CAPACITY - 2);
-        f.nodes.get_mut(&q).unwrap().enabled = true; extraction::route_water(&mut f);
+        let Some(qn) = f.nodes.get_mut(&q) else { panic!("duct node missing") };
+        qn.enabled = true; extraction::route_water(&mut f);
         assert_eq!((f.nodes[&p].water, f.nodes[&q].water, f.nodes[&q].separator_water_mg), (299, WATER_CAPACITY - 1, 1));
         extraction::route_water(&mut f); assert_eq!(f.nodes[&p].water, 299);
     }}
@@ -61,13 +63,17 @@ fn fired_boiler_tank_duct_turbine_load_and_pollution_line_conserves() {
         }
         let mut chimney = Node::new(Kind::Chimney); chimney.gas_vent_side = 3;
         w.factory.nodes.insert(p + (IVec3::X + IVec3::Z) * size, chimney);
-        w.factory.nodes.get_mut(&(p - IVec3::X * 2 * size)).unwrap().water = 128;
-        let b = w.factory.nodes.get_mut(&p).unwrap(); b.mode = MODE; b.input[3] = 16;
+        let Some(src) = w.factory.nodes.get_mut(&(p - IVec3::X * 2 * size)) else { panic!("source node missing at boiler -2X"); };
+        src.water = 128;
+        let Some(b) = w.factory.nodes.get_mut(&p) else { panic!("boiler node missing"); }; b.mode = MODE; b.input[3] = 16;
         b.gas_vent_side = 1; b.gas_vent_species = (STEAM + 1) as u8;
-        let duct = w.factory.nodes.get_mut(&(p + IVec3::X * size)).unwrap();
+        let Some(duct) = w.factory.nodes.get_mut(&(p + IVec3::X * size)) else { panic!("duct node missing at boiler +X"); };
         duct.gas_vent_side = 1; duct.gas_vent_species = (STEAM + 1) as u8;
-        w.factory.nodes.get_mut(&(p + IVec3::X * 2 * size)).unwrap().mode = 3;
-        let t = p + IVec3::X * 4 * size; w.factory.nodes.get_mut(&t).unwrap().mode = 1;
+        let Some(n2) = w.factory.nodes.get_mut(&(p + IVec3::X * 2 * size)) else { panic!("node missing at boiler +2X"); };
+        n2.mode = 3;
+        let t = p + IVec3::X * 4 * size;
+        let Some(n4) = w.factory.nodes.get_mut(&t) else { panic!("node missing at boiler +4X"); };
+        n4.mode = 1;
         let mut state = State::default();
         for _ in 0..160 {
             w.factory.tick(0.25, size);
@@ -97,9 +103,10 @@ fn fired_boiler_existing_controller_hold_cannot_be_bypassed_by_mode_switch() {
     let registry = factory::chips::registry();
     let mut design = engine_chip::presets::sentinel(registry); design.firmware.task = engine_chip::firmware::Task::HeatGuard;
     let lib = std::sync::Arc::make_mut(&mut w.factory.chips.library);
-    let project = lib.add_project("Boiler Hold Test", design); let rev = lib.release(registry, project, 0).unwrap();
-    let serial = lib.package(rev, engine_chip::fab::Provenance::Prepared).unwrap();
-    w.factory.chips.install(&w.factory.nodes, p, serial).unwrap();
+    let project = lib.add_project("Boiler Hold Test", design);
+    let Ok(rev) = lib.release(registry, project, 0) else { panic!("release failed") };
+    let Some(serial) = lib.package(rev, engine_chip::fab::Provenance::Prepared) else { panic!("package failed") };
+    let Ok(_) = w.factory.chips.install(&w.factory.nodes, p, serial) else { panic!("chip install failed") };
     factory::action(&mut w, p.as_vec3(), Action::SetRecipe(p, MODE));
     assert!(!w.factory.chips.allows(p)); let before = ledger(&w.factory.nodes[&p]);
     w.factory.tick(0.25, 1); assert_eq!(ledger(&w.factory.nodes[&p]), before);
@@ -116,12 +123,14 @@ fn fired_boiler_closed_and_ruptured_outlet_preserve_accounted_water() {
     let before = ledger(&w.factory.nodes[&p]);
     assert_eq!(w.factory.nodes[&p].status, "Exhaust Full"); assert_eq!(w.factory.nodes[&q].exhaust[STEAM], 0);
     w.factory.tick(0.25, 1); assert_eq!(ledger(&w.factory.nodes[&p]), before);
-    let duct = w.factory.nodes.get_mut(&q).unwrap(); duct.target = 0; duct.ruptured = true; duct.gas_vent = true;
-    w.factory.nodes.get_mut(&p).unwrap().enabled = false;
+    let Some(duct) = w.factory.nodes.get_mut(&q) else { panic!("duct node missing"); }; duct.target = 0; duct.ruptured = true; duct.gas_vent = true;
+    let Some(boiler_node) = w.factory.nodes.get_mut(&p) else { panic!("boiler node missing"); };
+    boiler_node.enabled = false;
     for _ in 0..80 { factory::industry::route(&mut w, &mut state); }
     // Paused source stays closed even when the attached duct leaks.
     assert_eq!(ledger(&w.factory.nodes[&p]), before);
-    w.factory.nodes.get_mut(&p).unwrap().enabled = true;
+    let Some(node) = w.factory.nodes.get_mut(&p) else { panic!("boiler node missing at {p:?}") };
+    node.enabled = true;
     for _ in 0..80 { factory::industry::route(&mut w, &mut state); }
     assert!(state.imported[STEAM] > 0);
     assert_eq!(w.factory.nodes.values().map(|n| condensate(n) + u64::from(n.exhaust[STEAM])).sum::<u64>()

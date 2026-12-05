@@ -1,0 +1,39 @@
+{
+ "id": "swarm-eng-arch-in4abd1552",
+ "parity": [
+  "ENG-ARCH-IN4ABD1552"
+ ],
+ "note": "Default-off Low-power simulation pref+checkbox: apply_low_power sets far half rate, catch-up 1, half water quota; off restores. Step::LowPower. NOT measured: MeasureStep 600 water_falls, HashTrace",
+ "steps": [
+  {
+   "op": "water_probe",
+   "low_power": false,
+   "catch_up_cap": 4,
+   "far_half_rate": false,
+   "expect": {
+    "low_power": false,
+    "catch_up_cap": 4,
+    "far_half_rate": false
+   }
+  },
+  {
+   "op": "water_probe",
+   "low_power": true,
+   "expect": {
+    "low_power": true,
+    "catch_up_cap": 1,
+    "far_half_rate": true,
+    "low_power_pref_roundtrip": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "low_power": false,
+   "expect": {
+    "low_power": false,
+    "catch_up_cap": 4,
+    "far_half_rate": false
+   }
+  }
+ ]
+}

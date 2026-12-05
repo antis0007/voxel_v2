@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obsdd1adc70",
+ "parity": [
+  "ENG-ARCH-OBSDD1ADC70"
+ ],
+ "note": "crowd_day op live (seed,residents,regions -> samples,peak_wakes,rows_hash,crowd_day_line,stable) via #[path] agenda/crowd modules; compiles, not run",
+ "steps": [
+  {
+   "op": "crowd_day",
+   "seed": 7,
+   "expect": {
+    "stable": true,
+    "residents": 200,
+    "samples.0.total": 200
+   }
+  }
+ ]
+}

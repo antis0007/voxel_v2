@@ -8,6 +8,19 @@ pub fn camera(player: &mut Player, cfg: &WorldSampleConfig, elapsed: f32) -> boo
     static MODE: OnceLock<String> = OnceLock::new();
     let mode = MODE.get_or_init(|| std::env::var("VOXEL_REVIEW_DUNGEON").unwrap_or_default());
     if let Some((eye, target)) = view(mode, cfg) {
+        let sweep = mode.starts_with("undercrown-sweep:");
+        if mode.starts_with("undercrown-walk:") || sweep {
+            // A continuous 24-second approach and retreat within the authored
+            // room view. No teleport, edits or player traversal are implied.
+            let phase = elapsed * std::f32::consts::TAU / 24.0;
+            let progress = (1.0 - phase.cos()) * 0.5;
+            let advance = ((target - eye) * 0.45).clamp_length_max(6.0);
+            let eye = eye + advance * progress;
+            let target = if sweep {
+                eye + glam::Quat::from_rotation_y(phase.sin() * 30.0_f32.to_radians()) * (target - eye)
+            } else { target };
+            return place(player, cfg, mode, eye, target);
+        }
         return place(player, cfg, mode, eye, target);
     }
     if mode.contains(':') { return false; }
@@ -135,7 +148,9 @@ fn view(mode: &str, cfg: &WorldSampleConfig) -> Option<(Vec3, Vec3)> {
         let target = (lo + hi) * 0.5;
         return Some((Vec3::new(target.x - 1.8, lo.y + 1.7, target.z - 1.8), target));
     }
-    let name = mode.strip_prefix("undercrown:")?;
+    let name = mode.strip_prefix("undercrown:")
+        .or_else(|| mode.strip_prefix("undercrown-walk:"))
+        .or_else(|| mode.strip_prefix("undercrown-sweep:"))?;
     let plan = world::undercrown::plan(cfg);
     let r = plan.rooms.iter().find(|r| r.name == name)?;
     let (cx, cz) = ((r.x0 + r.x1) * 0.5, (r.z0 + r.z1) * 0.5);

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-inf9e37c38",
+ "parity": [
+  "ENG-ARCH-INF9E37C38"
+ ],
+ "note": "planet_terrain_probe soft_recess_ab replies; switch_on false without opt-in flag (CLI-only; bisect effect not reachable by scenario).",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "x": 0,
+   "z": 0,
+   "soft_recess_ab": true,
+   "expect": {
+    "soft_recess_ab.switch_on": false
+   }
+  }
+ ]
+}

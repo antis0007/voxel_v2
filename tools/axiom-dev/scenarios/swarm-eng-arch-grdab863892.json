@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-grdab863892",
+ "parity": [
+  "ENG-ARCH-GRDAB863892"
+ ],
+ "note": "low_spec_probe replies active=false headless (no --low-spec); preset env read removal has no direct observable effect.",
+ "steps": [
+  {
+   "op": "low_spec_probe",
+   "threads": 8,
+   "expect": {
+    "active": false
+   }
+  }
+ ]
+}

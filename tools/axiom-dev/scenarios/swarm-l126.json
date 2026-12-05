@@ -1,0 +1,35 @@
+{
+ "id": "swarm-l126",
+ "parity": [
+  "L126"
+ ],
+ "note": "Place a Bin Controller (Storage mode 5) and check bin_network lines include '0 kinds of item stored' and stacks 0.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage",
+   "mode": 5,
+   "enabled": true
+  },
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "lines": {
+     "has": "0 kinds of item stored"
+    },
+    "stacks": 0,
+    "members": 0
+   }
+  }
+ ]
+}

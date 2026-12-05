@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-in662a630d",
+ "parity": [
+  "ENG-ARCH-IN662A630D"
+ ],
+ "note": "chunk_memory op adds chunk_report (bytes_per_chunk_cpu/gpu, remesh_queue_depth/peak, remesh p50/p95 ms, samples) matching headless keys. Owner: view-64 run; NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "chunk_report.remesh_queue_depth": 0,
+    "chunk_report.remesh_samples": 0,
+    "chunk_report.bytes_per_chunk_gpu": {
+     "ge": 0
+    },
+    "chunk_report.residency_limit_bytes": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

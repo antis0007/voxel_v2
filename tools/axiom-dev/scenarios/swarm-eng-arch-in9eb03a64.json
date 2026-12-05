@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in9eb03a64",
+ "parity": [
+  "ENG-ARCH-IN9EB03A64"
+ ],
+ "note": "Adds interleaved horizon order A/B (--horizon-front-to-back-alternate / session switch; flips every 600 frames), default off. View-64 GPU A/B NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "expect": {
+    "far_subsurface_cull.shadow_stage.horizon_front_to_back.alternate.enabled": false,
+    "far_subsurface_cull.shadow_stage.horizon_front_to_back.alternate.period_frames": 600,
+    "far_subsurface_cull.shadow_stage.horizon_front_to_back.alternate.phase_check": [
+     false,
+     true,
+     false,
+     false
+    ]
+   }
+  }
+ ]
+}

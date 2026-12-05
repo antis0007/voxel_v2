@@ -8,6 +8,9 @@ use std::{cell::RefCell, collections::{HashMap, VecDeque}, sync::{Arc, OnceLock,
 #[derive(Clone, Copy)]
 pub(super) struct Heights {
     pub hold: f32,
+    /// Ground under the site centre, where the boarding checkpoint stands.
+    /// `hold` is the carriage's clearance height, hundreds of metres up.
+    pub berth: f32,
     pub footing: f32,
     pub roots: [f32; 2],
 }
@@ -40,12 +43,13 @@ fn lane() -> Option<&'static mpsc::SyncSender<Job>> {
                 let state = orbital::State::default();
                 let hold = orbital::hold_height(&job.cfg, &state, job.site);
                 if job.cancelled.load(Ordering::Relaxed) { continue; }
+                let berth = orbital::footing_height(&job.cfg, &state, job.site);
                 let socket = orbital::Site { z: job.site.z + super::FREIGHT_SOCKET_Z_M, ..job.site };
                 let footing = orbital::footing_height(&job.cfg, &state, socket);
                 let roots = [-1.0, 1.0].map(|side| orbital::footing_height(&job.cfg, &state,
                     orbital::Site { x: socket.x + side * 6.0, ..socket }));
                 if !job.cancelled.load(Ordering::Relaxed)
-                    && job.reply.try_send(Heights { hold, footing, roots }).is_ok()
+                    && job.reply.try_send(Heights { hold, berth, footing, roots }).is_ok()
                     && std::env::var_os("VOXEL_GAMEPLAY_TRACE").is_some()
                 {
                     eprintln!("[orbital-terrain] ready cell={},{} ms={:.2}",
@@ -92,4 +96,29 @@ pub(super) fn get(cfg: WorldSampleConfig, site: orbital::Site) -> Option<Heights
         }
         None
     })
+}
+
+/// Test-only preparation of the exact jobs requested by a captured view.
+/// Uses the worker's authoritative height queries, not guessed fixture heights.
+#[cfg(test)]
+pub(super) fn prepare_exact(cfg: WorldSampleConfig, sites: &[orbital::Site]) {
+    let mut prepared = Cache { cfg: Some(cfg), ..Cache::default() };
+    for &site in sites {
+        if prepared.ready.contains_key(&site.cell) { continue; }
+        assert!(prepared.ready.len() < 64, "fixture exceeds production ready-cache capacity");
+        let state = orbital::State::default();
+        let hold = orbital::hold_height(&cfg, &state, site);
+        let berth = orbital::footing_height(&cfg, &state, site);
+        let socket = orbital::Site { z: site.z + super::FREIGHT_SOCKET_Z_M, ..site };
+        let footing = orbital::footing_height(&cfg, &state, socket);
+        let roots = [-1.0, 1.0].map(|side| orbital::footing_height(&cfg, &state,
+            orbital::Site { x: socket.x + side * 6.0, ..socket }));
+        prepared.ready.insert(site.cell, Heights { hold, berth, footing, roots });
+        prepared.order.push_back(site.cell);
+    }
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.cancelled.store(true, Ordering::Relaxed);
+        *cache = prepared;
+    });
 }

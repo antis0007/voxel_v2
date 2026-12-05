@@ -13,6 +13,7 @@ use crate::world::{
 };
 use engine_core::hash::hash_u32;
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Columns rolled per fixed step, about 480 a second.
 const COLUMNS_PER_STEP: u32 = 4;
@@ -44,7 +45,6 @@ const STRIKE_DAMAGE: f32 = 25.0;
 const FLASH_SECONDS: f32 = 0.4;
 const DIRTY_LIMIT: usize = 2048;
 /// Wall time per fixed step for the column scan.
-const SLICE: std::time::Duration = std::time::Duration::from_micros(400);
 
 /// Runtime storm state kept beside the day clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -67,10 +67,21 @@ pub fn precipitation(cumulonimbus: f32) -> f32 {
     ((cumulonimbus - 0.10) / 0.65).clamp(0.0, 1.0)
 }
 
+/// Rain or snow share reaching the ground at `xz_m`. Near the camera this is
+/// the drawn cloud field (`weather::local_rain`), so precipitation starts and
+/// stops with the bank overhead; elsewhere the regional storm share stands in.
+pub fn local_precipitation(day: &DayNightCycle, planet: synoptic::Planet, xz_m: Vec2) -> f32 {
+    crate::world::local_rain(xz_m)
+        .unwrap_or_else(|| precipitation(local_cumulonimbus(day, planet, xz_m)))
+}
+
 /// Cumulonimbus share over world point `xz_m`: the day's share, raised in storm
-/// cores. On a planet world the storms are the shell's catalogue (`synoptic::regional_at`).
+/// cores and cut over dry ground (`world::ground_controls`). On a planet world the storms are the shell's catalogue (`synoptic::regional_at`).
 pub fn local_cumulonimbus(day: &DayNightCycle, planet: synoptic::Planet, xz_m: Vec2) -> f32 {
-    synoptic::controls_at(day.cloud_controls(), planet, xz_m.as_dvec2(), synoptic::days(day), day.weather_seed()).cumulonimbus
+    match planet {
+        Some(cfg) => crate::world::ground_controls(day, cfg, xz_m.as_dvec2()).cumulonimbus,
+        None => synoptic::controls_at(day.cloud_controls(), None, xz_m.as_dvec2(), synoptic::days(day), day.weather_seed()).cumulonimbus,
+    }
 }
 
 /// Thunder share near a tornado: its parent supercell strikes often, so the
@@ -103,8 +114,187 @@ pub(crate) fn tick(world: &mut World, player: &Player, day: &mut DayNightCycle, 
     cover(world, centre, precipitation(cumulonimbus), clock, budget);
     let tornado = synoptic::tornado_at(planet, xz_m.as_dvec2(), synoptic::days(day), day.weather_seed());
     if let Some(column) = strike_column(world.seed, clock, centre, scale, tornado_thunder(cumulonimbus, tornado)) {
+        let drawn = drawn_to_holder(world, centre, clock);
+        let column = if drawn { centre } else { column };
         strike(world, player.pos, day, column);
+        if drawn {
+            // The current arcs from the conductive holder to creatures close by.
+            let from = player.pos * scale;
+            // `enemies` is a Vec, so this visits creatures in a fixed order.
+            for e in world.adventure.enemies.iter_mut() {
+                if e.health > 0.0 && e.center().distance(from) < ARC_REACH_M {
+                    e.hurt(ARC_DAMAGE);
+                }
+            }
+        }
     }
+}
+
+/// Reach in metres and damage of the arc a drawn strike throws at nearby creatures.
+const ARC_REACH_M: f32 = 4.0;
+const ARC_DAMAGE: f32 = 6.0;
+
+/// Share of strikes, per mille, a conductive tool held under open sky draws onto its holder.
+const CONDUCTIVE_DRAW_PER_MILLE: u32 = 600;
+
+/// Whether this step's strike lands on the player: the held assembly is
+/// Conductive, tool forging is on, and no block stands over the player's column.
+fn drawn_to_holder(world: &World, centre: IVec3, clock: u64) -> bool {
+    world.rules.systems.enabled("forging")
+        && world.adventure.blade.conductive
+        && roll(world.seed, clock, 0x7417_C0DE) % 1000 < CONDUCTIVE_DRAW_PER_MILLE
+        && surface(world, centre, world.voxel_scale.meters()).is_some_and(|top| top.y < centre.y)
+}
+
+/// Near ring radius of the opt-in column quota (`--storms-column-quota`), processed first.
+const QUOTA_NEAR_M: f32 = 64.0;
+/// Outer edge of the far ring the quota walks round-robin.
+const QUOTA_FAR_M: f32 = 96.0;
+/// Far ring columns visited per fixed step; the rest wait for later steps.
+pub(crate) const QUOTA_FAR_CAP: u32 = 64;
+
+static COLUMN_QUOTA: AtomicBool = AtomicBool::new(false);
+static QUOTA_NEAR_DONE: AtomicU32 = AtomicU32::new(0);
+static QUOTA_FAR_DONE: AtomicU32 = AtomicU32::new(0);
+static QUOTA_DEFERRED: AtomicU32 = AtomicU32::new(0);
+static QUOTA_STEP_US: AtomicU64 = AtomicU64::new(0);
+static QUOTA_FAR_SCANNED: AtomicU32 = AtomicU32::new(0);
+static QUOTA_DIRTY_CUT: AtomicU32 = AtomicU32::new(0);
+
+/// Rolls left unprocessed in the last quota step because the dirty voxel limit was reached.
+pub fn storms_column_quota_dirty_cut() -> u32 {
+    QUOTA_DIRTY_CUT.load(Ordering::Relaxed)
+}
+
+/// Far ring columns that passed their chance roll and were scanned in the last quota step.
+pub fn storms_column_quota_far_scanned() -> u32 {
+    QUOTA_FAR_SCANNED.load(Ordering::Relaxed)
+}
+
+/// Turns the near-first weather column quota on or off. Parsed once at startup; default off.
+pub fn set_storms_column_quota(on: bool) {
+    COLUMN_QUOTA.store(on, Ordering::Relaxed);
+}
+
+pub fn storms_column_quota_enabled() -> bool {
+    COLUMN_QUOTA.load(Ordering::Relaxed)
+}
+
+/// Fixed steps per weather timing window: 10 s at 120 Hz.
+const STEP_WINDOW: u64 = 1200;
+static STEP_SUM: AtomicU64 = AtomicU64::new(0);
+static STEP_MAX: AtomicU64 = AtomicU64::new(0);
+static STEP_COUNT: AtomicU64 = AtomicU64::new(0);
+static WINDOW_MEAN: AtomicU64 = AtomicU64::new(0);
+static WINDOW_MAX: AtomicU64 = AtomicU64::new(0);
+static WINDOW_QUOTA_ON: AtomicBool = AtomicBool::new(false);
+static WINDOWS_DONE: AtomicU64 = AtomicU64::new(0);
+
+/// Wall time of the last weather step, measurement only (never feeds the simulation).
+/// Recorded with the quota on or off so the two can be compared over a full window.
+pub(crate) fn note_storm_step_us(us: u64) {
+    QUOTA_STEP_US.store(us, Ordering::Relaxed);
+    let sum = STEP_SUM.fetch_add(us, Ordering::Relaxed).saturating_add(us);
+    let max = STEP_MAX.fetch_max(us, Ordering::Relaxed).max(us);
+    let count = STEP_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    if count >= STEP_WINDOW {
+        WINDOW_MEAN.store(sum / count, Ordering::Relaxed);
+        WINDOW_MAX.store(max, Ordering::Relaxed);
+        WINDOW_QUOTA_ON.store(storms_column_quota_enabled(), Ordering::Relaxed);
+        WINDOWS_DONE.fetch_add(1, Ordering::Relaxed);
+        STEP_SUM.store(0, Ordering::Relaxed);
+        STEP_MAX.store(0, Ordering::Relaxed);
+        STEP_COUNT.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Weather step timing: last full window's mean and max us, whether the quota was on for it,
+/// completed windows, and steps in the current window. Measurement only.
+pub fn storm_step_window() -> (u64, u64, bool, u64, u64) {
+    (
+        WINDOW_MEAN.load(Ordering::Relaxed),
+        WINDOW_MAX.load(Ordering::Relaxed),
+        WINDOW_QUOTA_ON.load(Ordering::Relaxed),
+        WINDOWS_DONE.load(Ordering::Relaxed),
+        STEP_COUNT.load(Ordering::Relaxed),
+    )
+}
+
+/// Last quota step: near columns scanned, far columns visited, far columns deferred, step us.
+pub fn storms_column_quota_stats() -> (u32, u32, u32, u64) {
+    (
+        QUOTA_NEAR_DONE.load(Ordering::Relaxed),
+        QUOTA_FAR_DONE.load(Ordering::Relaxed),
+        QUOTA_DEFERRED.load(Ordering::Relaxed),
+        QUOTA_STEP_US.load(Ordering::Relaxed),
+    )
+}
+
+/// One quota step's columns as offsets from the player column: near ring rolls first, then
+/// far ring columns from a seeded round-robin cursor, capped at `QUOTA_FAR_CAP`.
+/// Each entry carries its chance roll. Pure in (seed, clock, scale).
+pub(crate) struct QuotaPlan {
+    pub near: Vec<(IVec3, u32)>,
+    pub far: Vec<(IVec3, u32)>,
+    pub far_visited: u32,
+    pub deferred: u32,
+    /// Far ring size in columns and this step's first round-robin index into it.
+    pub far_total: u32,
+    pub far_first: u64,
+}
+
+pub(crate) fn quota_plan(seed: u32, clock: u64, scale: f32) -> QuotaPlan {
+    let rn = cells(QUOTA_NEAR_M, scale);
+    let rf = cells(QUOTA_FAR_M, scale).max(rn + 1);
+    let near_span = (2 * rn + 1) as u32;
+    let mut near = Vec::with_capacity(COLUMNS_PER_STEP as usize);
+    for i in 0..COLUMNS_PER_STEP {
+        let h = roll(seed, clock, i);
+        let chance = hash_u32(h ^ 0x5EED) % 1000;
+        near.push((IVec3::new((h % near_span) as i32 - rn, 0, ((h >> 16) % near_span) as i32 - rn), chance));
+    }
+    // Far ring: the square annulus between the near and far edges, walked as rows of the
+    // outer square with the near square skipped. Indices are mapped through a seeded start.
+    let far_span = (2 * rf + 1) as u64;
+    let total = far_span * far_span - u64::from(near_span) * u64::from(near_span);
+    let cap = u64::from(QUOTA_FAR_CAP).min(total);
+    let start = u64::from(hash_u32(seed ^ 0xFA4_C0DE));
+    let mut far = Vec::new();
+    for j in 0..cap {
+        let k = (start + clock.wrapping_mul(cap) + j) % total;
+        let Some(offset) = annulus_cell(k, rn, rf) else { continue };
+        let h = roll(seed, clock, 0x8000_0000 | j as u32);
+        // Sparse sampling keeps far work near one scan per step on average.
+        if h % QUOTA_FAR_CAP != 0 {
+            continue;
+        }
+        far.push((offset, hash_u32(h ^ 0x5EED) % 1000));
+    }
+    let far_first = (start + clock.wrapping_mul(cap)) % total.max(1);
+    QuotaPlan { near, far, far_visited: cap as u32, deferred: (total - cap) as u32, far_total: total as u32, far_first }
+}
+
+/// The `k`th column of the square annulus (near square of radius `rn` removed).
+fn annulus_cell(k: u64, rn: i32, rf: i32) -> Option<IVec3> {
+    let outer = (2 * rf + 1) as u64;
+    let inner = (2 * rn + 1) as u64;
+    let band = (rf - rn) as u64;
+    // Rows fully outside the near square, top band then bottom band.
+    let full = band * outer;
+    if k < full {
+        return Some(IVec3::new((k % outer) as i32 - rf, 0, (k / outer) as i32 - rf));
+    }
+    let k = k - full;
+    let side = band * 2;
+    let middle = inner * side;
+    if k < middle {
+        let row = (k / side) as i32;
+        let c = (k % side) as i32;
+        let x = if c < band as i32 { c - rf } else { rn + 1 + (c - band as i32) };
+        return Some(IVec3::new(x, 0, row - rn));
+    }
+    let k = k - middle;
+    (k < full).then(|| IVec3::new((k % outer) as i32 - rf, 0, (k / outer) as i32 + rn + 1))
 }
 
 /// Rolls a bounded set of columns around `centre` for snow, melt, freeze and thaw.
@@ -112,38 +302,83 @@ pub(crate) fn cover(world: &mut World, centre: IVec3, rain: f32, clock: u64, bud
     let scale = world.voxel_scale.meters();
     let r = cells(RADIUS_M, scale);
     let span = (2 * r + 1) as u32;
-    // Storms run before the cellular pass in the same step budget; their own
-    // slice keeps a cold scan from starving water and sand.
-    let budget = budget.child(SLICE).min(budget);
+    // Work is capped by fixed counts (COLUMNS_PER_STEP, DIRTY_LIMIT, scan span),
+    // not wall time, so the outcome is identical on every machine.
+    let _ = budget;
+    let budget = Budget::UNBOUNDED;
+    let quota = storms_column_quota_enabled().then(|| quota_plan(world.seed, clock, scale));
+    let rolls: Vec<(IVec3, u32, bool)> = match &quota {
+        Some(plan) => plan.near.iter().map(|&(o, c)| (o, c, true))
+            .chain(plan.far.iter().map(|&(o, c)| (o, c, false))).collect(),
+        None => (0..COLUMNS_PER_STEP).map(|i| {
+            let h = roll(world.seed, clock, i);
+            let o = IVec3::new((h % span) as i32 - r, 0, ((h >> 16) % span) as i32 - r);
+            (o, hash_u32(h ^ 0x5EED) % 1000, true)
+        }).collect(),
+    };
+    let mut near_done = 0u32;
+    let mut far_scanned = 0u32;
     let mut changed = Vec::new();
-    for i in 0..COLUMNS_PER_STEP {
-        if !budget.has_time() || world.adventure.dirty_voxels.len() + changed.len() >= DIRTY_LIMIT {
+    let roll_count = rolls.len();
+    let mut dirty_cut = 0u32;
+    for (i, (offset, chance, is_near)) in rolls.into_iter().enumerate() {
+        if world.adventure.dirty_voxels.len() + changed.len() >= DIRTY_LIMIT {
+            // Remaining rolls wait for a later step; near rolls come first, so far rolls are cut first.
+            dirty_cut = u32::try_from(roll_count - i).unwrap_or(u32::MAX);
             break;
         }
-        let h = roll(world.seed, clock, i);
-        let chance = hash_u32(h ^ 0x5EED) % 1000;
         if chance >= MELT_PER_MILLE.max(FREEZE_PER_MILLE).max(THAW_PER_MILLE)
             && (chance as f32) >= SETTLE_PER_MILLE * rain
         {
             continue;
         }
-        let column = centre + IVec3::new((h % span) as i32 - r, 0, ((h >> 16) % span) as i32 - r);
+        if is_near { near_done += 1 } else { far_scanned += 1 }
+        let column = centre + offset;
         // Ambient weather follows resident terrain. Leave cold columns and
         // their neighbours to normal streaming instead of synchronously
         // generating terrain or reading region files from a fixed step.
         let Some(top) = scan(world, column, scale, false, budget) else { continue };
         let Some(block) = resident_block(world, top) else { continue };
+        let ice_wake = crate::simulation::heat::storm_ice_wake_enabled();
+        if ice_wake && block == B::Ice && warm_ice(world, top) {
+            wake_ice(world, top);
+        }
         let Some((at, expected, next)) = cover_change(world, top, block, rain, chance) else {
             continue;
         };
-        if !budget.has_time() || !world.chunks.contains_key(&chunk_of(at)) {
+        if !world.chunks.contains_key(&chunk_of(at)) {
             continue;
         }
         if let Ok(commit) = effects::replace(world, at, expected, next) {
             commit.publish_voxel(world, &mut changed);
+            let below = at - IVec3::Y;
+            if ice_wake && expected == B::SnowLayer && next == B::Air
+                && resident_block(world, below) == Some(B::Ice)
+            {
+                wake_ice(world, below);
+            }
         }
     }
     world.adventure.dirty_voxels.extend(changed);
+    if let Some(plan) = quota {
+        QUOTA_NEAR_DONE.store(near_done, Ordering::Relaxed);
+        QUOTA_FAR_DONE.store(plan.far_visited, Ordering::Relaxed);
+        QUOTA_DEFERRED.store(plan.deferred, Ordering::Relaxed);
+        QUOTA_FAR_SCANNED.store(far_scanned, Ordering::Relaxed);
+        QUOTA_DIRTY_CUT.store(dirty_cut, Ordering::Relaxed);
+    }
+}
+
+/// Bare surface ice under warm air or strong torch light (`stormicewake`).
+fn warm_ice(world: &World, top: IVec3) -> bool {
+    world.sandbox.cell(top + IVec3::Y).temperature > MELT_ABOVE_C || torch_light(world, top) >= TORCH_MELT
+}
+
+/// Wakes one ice cell into thermal activity and counts it when admitted.
+fn wake_ice(world: &mut World, p: IVec3) {
+    if world.activity.wake(p) {
+        crate::simulation::heat::note_storm_ice_wake();
+    }
 }
 
 fn resident_block(world: &World, p: IVec3) -> Option<B> {
@@ -195,7 +430,8 @@ fn scan(world: &World, column: IVec3, scale: f32, pristine: bool, budget: Budget
     if !known(world, p, pristine)?.is_empty() {
         return None;
     }
-    while p.y > floor && budget.has_time() {
+    let _ = budget;
+    while p.y > floor {
         p.y -= 1;
         if !known(world, p, pristine)?.is_empty() {
             return Some(p);
@@ -205,7 +441,7 @@ fn scan(world: &World, column: IVec3, scale: f32, pristine: bool, budget: Budget
 }
 
 fn torch_light(world: &World, p: IVec3) -> u8 {
-    world.chunks.get(&chunk_of(p)).map_or(0, |c| c.light[ChunkData::local_index(p.x, p.y, p.z)] & 0x0F)
+    world.chunks.get(&chunk_of(p)).map_or(0, |c| c.light.get(ChunkData::local_index(p.x, p.y, p.z)) & 0x0F)
 }
 
 /// Full opaque cubes carry snow; models, fittings and thin blocks do not.

@@ -2,7 +2,7 @@
 // `id` is saved in goals.vxg: lowercase, digits and underscores; never rename a shipped id.
 // Conditions: HasItem(item, count), Placed(block), Machine(kind), Event(Ate | Slept |
 // NightSurvived | GateAttuned | GatesLinked | HedronCaptured | CircleDrawn | WorkshopEntered |
-// SpellCast | LiftBoarded | CrownReached | DrillDelivered | FieldSmelted | FurnaceIngot), GuardianDefeated.
+// SpellCast | LiftBoarded | CrownReached | DrillDelivered | FieldSmelted | FurnaceIngot | WaterwheelTurning | CitizenRegistered), GuardianDefeated.
 // Optional rows can be completed at any time and never hold up the tracker.
 // Goal tiers group Workshop, Survival, Base, Machine, Power, Magic, Guardian, Portal and Orbit.
 // Rows the starting kit already meets are credited silently when a world begins;
@@ -131,7 +131,16 @@
         recipe: Some(Block(Smelter)),
     ),
     (
-        id: "copper_ingots",
+        id: "waterwheel",
+        tier: Power,
+        title: "Waterwheel",
+        action: "Place a generator in waterwheel mode beside falling water.",
+        condition: Event(WaterwheelTurning),
+        recipe: None,
+        optional: true,
+    ),
+    (
+  id: "copper_ingots",
         tier: Machine,
         title: "Copper Ingots",
         action: "[F] Use a Field smelter with ore and coal in your pack. Each ingot takes 1 ore and ¼ coal.",
@@ -226,14 +235,14 @@
         id: "gate_attuned",
         tier: Portal,
         title: "Gate Attuned",
-        action: "Stand in the ring and use the gate to attune it.",
+        action: "[F] Aimed crystal frame · Attune",
         condition: Event(GateAttuned),
     ),
     (
         id: "gates_linked",
         tier: Portal,
         title: "Gate Link",
-        action: "Attune a second gate, then link the pair.",
+        action: "[F] Aimed matching frame · Link",
         condition: Event(GatesLinked),
     ),
     (
@@ -242,6 +251,13 @@
         title: "Hedron Captured",
         action: "Find a hedron on its plinth beside a ruin. Raise a 2-block pylon of its block on each of the 4 sockets.",
         condition: Event(HedronCaptured),
+    ),
+    (
+        id: "citizen_id",
+        tier: Orbit,
+        title: "Register Citizen ID",
+        action: "Board an express lift; the gate sentries issue your Citizen ID.",
+        condition: Event(CitizenRegistered),
     ),
     (
         id: "lift_boarded",

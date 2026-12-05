@@ -1,0 +1,20 @@
+// Isotope separation rows for a gas tank in mode 11 (row picked by the machine's recipe id).
+// Names are keys from resources.ron. Every row must balance: sum(inputs) == sum(outputs) + loss,
+// and `loss` is credited to `waste`. `neutrons` is how many of the `neutron` item each batch consumes
+// (it must also appear in `inputs`).
+(
+    waste: "sulfur",
+    neutron: "resonant_crystal",
+    rows: [
+        (name: "Lithium breeding", inputs: [("lithium", 5), ("resonant_crystal", 1)], outputs: [("hydrogen", 5)], ticks: 200, power: 8, neutrons: 1, loss: 1),
+        (name: "Lithium recovery", inputs: [("lithium", 4)], outputs: [("hydrogen", 3)], ticks: 120, power: 6, neutrons: 0, loss: 1),
+        (name: "Lithium enrichment", inputs: [("lithium", 8), ("resonant_crystal", 1)], outputs: [("hydrogen", 6), ("lithium", 2)], ticks: 300, power: 10, neutrons: 1, loss: 1),
+        (name: "Lithium reprocessing", inputs: [("sulfur", 4), ("lithium", 2)], outputs: [("lithium", 4)], ticks: 240, power: 8, neutrons: 0, loss: 2),
+        (name: "Lithium transmutation", inputs: [("hydrogen", 6), ("resonant_crystal", 1)], outputs: [("lithium", 5)], ticks: 320, power: 12, neutrons: 1, loss: 2),
+        (name: "Lithium waste burnup", inputs: [("sulfur", 6), ("lithium", 3), ("resonant_crystal", 1)], outputs: [("lithium", 7)], ticks: 360, power: 14, neutrons: 1, loss: 3),
+        (name: "Lithium hydrogen recycling", inputs: [("hydrogen", 4), ("lithium", 2), ("resonant_crystal", 1)], outputs: [("lithium", 6)], ticks: 280, power: 11, neutrons: 1, loss: 1),
+        (name: "Lithium sulfur scrub", inputs: [("sulfur", 3), ("hydrogen", 2), ("resonant_crystal", 1)], outputs: [("lithium", 5)], ticks: 260, power: 9, neutrons: 1, loss: 1),
+        (name: "Lithium sulfur recovery", inputs: [("sulfur", 2), ("lithium", 3)], outputs: [("hydrogen", 3), ("lithium", 1)], ticks: 200, power: 7, neutrons: 0, loss: 1),
+        (name: "Lithium sulfur breeding", inputs: [("sulfur", 2), ("hydrogen", 3), ("resonant_crystal", 1)], outputs: [("lithium", 4), ("hydrogen", 1)], ticks: 240, power: 9, neutrons: 1, loss: 1),
+    ],
+)

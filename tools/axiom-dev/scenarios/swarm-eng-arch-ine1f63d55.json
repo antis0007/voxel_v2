@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-ine1f63d55",
+ "parity": [
+  "ENG-ARCH-INE1F63D55"
+ ],
+ "note": "cull op with revision toggles repack on then off; reply echoes repack flag",
+ "steps": [
+  {
+   "op": "reset",
+   "revision": 0
+  },
+  {
+   "op": "cull",
+   "revision": 0,
+   "repack": true,
+   "expect": {
+    "repack": true
+   }
+  },
+  {
+   "op": "cull",
+   "revision": 1,
+   "repack": false,
+   "expect": {
+    "repack": false
+   }
+  }
+ ]
+}

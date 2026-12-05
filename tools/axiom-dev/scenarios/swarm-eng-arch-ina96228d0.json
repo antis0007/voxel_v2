@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-ina96228d0",
+ "parity": [
+  "ENG-ARCH-INA96228D0"
+ ],
+ "note": "Shared ring_chunk_memory walk used by headless ChunkMemory; water_stats op gains memory block (radius 2). Compiles; bytes/chunk before/after 64 edits NOT measured.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "water_stats",
+   "expect": {
+    "memory.chunks": 75,
+    "memory.bytes": {
+     "ge": 0
+    },
+    "memory.edited_chunks": {
+     "le": 75
+    },
+    "memory.max_chunk_bytes": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

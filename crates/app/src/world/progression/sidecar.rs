@@ -9,7 +9,11 @@ use std::path::Path;
 
 pub const FILE: &str = "progression.vxp";
 const MAGIC: &[u8; 8] = b"VXPRG004";
-const MAX_ENTRIES: usize = 64;
+const MAX_ENTRIES: usize = super::super::inventory::MAX_PACK_SLOTS
+    + super::super::inventory::HOTBAR_SLOTS
+    + super::super::inventory::CRAFT_SLOTS
+    + super::super::inventory::EQUIP_SLOTS
+    + 2; // Offhand and cursor.
 
 fn hash(b: &[u8]) -> u64 {
     b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &v| (h ^ v as u64).wrapping_mul(0x0100_0000_01b3))
@@ -66,10 +70,26 @@ pub fn encode(state: &State, inv: &crate::world::inventory::SurvivalInventory) -
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
+    if !state.pickup_receipts.is_empty() || state.perks != 0 {
+        out[..8].copy_from_slice(if state.perks != 0 { PERK_MAGIC } else { PICKUP_MAGIC });
+        let count = state.pickup_receipts.len().min(super::MAX_PICKUP_RECEIPTS);
+        out.push(count as u8);
+        for (&(kind, payload), &inserted) in state.pickup_receipts.iter().take(count) {
+            for value in [kind, payload, inserted] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        if state.perks != 0 {
+            out.extend_from_slice(&state.perks.to_le_bytes());
+        }
+    }
     let sum = hash(&out);
     out.extend_from_slice(&sum.to_le_bytes());
     out
 }
+
+const PICKUP_MAGIC: &[u8; 8] = b"VXPRG005";
+const PERK_MAGIC: &[u8; 8] = b"VXPRG006";
 
 fn inv_item(inv: &crate::world::inventory::SurvivalInventory, slot: Slot) -> Option<Item> {
     match slot {
@@ -84,7 +104,9 @@ fn inv_item(inv: &crate::world::inventory::SurvivalInventory, slot: Slot) -> Opt
 }
 
 pub fn decode(bytes: &[u8]) -> Result<State> {
-    let current = bytes.get(..8) == Some(MAGIC.as_slice());
+    let has_perks = bytes.get(..8) == Some(PERK_MAGIC.as_slice());
+    let has_pickups = has_perks || bytes.get(..8) == Some(PICKUP_MAGIC.as_slice());
+    let current = has_pickups || bytes.get(..8) == Some(MAGIC.as_slice());
     let ranked_study = bytes.get(..8) == Some(b"VXPRG003");
     let has_lore = current || ranked_study || bytes.get(..8) == Some(b"VXPRG002");
     ensure!(bytes.len() >= 26 && (has_lore || bytes.get(..8) == Some(b"VXPRG001")), "Unsupported progression file");
@@ -129,6 +151,21 @@ pub fn decode(bytes: &[u8]) -> Result<State> {
         ensure!(!state.wear.entries.iter().any(|e| e.slot == slot), "Duplicate wear slot");
         state.wear.entries.push(Entry { slot, item, used });
     }
+    if has_pickups {
+        let count = usize::from(r.u8()?);
+        ensure!(count <= super::MAX_PICKUP_RECEIPTS, "Too many pickup receipts");
+        for _ in 0..count {
+            let item = Item::decode_u32(r.u32()?, r.u32()?)?;
+            let inserted = r.u32()?;
+            ensure!(inserted > 0, "Empty pickup receipt");
+            ensure!(state.pickup_receipts.insert(item.encode_u32(), inserted).is_none(), "Duplicate pickup receipt");
+        }
+    }
+    if has_perks {
+        let perks = r.u32()?;
+        ensure!(perks & !super::perks::valid_mask() == 0, "Invalid perks");
+        state.perks = perks;
+    }
     ensure!(r.at == r.bytes.len(), "Trailing bytes in progression file");
     Ok(state)
 }
@@ -155,5 +192,9 @@ pub fn save(dir: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))
+    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))?;
+    // Flush the directory entry so a power loss cannot drop the rename.
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }

@@ -1,0 +1,23 @@
+// Freight momentum ledger (hook delta + orbital stock + in transit - imported) stays balanced
+// while the traffic clock advances in chunks, then again under FrameSteps(steps: 4).
+Scenario(
+    name: "freight_ledger",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Expect(FreightLedgerBalanced),
+        Advance(ticks: 4000),
+        Expect(FreightLedgerBalanced),
+        Advance(ticks: 4000),
+        Expect(FreightLedgerBalanced),
+        Advance(ticks: 4000),
+        Expect(FreightLedgerBalanced),
+        FrameSteps(steps: 4),
+        Advance(ticks: 4000),
+        Expect(FreightLedgerBalanced),
+        Advance(ticks: 4000),
+        Expect(FreightLedgerBalanced),
+    ],
+)

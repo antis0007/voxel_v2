@@ -1,0 +1,14 @@
+(
+    patrol_speed: 2.0,
+    circle_speed: 3.5,
+    lunge_speed: 9.0,
+    sense_range: 24.0,
+    blood_range: 48.0,
+    circle_range: 10.0,
+    circle_ticks: 240,
+    telegraph_ticks: 60,
+    lunge_ticks: 30,
+    recover_ticks: 120,
+    bite_damage: 6.0,
+    blood_weight: 3.0,
+)

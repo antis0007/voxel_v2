@@ -304,8 +304,11 @@ impl Plan {
 
     /// Stable test fixture, also used by the app's interaction tests. Never generated in a real world.
     pub fn fixture() -> Self {
+        let Some(room_id) = ObjectId::new(0, 0, 0) else {
+            return Self::empty();
+        };
         let room = RoomSpec {
-            id: ObjectId::new(0, 0, 0).expect("fixture room id"),
+            id: room_id,
             kind: RoomKind::Landing,
             name: "Fixture landing",
             x0: -10.0,
@@ -317,8 +320,11 @@ impl Plan {
             style: Style::Rootbound,
             damage: Damage::Intact,
         };
+        let Some(prop_id) = ObjectId::new(0, 0, 1) else {
+            return Self::empty();
+        };
         let prop = Prop {
-            id: ObjectId::new(0, 0, 1).expect("fixture prop id"),
+            id: prop_id,
             kind: PropKind::Marker,
             label: "Test marker",
             pos: Vec3::new(0.5, 31.0, 0.5),
@@ -458,8 +464,11 @@ fn authored(cfg: &WorldSampleConfig) -> Plan {
     let mut min = Vec3::splat(f32::MAX);
     let mut max = Vec3::splat(f32::MIN);
     for draft in drafts {
+        let Some(room_id) = ObjectId::new(draft.district.index(), draft.room, 0) else {
+            continue;
+        };
         let room = RoomSpec {
-            id: ObjectId::new(draft.district.index(), draft.room, 0).expect("room id"),
+            id: room_id,
             kind: draft.kind,
             name: draft.name,
             x0: anchor_x + draft.x0,
@@ -482,13 +491,15 @@ fn authored(cfg: &WorldSampleConfig) -> Plan {
                 RoomKind::Cistern | RoomKind::Bath => 2.2,
                 _ => 1.2,
             };
-            props.push(Prop {
-                id: ObjectId::new(draft.district.index(), draft.room, 1).expect("prop id"),
-                kind,
-                label,
-                pos: Vec3::new(room.x0 + ox, room.floor + stand, room.z0 + oz),
-                yaw: 0.0,
-            });
+            if let Some(id) = ObjectId::new(draft.district.index(), draft.room, 1) {
+                props.push(Prop {
+                    id,
+                    kind,
+                    label,
+                    pos: Vec3::new(room.x0 + ox, room.floor + stand, room.z0 + oz),
+                    yaw: 0.0,
+                });
+            }
         }
         rooms.push(room);
     }

@@ -491,7 +491,7 @@ pub(super) fn travel(w: &mut World, j: &mut State) {
     }
     let mut to = Vec3::new(first.x, from.y, first.z);
     let direction = (to - from).normalize_or_zero();
-    for &point in j.path.iter().skip(1) {
+    for &point in j.path.range(1..) {
         let flat = Vec3::new(point.x, from.y, point.z);
         let delta = flat - from;
         if delta.length() > 12.0
@@ -506,6 +506,9 @@ pub(super) fn travel(w: &mut World, j: &mut State) {
     if !(0.4..=12.0).contains(&distance) {
         return;
     }
+    let Some(body) = j.body else {
+        return;
+    };
     let key = [
         from.x.to_bits(),
         from.y.to_bits(),
@@ -513,7 +516,7 @@ pub(super) fn travel(w: &mut World, j: &mut State) {
         to.x.to_bits(),
         to.y.to_bits(),
         to.z.to_bits(),
-        j.body.unwrap().kind(),
+        body.kind(),
     ];
     if let Some(cached) = w.farming.activities.certificates.get(&key)
         && cached
@@ -535,7 +538,7 @@ pub(super) fn travel(w: &mut World, j: &mut State) {
     if steps > 128 {
         return;
     }
-    let dimensions = vehicle::resident_dimensions(j.body.unwrap().kind());
+    let dimensions = vehicle::resident_dimensions(body.kind());
     let radius = (dimensions.x.max(dimensions.z) * 0.5).max(0.4);
     let mut cells = FastSet::default();
     for i in 0..=steps {
@@ -591,7 +594,10 @@ pub(super) fn travel(w: &mut World, j: &mut State) {
 
 fn start_walk(w: &World, j: &mut State, from: Vec3, to: Vec3, stamps: Vec<Stamp>) {
     let distance = from.distance(to);
-    let speed = vehicle::resident_walk_speed(j.body.unwrap().kind()) * task_route_speed(j.task);
+    let Some(body) = j.body else {
+        return;
+    };
+    let speed = vehicle::resident_walk_speed(body.kind()) * task_route_speed(j.task);
     let duration =
         (distance / speed.max(0.01) / engine_core::time::PLAYER_STEP_SECONDS).ceil() as u64;
     j.activity = Some(Commitment {
@@ -656,8 +662,8 @@ pub(super) fn resume(w: &mut World, j: &mut State) -> bool {
     if walking || resting || waiting {
         j.motion_at = w.farming.clock;
         j.activity = None;
-        if walking {
-            let feet = Vec3::from(j.worker_pos.unwrap());
+        if let (true, Some(pos)) = (walking, j.worker_pos) {
+            let feet = Vec3::from(pos);
             while j
                 .path
                 .front()

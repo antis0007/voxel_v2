@@ -73,7 +73,7 @@ fn class_lut() -> &'static [Occupancy; BlockId::COUNT] {
     LUT.get_or_init(|| {
         let mut table = [Occupancy::Air; BlockId::COUNT];
         for &id in engine_content::ALL_BLOCK_IDS {
-            table[id as usize] = if matches!(id, BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush) {
+            table[id as usize] = if matches!(id, BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::Bush) {
                 Occupancy::Leaf
             } else if id.is_opaque() {
                 Occupancy::Solid

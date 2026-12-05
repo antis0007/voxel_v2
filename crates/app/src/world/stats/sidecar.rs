@@ -90,5 +90,8 @@ pub fn save(dir: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))
+    std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))?;
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }

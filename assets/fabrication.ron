@@ -6,4 +6,43 @@
     (id: 2, name: "Wild Essence", inputs: [(5, 64), (13, 128)], output: (18, 64), ticks: 48, power: 24),
     (id: 3, name: "Circuit boards", inputs: [(6, 128), (7, 64), (4, 64)], output: (12, 128), ticks: 48, power: 16),
     (id: 4, name: "Bio-resin boards", inputs: [(14, 64), (21, 64), (6, 64)], output: (12, 128), ticks: 40, power: 14),
+    // Essence binding: `levels` XP levels are paid from the player when the batch completes.
+    (id: 5, name: "Essence-bound core", inputs: [(5, 64), (18, 128)], output: (17, 64), ticks: 40, power: 20, levels: 2),
+    (id: 6, name: "Essence-bound coils", inputs: [(6, 128), (18, 64)], output: (16, 192), ticks: 32, power: 16, levels: 1),
+    (id: 7, name: "Essence-bound circuit boards", inputs: [(6, 128), (7, 64), (18, 64)], output: (12, 256), ticks: 40, power: 18, levels: 1),
+    (id: 8, name: "Essence-bound bio-resin boards", inputs: [(14, 64), (21, 64), (18, 64)], output: (12, 256), ticks: 36, power: 16, levels: 1),
+    (id: 9, name: "Essence-bound wild essence", inputs: [(5, 64), (13, 128), (18, 64)], output: (18, 192), ticks: 40, power: 28, levels: 1),
+    // Replication: a scanned board is the precursor and is consumed; output mass (128) is below input mass (192), the rest is loss.
+    (id: 10, name: "Replicated circuit boards", inputs: [(12, 64), (6, 64), (4, 64)], output: (12, 128), ticks: 60, power: 20),
+    // Replication: a scanned core is the precursor and is consumed; output mass (128) is below input mass (192), the rest is loss.
+    (id: 11, name: "Replicated core", inputs: [(17, 64), (5, 64), (18, 64)], output: (17, 128), ticks: 72, power: 26),
+    // Replication: scanned coils are the precursor and are consumed; output mass (128) is below input mass (192), the rest is loss.
+    (id: 12, name: "Replicated coils", inputs: [(16, 64), (6, 64), (4, 64)], output: (16, 128), ticks: 48, power: 18),
+    // Replication: scanned wild essence is the precursor and is consumed; output mass (128) is below input mass (192), the rest is loss.
+    (id: 13, name: "Replicated wild essence", inputs: [(18, 64), (5, 64), (13, 64)], output: (18, 128), ticks: 60, power: 24),
+    // Replication: a scanned board is the precursor and is consumed; output mass (128) is below input mass (192), the rest is loss.
+    (id: 14, name: "Replicated bio-resin boards", inputs: [(12, 64), (14, 64), (21, 64)], output: (12, 128), ticks: 56, power: 18),
+    // Replication: a scanned core is the precursor; a binding essence replaces the extra feedstock. Output 192 is below input 256.
+    (id: 15, name: "Replicated essence-bound core", inputs: [(17, 64), (5, 64), (18, 128)], output: (17, 192), ticks: 80, power: 30),
+    // Essence binding of a scanned precursor: board is consumed, essence and 1 XP level bind it into more output.
+    (id: 16, name: "Essence-bound replicated boards", inputs: [(12, 64), (6, 64), (18, 64)], output: (12, 192), ticks: 56, power: 22, levels: 1),
+    // Essence binding of scanned coils: coils are consumed, essence and 1 XP level bind them into more output. Output 192 is below input 256.
+    (id: 17, name: "Essence-bound replicated coils", inputs: [(16, 64), (6, 128), (18, 64)], output: (16, 192), ticks: 52, power: 20, levels: 1),
+    // Essence binding of scanned wild essence: precursor consumed, extra essence and 1 XP level bind it. Output 192 is below input 256.
+    (id: 18, name: "Essence-bound replicated wild essence", inputs: [(18, 128), (5, 64), (13, 64)], output: (18, 192), ticks: 56, power: 26, levels: 1),
+    // Essence binding of scanned bio-resin boards: precursor boards consumed; output 192 is below input 256.
+    (id: 19, name: "Essence-bound replicated bio-resin boards", inputs: [(12, 64), (14, 64), (18, 64)], output: (12, 192), ticks: 60, power: 24, levels: 1),
+    // Essence binding of a scanned core: precursor consumed, extra essence and 2 XP levels bind it. Output 256 is below input 320.
+    (id: 20, name: "Essence-bound replicated core", inputs: [(17, 64), (5, 64), (18, 192)], output: (17, 256), ticks: 90, power: 34, levels: 2),
+    (id: 21, name: "Essence-bound replicated coils", inputs: [(16, 64), (6, 64), (18, 64)], output: (16, 192), ticks: 50, power: 22, levels: 1),
+    (id: 22, name: "Essence-bound replicated wild essence", inputs: [(18, 64), (5, 64), (13, 64)], output: (18, 128), ticks: 45, power: 26, levels: 1),
+    (id: 23, name: "Essence-bound replicated circuit boards", inputs: [(12, 64), (7, 64), (18, 64)], output: (12, 192), ticks: 55, power: 24, levels: 1),
+    // Essence binding of scanned bio-resin boards: precursor consumed, output 192 is below input 256.
+    (id: 24, name: "Essence-bound replicated bio-resin feed", inputs: [(12, 64), (21, 64), (18, 128)], output: (12, 192), ticks: 58, power: 25, levels: 1),
+    // Essence-bound replication of core: precursor consumed, output 192 is below input 256.
+    (id: 25, name: "Essence-bound replicated core feed", inputs: [(17, 64), (18, 128), (5, 64)], output: (17, 192), ticks: 70, power: 30, levels: 1),
+    // Essence-bound replicated coils feed: precursor consumed, output 128 is below input 192.
+    (id: 26, name: "Essence-bound replicated coils feed", inputs: [(16, 64), (14, 64), (18, 64)], output: (16, 128), ticks: 48, power: 22, levels: 1),
+    // Replicated wild essence: precursor consumed, output 128 is below input 192.
+    (id: 27, name: "Replicated wild essence", inputs: [(18, 64), (13, 64), (5, 64)], output: (18, 128), ticks: 52, power: 26),
 ]

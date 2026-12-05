@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ccdc1887779",
+ "parity": [
+  "ENG-ARCH-CCDC1887779"
+ ],
+ "note": "Replay of factory stepping (runs form_multiblocks) must not panic and stays deterministic.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 200,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

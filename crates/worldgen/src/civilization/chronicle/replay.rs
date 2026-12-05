@@ -48,6 +48,7 @@ impl Chronicle {
                     flood_risk: s.landscape.flood_risk_ppm as f32 / 1_000_000.0,
                     landscape: s.landscape,
                     burial_candidate: s.burial_candidate,
+                    store: crate::burial::Summary::default(),
                 }
             })
         });

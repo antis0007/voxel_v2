@@ -1,0 +1,16 @@
+{
+ "id": "swarm-ds-08",
+ "parity": [
+  "DS-08"
+ ],
+ "note": "habitat_state reports marine_release_allowed false (evidence const off), so flooded beds stay refused.",
+ "steps": [
+  {
+   "op": "habitat_state",
+   "ticks": 1,
+   "expect": {
+    "marine_release_allowed": false
+   }
+  }
+ ]
+}

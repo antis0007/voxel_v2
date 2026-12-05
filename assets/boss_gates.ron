@@ -1,0 +1,15 @@
+// Boss gates: an area opens once every listed boss kind is defeated.
+// enforce: false keeps the old path (no area gating).
+// areas map a reliquary reward kind to its area and the boss label used in requires.
+(
+    enforce: false,
+    areas: [
+        (kind: 10, area: "first_area", boss: "first_boss"),
+        (kind: 3, area: "second_area", boss: "second_boss"),
+        (kind: 5, area: "third_area", boss: "third_boss"),
+    ],
+    gates: [
+        (area: "second_area", requires: ["first_boss"]),
+        (area: "third_area", requires: ["first_boss", "second_boss"]),
+    ],
+)

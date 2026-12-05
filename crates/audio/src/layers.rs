@@ -29,10 +29,23 @@ static WIND_FORCE: AtomicU32 = AtomicU32::new(0.0_f32.to_bits());
 /// Lift drive speed 0..1 and signed load -1..1 (stored as 0..1 about 0.5).
 static DRIVE_SPEED: AtomicU32 = AtomicU32::new(0.0_f32.to_bits());
 static DRIVE_LOAD: AtomicU32 = AtomicU32::new(0.5_f32.to_bits());
+/// Instability of the nearest exposed hedron, 0 stabilised to 1 raw.
+static RESONANCE: AtomicU32 = AtomicU32::new(0.0_f32.to_bits());
 
 fn store(slot: &AtomicU32, value: f32, fallback: f32) {
     let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { fallback };
     slot.store(value.to_bits(), Ordering::Relaxed);
+}
+/// Music duck depth 0..1; combat cues raise it and the mixer decays it.
+static MUSIC_DUCK: AtomicU32 = AtomicU32::new(0.0_f32.to_bits());
+/// How full the music plays, 0 sparse to 1 every part.
+static MUSIC_INTENSITY: AtomicU32 = AtomicU32::new(0.5_f32.to_bits());
+/// Read-only: current music duck depth 0..1.
+pub fn music_duck() -> f32 {
+    f32::from_bits(MUSIC_DUCK.load(Ordering::Relaxed))
+}
+pub(crate) fn duck_music() {
+    MUSIC_DUCK.store(1.0_f32.to_bits(), Ordering::Relaxed);
 }
 pub fn music_volume() -> f32 {
     f32::from_bits(MUSIC_VOLUME.load(Ordering::Relaxed))
@@ -135,7 +148,15 @@ impl Layers {
         if !enabled {
             self.steps.clear();
         }
-        self.gains = [crate::volume(), ambience_volume(), music_volume()];
+        let master = crate::master_volume();
+        let duck = f32::from_bits(MUSIC_DUCK.load(Ordering::Relaxed));
+        MUSIC_DUCK.store((duck * 0.97).to_bits(), Ordering::Relaxed);
+        self.gains = [
+            crate::volume() * master,
+            ambience_volume() * master,
+            music_volume() * master * (1.0 - 0.4 * duck),
+        ];
+        self.music.set_intensity(f32::from_bits(MUSIC_INTENSITY.load(Ordering::Relaxed)));
         // Same glide as the effects bus in `output`, so steps and cues thin together.
         self.muffle.approach(clarity(), 0.012, self.rate);
         self.beds.strain = f32::from_bits(STRAIN.load(Ordering::Relaxed));
@@ -150,6 +171,7 @@ impl Layers {
         self.beds.wind_force = f32::from_bits(WIND_FORCE.load(Ordering::Relaxed));
         self.beds.drive_speed = f32::from_bits(DRIVE_SPEED.load(Ordering::Relaxed));
         self.beds.drive_load = f32::from_bits(DRIVE_LOAD.load(Ordering::Relaxed)) * 2.0 - 1.0;
+        self.beds.resonance_instability = f32::from_bits(RESONANCE.load(Ordering::Relaxed));
     }
 
     /// The dry stereo layers and the mono send they feed into the room.
@@ -204,6 +226,11 @@ impl Audio {
     pub fn set_drive(&self, speed: f32, load: f32) {
         store(&DRIVE_SPEED, speed, 0.0);
         store(&DRIVE_LOAD, load * 0.5 + 0.5, 0.5);
+    }
+
+    /// Hedron radiation colour: 0 stabilised hum to 1 raw crackle.
+    pub fn set_resonance(&self, instability: f32) {
+        store(&RESONANCE, instability, 0.0);
     }
 
     /// Queues a step, mining strike, break or placement on `surface`.
@@ -300,6 +327,11 @@ impl Audio {
 
     pub fn start_music(&self, piece: Piece) {
         let _ = self.layer_tx.try_send(Command::Music(piece));
+    }
+
+    /// How much of the piece sounds: 0 keeps melody and bass, 1 adds every part.
+    pub fn set_music_intensity(&self, intensity: f32) {
+        store(&MUSIC_INTENSITY, intensity, 0.5);
     }
 
     /// Fades the current piece out over a few seconds.

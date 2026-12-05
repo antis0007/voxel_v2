@@ -47,6 +47,145 @@ pub fn problem(code: u16) -> &'static str {
 }
 
 impl Factory {
+    /// Wireless power link between two formed induction cells through the
+    /// shared `LinkNetwork`: debits `sent` at the source, credits `delivered`
+    /// at the destination, and counts `lost` in production stats.
+    pub fn wireless_cell_link(
+        &mut self, src: IVec3, dst: IVec3, owner: u64, frequency: u32, want: u32,
+    ) -> Result<super::transmission::LinkTransfer, super::transmission::LinkRefusal> {
+        use super::transmission::{LinkEndpoint, LinkNetwork, LinkRefusal};
+        fn cell<'a>(n: Option<&'a super::Node>) -> Option<&'a super::Node> {
+            n.filter(|n| n.kind == Kind::InductionCell && n.formed && n.store_cap > 0)
+        }
+        let (Some(s), Some(d)) = (cell(self.nodes.get(&src)), cell(self.nodes.get(&dst))) else {
+            return Err(LinkRefusal::NoChannel);
+        };
+        let cap = crate::world::industry::config::CONFIG.wireless_max_energy;
+        if cap > 0 && want > cap { return Err(LinkRefusal::Budget); }
+        let want = want.min(s.energy);
+        let space = d.store_cap.saturating_sub(d.energy);
+        let net = LinkNetwork {
+            transmitters: vec![LinkEndpoint { owner, frequency, pos: src }],
+            receivers: vec![LinkEndpoint { owner, frequency, pos: dst }],
+        };
+        let t = net.transfer_kind(super::transmission::LinkKind::Energy, &net.receivers[0], want, space)?;
+        if let Some(n) = self.nodes.get_mut(&src) { n.energy -= t.sent.min(n.energy); }
+        if let Some(n) = self.nodes.get_mut(&dst) { n.energy = n.energy.saturating_add(t.delivered); }
+        if t.lost > 0 { self.stats.leak(t.lost); }
+        Ok(t)
+    }
+
+    /// Dislocator item hop: moves up to `want` of resource slot `res` from the
+    /// source node's output to the destination node's input, paying energy from
+    /// the source via `linked_item_transfer` (owner/frequency/range checked).
+    pub fn dislocator_transfer(
+        &mut self, src: IVec3, dst: IVec3, owner: u64, frequency: u32, res: usize, want: u32,
+        range: i32, energy_per_item: u32,
+    ) -> Result<u32, super::transmission::LinkRefusal> {
+        use super::transmission::{LinkEndpoint, LinkRefusal, linked_item_transfer};
+        let (Some(s), Some(d)) = (self.nodes.get(&src), self.nodes.get(&dst)) else {
+            return Err(LinkRefusal::NoChannel);
+        };
+        if res >= s.output.len() || res >= d.input.len() { return Err(LinkRefusal::NoChannel); }
+        let (mut items, mut room, mut energy) = (s.output[res], 4096u32.saturating_sub(d.input[res]), s.energy);
+        let (start_items, start_energy) = (items, energy);
+        let a = LinkEndpoint { owner, frequency, pos: src };
+        let b = LinkEndpoint { owner, frequency, pos: dst };
+        let moved = linked_item_transfer(&a, &b, range, energy_per_item, &mut items, &mut room, &mut energy, want)?;
+        if let Some(n) = self.nodes.get_mut(&src) {
+            n.output[res] = start_items - moved;
+            n.energy = n.energy - (start_energy - energy).min(n.energy);
+        }
+        if let Some(n) = self.nodes.get_mut(&dst) { n.input[res] = n.input[res].saturating_add(moved); }
+        Ok(moved)
+    }
+
+    /// Color-linked chest/pouch/tank hop: frequency comes from three color
+    /// indices; identity stays (owner, colors).
+    pub fn color_linked_transfer(
+        &mut self, src: IVec3, dst: IVec3, owner: u64, colors: [u8; 3], res: usize, want: u32,
+        range: i32, energy_per_item: u32,
+    ) -> Result<u32, super::transmission::LinkRefusal> {
+        let f = super::transmission::color_frequency(colors);
+        self.dislocator_transfer(src, dst, owner, f, res, want, range, energy_per_item)
+    }
+
+    /// Identity-bound orb hop: only the bound owner may move up to `want` of
+    /// resource `res` from the orb node's output into the pool node's input.
+    pub fn orb_deposit(&mut self, orb: IVec3, pool: IVec3, bound_owner: u64, actor: u64, res: usize, want: u32) -> u32 {
+        let (Some(s), Some(d)) = (self.nodes.get(&orb), self.nodes.get(&pool)) else { return 0 };
+        if res >= s.output.len() || res >= d.input.len() { return 0; }
+        let (mut stock, mut room) = (s.output[res], 4096u32.saturating_sub(d.input[res]));
+        let moved = super::transmission::orb_transfer(bound_owner, actor, want, &mut stock, &mut room);
+        if moved > 0 {
+            if let Some(n) = self.nodes.get_mut(&orb) { n.output[res] -= moved; }
+            if let Some(n) = self.nodes.get_mut(&pool) { n.input[res] = n.input[res].saturating_add(moved); }
+        }
+        moved
+    }
+
+    /// Modem message between two existing nodes on one owner/frequency; bounded by peripherals.ron.
+    pub fn modem_post(
+        &self, src: IVec3, dst: IVec3, owner: u64, frequency: u32, msg: &str,
+        inbox: &mut Vec<String>, sent_this_tick: &mut u32,
+    ) -> Result<(), super::transmission::LinkRefusal> {
+        use super::transmission::{modem_send, peripheral_rules, LinkEndpoint, LinkRefusal};
+        if !self.nodes.contains_key(&src) || !self.nodes.contains_key(&dst) { return Err(LinkRefusal::NoChannel); }
+        let a = LinkEndpoint { owner, frequency, pos: src };
+        let b = LinkEndpoint { owner, frequency, pos: dst };
+        modem_send(&peripheral_rules(), &a, &b, msg, inbox, sent_this_tick)
+    }
+
+    /// Pair two energy crystals on a frequency; kept sorted, one link per source.
+    pub fn bind_pylon(&mut self, src: IVec3, dst: IVec3, owner: u64, frequency: u32) {
+        self.pylon_links.retain(|l| l.0 != src);
+        self.pylon_links.push((src, dst, owner, frequency));
+        self.pylon_links.sort_by_key(|l| (l.0.to_array(), l.1.to_array()));
+    }
+
+    /// Per-period pylon pass over bound links; broken links are dropped.
+    pub(super) fn run_pylon_links(&mut self) {
+        let cfg = &crate::world::industry::config::CONFIG.pylon_link;
+        if !cfg.enabled || cfg.period_ticks == 0 || self.cursor % cfg.period_ticks as usize != 0 {
+            return;
+        }
+        let links = self.pylon_links.clone();
+        for (s, d, o, f) in links {
+            if let Err(super::transmission::LinkRefusal::NoChannel) =
+                self.wireless_cell_link(s, d, o, f, cfg.rate_per_period)
+            {
+                self.pylon_links.retain(|l| !(l.0 == s && l.1 == d));
+            }
+        }
+    }
+
+    /// Self-discharge of formed matrices, once per `matrix_leak.period_ticks`
+    /// fixed steps on the factory cursor. Each pool loses its configured share,
+    /// rounded down, and the loss is counted in production stats. Unformed or
+    /// over-capacity matrices hold their isolated charge without loss.
+    pub(super) fn leak_matrices(&mut self) {
+        let leak = &crate::world::industry::config::CONFIG.matrix_leak;
+        if leak.period_ticks == 0 || leak.parts_per_million == 0
+            || self.cursor % leak.period_ticks as usize != 0 {
+            return;
+        }
+        let ppm = u64::from(leak.parts_per_million);
+        let mut lost = 0u32;
+        let mut keys: Vec<IVec3> = self.nodes.keys().copied().collect();
+        keys.sort_by_key(|p| (p.x, p.y, p.z));
+        for k in keys {
+            let Some(n) = self.nodes.get_mut(&k) else { continue };
+            if n.kind == Kind::InductionCell && n.formed && n.store_cap > 0 {
+                let loss = (u64::from(n.energy) * ppm / 1_000_000) as u32;
+                n.energy -= loss;
+                lost = lost.saturating_add(loss);
+            }
+        }
+        if lost > 0 {
+            self.stats.leak(lost);
+        }
+    }
+
     /// Convert a pooled representation into owned per-cell charge before
     /// changing connectivity. Sorting makes split ownership independent of map
     /// iteration. Legacy port-held charge migrates here on first formation.
@@ -62,10 +201,12 @@ impl Factory {
             members.sort_by_key(|p| (p.x, p.y, p.z));
             let mut energy: u64 = members.iter().map(|p| self.nodes[p].energy as u64).sum();
             for p in &members {
-                self.nodes.get_mut(p).unwrap().energy = 0;
+                if let Some(n) = self.nodes.get_mut(p) {
+                    n.energy = 0;
+                }
             }
             for p in &members {
-                let n = self.nodes.get_mut(p).unwrap();
+                let Some(n) = self.nodes.get_mut(p) else { continue };
                 if n.kind == Kind::InductionCell {
                     let charge = energy.min(CELL_CAPACITY as u64) as u32;
                     n.energy = charge;
@@ -77,7 +218,9 @@ impl Factory {
             if energy > 0
                 && let Some(p) = members.iter().find(|p| self.nodes[p].kind == Kind::InductionPort)
                     .or_else(|| members.iter().find(|p| self.nodes[p].kind == Kind::InductionCell)) {
-                    self.nodes.get_mut(p).unwrap().energy += energy as u32;
+                    if let Some(n) = self.nodes.get_mut(p) {
+                        n.energy += energy as u32;
+                    }
                 }
         }
     }
@@ -170,7 +313,7 @@ impl Factory {
             // Several charged matrices joined into an oversized component.
             // Keep the scattered owners; a single u32 pool must not truncate it.
             for p in component {
-                let n = self.nodes.get_mut(p).unwrap();
+                let Some(n) = self.nodes.get_mut(p) else { continue };
                 n.formed = false;
                 n.pool = None;
                 n.structure = (0, 1);
@@ -185,7 +328,7 @@ impl Factory {
         let master = component.iter().filter(|p| self.nodes[p].kind == Kind::InductionCell)
             .min_by_key(|p| (p.x, p.y, p.z)).copied().or_else(|| ports.first().copied());
         for p in component {
-            let n = self.nodes.get_mut(p).unwrap();
+            let Some(n) = self.nodes.get_mut(p) else { continue };
             n.formed = formed;
             n.structure = if formed {
                 (cells as u16, providers as u16)
@@ -200,7 +343,9 @@ impl Factory {
         if let Some(m) = master {
             // An unformed matrix keeps its charge on the master port until
             // it is rebuilt; a formed one clamps to its cells.
-            let n = self.nodes.get_mut(&m).unwrap();
+            let Some(n) = self.nodes.get_mut(&m) else {
+                return;
+            };
             n.energy = pooled as u32;
             if formed {
                 n.store_cap = cap;

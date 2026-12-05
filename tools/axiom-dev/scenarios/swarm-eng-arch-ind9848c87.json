@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-ind9848c87",
+ "parity": [
+  "ENG-ARCH-IND9848C87"
+ ],
+ "note": "--coarse-mesh-scratch: chunk_memory pooled_split adds coarse_aux_scratch_held_peak_bytes (per-worker work-array bytes kept). Owner A/B view 64 µs/chunk+bytes; NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "pooled_split.coarse_aux_scratch_held_peak_bytes": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

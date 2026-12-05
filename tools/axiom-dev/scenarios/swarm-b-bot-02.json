@@ -1,0 +1,25 @@
+{
+ "id": "swarm-b-bot-02",
+ "parity": [
+  "B-BOT-02"
+ ],
+ "note": "field_probe row 0 finds a field_ops.ron row, rows_loaded>0, cells>0 and cost_mj>0 via field::cells/cost_mj evaluator.",
+ "steps": [
+  {
+   "op": "field_probe",
+   "row": 0,
+   "expect": {
+    "found": true,
+    "rows_loaded": {
+     "gt": 0
+    },
+    "cells": {
+     "gt": 0
+    },
+    "cost_mj": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

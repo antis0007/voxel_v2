@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-in58f7a0b4",
+ "parity": [
+  "ENG-ARCH-IN58F7A0B4"
+ ],
+ "note": "cellular_debt op sets debug water cell cap (budget_cells, 0=off, clamp 1..=1<<20) and echoes work.budget_cells; default timed path unchanged. Exhaustion curve NOT measured; owner sweeps caps.",
+ "steps": [
+  {
+   "op": "cellular_debt",
+   "budget_cells": 64,
+   "expect": {
+    "work.budget_cells": 64
+   }
+  },
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "work.budget_cells": 64
+   }
+  },
+  {
+   "op": "cellular_debt",
+   "budget_cells": 5000000,
+   "expect": {
+    "work.budget_cells": 1048576
+   }
+  },
+  {
+   "op": "cellular_debt",
+   "budget_cells": 0,
+   "expect": {
+    "work.budget_cells": 0
+   }
+  }
+ ]
+}

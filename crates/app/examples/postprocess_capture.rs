@@ -219,7 +219,7 @@ async fn run() -> Result<()> {
         pass.draw(0..3, 0..1);
     }
     queue.submit([encoder.finish()]);
-    let mut settings = [0.0; 32];
+    let mut settings = [0.0; 44];
     settings[..12].copy_from_slice(&[
         1.1, 1.0, 1.0, 0.0, 1.0, 0.85, 0.0, 0.0, 0.26, 0.72, 12.0, 0.06,
     ]);

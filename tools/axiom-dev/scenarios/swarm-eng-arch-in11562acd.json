@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in11562acd",
+ "parity": [
+  "ENG-ARCH-IN11562ACD"
+ ],
+ "note": "planet_terrain_probe flatiron_facets_ab: same-grid facets off/on A/B (riser_fraction, face_bands, exposed_bed_variety deltas). Default terrain unchanged. Deltas NOT measured here.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "generator": 736,
+   "seed": 1,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "flatiron_facets_ab": true,
+   "expect": {
+    "flatiron_facets_ab.applies": true,
+    "flatiron_facets_ab.switch_on": false
+   }
+  }
+ ]
+}

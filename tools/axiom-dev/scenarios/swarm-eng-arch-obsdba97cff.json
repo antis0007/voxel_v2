@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obsdba97cff",
+ "parity": [
+  "ENG-ARCH-OBSDBA97CFF"
+ ],
+ "note": "enchant op gains action:strip (enchanting::strip); reply bound=result, held_mode, xp show refund. Compiles; NOT measured. No altar extra_pellets.",
+ "steps": [
+  {
+   "op": "enchant",
+   "station": [
+    0,
+    40,
+    0
+   ],
+   "mode": 1,
+   "expect": {
+    "is_table": false
+   }
+  }
+ ]
+}

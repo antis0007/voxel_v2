@@ -184,6 +184,7 @@ fn list(ui: &mut egui::Ui, s: &mut MapState, open: &mut bool) {
                     name: "Market".into(),
                     pos,
                     colour: 0,
+                    dim: 0,
                     kind: super::waypoints::Kind::Marker,
                 });
             }

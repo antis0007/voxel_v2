@@ -1,0 +1,24 @@
+{
+ "id": "swarm-a08-05",
+ "parity": [
+  "A08-05"
+ ],
+ "note": "Weak proof: replay determinism with systems running; the water-overhead dose attenuation itself is not observable via any op reply.",
+ "steps": [
+  {
+   "op": "vitals",
+   "health": 0.5
+  },
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

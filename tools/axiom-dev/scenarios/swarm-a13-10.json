@@ -1,0 +1,66 @@
+{
+ "id": "swarm-a13-10",
+ "parity": [
+  "A13-10"
+ ],
+ "note": "gear_state checks the Thermal, Radiation and Mana visors' vision, Hazmat suit and hood radiation protection, and no vision or protection for an unknown item.",
+ "steps": [
+  {
+   "op": "gear_state",
+   "gear": "Thermal visor",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "vision": "Thermal",
+    "rad_protect_pct": 0
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Radiation visor",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "vision": "Radiation"
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Mana visor",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "vision": "Mana"
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Hazmat suit",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 40,
+    "vision": null
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Hazmat hood",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 20
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Stick",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 0,
+    "vision": null
+   }
+  }
+ ]
+}

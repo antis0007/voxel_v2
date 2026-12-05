@@ -22,6 +22,10 @@ pub(super) fn interval(world: &World, p: IVec3) -> u64 {
     stable.min(biological)
 }
 
+/// Integration cap for far soil under `--tiered-far-environment-cadence`: four
+/// near-tier steps plus the up-to-three-second phase alignment.
+pub(super) const FAR_MAX_SECONDS: u64 = MAX_SECONDS * 4 + 3;
+
 pub(super) fn process(
     world: &mut World,
     p: IVec3,
@@ -29,6 +33,20 @@ pub(super) fn process(
     blocks: &mut HashSet<IVec3>,
     chunks: &mut HashSet<IVec3>,
 ) -> bool {
+    process_capped(world, p, tick, blocks, chunks, MAX_SECONDS)
+}
+
+/// `process` with an explicit integration cap; the near tier and the default
+/// path pass `MAX_SECONDS`, far tiered cells pass `FAR_MAX_SECONDS`.
+pub(super) fn process_capped(
+    world: &mut World,
+    p: IVec3,
+    tick: u64,
+    blocks: &mut HashSet<IVec3>,
+    chunks: &mut HashSet<IVec3>,
+    max_seconds: u64,
+) -> bool {
+    let max_seconds = max_seconds.clamp(1, FAR_MAX_SECONDS);
     let Some(definition) = engine_content::environment::definition() else {
         return false;
     };
@@ -50,7 +68,7 @@ pub(super) fn process(
     let scale = patch.scale(world.voxel_scale);
     world.environment.repair_initial_moisture(world.sample_config(), p, &mut patch);
     let before = patch.soil;
-    let seconds = tick.saturating_sub(patch.last_tick).clamp(1, MAX_SECONDS) as u32;
+    let seconds = tick.saturating_sub(patch.last_tick).clamp(1, max_seconds) as u32;
     let mut pending = false;
     if definition.soil(material).is_none() {
         // Excavation leaves damp residue. Capillary-bound moisture is not a
@@ -68,7 +86,9 @@ pub(super) fn process(
             if released > 0 {
                 patch.soil.water -= released;
                 // Reserve the ownership handoff before checking free capacity.
-                world.environment.patches.get_mut(&env::key(p)).unwrap().soil.water = patch.soil.water;
+                if let Some(owner) = world.environment.patches.get_mut(&env::key(p)) {
+                    owner.soil.water = patch.soil.water;
+                }
                 if world.set_water_microlitres(p, old + released) {
                     changed(p, blocks, chunks);
                 } else {

@@ -11,6 +11,8 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Messages one peer may send per second.
 const MESSAGE_RATE: u32 = 120;
+/// Data and command payload bytes one peer may send per second.
+const BYTE_RATE: u64 = 4 * 1024 * 1024;
 /// Longest host stall, in seconds, whose backlog is excused from the rate limit.
 const MAX_STALL_SECONDS: u32 = 30;
 pub const INPUT_LEAD: u64 = 3;
@@ -27,6 +29,8 @@ struct Peer {
     sequence: u64,
     pending: BTreeMap<u64, Input>,
     budget: u32,
+    /// Data and command payload bytes in the current window.
+    byte_budget: u64,
     /// Messages allowed in the current window; grows after a host stall, see `receive`.
     budget_limit: u32,
     budget_start: Instant,
@@ -47,8 +51,16 @@ pub struct HostSession {
     whitelist: bool,
     capacity: usize,
     world_kind: u8,
+    account_policy: Option<identity::AccountPolicy>,
 }
 impl HostSession {
+    /// Opt in to account certificates; `None` (default) keeps raw-key identity.
+    pub fn set_account_policy(&mut self, policy: Option<identity::AccountPolicy>) {
+        self.account_policy = policy;
+    }
+    pub fn account_policy(&self) -> Option<&identity::AccountPolicy> {
+        self.account_policy.as_ref()
+    }
     pub fn new(world: WorldIdentity) -> Self {
         Self {
             world,
@@ -59,6 +71,7 @@ impl HostSession {
             whitelist: false,
             capacity: MAX_PLAYERS,
             world_kind: 1,
+            account_policy: None,
         }
     }
 
@@ -102,6 +115,7 @@ impl HostSession {
                 sequence: 0,
                 pending: BTreeMap::new(),
                 budget: 0,
+                byte_budget: 0,
                 budget_limit: MESSAGE_RATE,
                 budget_start: now,
                 name: None,
@@ -136,7 +150,8 @@ impl HostSession {
     ) -> Result<Option<Packet>, ProtocolError> {
         // With an access list, only a peer admitted under a name may act; the
         // gate is checked on that name, so an unnamed peer would bypass it.
-        let gated = self.access.is_some();
+        // Key proof is always required, with or without an access list.
+        let gated = true;
         let capacity_available=self.peers.values().filter(|peer|!peer.described).count()<self.capacity;
         let p = self
             .peers
@@ -147,12 +162,22 @@ impl HostSession {
             // The host reads its queue once per frame. A frame that stalled for `window` seconds
             // delivers that many seconds of a well-behaved peer's traffic in one burst.
             p.budget = 0;
+            p.byte_budget = 0;
             p.budget_limit = MESSAGE_RATE * (window.as_secs() as u32 + 1).min(MAX_STALL_SECONDS);
             p.budget_start = arrived;
         }
         p.budget += 1;
         if p.budget > p.budget_limit {
             return Err(ProtocolError("message rate exceeded"));
+        }
+        let cost = match &packet {
+            Packet::Data(bytes) => bytes.len(),
+            Packet::Command { text } => text.len(),
+            _ => 0,
+        };
+        p.byte_budget = p.byte_budget.saturating_add(cost as u64);
+        if p.byte_budget > BYTE_RATE * u64::from(p.budget_limit / MESSAGE_RATE) {
+            return Err(ProtocolError("byte rate exceeded"));
         }
         let joined = p.joined;
         let admitted = joined && (p.name.is_some() || !gated);
@@ -336,7 +361,7 @@ impl HostSession {
             .filter_map(|(&id, p)| {
                 // Hello alone does not complete admission on a keyed server.
                 // Repeated introductions must not extend this absolute deadline.
-                let expired = if !p.joined || (self.access.is_some() && p.key.is_none()) {
+                let expired = if !p.joined || p.key.is_none() {
                     now.duration_since(p.connected) >= HANDSHAKE_TIMEOUT
                 } else {
                     // A joiner building its world and renderer sends nothing for longer than

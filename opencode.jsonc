@@ -1,0 +1,59 @@
+{
+  // Axiom in OpenCode 2.x. Start it with AxiomCode.cmd (tools/axiom-dev/opencode-cli.mjs), which hands the server
+  // every key the owner has. Limits for all of them: /limits, or `node tools/axiom-dev/limits-cli.mjs`.
+  // Agents: .opencode/agents. Commands: .opencode/commands. Tools, path rules and the workflow bridge:
+  // .opencode/plugins/axiom.ts. Skills come from .claude/skills as they are.
+  "$schema": "https://opencode.ai/config.json",
+
+  // The Claude plan through OpenCode's Claude Agent provider (it runs Claude Code under its own login).
+  // Same choice as ~/.claude/settings.json: fable at low effort. Change per session with /models.
+  "model": "claude-agent/fable",
+
+  // AGENTS.md at the root is read by itself and hides CLAUDE.md, which holds the engine constraints.
+  "instructions": [
+    "CLAUDE.md",
+    ".opencode/AXIOM.md",
+    "~/.claude/projects/c--dev-voxel-v2-backup/memory/MEMORY.md",
+  ],
+
+  "agents": {
+    "build": { "model": "claude-agent/fable#low" },
+    "plan": { "model": "claude-agent/fable#low" },
+    // Searching and titles cost nothing on the NVIDIA build API.
+    "explore": { "model": "nvidia/nvidia/nemotron-3-ultra-550b-a55b" },
+    "title": { "model": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b" },
+  },
+
+  // Last match wins. Unmatched actions are allowed by OpenCode's base policy.
+  "permissions": [
+    // Code Mode adds about 9,000 characters of guidance to every request; tools are listed directly instead.
+    { "action": "execute", "resource": "*", "effect": "deny" },
+    // Only the engine skills: the desktop-app skills in ~/.claude/skills cost about 10,000 characters a request.
+    { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "adventure", "effect": "allow" },
+    { "action": "skill", "resource": "automation", "effect": "allow" },
+    { "action": "skill", "resource": "parity-step", "effect": "allow" },
+    { "action": "skill", "resource": "physics", "effect": "allow" },
+    { "action": "skill", "resource": "render", "effect": "allow" },
+    { "action": "skill", "resource": "voxel", "effect": "allow" },
+    { "action": "skill", "resource": "voxel-improve", "effect": "allow" },
+    { "action": "skill", "resource": "context7-mcp", "effect": "allow" },
+    // Repository rules that Claude Code enforces through its own settings and memory.
+    { "action": "shell", "resource": "cargo fmt *", "effect": "deny" },
+    { "action": "shell", "resource": "cargo test *", "effect": "ask" },
+    { "action": "shell", "resource": "cargo nextest *", "effect": "ask" },
+    { "action": "shell", "resource": "git commit *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "git reset --hard *", "effect": "ask" },
+    { "action": "shell", "resource": "git checkout -- *", "effect": "ask" },
+    { "action": "shell", "resource": "git clean *", "effect": "ask" },
+    { "action": "shell", "resource": "git stash *", "effect": "ask" },
+    { "action": "edit", "resource": "*egui_ui/wand_xmb.rs", "effect": "ask" },
+    { "action": "edit", "resource": "*adventure/growth.rs", "effect": "ask" },
+    // Claude Code owns its settings and memory; OpenCode reads them.
+    { "action": "edit", "resource": "~/.claude/*", "effect": "ask" },
+  ],
+
+  // A long result is saved to disk and previewed; the default preview is 2,000 lines / 51,200 bytes.
+  "tool_output": { "max_lines": 600, "max_bytes": 24000 },
+}

@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in1244202d",
+ "parity": [
+  "ENG-ARCH-IN1244202D"
+ ],
+ "note": "comfort op gains optional report_ripples setter and replies it; enables ripple_cells/peak/revision in status reply. Compiles; not measured in game.",
+ "steps": [
+  {
+   "op": "comfort",
+   "report_ripples": true,
+   "expect": {
+    "report_ripples": true
+   }
+  },
+  {
+   "op": "comfort",
+   "report_ripples": false,
+   "expect": {
+    "report_ripples": false
+   }
+  }
+ ]
+}

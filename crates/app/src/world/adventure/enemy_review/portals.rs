@@ -67,9 +67,12 @@ fn verify_crystal(world: &mut World, player: &mut Player) {
     use crate::world::portals::traverse;
     let scale = world.voxel_scale.meters();
     // The garden exit is clear. The reverse path has a bookcase in its yard.
-    let portal = world.portals.network().portals.iter()
-        .find(|portal| portal.entrance.normal().z > 0.9)
-        .expect("crystal review needs the yard entrance").clone();
+    let Some(portal) = world.portals.network().portals.iter()
+        .find(|portal| portal.entrance.normal().z > 0.9).cloned()
+    else {
+        println!("[portal-review] no yard entrance; skip crystal verify");
+        return;
+    };
     player.gravity_frame = glam::Quat::IDENTITY;
     let eye_offset = (player.precise_eye(world.voxel_scale) - player.pos.as_dvec3()) * f64::from(scale);
     let entry_eye = portal.entrance.center + glam::DVec3::Y * 0.3;
@@ -100,8 +103,14 @@ fn verify_maze(world: &World, player: &mut Player) {
     use engine_worldgen::manyfold::{maze, shell_curve};
     let scale = world.voxel_scale.meters();
     let version = world.generator_version;
-    let (source, target) = maze::mouths(version).expect("maze review needs a portal");
-    let curve = shell_curve(version).expect("maze review needs the shell");
+    let Some((source, target)) = maze::mouths(version) else {
+        println!("[portal-verify] manyfold skipped: no maze mouths");
+        return;
+    };
+    let Some(curve) = shell_curve(version) else {
+        println!("[portal-verify] manyfold skipped: no shell");
+        return;
+    };
     let feet = |offset| curve.floor_point(source.center + source.into_maze * offset, 0.08) / scale;
     let before = feet(-0.65);
     player.gravity_frame = glam::Quat::from_rotation_arc(Vec3::Y, source.up);

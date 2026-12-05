@@ -34,8 +34,27 @@ pub fn footprint(metres: f32) -> i32 {
     (cells_per_metre(metres) - 1).max(1)
 }
 
-/// Authored height of the plant rooted at `root`, in metres.
+/// Stamp height in metres. Keep existing world generation footprints stable
+/// when the corresponding display meshes are remodelled.
 pub fn height_metres(b: B, root: IVec3) -> f32 {
+    use crate::flora::{hash, unit};
+    let highest = |salt: u32, count: u32| (0..count).map(|i| unit(hash(root, salt + i), 16))
+        .fold(0.0_f32, f32::max);
+    match b {
+        B::Cattail => return (1.3 + 0.5 * highest(0xca, 4)).max(1.0 + 0.5 * highest(0xcb, 3)),
+        B::SeaOats => return 0.6 + 0.4 * highest(0x0a, 5),
+        B::Potato => {
+            let highest_blossom = (0..3).map(|i| unit(hash(root, 0x90 + i), 8)).fold(0.0_f32, f32::max);
+            return 0.50 + highest_blossom * (0.54 - 0.50) + 0.07 * 0.5;
+        }
+        B::Onion => return 0.5 + (0.8 - 0.5) * highest(0x01, 5),
+        B::Cabbage => return 0.50,
+        B::Tomato => return 1.0,
+        B::WheatCrop => return 0.92,
+        B::CarrotCrop => return 0.62,
+        B::BeetCrop => return 0.46,
+        _ => {}
+    }
     let top = if let Some(parts) = crate::flora::parts(b, root) {
         parts.iter().map(|part| part.hi.y.max(part.leaf.map_or(0.0, |l| l.iter().fold(0.0f32, |m, v| m.max(v.y)))))
             .fold(0.0f32, f32::max)

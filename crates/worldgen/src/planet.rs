@@ -80,14 +80,7 @@ fn climate(cfg: &WorldSampleConfig, dir: DVec3) -> Climate {
         let sea_line = s.map_or(0.535, |s| 0.535 + (s.unit(0) - 0.5) * 0.5);
         let land = (noise(dir * (3.2 * scale), seed) - sea_line) * 4.0;
         let mut c = crate::planet_climate::at(seed, &PlanetAxis::EARTHLIKE, dir, land);
-        if let Some(s) = s {
-            let bias = (s.unit(4) - 0.5) * 40.0;
-            let dials = crate::planet_profile::profile(seed);
-            let swing = c.winter_c - c.annual_c;
-            c.annual_c += bias - f64::from(dials.temperature - 0.5) * 10.0;
-            c.winter_c = c.annual_c + swing * (s.unit(6) * 47.0).to_radians().sin() / 0.3978;
-            c.wet = ((c.wet - f64::from(dials.rainfall - 0.5) * 0.3) * s.unit(5) * 2.0).clamp(0.0, 1.0);
-        }
+        if let Some(s) = s { c = c.with_settings(s, seed); }
         return Climate { temperature: c.heat01(), moisture: c.wet, axis: Some(c) };
     }
     // Blended value noise piles up near 0.5; stretching restores the tails so
@@ -119,7 +112,7 @@ fn biome_height(cfg: &WorldSampleConfig, dir: DVec3, climate: Climate) -> f64 {
     let relief = 0.28 + (1.0 - arid) * 0.22 + alpine * 0.85;
     let base = (continent - sea_line) * 620.0 + hills * hills * 180.0 * relief + detail * (3.0 + alpine * 8.0);
     let sea = f64::from(cfg.world_y(cfg.water_level()));
-    let base = s.map_or(base, |s| sea + (base - sea) * (80.0 + s.unit(2) * 400.0) / 520.0);
+    let base = s.map_or(base, |s| sea + (base - sea) * s.relief_m() / 520.0);
     if cfg.generator_version < DETAIL_VERSION {
         return base.clamp(-48.0, 440.0);
     }
@@ -328,6 +321,17 @@ pub fn block(cfg: &WorldSampleConfig, p: glam::IVec3, column: ColumnSample) -> B
     block_with(cfg, p, column, &crate::CachedProfiles)
 }
 
+/// Gate 732: a flooded cave cell that touches the open air of an authored
+/// site stays rock. Sites are dry by design and carve without regard to the
+/// aquifer, so without the plug cave water stood against their air as a wall.
+fn site_plug(cfg: &WorldSampleConfig, p: glam::IVec3, column: &ColumnSample, site_height: i32) -> bool {
+    engine_voxel::uses_sealed_cave_water(cfg.generator_version)
+        && crate::aquifer_pocket(cfg, p, column) == BlockId::Water
+        && [glam::IVec3::X, glam::IVec3::NEG_X, glam::IVec3::Y, glam::IVec3::NEG_Y, glam::IVec3::Z, glam::IVec3::NEG_Z]
+            .into_iter()
+            .any(|step| crate::sites::cavern(cfg, p + step, site_height).is_some_and(|b| !b.is_solid() && !b.is_liquid()))
+}
+
 pub(crate) fn block_with(
     cfg: &WorldSampleConfig,
     p: glam::IVec3,
@@ -357,12 +361,15 @@ pub(crate) fn block_with(
     {
         return column.surface;
     }
+    let site_height = column.height;
     // Reuse the full existing substrate policy at the original voxel bed.
     let column = if column.deposit_m > 0.0 {
         ColumnSample { height: column.height - cfg.blocks_for_span(column.deposit_m),
             surface: column.deposit_bed_surface, deposit_m: 0.0, ..column }
     } else { column };
-    if cfg.generator_version >= BIOME_VERSION && crate::cave_carves(cfg, p, &column) {
+    if cfg.generator_version >= BIOME_VERSION && crate::cave_carves(cfg, p, &column)
+        && !(underground && site_plug(cfg, p, &column, site_height))
+    {
         if underground {
             let pocket = crate::aquifer_pocket(cfg, p, &column);
             if pocket == BlockId::Air && cfg.generator_version >= crate::deep::VERSION {
@@ -396,13 +403,21 @@ pub(crate) fn block_with(
     }
     // A dike is younger than the rock and soil it cuts, so it is read first.
     if crate::planetary::dike_at(cfg, p, &column) { return BlockId::Basalt; }
+    // Gate 715: pedogenic horizons replace the uniform filler band. Ground ice
+    // and ore-floored columns keep their fill.
+    let soil = if engine_voxel::uses_soil_profiles(cfg.generator_version)
+        && p.y < column.height && p.y >= column.height - cfg.blocks_for_span(8.0)
+        && column.surface != BlockId::CoalOre && column.filler != BlockId::CoalOre
+        && !crate::planetary::ground_ice(cfg, p, &column)
+    { crate::soil::cell(cfg, p, &column) } else { None };
+    if let Some(crate::soil::Cell::Horizon(block)) = soil { return block; }
     if p.y == column.height {
         if cfg.generator_version >= crate::deep::VERSION {
             return crate::deep::surface_tell(cfg, p.x, p.z, &column).unwrap_or(column.surface);
         }
         column.surface
     }
-    else if p.y >= column.height - cfg.blocks_for_span(3.0) {
+    else if soil.is_none() && p.y >= column.height - cfg.blocks_for_span(3.0) {
         if cfg.generator_version >= engine_voxel::BEDROCK_RIVER_GENERATOR
             && (column.surface == BlockId::CoalOre || column.filler == BlockId::CoalOre)
         {

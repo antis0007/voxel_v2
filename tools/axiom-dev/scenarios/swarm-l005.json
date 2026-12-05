@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l005",
+ "parity": [
+  "L005"
+ ],
+ "note": "travel_inspect on a fresh villager: tier 0, trades_done 0, no rows used. This is a baseline only. It does not exercise the tier-4 row, because no op can perform trades.",
+ "steps": [
+  {
+   "op": "travel_inspect",
+   "villager": 1,
+   "expect": {
+    "tier": 0,
+    "trades_done": 0,
+    "villagers_traded": 0
+   }
+  }
+ ]
+}

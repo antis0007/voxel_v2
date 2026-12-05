@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs428aedc1",
+ "parity": [
+  "ENG-ARCH-OBS428AEDC1"
+ ],
+ "note": "mining_probe {pos?,tool?} reply gains class_matches (tool class == required class). Compiles; NOT measured. Owner: auto_repair_rows is 0 until a mending row exists, then >=1.",
+ "steps": [
+  {
+   "op": "mining_probe",
+   "expect": {
+    "auto_repair_rows": 0
+   }
+  }
+ ]
+}

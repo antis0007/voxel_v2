@@ -58,12 +58,18 @@ pub struct GlobeStats {
 pub struct GlobeView {
     pub eye_m: DVec3,
     pub forward: Vec3,
+    /// Camera up in world axes, roll included.
+    pub up: Vec3,
     /// Reverse-Z projection the terrain uses.
     pub projection: Mat4,
     pub sun_dir: Vec3,
     pub moon_dir: Vec3,
     /// `LightingState::moon_intensity`; planets hold 0.05 while the moon is up.
     pub moon_intensity: f32,
+    /// `LightingState::ambient_color` and `daylight`: the sky fill the planet cover is drawn with.
+    pub sky_light: [f32; 4],
+    /// `GlobeUniform::moon_disc`: eye to the moon in body space, w its radius (0: none).
+    pub moon_disc: [f32; 4],
     pub focal_px: f32,
     /// Time base of the cloud march's wind offset.
     pub sky_time_s: f32,
@@ -143,6 +149,8 @@ pub struct GlobeDriver {
     ground_ready: bool,
     stats: GlobeStats,
     shell_worker: Option<ShellWorker>,
+    shell_visible_since: Option<f64>,
+    shell_blend: u8,
     last_shell: Option<f64>,
     last_shell_lights: Option<f64>,
     last_light_eye: Option<DVec3>,
@@ -183,6 +191,15 @@ impl GlobeDriver {
         !self.running || self.march
     }
 
+    pub fn planet_world(&self) -> bool {
+        self.built_for.is_some_and(WorldSampleConfig::is_planet)
+    }
+
+    /// Same readiness ramp as the shell shader; negative when there is no handoff.
+    pub fn cloud_shell_blend(&self) -> f32 {
+        if self.running && self.planet_world() { f32::from(self.shell_blend) / 255.0 } else { -1.0 }
+    }
+
     pub fn stats(&self) -> GlobeStats {
         self.stats
     }
@@ -197,6 +214,8 @@ impl GlobeDriver {
         self.shell_in_flight = 0;
         self.shell_bake_resolution = 0;
         self.shell_pending.clear();
+        self.shell_visible_since = None;
+        self.shell_blend = 0;
         self.sent.clear();
     }
 
@@ -269,14 +288,9 @@ impl GlobeDriver {
         };
         let step = if globe::active() { driver_step(self.tier, globe::forced(), surface_s) } else { Step::Skip };
         self.running = step == Step::Run;
-        self.march = if cfg.is_planet() {
-            // Keep the volume through the complete optical-depth handoff;
-            // stopping at the compressed cirrus top would cut it mid-fade.
-            view.eye_m.y < shell::HANDOFF_M.1
-        } else {
-            shell::volumetric_clouds_enabled(view.eye_m.y, shell::cloud_top_slab_m(&view.clouds))
-        };
         if !self.running {
+            self.shell_visible_since = None;
+            self.shell_blend = 0;
             self.stats = GlobeStats::default();
             if step == Step::DropWorker {
                 self.drop_workers();
@@ -296,10 +310,15 @@ impl GlobeDriver {
         let bake_nanos = self.worker.as_ref().map_or(0, Worker::take_bake_nanos);
         let incoming_bytes: usize = incoming.iter().map(tile_bytes).sum();
         let incoming_count = incoming.len();
-        let (eye_body, view_proj) = body_view_proj(view.eye_m, view.forward, view.projection);
+        let (eye_body, view_proj) = body_view_proj(view.eye_m, view.forward, view.up, view.projection);
         // Tiles drained this frame upload before `prepare`, so they count as ready now.
         let ready = |id: TileId| globe.resident_contains(id) || incoming.iter().any(|t| t.id == id);
-        let max_draw = lean_limits(crate::render::lean_shading()).0;
+        let low_power_grid = crate::render::integrated_gpu() || crate::low_spec::active();
+        let max_draw = if low_power_grid {
+            128
+        } else {
+            lean_limits(crate::render::lean_shading()).0
+        };
         let planes = super::streaming::extract_planes(view_proj);
         let surface_mode = if cfg.is_planet() { globe::surface_mode() } else { 0 };
         let sample_scale = if surface_mode == 1 { 2.0 } else { 1.0 };
@@ -312,6 +331,25 @@ impl GlobeDriver {
         let sun = (frame * view.sun_dir.as_dvec3()).normalize_or_zero().as_vec3();
         let moon = (frame * view.moon_dir.as_dvec3()).normalize_or_zero().as_vec3();
         let shell_bytes = self.refresh_shell(globe, queue, view, eye_body, incoming_bytes, factory_clusters);
+        let shell_available = crate::render::draw_clouds() && !hell_planet(cfg) && if cfg.is_planet() {
+            globe.shell_complete() && self.ground_ready
+        } else {
+            globe.shell_ready()
+        };
+        if shell_available {
+            let since = *self.shell_visible_since.get_or_insert(now);
+            let t = ((now - since) / 0.65).clamp(0.0, 1.0);
+            self.shell_blend = (255.0 * t * t * (3.0 - 2.0 * t)).round() as u8;
+        } else {
+            self.shell_visible_since = None;
+            self.shell_blend = 0;
+        }
+        self.march = if cfg.is_planet() {
+            let top = if self.shell_blend == u8::MAX { shell::HANDOFF_M.1 } else { shell::HANDOFF_FALLBACK_TOP_M };
+            view.eye_m.y < top
+        } else {
+            shell::volumetric_clouds_enabled(view.eye_m.y, shell::cloud_top_slab_m(&view.clouds))
+        };
         let eye = eye_body.as_vec3();
         let uniform = GlobeUniform {
             eye_body: [eye.x, eye.y, eye.z, self.light_count as f32],
@@ -322,13 +360,20 @@ impl GlobeDriver {
             // Baked heights are world metres, so the sea surface sits at the water level, not 0.
             sea_level_m: cfg.world_y(cfg.water_level()),
             focal_px: view.focal_px,
-            flags: u32::from(crate::render::lean_shading()) | if globe.shell_ready() && crate::render::draw_clouds() && !hell_planet(cfg) { 2 } else { 0 } | if self.light_count > 0 { 4 } else { 0 }
+            flags: u32::from(crate::render::lean_shading()) | if shell_available { 2 } else { 0 } | if self.light_count > 0 { 4 } else { 0 }
                 | if hell_planet(cfg) { 8 } else { 0 }
                 | if engine_worldgen::planetary::tidal_coasts(&cfg) { 16 } else { 0 }
                 | if globe::reference_cloud_air() { 32 } else { 0 }
                 | if cfg.is_planet() { 64 } else { 0 }
-                | ((view.debug_view & 0xFF) << 8) | (surface_mode << 16),
+                | if low_power_grid { globe::gpu::LOW_POWER_GRID } else { 0 }
+                | ((view.debug_view & 0xFF) << 8) | (surface_mode << 16)
+                | (u32::from(self.shell_blend) << 24),
             moon_body: [moon.x, moon.y, moon.z, (view.moon_intensity * 20.0).min(1.0)],
+            // Clear air until the renderer's sky probe copy lands.
+            local_sun: [1.0, 1.0, 1.0, 0.0],
+            local_dome: [[0.0; 4]; 4],
+            local_sky: view.sky_light,
+            moon_disc: view.moon_disc,
             view_proj: view_proj.to_cols_array_2d(),
         };
         let frame_stats = globe.frame(queue, incoming, &self.selection, &self.keep, eye_body, uniform);

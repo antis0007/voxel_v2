@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs72daf9b9",
+ "parity": [
+  "ENG-ARCH-OBS72DAF9B9"
+ ],
+ "note": "New read-only op spell_probe{ids} replies spells[{id,found,element,burst}] and stacked burst via stacked_burst. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "spell_probe",
+   "ids": [
+    1
+   ],
+   "expect": {
+    "spells.0.found": true,
+    "stacked.extra_pellets": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

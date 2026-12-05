@@ -1,0 +1,21 @@
+// Ice-melt step-invariance check: the frame_steps_one_ice_melt.ron cube run four steps
+// per frame under one shared frame budget, with the tick-keyed thermal quota (512) on.
+// The [ice-melt] first/last melt ticks should equal the one-step run, and TraceMatches
+// should report no divergence.
+Scenario(
+    name: "frame_steps_four_ice_melt_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        ThermalCellQuota(cells: 512),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        MeasureMelt(at: (2, 4, 2), size: 2, ticks: 2400, set_ambient_c: Some(25.0), expect_ambient_c: Some(25.0)),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_ice_melt.ron")),
+        Expect(MeltMatches(path: "assets/scenarios/frame_steps_one_ice_melt.ron")),
+    ],
+)

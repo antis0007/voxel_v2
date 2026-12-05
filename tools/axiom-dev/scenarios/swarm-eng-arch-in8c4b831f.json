@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-in8c4b831f",
+ "parity": [
+  "ENG-ARCH-IN8C4B831F"
+ ],
+ "note": "Catch-up cap static (default 4, clamp 1..4), debt clamp, deferred counter, pref key, water_probe catch_up_cap. Compiles; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "catch_up_cap": 4
+   }
+  },
+  {
+   "op": "water_probe",
+   "catch_up_cap": 9,
+   "expect": {
+    "catch_up_cap": 4
+   }
+  },
+  {
+   "op": "water_probe",
+   "catch_up_cap": 1,
+   "expect": {
+    "catch_up_cap": 1
+   }
+  },
+  {
+   "op": "water_probe",
+   "catch_up_cap": 4,
+   "expect": {
+    "catch_up_cap": 4
+   }
+  }
+ ]
+}

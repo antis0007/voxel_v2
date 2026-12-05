@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l086",
+ "parity": [
+  "L086"
+ ],
+ "note": "Smoke check: inspect with explicit sections replies (world.resident_chunks 0 headless). Relay range extension has no direct op to observe it.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.resident_chunks": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs2ade763f",
+ "parity": [
+  "ENG-ARCH-OBS2ADE763F"
+ ],
+ "note": "crater_probe {fraction?} now also replies base_cost. Compiles; NOT measured. Cannot give a battery or trigger a swing, so drain in a real swing stays unproven.",
+ "steps": [
+  {
+   "op": "crater_probe",
+   "fraction": 1,
+   "expect": {
+    "bonus_m": 1,
+    "drain_per_cell": 2000,
+    "charged": false
+   }
+  }
+ ]
+}

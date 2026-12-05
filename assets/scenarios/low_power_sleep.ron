@@ -1,0 +1,26 @@
+// Low-power preset with its chunk sleep stamps (default cap): the pond settles, its
+// chunks sleep, and the hash trace equals the stamps-off reference run.
+// Owner: pin cells_stepped with Expect(WorkIs(cells_stepped: Some(N))) once measured.
+Scenario(
+    name: "low_power_sleep",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        HashTrace(every: 60, sections: true),
+        LowPower(on: true),
+        Advance(ticks: 1),
+        Advance(ticks: 29),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (40, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        MeasureStep(ticks: 1200),
+        Expect(Finite),
+        Expect(Slept(min_slept: 1, min_woken: 0)),
+        Expect(TraceMatches(path: "assets/scenarios/low_power_sleep_reference.ron")),
+        LowPower(on: false),
+    ],
+)

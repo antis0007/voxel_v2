@@ -1,0 +1,13 @@
+// Where ores and drops occur, for the codex browser. Rows show only once the
+// player has found or surveyed the item (`item`); dev builds list every row.
+// `where_found` is plain player text. Append only.
+[
+    (item: "Coal ore", where_found: "Common in stone at most depths."),
+    (item: "Iron ore", where_found: "Found in stone below the surface."),
+    (item: "Copper ore", where_found: "Found in stone, often near the surface."),
+    (item: "Tin ore", where_found: "Found in stone at moderate depth."),
+    (item: "Gold ore", where_found: "Rare in stone, deeper underground."),
+    (item: "Sand", where_found: "Common in dry lowlands and along shores."),
+    (item: "Gravel", where_found: "Found in loose patches within stone and near water."),
+    (item: "Clay", where_found: "Found in soft beds near water."),
+]

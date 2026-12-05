@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in440fcdca",
+ "parity": [
+  "ENG-ARCH-IN440FCDCA"
+ ],
+ "note": "--tilted-kink-bands (default off): conjugate kink bands, 24-40m zones, 3.5-6.5m steps in tilted fold; kink_bands_ab probe. Owner must measure riser/bed variety rise + off identical; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 736,
+   "x": 4850,
+   "z": 4350,
+   "kink_bands_ab": true,
+   "expect": {
+    "kink_bands_ab.applies": true,
+    "kink_bands_ab.delta.identical": false
+   }
+  }
+ ]
+}

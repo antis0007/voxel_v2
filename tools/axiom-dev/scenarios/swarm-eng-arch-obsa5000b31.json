@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsa5000b31",
+ "parity": [
+  "ENG-ARCH-OBSA5000B31"
+ ],
+ "note": "Added read-only op pulse_probe {} -> pulse_edges (Factory.pulse_edges). Compiles; not measured in engine; non-zero edge count needs an owner run.",
+ "steps": [
+  {
+   "op": "pulse_probe",
+   "expect": {
+    "pulse_edges": 0
+   }
+  }
+ ]
+}

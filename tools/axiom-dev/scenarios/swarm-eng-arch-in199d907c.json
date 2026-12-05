@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in199d907c",
+ "parity": [
+  "ENG-ARCH-IN199D907C"
+ ],
+ "note": "skyhook_dynamics op now also returns physical_contacts rows (tip, altitude, elevation, cusp time). Compiles; not run. 600-tick test still open.",
+ "steps": [
+  {
+   "op": "skyhook_dynamics",
+   "expect": {
+    "count": 3
+   }
+  }
+ ]
+}

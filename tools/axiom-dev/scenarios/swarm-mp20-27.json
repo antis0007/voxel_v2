@@ -1,0 +1,44 @@
+{
+ "id": "swarm-mp20-27",
+ "parity": [
+  "MP20-27"
+ ],
+ "note": "transmission_state with 2 transmitters + 1 receiver at owner 7 freq 3 reports own_endpoint_count 3; an empty request reports 0",
+ "steps": [
+  {
+   "op": "transmission_state",
+   "owner": 7,
+   "frequency": 3,
+   "transmitters": [
+    [
+     0,
+     40,
+     0
+    ],
+    [
+     4,
+     40,
+     0
+    ]
+   ],
+   "receivers": [
+    [
+     8,
+     40,
+     0
+    ]
+   ],
+   "expect": {
+    "own_endpoint_count": 3
+   }
+  },
+  {
+   "op": "transmission_state",
+   "owner": 7,
+   "frequency": 3,
+   "expect": {
+    "own_endpoint_count": 0
+   }
+  }
+ ]
+}

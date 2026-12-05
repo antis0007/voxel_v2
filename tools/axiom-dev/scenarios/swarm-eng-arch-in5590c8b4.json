@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in5590c8b4",
+ "parity": [
+  "ENG-ARCH-IN5590C8B4"
+ ],
+ "note": "startup op: lazy_atmosphere_pipelines false by default and atmosphere_lut_lazy_hits 0 (flag off).",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_atmosphere_pipelines": false,
+    "atmosphere_lut_lazy_hits": 0
+   }
+  }
+ ]
+}

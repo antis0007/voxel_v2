@@ -1,43 +1,235 @@
 //! Chunk residency, prioritized terrain generation, bounded meshing, and GPU upload.
 //! Job IDs isolate cancelled work from replacements, including across world resets.
 mod lod_cache;
+mod transitions;
 mod shadow_casters;
 use super::horizon::{collar, collar_set};
 mod mesh_budget;
-pub use mesh_budget::{mesh_budget_mib, set_mesh_budget_mib};
+mod frame_pace;
+/// Frames where the shared stream deadline cut work short.
+pub fn stream_shared_hits() -> u64 { frame_pace::shared_hit_frames() }
+pub use mesh_budget::{mesh_budget_mib, mesh_planning_peak, set_mesh_budget_mib, set_mesh_planner_core_cap};
+pub use lod_cache::{cache_entry_limit, lod_cache_counters, lod_cache_evictions_by_cause, lod_cache_evictions_per_min, lod_cache_window_secs, lod_cache_hit_rate, lod_cache_mib, reset_lod_cache_counters, set_cache_entry_limit, set_cache_limit_mib};
+mod inspect_stats;
+mod catch_up;
+pub use catch_up::catch_up_waits;
+pub use catch_up::{catch_up_history, catch_up_snapshot, chunks_per_ms, ms_per_frame, ms_spread_pct, upload_bytes_per_ms, CatchUpHistory, CatchUpReport};
+mod live_mesh_ms;
+pub use live_mesh_ms::{sample_count as live_mesh_samples, summary as live_mesh_summary};
+pub use inspect_stats::{request_residency_bands, residency_bands, BandStat};
+pub use inspect_stats::{chunk_stages, StagePercentiles};
+pub use inspect_stats::{arena_fill, arena_peak, StreamingSnapshot,reset_backlog_peak, reset_edit_latency, streaming_snapshot, upload_frames};
 mod gpu_budget;
 mod residency;
 pub(super) use gpu_budget::configure_gpu_residency;
 pub use gpu_budget::{MAX_GPU_MIB, gpu_residency_limit_mib, gpu_residency_status};
+pub use gpu_budget::{chunk_mesh_memory, chunk_source_memory};
 use mesh_budget::{MeshBudget, MeshLease};
-pub(super) use residency::ResidentChunk;
+pub(crate) use residency::ResidentChunk;
 use residency::{VoxelAllocations, arena_budget};
 pub use residency::{set_world_residency_budgets_mib, world_residency_budgets_mib};
+pub use residency::{mesh_evict_headroom_pct, mesh_evict_passes, mesh_eviction_counters, mesh_near_evicted, mesh_near_guard_check, mesh_near_guard_on, mesh_near_guard_passes, mesh_near_spared, reset_mesh_eviction_counters, set_mesh_evict_headroom_pct, set_mesh_near_guard};
 mod columns;
 mod arena;
+pub(super) mod face_buckets;
 mod retirement;
 pub(super) mod indirect_draws;
+pub(super) mod gpu_cull;
 mod gpu_upload;
 mod pending_gpu;
 use pending_gpu::{PendingGpuLedger, PendingGpuUpload, PendingGpuLease};
 mod terrain;
 mod local_sources;
 mod visibility;
+mod horizon_cull;
 pub mod occlusion;
 mod view_missing;
+pub use view_missing::{arm_view_fill, view_fill_detail, view_fill_near, view_fill_previous, view_fill_previous_missing, view_fill_previous_near, view_fill_snapshot, view_fill_timeout};
 mod edit_proxies;
 mod player_edits;
+mod mesh_lane;
 mod quality_proxies;
 #[cfg(test)]
 mod pin_tests;
-fn patch_source_halo(chunk_data: &mut ResidentChunk, edits: Option<&Vec<IVec3>>, snapshot: &WorldSnapshot) {
+/// Read-only cull counters for the `culling` inspect section.
+pub fn cull_counters() -> serde_json::Value {
+    let [tested, outside, horizon_hidden, drawn] = gpu_cull::last_frame();
+    let horizon = horizon_cull::last_frame();
+    let [full_chunks, full_triangles, coarse_chunks, coarse_triangles] = gpu_cull::last_frame_tiers();
+    let [horizon_pages, horizon_triangles] = gpu_cull::last_horizon_tier();
+    let total = u64::from(full_triangles) + u64::from(coarse_triangles) + u64::from(horizon_triangles);
+    let coarse_share = if total == 0 { 0.0 } else { coarse_triangles as f64 / total as f64 };
+    let s = gpu_cull::last_stages();
+    let stage = |i: usize| serde_json::json!({"chunks":s[i][0],"triangles":s[i][1]});
+    // CPU stage order: column reject, frustum, cave occlusion, horizon cull.
+    // GPU survivors come only from the check-mode readback (no extra readback); null otherwise.
+    let [cand_tris, path_tris, retest_tris] = gpu_cull::last_check_triangles();
+    let gpu_survivors = gpu_cull::last_gpu_survivors()
+        .map(|[chunks, frame, draws, cpu_path, cpu_retest]| serde_json::json!({"chunks":chunks,"triangles":null,
+            "frame":frame,"candidates":draws,"cpu_path":cpu_path,"cpu_retest":cpu_retest,"matches_cpu":chunks == cpu_path,
+            "cpu_triangles":{"candidates":cand_tris,"cpu_path":path_tris,"cpu_retest":retest_tris}}));
+    let stages = serde_json::json!({"resident":stage(0),"after_column":stage(1),"after_frustum":stage(2),
+        "after_occlusion":stage(3),"after_horizon":stage(4),"submitted":stage(5),"gpu_survivors":gpu_survivors});
+    serde_json::json!({"stages":stages,"tested":tested,"outside":outside,"horizon_hidden":horizon_hidden,"drawn":drawn,
+        "tiers":{"full":{"chunks":full_chunks,"triangles":full_triangles},
+            "coarse":{"chunks":coarse_chunks,"triangles":coarse_triangles},
+            "horizon":{"chunks":horizon_pages,"triangles":horizon_triangles},
+            "coarse_triangle_share":coarse_share,"coarse_ring_bias":visibility::coarse_ring_bias()},
+        "horizon":{"tested":horizon[0],"hidden":horizon[1],"drawn":horizon[2],"builds":horizon[3]},
+        "gpu_cull":gpu_cull::enabled(),"hiz_requested":gpu_cull::hiz_requested(),"horizon_cull":horizon_cull::enabled(),
+        "horizon_live":horizon_cull::live(),"horizon_env":horizon_cull::env_enabled(),
+        "horizon_source":if horizon_cull::live().is_some() { "live" } else { "env" },
+        "gpu_cull_live":gpu_cull::live(),"gpu_cull_env":gpu_cull::env_enabled(),
+        "gpu_cull_source":if gpu_cull::live().is_some() { "live" } else { "env" },
+        "gpu_cull_check":{"samples":gpu_cull::check_counts()[0],"mismatches":gpu_cull::check_counts()[1],
+            "active":gpu_cull::check_active(),"live":gpu_cull::live_check(),
+            "source":if gpu_cull::live_check().is_some() { "live" } else { "env" }},
+        "screen_cull":{"min_proj_px":gpu_cull::min_proj_px(),"active":gpu_cull::min_proj_px() > 0.0,
+            "source":if gpu_cull::min_proj_px_live() { "live" } else if gpu_cull::far_subpixel_cull_active() { "switch" } else { "cli" },"near_chunks":gpu_cull::screen_cull_near_chunks(),"culled":gpu_cull::last_screen_size_culled(),
+            "applied":gpu_cull::screen_cull_applied(),"blocked_by":gpu_cull::screen_cull_blocker(),
+            "min_diameter_flag_px":gpu_cull::cli_min_diameter_px(),"diameter_flag_active":gpu_cull::diameter_flag_active()},
+        "gpu_cull_buffers":gpu_cull::buffers_resident(),
+        "gpu_cull_reuse":gpu_cull::reuse_report(),
+        "gpu_cull_checks":gpu_cull::check_counters()[0],"gpu_cull_false_culls":gpu_cull::check_counters()[1],
+        "gpu_cull_fell_back":gpu_cull::check_counters()[2] != 0,"gpu_culled_last":gpu_cull::check_counters()[3],
+        "lod_rings":visibility::ring_counters(),
+        "gpu_horizon_cull":crate::render::frame_pacer::gpu_horizon_cull_report(),
+        "far_governor":visibility::far_governor_counters(),
+        "coarse_ring":visibility::coarse_ring_counters(),
+        "upload_bytes_last_frame":frame_pace::upload_budget_counters()[0],
+        "upload_deferred":frame_pace::upload_budget_counters()[1],
+        "upload_deferred_peak":frame_pace::upload_budget_counters()[2],
+        "upload_budget_bytes":frame_pace::upload_budget_counters()[3],
+        "upload_budget_source":if frame_pace::upload_budget_live() { "live" } else { "flag" },
+        "upload_drain":frame_pace::upload_drain_counters(),
+        "upload_near_exempt":frame_pace::upload_near_exempt(),
+        "upload_budget_launch_kib":frame_pace::upload_budget_launch().0,
+        "upload_budget_flag":frame_pace::upload_budget_launch().1,
+        "upload_budget_effective_kib":frame_pace::upload_budget_effective_kib(),
+        "upload_budget_adaptive":{"enabled":crate::render::frame_pacer::adaptive_upload_budget_enabled(),
+            "kib":crate::render::frame_pacer::adaptive_upload_budget_kib(),
+            "pressure":crate::render::frame_pacer::over_budget()},
+        "multi_draw":indirect_draws::active()})
+}
+/// Preference `far_governor`: measured far-region coarsening (default off).
+pub fn set_far_governor(on: bool) { visibility::set_far_governor(on) }
+pub fn far_governor_on() -> bool { visibility::far_governor_pref() }
+/// Live session override of the far governor (cull op); `None` restores the preference.
+pub fn set_far_governor_live(on: Option<bool>) { visibility::set_far_governor_live(on) }
+/// Preference `terrain_coarse_ring_bias`: 4-chunk steps the coarse ring starts closer (default 0).
+pub fn set_terrain_coarse_ring_bias(steps: u32) { visibility::set_coarse_ring_bias(steps) }
+pub fn terrain_coarse_ring_bias_pref() -> u32 { visibility::coarse_ring_bias_pref() }
+/// Live session override (cull op); `None` restores the preference.
+pub fn set_terrain_coarse_ring_bias_live(steps: Option<u32>) { visibility::set_coarse_ring_bias_live(steps) }
+/// `{bias, pref, lod_start_chunks, biased_lod_start_chunks}` for the `streaming` inspect section.
+pub fn terrain_coarse_ring_counters() -> serde_json::Value { visibility::coarse_ring_counters() }
+/// Tune `coarse_lod_ring_chunks`: session override of `--coarse-lod-ring-chunks`; `None` restores it.
+pub fn set_terrain_coarse_ring_chunks_live(chunks: Option<u32>) { visibility::set_coarse_ring_chunks_live(chunks) }
+/// Feed the governor this frame's terrain GPU stage time (no-op while off).
+pub(crate) fn observe_far_governor(terrain_ms: f32) { visibility::observe_far_governor(terrain_ms) }
+/// Far governor level in effect (0 while off), recorded per frame in frames.csv.
+pub(crate) fn far_governor_level() -> u8 { visibility::far_governor_level() }
+/// Synthetic governor feed (`frames` samples at `stage_ms`); returns frames fed (0 while off).
+pub fn feed_far_governor(stage_ms: f32, frames: u32) -> u32 { visibility::feed_far_governor(stage_ms, frames) }
+/// Chunk mesh upload byte budget per 60 fps frame in KiB (0 = count caps only).
+pub fn upload_budget_kib() -> usize { frame_pace::upload_budget_kib() }
+/// Largest value `set_upload_budget_kib` accepts.
+pub fn upload_budget_max_kib() -> usize { frame_pace::UPLOAD_BUDGET_MAX_KIB }
+/// Live override of the `--upload-budget-kb=N` flag for this session (0 = off).
+pub fn set_upload_budget_kib(kib: usize) { frame_pace::set_upload_budget_kib(kib) }
+/// True when the settings slider (or a saved preference), not the flag, chose the budget.
+pub fn upload_budget_live() -> bool { frame_pace::upload_budget_live() }
+/// Preference-only fallback budget (`low_power_terrain`); 0 clears it. Not saved.
+pub(crate) fn set_upload_budget_pref_kib(kib: usize) { frame_pace::set_upload_budget_pref_kib(kib) }
+/// Budget the upload drain uses: slider/flag value, else the preference fallback.
+pub(crate) fn upload_budget_effective_kib() -> usize { frame_pace::upload_budget_effective_kib() }
+/// Horizon backdrop tier counts for the `culling` inspect section.
+pub(crate) fn record_horizon_tier(pages: usize, triangles: usize) { gpu_cull::record_horizon_tier(pages, triangles); }
+/// Live horizon cull switch for the engine `cull` op; `None` returns to the env choice.
+pub fn set_horizon_live(on: Option<bool>) { horizon_cull::set_live(on); }
+/// `--gpu-horizon-cull` launch flag (default off).
+pub fn gpu_horizon_cull_flag() -> bool { gpu_cull::horizon_flag() }
+/// The flag with the GPU cull actually running.
+pub fn gpu_horizon_cull_active() -> bool { gpu_cull::horizon_active() }
+/// Live `--gpu-horizon-cull` override for the engine `cull` op; `None` returns to the launch flag.
+pub fn set_gpu_horizon_cull_live(on: Option<bool>) { gpu_cull::set_horizon_live(on); }
+/// Current live GPU horizon override, `None` when following the launch flag.
+pub fn gpu_horizon_cull_live() -> Option<bool> { gpu_cull::horizon_live() }
+/// Live cave-walk time budget for the engine `cull` op; `None` restores 3000 us.
+pub use occlusion::{last_walk_outcome, set_walk_budget_micros, walk_budget_micros, walk_counters_since_budget};
+/// Live per-frame mesh completion base (1..=64) and stage time cap (1..=8 ms);
+/// `None` returns each to its startup value (16 and 3 ms unless set by env).
+pub fn set_stream_stage(completions: Option<usize>, stage_ms: Option<f32>) {
+    frame_pace::set_stage(completions, stage_ms);
+}
+/// Live quiet-source re-pack switch (default off); `None` leaves it unchanged.
+pub fn set_stream_repack(on: Option<bool>) { frame_pace::set_repack(on); }
+pub fn stream_repack() -> bool { frame_pace::repack() }
+/// Resident mesh sources: (packed, dense, repacked this session, bytes).
+pub fn stream_sources() -> (usize, usize, u64, usize) { frame_pace::sources() }
+/// Updates without an edit before a dense source is re-packed.
+const REPACK_QUIET_UPDATES: u16 = 240;
+/// Re-packs allowed per streamer update.
+const REPACKS_PER_FRAME: usize = 2;
+/// Current (completion base, stage ms).
+pub fn stream_stage() -> (usize, f32) { (frame_pace::stage_completions(), frame_pace::stage_ms()) }
+/// Current live horizon override, `None` when following the env choice.
+pub fn horizon_live() -> Option<bool> { horizon_cull::live() }
+/// Live GPU frustum cull switch for the engine `cull` op; `None` returns to `VOXEL_GPU_CULL`.
+pub fn set_gpu_cull_live(on: Option<bool>) { gpu_cull::set_live(on); }
+/// Current live GPU cull override, `None` when following the env choice.
+pub fn gpu_cull_live() -> Option<bool> { gpu_cull::live() }
+/// Live GPU cull check-readback switch; `None` returns to `VOXEL_GPU_CULL=check`.
+pub fn set_gpu_cull_check_live(on: Option<bool>) { gpu_cull::set_live_check(on); }
+/// Live terrain screen-size cull threshold in pixels; `None` or 0 turns it off.
+pub fn set_terrain_min_proj_px(px: Option<f32>) { gpu_cull::set_min_proj_px(px); }
+/// Live diameter threshold (px, 64 m near floor); `None` leaves the threshold alone.
+pub fn set_terrain_min_diameter_px(px: Option<f32>) { gpu_cull::set_min_diameter_px(px); }
+/// Engine `cull` op: radius then diameter override plus the A/B before-change snapshot.
+pub fn set_terrain_cull_live_thresholds(radius_px: Option<f32>, diameter_px: Option<f32>) { gpu_cull::set_live_thresholds(radius_px, diameter_px); }
+/// Preference `terrain_min_proj_px` (px, default 0 = off); the startup flag wins when set.
+pub fn set_terrain_min_proj_px_pref(px: f32) { gpu_cull::set_min_proj_px_pref(px); }
+pub fn terrain_min_proj_px_pref() -> f32 { gpu_cull::min_proj_px_pref() }
+/// Live discovery radius (chunks); `None`/0 scans every streamed chunk.
+pub fn set_stream_discover_radius(radius: Option<i32>) { terrain::set_discover_radius(radius); }
+/// (radius, [scanned, skipped, promoted, scan_us]) since the radius was last set.
+pub fn stream_discover_state() -> (i32, [u64; 4]) { (terrain::discover_radius(), terrain::discover_counts()) }
+/// [caught_up, backlog, dropped] deferred discovery scans since the radius was last set.
+pub fn stream_discover_deferral() -> [u64; 3] { terrain::discover_deferral() }
+/// Live override of far terrain job cancellation; `None` follows the launch flag.
+pub fn set_stream_cancel_stale(enabled: Option<bool>) { terrain::set_cancel_stale(enabled); }
+/// `--terrain-ring-budget-ms` launch value; 0.0 = adaptive outer ring cap off.
+pub(crate) fn terrain_ring_budget_ms() -> f32 { terrain::terrain_ring_budget_ms() }
+pub(crate) fn terrain_cutout_range_m() -> f32 { terrain::terrain_cutout_range_m() }
+pub(crate) use terrain::{set_terrain_cutout_range_live, terrain_cutout_launch_m, terrain_cutout_range_live};
+pub(crate) use terrain::{set_terrain_ring_budget_live, terrain_ring_budget_launch_ms, terrain_ring_budget_live};
+pub(crate) use terrain::{set_terrain_detail_range_live, terrain_detail_launch_m, terrain_detail_range_live, terrain_detail_range_m};
+pub(crate) use terrain::{set_terrain_translucent_range_live, terrain_translucent_launch_m, terrain_translucent_range_live, terrain_translucent_range_m, terrain_translucent_rebuilds};
+/// (enabled, far jobs cancelled since the override was last set).
+pub fn stream_cancel_stale_state() -> (bool, u64) { terrain::cancel_stale_state() }
+/// [count, total_us, max_us] urgent near-chunk ready latency since the override was last set.
+pub fn stream_urgent_ready_latency() -> [u64; 4] { terrain::urgent_ready_latency() }
+/// [p95_us_le, p99_us_le] urgent near-chunk ready latency since the override was last set.
+pub fn stream_urgent_ready_quantiles() -> [u64; 2] { terrain::urgent_ready_quantiles() }
+pub(crate) use terrain::{set_stream_far_cap, stream_far_cap_report};
+pub(crate) use terrain::cancel_stale_check as stream_cancel_stale_check;
+fn patch_source_halo(source: &mut ResidentChunk, edits: Option<&Vec<IVec3>>, snapshot: &WorldSnapshot) {
+    // An edit makes a packed source dense and resets its quiet count (in
+    // `edit`); with the `repack` switch on, the streamer packs it again later.
+    let chunk_data = source.edit();
     for &block in edits.into_iter().flatten() {
         let local = block - chunk_data.origin();
         if local.min_element() >= 0 && local.max_element() < PADDED_CHUNK_SIZE {
-            let before = if chunk_data.get_world(block) == crate::world::BlockId::Water {
+            let was = chunk_data.get_world(block);
+            let before = if was == crate::world::BlockId::Water {
                 chunk_data.water_fill(block)
             } else { 0.0 };
-            chunk_data.set_world(block, snapshot.get(block));
+            let next = snapshot.get(block);
+            chunk_data.set_world(block, next);
+            // Weather lays snow in open air; the mesh grows it in from there.
+            if next == crate::world::BlockId::SnowLayer && was == crate::world::BlockId::Air {
+                chunk_data.water_motion.record_settled(block);
+            }
             if let Some(&volume) = snapshot.water_levels.get(&block) {
                 chunk_data.water_levels.insert(block, volume);
             } else {
@@ -52,7 +244,7 @@ fn patch_source_halo(chunk_data: &mut ResidentChunk, edits: Option<&Vec<IVec3>>,
             if before != after { chunk_data.water_motion.record(block, before); }
         }
     }
-    chunk_data.refresh_allocation_size();
+    source.refresh_allocation_size();
 }
 
 #[cfg(test)]
@@ -65,6 +257,26 @@ mod lod_band_tests;
 fn resident_lod(resident: u8, desired: u8, inner: u8) -> u8 {
     if resident <= desired && resident >= inner { resident } else { desired }
 }
+/// Inputs the streaming scans depend on; equal keys mean nothing changed.
+#[derive(PartialEq, Clone)]
+struct SettleKey {
+    center: IVec3,
+    revision: u64,
+    visible: usize,
+    visible_keys: usize,
+    gpu_meshes: usize,
+    cpu_chunks: usize,
+    seeded: usize,
+    pending: usize,
+    requested: usize,
+    generating: usize,
+    meshing: usize,
+    ready_chunks: usize,
+    ready_meshes: usize,
+    dirty: usize,
+    edit_proxies: usize,
+}
+
 fn edited_mesh_is_stale(last_edit: Option<u64>, mesh_revision: u64) -> bool {
     last_edit.is_some_and(|edited| edited > mesh_revision)
 }
@@ -119,6 +331,36 @@ const CHUNK_UPLOAD_VERTEX_BUDGET: usize = 350_000;
 const CHUNK_UPLOAD_INDEX_BUDGET: usize = 1_200_000;
 const MAX_GENERATING: usize = 64;
 const MAX_MESH_JOBS: usize = 64;
+static LIGHT_BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WORKER_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Caps background meshing and generation per worker instead of a fixed 64.
+pub fn set_light_background_work(on: bool) {
+    LIGHT_BACKGROUND.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn light_background_work() -> bool { LIGHT_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) }
+static NEAR_FINE_FIRST: AtomicBool = AtomicBool::new(false);
+static COARSE_WITHIN_64M: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Radius in metres inside which coarse meshes count as "near" and may be promoted.
+pub const NEAR_FINE_RADIUS_M: f32 = 64.0;
+/// Off by default: rebuild coarse chunks within 64 m right after player edits.
+pub fn set_near_fine_first(on: bool) { NEAR_FINE_FIRST.store(on, Ordering::Relaxed); }
+pub fn near_fine_first() -> bool { NEAR_FINE_FIRST.load(Ordering::Relaxed) }
+/// Resident chunks within 64 m still drawn with a coarsened mesh, as of the last ranking pass.
+pub fn coarse_within_64m() -> usize { COARSE_WITHIN_64M.load(Ordering::Relaxed) }
+/// Nearest-point distance between the centre chunk box and `coord`'s box, in metres,
+/// within `radius_m`. Scale-aware so 1 m, 0.5 m and 0.25 m worlds agree.
+pub fn chunk_within_m(center: IVec3, coord: IVec3, voxel_m: f32, radius_m: f32) -> bool {
+    let gap = |a: i32, b: i32| (i64::from(a.abs_diff(b)) - 1).max(0) as f32;
+    let (x, y, z) = (gap(center.x, coord.x), gap(center.y, coord.y), gap(center.z, coord.z));
+    let metres = (x * x + y * y + z * z).sqrt() * CHUNK_SIZE as f32 * voxel_m;
+    metres <= radius_m
+}
+fn light_cap()-> Option<usize> {
+    if !LIGHT_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) { return None; }
+    Some((WORKER_COUNT.load(std::sync::atomic::Ordering::Relaxed).saturating_mul(3)).clamp(8, 64))
+}
+fn mesh_job_cap() -> usize { light_cap().unwrap_or(MAX_MESH_JOBS) }
+pub(super) fn generate_cap() -> usize { light_cap().unwrap_or(MAX_GENERATING) }
 const MAX_READY_CHUNKS: usize = 128;
 const MAX_READY_MESHES: usize = 64;
 const UPLOAD_TIME_BUDGET: Duration = Duration::from_millis(3);
@@ -130,16 +372,21 @@ pub struct ChunkGpuMesh {
     /// returns the range (see `arena.rs` for when it can be reused).
     alloc: Option<arena::ArenaLease>,
     pub index_count: u32,
+    /// Index groups by facing, so the main pass can skip faces behind the camera.
+    faces: face_buckets::Faces,
     source_revision: u64,
     pub lod: u8,
     lod_invariant: bool,
     outgoing_lod: Option<(u8, Instant, bool)>,
     bytes: usize,
     /// Face links of the source blocks for cave culling; `None` reads as open.
-    connectivity: Option<crate::mesh::ChunkConnectivity>,
+    connectivity: Option<Arc<crate::mesh::ChunkVisibility>>,
     /// Holds wind-swayed vertices (terrain family 34: tufts, blades, sprays).
     /// A shadow layer with none of these draws the same depth at any time.
     pub sways: bool,
+    /// Lowest and highest vertex y in voxels relative to the chunk base. Only
+    /// filled with `--shadow-far-subsurface-cull`; `None` reads as unknown.
+    pub y_range: Option<[f32; 2]>,
 }
 
 /// Whether a new altitude cap is far enough from the applied one to rebuild.
@@ -163,17 +410,94 @@ impl ChunkCache {
 impl ChunkGpuMesh {
     /// Membership-only fixture: counts and bytes without GPU storage.
     pub(super) fn test_mesh(index_count: u32, lod: u8, lod_invariant: bool, bytes: usize) -> Self {
-        Self { observation_source: Default::default(), boundary_profile: None, alloc: None, index_count, source_revision: 0, lod, lod_invariant, sways: false, outgoing_lod: None, bytes, connectivity: None }
+        Self { observation_source: Default::default(), boundary_profile: None, alloc: None, index_count, faces: Default::default(), source_revision: 0, lod, lod_invariant, sways: false, outgoing_lod: None, bytes, connectivity: None, y_range: None }
+    }
+}
+
+/// Resident GPU chunk meshes with a monotonic mutation epoch.
+/// Any mutation bumps `epoch` so draw-list caches can detect mesh changes in O(1).
+#[derive(Default)]
+pub struct MeshMap {
+    map: FastMap<IVec3, ChunkGpuMesh>,
+    epoch: u64,
+}
+
+impl MeshMap {
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn insert(&mut self, coord: IVec3, mesh: ChunkGpuMesh) -> Option<ChunkGpuMesh> {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.map.insert(coord, mesh)
+    }
+
+    pub fn remove(&mut self, coord: &IVec3) -> Option<ChunkGpuMesh> {
+        let removed = self.map.remove(coord);
+        if removed.is_some() {
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+        removed
+    }
+
+    pub fn retain<F: FnMut(&IVec3, &ChunkGpuMesh) -> bool>(&mut self, mut f: F) {
+        let before = self.map.len();
+        self.map.retain(|k, v| f(k, v));
+        if self.map.len() != before {
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if !self.map.is_empty() {
+            self.map.clear();
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn get_mut(&mut self, coord: &IVec3) -> Option<&mut ChunkGpuMesh> {
+        let mesh = self.map.get_mut(coord);
+        if mesh.is_some() {
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+        mesh
+    }
+}
+
+impl std::ops::Deref for MeshMap {
+    type Target = FastMap<IVec3, ChunkGpuMesh>;
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl std::ops::Index<&IVec3> for MeshMap {
+    type Output = ChunkGpuMesh;
+    fn index(&self, coord: &IVec3) -> &Self::Output {
+        &self.map[coord]
+    }
+}
+
+impl<'a> IntoIterator for &'a MeshMap {
+    type Item = (&'a IVec3, &'a ChunkGpuMesh);
+    type IntoIter = std::collections::hash_map::Iter<'a, IVec3, ChunkGpuMesh>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
     }
 }
 
 /// What a draw call needs for one resident chunk mesh.
+#[derive(Clone)]
 pub struct DrawSlice<'a> {
     pub page: u32,
     pub vertices: &'a wgpu::Buffer,
     pub indices: &'a wgpu::Buffer,
+    /// Back-face-culled indices (everything but the two-sided run).
     pub index_range: std::ops::Range<u32>,
+    /// Thin tuft geometry stored once; draw with a no-cull pipeline.
+    pub two_sided: std::ops::Range<u32>,
     pub base_vertex: i32,
+    pub faces: face_buckets::Faces,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -192,7 +516,7 @@ pub(crate) enum StreamInterestChange {
 pub struct ChunkCache {
     voxel_allocations: Arc<VoxelAllocations>,
     residency_limits: (usize, usize),
-    budget_deferred: HashMap<ChunkKey, usize>,
+    budget_deferred: FastMap<ChunkKey, usize>,
     cpu_evictions: usize,
     gpu_evictions: usize,
     lod_meshes: LodMeshCache,
@@ -212,8 +536,8 @@ pub struct ChunkCache {
     horizon_pin_coords: FastSet<IVec3>,
     edit_proxies: edit_proxies::EditProxies,
     quality_proxies: quality_proxies::QualityProxies,
-    seeded_sources: HashSet<IVec3>,
-    pub gpu_meshes: FastMap<IVec3, ChunkGpuMesh>,
+    seeded_sources: FastSet<IVec3>,
+    pub gpu_meshes: MeshMap,
     /// Storage behind every `ChunkGpuMesh::alloc`.
     arena: arena::MeshArena,
     /// Draw/list caches track every GPU mesh change. Shadow depth has a
@@ -227,7 +551,7 @@ pub struct ChunkCache {
     caster_log_floor: u64,
     shadow_casters: shadow_casters::Cache,
     dirty_meshes: FastSet<IVec3>,
-    pub cpu_chunks: HashMap<IVec3, Arc<ResidentChunk>>,
+    pub cpu_chunks: FastMap<IVec3, Arc<ResidentChunk>>,
     pub center_chunk: IVec3,
     lod_lookahead: IVec3,
     /// Cached column Y-ranges to avoid repeated terrain sampling.
@@ -306,17 +630,41 @@ impl ChunkCache {
         let margin = 2.0 * scale;
         let mut limit_sq = (radius as f32 * span).powi(2);
         let margin_sq = margin * margin;
-        if !coverage.contains_column(cx, cz) {
-            let lo = glam::Vec2::new(cx as f32 * span, cz as f32 * span);
-            limit_sq = limit_sq.min(p.distance_squared(p.clamp(lo, lo + extent)));
-            if limit_sq <= margin_sq { return (coverage, 0.0); }
-        }
-        for z in cz-radius..=cz+radius {
-            for x in cx-radius..=cx+radius {
-                if coverage.contains_column(x, z) { continue; }
+        let visit = |x, z, limit_sq: &mut f32| {
+            if !coverage.contains_column(x, z) {
                 let lo = glam::Vec2::new(x as f32 * span, z as f32 * span);
-                limit_sq = limit_sq.min(p.distance_squared(p.clamp(lo, lo + extent)));
-                if limit_sq <= margin_sq { return (coverage, 0.0); }
+                *limit_sq = limit_sq.min(p.distance_squared(p.clamp(lo, lo + extent)));
+            }
+            *limit_sq <= margin_sq
+        };
+        if visit(cx, cz, &mut limit_sq) {
+            return (coverage, 0.0);
+        }
+        // A hole near the eye bounds the disc even if thousands of farther
+        // columns are installed. Visit only rings that could tighten it.
+        for ring in 1..=radius {
+            let west = cx.saturating_sub(ring);
+            let east = cx.saturating_add(ring);
+            let north = cz.saturating_sub(ring);
+            let south = cz.saturating_add(ring);
+            let gap = (p.x - (west as f32 * span + span)).max(0.0)
+                .min((east as f32 * span - p.x).max(0.0))
+                .min((p.y - (north as f32 * span + span)).max(0.0))
+                .min((south as f32 * span - p.y).max(0.0));
+            if gap * gap >= limit_sq {
+                break;
+            }
+            for x in west..=east {
+                if visit(x, north, &mut limit_sq)
+                    || (south != north && visit(x, south, &mut limit_sq)) {
+                    return (coverage, 0.0);
+                }
+            }
+            for z in north.saturating_add(1)..south {
+                if visit(west, z, &mut limit_sq)
+                    || (east != west && visit(east, z, &mut limit_sq)) {
+                    return (coverage, 0.0);
+                }
             }
         }
         (coverage, (limit_sq.sqrt() - margin).max(0.0))
@@ -358,7 +706,7 @@ impl ChunkCache {
                 let old = previous.and_then(|set| set.edge(column,side));
                 let unchanged = old.is_some_and(|old| old.dependencies.len() == dependencies.len()
                     && old.dependencies.iter().zip(&dependencies).all(|(a,b)| Arc::ptr_eq(a,b)));
-                if unchanged { edges.push(Arc::clone(old.unwrap())); }
+                if let (true, Some(old)) = (unchanged, old) { edges.push(Arc::clone(old)); }
                 else if let Some(input) = collar::Input::new(column,side,&dependencies) { edges.push(input); }
             }
         }
@@ -507,7 +855,7 @@ impl ChunkCache {
         Self {
             voxel_allocations: Arc::default(),
             residency_limits: residency::limits(),
-            budget_deferred: HashMap::new(),
+            budget_deferred: FastMap::default(),
             cpu_evictions: 0,
             gpu_evictions: 0,
             lod_meshes: LodMeshCache::default(),
@@ -525,8 +873,8 @@ impl ChunkCache {
             horizon_pin_coords: FastSet::default(),
             edit_proxies: edit_proxies::EditProxies::default(),
             quality_proxies: quality_proxies::QualityProxies::default(),
-            seeded_sources: HashSet::new(),
-            gpu_meshes: FastMap::default(),
+            seeded_sources: FastSet::default(),
+            gpu_meshes: MeshMap::default(),
             arena: arena::MeshArena::new(arena_budget(residency::limits().1)),
             gpu_mesh_revision: 0,
             shadow_caster_revision: 0,
@@ -534,7 +882,7 @@ impl ChunkCache {
             caster_log_floor: 0,
             shadow_casters: shadow_casters::Cache::default(),
             dirty_meshes: FastSet::default(),
-            cpu_chunks: HashMap::new(),
+            cpu_chunks: FastMap::default(),
             center_chunk,
             lod_lookahead: IVec3::ZERO,
             column_y_cache: ColumnPlans::new(),
@@ -818,14 +1166,17 @@ impl ChunkCache {
     fn terrain_lod_settings(&self) -> super::RenderDistanceSettings {
         let mut settings = render_distance_settings();
         if settings.lod_levels > 1 {
-            // Under a small GPU budget, hold more continuous surface cover
-            // while keeping the player and adjacent columns at full detail.
+            // Under a small GPU budget, reserve room for continuous surface
+            // cover while keeping the player and nearby crowns at full detail.
             if self.residency_limits.1 <= 256 << 20 {
-                settings.lod_start_chunks = settings.lod_start_chunks.min(2);
+                settings.lod_start_chunks = settings.lod_start_chunks.min(3);
                 settings.lod_levels = settings.lod_levels.max(3);
             } else if self.residency_limits.1 <= 512 << 20 {
-                settings.lod_start_chunks = settings.lod_start_chunks.min(3);
+                settings.lod_start_chunks = settings.lod_start_chunks.min(4);
             }
+        }
+        if let Some(cfg) = self.column_y_cache.config() {
+            settings = visibility::realm_lod_settings(settings, &cfg);
         }
         settings
     }
@@ -1143,6 +1494,7 @@ impl ChunkCache {
         self.column_y_cache.set_lookahead((self.lod_lookahead.x, self.lod_lookahead.z));
         let mut added = Vec::new();
         let eye_underground = self.column_y_cache.eye_underground(self.center_chunk.y);
+        super::shadow::note_eye_underground(eye_underground);
         while let Some((c, range)) = self.column_y_cache.pop_completed() {
             let dx = c.0 - self.center_chunk.x;
             let dz = c.1 - self.center_chunk.z;
@@ -1314,15 +1666,26 @@ impl ChunkCache {
         self.published_coords.contains(&coord).then(|| self.gpu_meshes.get(&coord).map(|m| m.source_revision)).flatten()
     }
 
+    /// A packed shadow snapshot can outlive its regenerable CPU voxel array,
+    /// but never the installed geometry it describes or an invalidating edit.
+    pub(super) fn retains_shadow_source(&self, coord: IVec3, source: &std::sync::Weak<ResidentChunk>) -> bool {
+        !self.dirty_meshes.contains(&coord) && self.gpu_meshes.get(&coord)
+            .is_some_and(|mesh| std::sync::Weak::ptr_eq(&mesh.observation_source, source))
+    }
+
+    pub(super) fn shadow_mesh_source(&self, coord: IVec3) -> std::sync::Weak<ResidentChunk> {
+        self.gpu_meshes.get(&coord).map(|mesh| mesh.observation_source.clone()).unwrap_or_default()
+    }
+
     /// Exact opaque-voxel source of the installed near mesh. Weak identity does
     /// not pin regenerable data; replacement/mutation invalidates observation.
-    pub fn observation_source(&self, coord: IVec3) -> Option<&GeneratedChunk> {
+    pub fn observation_source(&self, coord: IVec3) -> Option<&ResidentChunk> {
         if !self.published_coords.contains(&coord) { return None; }
         let mesh = self.gpu_meshes.get(&coord)?;
         if mesh.lod != 0 { return None; }
         let source = self.cpu_chunks.get(&coord)?;
         (mesh.observation_source.as_ptr() == Arc::as_ptr(source))
-            .then_some(&***source)
+            .then_some(&**source)
     }
 
     /// Vertex and index buffers of one arena page.
@@ -1338,6 +1701,11 @@ impl ChunkCache {
             self.lod_meshes.bytes(), self.pending_gpu.bytes(),
             status.process_usage_mib, status.live,
         );
+    }
+
+    /// Generator settings of the world being streamed, once known.
+    pub fn world_sample_config(&self) -> Option<engine_voxel::WorldSampleConfig> {
+        self.column_y_cache.config()
     }
 
     /// Buffers and ranges for drawing the resident mesh at `coord`, if it has geometry.
@@ -1356,12 +1724,18 @@ impl ChunkCache {
         let range = *mesh.alloc.as_ref()?.range();
         let (vertices, indices) = self.arena.buffers(range.page)?;
         let first = range.first_index();
+        // Layout from face_buckets::write_grouped: culled groups, then the
+        // two-sided run, then any partial-triangle tail (never drawn).
+        let whole = mesh.index_count - mesh.index_count % 3;
+        let culled = first + whole - mesh.faces.two_sided.min(whole);
         Some(DrawSlice {
             page: range.page,
             vertices,
             indices,
-            index_range: first..first + mesh.index_count,
+            index_range: first..culled,
+            two_sided: culled..first + whole,
             base_vertex: range.base_vertex(),
+            faces: mesh.faces,
         })
     }
 
@@ -1418,6 +1792,7 @@ impl ChunkCache {
                 }
             });
         let fade_until = mesh.outgoing_lod.map(|(_, started, _)| started + super::LOD_TRANSITION_TIME);
+        residency::note_mesh_installed(coord);
         if let Some(previous) = self.gpu_meshes.insert(coord, mesh) {
             self.gpu_bytes -= previous.bytes;
             // A different LOD is reusable only while its source/halo is unchanged.
@@ -1466,6 +1841,9 @@ impl ChunkCache {
                     }
                     return true;
                 }
+        // A cache miss is the common scheduling case; do not walk the fade
+        // ledger until there is an actual reusable endpoint to activate.
+        if self.lod_meshes.get(key).is_some() && self.lod_change_waits(key) { return false; }
         let Some(mesh) = self.lod_meshes.take(key) else {
             return false;
         };
@@ -1485,7 +1863,7 @@ pub struct CpuChunkMesh {
     pub mesh: ChunkMesh,
     shadow_casters: shadow_casters::Prepared,
     boundary_profile: collar::Prepared,
-    connectivity: Option<crate::mesh::ChunkConnectivity>,
+    connectivity: Option<Arc<crate::mesh::ChunkVisibility>>,
     // Rust drops fields in declaration order: release the byte reservation
     // only after the mesh vectors have actually been freed.
     _lease: Option<MeshLease>,
@@ -1545,6 +1923,7 @@ fn run_mesh_job(job: MeshJob, budget: &Arc<MeshBudget>) -> Option<CpuChunkMesh> 
     let cache_epoch = job.cache_epoch;
     let shadow_baseline = job.shadow_baseline;
     let cancelled = Arc::clone(&job.cancelled);
+    let build_started = Instant::now();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if job.cancelled.load(Ordering::Relaxed) {
             return None;
@@ -1555,24 +1934,32 @@ fn run_mesh_job(job: MeshJob, budget: &Arc<MeshBudget>) -> Option<CpuChunkMesh> 
         // Empty padded sources have no surface, even at a chunk boundary.
         // Publish their empty mesh without queueing behind the planner or
         // reserving the scratch budget used by a real geometry build.
-        let all_air = job.chunk.blocks.len() == (crate::mesh::PADDED_CHUNK_SIZE as usize).pow(3)
-            && job.chunk.blocks.iter().all(|&block| block == crate::world::BlockId::Air);
-        let dry_coarse = !all_air && key.lod > 0 && !job.chunk.blocks.iter().any(|&block| {
-            matches!(block, crate::world::BlockId::Water | crate::world::BlockId::Lava | crate::world::BlockId::SulfuricAcid)
+        let all_air = job.chunk.is_all(crate::world::BlockId::Air);
+        // Fine-scale wood needs its one-voxel branches through the first
+        // transition. Otherwise use the bounded two-voxel crown grid, which
+        // lets the ground coarsen independently of the canopy.
+        let exact_woodland = key.lod == 1
+            && job.chunk.voxel_meters() < 1.0
+            && job.chunk.meta_without_blocks().generator_version >= engine_voxel::PALM_SPECIES_GENERATOR
+            && job.chunk.contains_any(|block| block == crate::world::BlockId::Leaves);
+        let dry_coarse = !all_air && key.lod > 0 && !exact_woodland && !job.chunk.contains_any(|block| {
+            matches!(block, crate::world::BlockId::Water | crate::world::BlockId::Lava | crate::world::BlockId::SulfuricAcid | crate::world::BlockId::PalmLeaves)
         });
-        let (mut mesh, lod_invariant, mut lease) = if all_air {
+        // One unpack of a packed source serves the planner, the build and the cave walk.
+        let (mut mesh, lod_invariant, mut lease, connectivity) = job.chunk.with_dense(|chunk| {
+        let (mesh, lod_invariant, lease) = if all_air {
             (ChunkMesh::empty(), true, None)
         } else if dry_coarse {
             // Coarse output fits the initial reservation. Only exact jobs
             // need the planner lock to grow their reservation safely.
             let lease = budget.acquire(PLANNING_BYTES, &job.cancelled)?;
-            let mesh = crate::mesh::coarsened_dry_mesh(&job.chunk, key.lod);
+            let mesh = crate::mesh::coarsened_dry_mesh(chunk, key.lod);
             // Coarsening can filter out geometry that's present at finer LODs.
             (mesh, false, Some(lease))
         } else {
             let planning = budget.begin_plan(&job.cancelled)?;
             let mut lease = budget.acquire(PLANNING_BYTES, &job.cancelled)?;
-            let plan = MeshPlan::for_chunk(&job.chunk, &job.cancelled, key.lod)?;
+            let plan = MeshPlan::for_chunk(chunk, &job.cancelled, key.lod)?;
             lease.grow_to(plan.bytes(), &job.cancelled)?;
             drop(planning);
             if job.cancelled.load(Ordering::Relaxed) {
@@ -1581,20 +1968,22 @@ fn run_mesh_job(job: MeshJob, budget: &Arc<MeshBudget>) -> Option<CpuChunkMesh> 
             let mesh = if plan.vertices == 0 {
                 ChunkMesh::empty()
             } else {
-                plan.build_lod(&job.chunk, key.lod)
+                plan.build_lod(chunk, key.lod)
             };
             (mesh, plan.lod_invariant(), Some(lease))
         };
         // Only LOD 0 participates in the cave connectivity walk.
         let connectivity = if key.lod == 0 && occlusion::enabled() {
             if all_air {
-                Some(crate::mesh::ChunkConnectivity::ALL_OPEN)
+                Some(Arc::new(crate::mesh::ChunkVisibility::uniform(crate::world::BlockId::Air)))
             } else {
-                crate::mesh::ChunkConnectivity::compute(&job.chunk, &job.cancelled)
+                crate::mesh::ChunkVisibility::compute(chunk, &job.cancelled).map(Arc::new)
             }
         } else {
             None
         };
+        Some((mesh, lod_invariant, lease, connectivity))
+        })?;
         drop(job.chunk);
         if job.cancelled.load(Ordering::Relaxed) {
             return None;
@@ -1602,8 +1991,9 @@ fn run_mesh_job(job: MeshJob, budget: &Arc<MeshBudget>) -> Option<CpuChunkMesh> 
         // Builder scratch has been released. Reuse its reserved
         // allowance for a bounded compaction peak; far greedy
         // meshes otherwise retain their unit-face upper bounds.
-        if mesh.vertices.len() * std::mem::size_of::<crate::mesh::Vertex3>()
-            <= 4 * 1024 * 1024
+        if !mesh_lane_sharing()
+            && mesh.vertices.len() * std::mem::size_of::<crate::mesh::Vertex3>()
+                <= 4 * 1024 * 1024
             && mesh.indices.len() * 4 <= 4 * 1024 * 1024
         {
             mesh.vertices.shrink_to_fit();
@@ -1652,30 +2042,74 @@ fn run_mesh_job(job: MeshJob, budget: &Arc<MeshBudget>) -> Option<CpuChunkMesh> 
             _lease: None,
         },
     };
+    if !output.failed {
+        live_mesh_ms::note_built(job_id, build_started.elapsed().as_secs_f32() * 1000.0);
+    }
     Some(output)
+}
+
+/// System `mesh_lane_sharing` (assets/systems.ron, default on): lets normal
+/// workers check edits first, lets idle edit workers help with normal jobs, and
+/// skips per-job `shrink_to_fit` compaction.
+/// Override: 0 follows `Systems::active()`, 1 forces on, 2 forces off.
+static LANE_SHARING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+const HELPER_RESERVE_CORES: usize = 2;
+const LANE_SHARE_WAIT: Duration = Duration::from_millis(4);
+const LANE_SHARE_IDLE_POLL: Duration = Duration::from_millis(100);
+
+pub fn set_mesh_lane_sharing(on: bool) {
+    LANE_SHARING.store(if on { 1 } else { 2 }, Ordering::Relaxed);
+}
+
+fn mesh_lane_sharing() -> bool {
+    match LANE_SHARING.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => !crate::world::systems::published_some_off()
+            || crate::world::systems::Systems::active().enabled("mesh_lane_sharing"),
+    }
 }
 
 fn spawn_mesh_workers(
     worker_count: usize,
     budget: &Arc<MeshBudget>,
-) -> anyhow::Result<(mpsc::SyncSender<MeshJob>, mpsc::SyncSender<MeshJob>, mpsc::Receiver<CpuChunkMesh>)> {
+) -> anyhow::Result<(mesh_lane::MeshLane, mesh_lane::MeshLane, mpsc::Receiver<CpuChunkMesh>)> {
+    // VOXEL_JOB_POOL=1 runs mesh jobs on the shared job pool instead.
+    if crate::job_pool::enabled() {
+        return mesh_lane::spawn_pooled(worker_count, budget);
+    }
     // Keep waiting work in the reorderable ready list when workers are busy.
-    let queue_capacity = worker_count.max(1).saturating_mul(2).min(MAX_MESH_JOBS);
+    let worker_count = worker_count.max(1);
+    let queue_capacity = worker_count.saturating_mul(2).min(MAX_MESH_JOBS);
     let (job_tx, job_rx) = mpsc::sync_channel::<MeshJob>(queue_capacity);
     let (urgent_tx, urgent_rx) = mpsc::sync_channel::<MeshJob>(player_edits::QUEUE_CAPACITY);
     let (result_tx, result_rx) = mpsc::sync_channel::<CpuChunkMesh>(MAX_READY_MESHES);
     let shared_rx = Arc::new(Mutex::new(job_rx));
-    for worker_index in 0..worker_count.max(1) {
+    let urgent_rx = Arc::new(Mutex::new(urgent_rx));
+    for worker_index in 0..worker_count {
         let budget = Arc::clone(budget);
         let shared_rx = Arc::clone(&shared_rx);
+        let urgent_rx = Arc::clone(&urgent_rx);
         let result_tx = result_tx.clone();
         thread::Builder::new()
             .name(format!("chunk-mesh-{worker_index}"))
             .spawn(move || {
                 loop {
-                    let job = match shared_rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
-                        Ok(job) => job,
-                        Err(_) => break,
+                    let job = if mesh_lane_sharing() {
+                        if let Some(job) = urgent_rx.try_lock().ok().and_then(|rx| rx.try_recv().ok()) {
+                            job
+                        } else {
+                            match shared_rx.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(LANE_SHARE_WAIT) {
+                                Ok(job) => job,
+                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                        }
+                    } else {
+                        match shared_rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
+                            Ok(job) => job,
+                            Err(_) => break,
+                        }
                     };
                     let Some(output) = run_mesh_job(job, &budget) else { continue };
                     if result_tx.send(output).is_err() {
@@ -1685,16 +2119,70 @@ fn spawn_mesh_workers(
             })
             .map_err(anyhow::Error::from)?;
     }
-    let urgent_budget = Arc::clone(budget);
-    let urgent_results = result_tx.clone();
-    thread::Builder::new().name("chunk-mesh-player".into()).spawn(move || {
-        while let Ok(job) = urgent_rx.recv() {
-            let Some(output) = run_mesh_job(job, &urgent_budget) else { continue };
-            if urgent_results.send(output).is_err() { break; }
-        }
-    })?;
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    let helpers = cores.saturating_sub(worker_count + HELPER_RESERVE_CORES);
+    let urgent_threads = worker_count.max(8).clamp(1, player_edits::QUEUE_CAPACITY);
+    for urgent_index in 0..urgent_threads {
+        let urgent_budget = Arc::clone(budget);
+        let urgent_results = result_tx.clone();
+        let urgent_rx = Arc::clone(&urgent_rx);
+        let helper_rx = (urgent_index < helpers).then(|| Arc::clone(&shared_rx));
+        thread::Builder::new().name(format!("chunk-mesh-player-{urgent_index}")).spawn(move || {
+            loop {
+                let job = if mesh_lane_sharing() {
+                    if let Some(ref job_rx) = helper_rx {
+                        match urgent_rx.try_lock() {
+                            Ok(rx) => match rx.recv_timeout(LANE_SHARE_WAIT) {
+                                Ok(job) => job,
+                                Err(mpsc::RecvTimeoutError::Timeout) => {
+                                    drop(rx);
+                                    let Some(job) = job_rx.try_lock().ok().and_then(|j| j.try_recv().ok()) else {
+                                        continue;
+                                    };
+                                    job
+                                }
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            },
+                            Err(std::sync::TryLockError::WouldBlock) => {
+                                if let Some(job) = job_rx.try_lock().ok().and_then(|j| j.try_recv().ok()) {
+                                    job
+                                } else {
+                                    match urgent_rx.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(LANE_SHARE_WAIT) {
+                                        Ok(job) => job,
+                                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                                    }
+                                }
+                            }
+                            Err(std::sync::TryLockError::Poisoned(e)) => {
+                                match e.into_inner().recv_timeout(LANE_SHARE_WAIT) {
+                                    Ok(job) => job,
+                                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                                }
+                            }
+                        }
+                    } else {
+                        match urgent_rx.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(LANE_SHARE_WAIT) {
+                            Ok(job) => job,
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                } else {
+                    match urgent_rx.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(LANE_SHARE_IDLE_POLL) {
+                        Ok(job) => job,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                };
+                let Some(output) = run_mesh_job(job, &urgent_budget) else { continue };
+                if urgent_results.send(output).is_err() { break; }
+            }
+        })?;
+    }
     drop(result_tx);
-    Ok((job_tx, urgent_tx, result_rx))
+    Ok((mesh_lane::MeshLane::Dedicated(job_tx), mesh_lane::MeshLane::Dedicated(urgent_tx), result_rx))
 }
 
 // Preserve cover lanes and whole-column age before ranking by view and distance.
@@ -1744,29 +2232,32 @@ impl StreamingView {
 
 pub struct ChunkStreamer {
     pending_uploads: Vec<PendingGpuUpload>,
-    pending_gpu_coords: HashMap<IVec3,u64>,
+    pending_gpu_coords: FastMap<IVec3,u64>,
     upload_epoch: u64,
     next_upload_token: u64,
     upload_retry_after: Instant,
     upload_error: Option<String>,
     worker_retry_after: Instant,
     mesh_budget: Arc<MeshBudget>,
-    requested: HashSet<ChunkKey>,
+    requested: FastSet<ChunkKey>,
     /// Coord-only set for O(1) "is any job in-flight for this coord?" checks.
     /// Kept in sync with `requested` and `meshing`.
-    requested_coords: HashSet<IVec3>,
-    /// Latest edit while a mesh is being built. Publish that job before retrying
-    /// so continuously simulated chunks cannot starve their first visible mesh.
-    dirty_revisions: HashMap<IVec3, u64>,
+    requested_coords: FastSet<IVec3>,
+    /// Latest edit that must be included before an in-flight mesh can draw.
+    dirty_revisions: FastMap<IVec3, u64>,
+    /// Newer water can follow an already completed mesh in the next job.
+    water_revisions: FastMap<IVec3, u64>,
     source_observations: local_sources::Observations,
-    source_refresh:HashSet<IVec3>,
-    generating: HashSet<ChunkKey>,
-    meshing: HashMap<ChunkKey, (u64, Arc<AtomicBool>)>,
+    source_refresh:FastSet<IVec3>,
+    generating: FastSet<ChunkKey>,
+    /// First-request stage times per chunk; measurement only, never read by simulation.
+    stage_stamps: FastMap<ChunkKey, inspect_stats::StageStamps>,
+    meshing: FastMap<ChunkKey, (u64, Arc<AtomicBool>)>,
     ready_chunks: VecDeque<ChunkJob>,
     ready_meshes: VecDeque<CpuChunkMesh>,
-    mesh_job_tx: mpsc::SyncSender<MeshJob>,
-    urgent_job_tx: mpsc::SyncSender<MeshJob>,
-    player_edits: HashMap<IVec3, player_edits::Mark>,
+    mesh_job_tx: mesh_lane::MeshLane,
+    urgent_job_tx: mesh_lane::MeshLane,
+    player_edits: FastMap<IVec3, player_edits::Mark>,
     mesh_result_rx: mpsc::Receiver<CpuChunkMesh>,
     next_mesh_job_id: u64,
     terrain_generator: TerrainGenerator,
@@ -1775,20 +2266,70 @@ pub struct ChunkStreamer {
     /// O(visible) scan inside enqueue_missing every frame.
     /// Ranked by cover, incomplete proxy age, view and distance.
     pending_schedule: BinaryHeap<Reverse<PendingSourcePriority>>,
-    pending_keys: HashSet<ChunkKey>,
+    pending_keys: FastSet<ChunkKey>,
     pending_unranked: Vec<ChunkKey>,
     pending_ranked_at: Option<Instant>,
     pending_schedule_center: IVec3,
     view: Option<StreamingView>,
     parked_sources: usize,
     column_view: FastMap<(i32, i32), (bool, bool)>,
-    urgent_coords: HashSet<IVec3>,
+    urgent_coords: FastSet<IVec3>,
     repair_cursor: usize,
     seed_cursor: usize,
+    settle_key: Option<SettleKey>,
+    repair_idle_lap: usize,
+    seed_idle_lap: usize,
+    settled_frames: u32,
+    /// Scales the per-frame scheduling, meshing and upload limits on slow frames.
+    frame_pace: frame_pace::FramePace,
     last_stats: ChunkStreamerStats,
 }
 
 impl ChunkStreamer {
+    /// Counts quiet updates per source and, with the live `repack` switch on,
+    /// returns up to two long-quiet dense sources to packed storage. Blocks and
+    /// metadata are copied unchanged, so meshes and simulation do not change.
+    /// Skips any source a job, worker or pending mesh still holds.
+    fn repack_quiet_sources(&mut self, cache: &mut ChunkCache) {
+        let on = frame_pace::repack();
+        let (mut packed, mut dense, mut bytes) = (0usize, 0usize, 0usize);
+        let mut ready: [Option<IVec3>; REPACKS_PER_FRAME] = [None; REPACKS_PER_FRAME];
+        let mut found = 0;
+        for (&coord, source) in &cache.cpu_chunks {
+            bytes = bytes.saturating_add(source.allocation_bytes());
+            if source.is_packed() { packed += 1; continue; }
+            dense += 1;
+            if !on { continue; }
+            let quiet = source.tick_quiet();
+            if found < REPACKS_PER_FRAME && quiet >= REPACK_QUIET_UPDATES
+                && source.can_repack()
+                && Arc::strong_count(source) == 1
+                && !self.requested_coords.contains(&coord)
+                && !cache.dirty_meshes.contains(&coord) {
+                ready[found] = Some(coord);
+                found += 1;
+            }
+        }
+        let mut repacked = 0u64;
+        for coord in ready.into_iter().flatten() {
+            let Some(source) = cache.cpu_chunks.get_mut(&coord) else { continue };
+            let Some(next) = source.repacked() else { continue };
+            let next = Arc::new(next);
+            if let Some(mesh) = cache.gpu_meshes.get_mut(&coord) {
+                if mesh.observation_source.as_ptr() == Arc::as_ptr(source) {
+                    mesh.observation_source = Arc::downgrade(&next);
+                }
+            }
+            let old_bytes = source.allocation_bytes();
+            *source = next;
+            bytes = bytes.saturating_sub(old_bytes).saturating_add(source.allocation_bytes());
+            packed += 1;
+            dense = dense.saturating_sub(1);
+            repacked += 1;
+        }
+        frame_pace::note_sources(packed, dense, bytes, repacked);
+    }
+
     pub fn install_portal_warmup(&mut self, cache: &mut ChunkCache, mut warmup: PortalWarmup) {
         let Some((mut source, mut mesh)) = warmup.exit.take() else { return; };
         if !cache.source_interested(&mesh.key.coord)
@@ -1809,43 +2350,56 @@ impl ChunkStreamer {
 
     pub fn new(device: &wgpu::Device, worker_count: usize) -> anyhow::Result<Self> {
         let mesh_budget = Arc::new(MeshBudget::default());
+        WORKER_COUNT.store(worker_count, std::sync::atomic::Ordering::Relaxed);
         let (mesh_job_tx, urgent_job_tx, mesh_result_rx) = spawn_mesh_workers(worker_count, &mesh_budget)?;
+        let job_pool = mesh_job_tx.pool();
 
         Ok(Self {
             worker_retry_after: Instant::now(),
             mesh_budget,
             pending_uploads: Vec::new(),
-            pending_gpu_coords: HashMap::new(),
+            pending_gpu_coords: FastMap::default(),
             upload_epoch: 0,
             next_upload_token: 0,
-            dirty_revisions: HashMap::new(),
+            dirty_revisions: FastMap::default(),
+            water_revisions: FastMap::default(),
             source_observations: local_sources::Observations::default(),
-            source_refresh:HashSet::new(),
+            source_refresh:FastSet::default(),
             upload_retry_after: Instant::now(),
+            frame_pace: frame_pace::FramePace::default(),
             upload_error: None,
-            requested: HashSet::new(),
-            requested_coords: HashSet::new(),
-            generating: HashSet::new(),
-            meshing: HashMap::new(),
+            requested: FastSet::default(),
+            requested_coords: FastSet::default(),
+            generating: FastSet::default(),
+            stage_stamps: {
+                let mut stamps = FastMap::default();
+                stamps.reserve(inspect_stats::STAGE_STAMP_CAP);
+                stamps
+            },
+            meshing: FastMap::default(),
             ready_chunks: VecDeque::new(),
             ready_meshes: VecDeque::new(),
             mesh_job_tx,
             urgent_job_tx,
-            player_edits: HashMap::new(),
+            player_edits: FastMap::default(),
             mesh_result_rx,
             next_mesh_job_id: 0,
-            terrain_generator: TerrainGenerator::new(device, worker_count),
+            terrain_generator: TerrainGenerator::new(device, worker_count, job_pool),
             pending_schedule: BinaryHeap::new(),
-            pending_keys: HashSet::new(),
+            pending_keys: FastSet::default(),
             pending_unranked: Vec::new(),
             pending_ranked_at: None,
             pending_schedule_center: IVec3::ZERO,
             view: None,
             parked_sources: 0,
             column_view: FastMap::default(),
-            urgent_coords: HashSet::new(),
+            urgent_coords: FastSet::default(),
             repair_cursor: 0,
             seed_cursor: 0,
+            settle_key: None,
+            repair_idle_lap: 0,
+            seed_idle_lap: 0,
+            settled_frames: 0,
             last_stats: ChunkStreamerStats::default(),
         })
     }
@@ -1853,6 +2407,7 @@ impl ChunkStreamer {
     pub fn reset(&mut self) {
         self.urgent_coords.clear();
         self.dirty_revisions.clear();
+        self.water_revisions.clear();
         self.player_edits.clear();
         self.source_observations=local_sources::Observations::default();
         self.source_refresh.clear();
@@ -1864,6 +2419,7 @@ impl ChunkStreamer {
         self.requested.clear();
         self.requested_coords.clear();
         self.generating.clear();
+        self.stage_stamps.clear();
         self.retain_mesh_jobs(|_| false);
         self.ready_chunks.clear();
         self.ready_meshes.clear();
@@ -1903,6 +2459,7 @@ impl ChunkStreamer {
     /// Service nearby structures and GPU retirement even with surface streaming
     /// stopped. Empty space schedules no procedural columns or chunk rings.
     pub fn stream_space(&mut self, gpu: &Gpu, snapshot: &WorldSnapshot, cache: &mut ChunkCache, revision: u64) {
+        frame_pace::begin_stream_frame();
         if self.view.take().is_some() {
             self.pending_ranked_at = None;
         }
@@ -1919,7 +2476,12 @@ impl ChunkStreamer {
     }
 
     pub fn last_stats(&self) -> ChunkStreamerStats {
-        self.last_stats
+        let mut stats = self.last_stats;
+        (stats.mesh_ms_p50, stats.mesh_ms_p95, stats.mesh_ms_max, stats.meshes_per_s) = live_mesh_ms::summary();
+        let c = catch_up::catch_up_snapshot();
+        (stats.catch_up_ms, stats.catch_up_frames, stats.catch_up_chunks, stats.catch_up_peak_upload_bytes, stats.catch_up_active) =
+            (c.ms, c.frames, c.chunks, c.peak_upload_bytes, c.active);
+        stats
     }
 
     fn retain_mesh_jobs(&mut self, keep: impl Fn(&ChunkKey) -> bool) {
@@ -1971,6 +2533,15 @@ impl ChunkStreamer {
             && !crate::low_spec::active();
         let column_view = &mut self.column_view;
         column_view.clear();
+        let near_fine = near_fine_first();
+        let voxel_m = snapshot.cfg.voxel_meters();
+        if refresh {
+            let center = cache.center_chunk;
+            let count = cache.gpu_meshes.iter().filter(|(q, mesh)| {
+                mesh.lod > 0 && !mesh.lod_invariant && chunk_within_m(center, **q, voxel_m, NEAR_FINE_RADIUS_M)
+            }).count();
+            COARSE_WITHIN_64M.store(count, Ordering::Relaxed);
+        }
         let mut rank = |key: ChunkKey| {
             let coord = key.coord;
             let column = (coord.x, coord.z);
@@ -1991,13 +2562,22 @@ impl ChunkStreamer {
             } else {
                 (false, false)
             };
-            Self::source_pending_priority(cache, key, urgent, player_edit,
+            let mut priority = Self::source_pending_priority(cache, key, urgent, player_edit,
                 parked && key.lod > 0 && distance > protect_radius && !cache.near_stream_path(coord),
                 !snapshot.edits_ready(coord) && !cache.cpu_chunks.contains_key(&coord)
                     && (cache.dirty_meshes.contains(&coord)
                         || (!cache.gpu_meshes.get(&coord).is_some_and(|mesh| mesh.lod == key.lod || mesh.lod_invariant)
                             && cache.lod_meshes.get(key).is_none())),
-                out_of_view)
+                out_of_view);
+            // Opt-in: lane 0 stays the player-edit fast lane; near coarse chunks
+            // going fine take lane 1 and every other lane shifts down by one.
+            if near_fine && !player_edit {
+                let near_coarse = key.lod == 0
+                    && cache.gpu_meshes.get(&coord).is_some_and(|mesh| mesh.lod > 0 && !mesh.lod_invariant)
+                    && chunk_within_m(cache.center_chunk, coord, voxel_m, NEAR_FINE_RADIUS_M);
+                priority.0.lane = if near_coarse { 1 } else { priority.0.lane.saturating_add(1) };
+            }
+            priority
         };
         // Movement and urgent changes invalidate the ranking immediately.
         // Batch background cover/age changes so large rings don't reheap
@@ -2015,7 +2595,14 @@ impl ChunkStreamer {
             self.pending_unranked.clear();
             self.pending_ranked_at = Some(now);
         } else {
-            for key in self.pending_unranked.drain(..) {
+            let mut done = 0usize;
+            // AXIOM_STREAM_CAP=1: leftovers stay unranked for the next frame.
+            while let Some(key) = self.pending_unranked.pop() {
+                done += 1;
+                if done % 64 == 0 && frame_pace::stage_spent(now) {
+                    self.pending_unranked.push(key);
+                    break;
+                }
                 if !cache.visible_keys.contains(&key) {
                     self.pending_keys.remove(&key);
                     continue;
@@ -2030,7 +2617,7 @@ impl ChunkStreamer {
     fn source_admission_has_capacity(&self) -> bool {
         self.ready_chunks.len() < MAX_READY_CHUNKS
             && self.ready_meshes.len() < MAX_READY_MESHES
-            && self.meshing.len() < MAX_MESH_JOBS
+            && self.meshing.len() < mesh_job_cap()
     }
 
     /// A cached mesh already owns GPU memory. Bringing it back can cover a
@@ -2087,7 +2674,7 @@ impl ChunkStreamer {
         } else if queue_pressure >= 128 {
             8
         } else {
-            CHUNK_SCHEDULE_BUDGET
+            CHUNK_SCHEDULE_BUDGET * self.frame_pace.scale()
         }
     }
 
@@ -2176,6 +2763,10 @@ impl ChunkStreamer {
             .sort_by_cached_key(|mesh| (!self.player_edits.contains_key(&mesh.key.coord), Self::view_ready_priority(cache, view, mesh.key)));
     }
 
+    fn latest_mesh_edit(&self, coord: IVec3) -> Option<u64> {
+        self.dirty_revisions.get(&coord).max(self.water_revisions.get(&coord)).copied()
+    }
+
     fn view_ready_priority(cache: &ChunkCache, view: Option<&StreamingView>, key: ChunkKey)
         -> (u8, Option<(Instant, i32, i32)>, bool, (u8, u8, i32, i32, i32, i32))
     {
@@ -2203,9 +2794,11 @@ impl ChunkStreamer {
     }
 
     pub fn retain_visible<S: std::hash::BuildHasher>(&mut self, visible: &HashSet<ChunkKey, S>) {
-        let coords: HashSet<_> = visible.iter().map(|key| key.coord).collect();
+        let coords: FastSet<_> = visible.iter().map(|key| key.coord).collect();
         self.source_refresh.retain(|q|coords.contains(q)||self.pending_gpu_coords.contains_key(q));
         self.dirty_revisions
+            .retain(|coord, _| coords.contains(coord) || self.pending_gpu_coords.contains_key(coord));
+        self.water_revisions
             .retain(|coord, _| coords.contains(coord) || self.pending_gpu_coords.contains_key(coord));
         // Geometry detail changes do not invalidate source voxels or a reusable LOD.
         self.requested.retain(|key| coords.contains(&key.coord) || self.pending_gpu_coords.contains_key(&key.coord));
@@ -2234,6 +2827,7 @@ impl ChunkStreamer {
             dx.max(dz) <= hard_limit
         };
         self.source_refresh.retain(|q|in_range(q)||self.pending_gpu_coords.contains_key(q));
+        self.water_revisions.retain(|q, _| in_range(q) || self.pending_gpu_coords.contains_key(q));
         self.requested.retain(|key| in_range(&key.coord) || self.pending_gpu_coords.contains_key(&key.coord));
         self.generating.retain(|key| in_range(&key.coord));
         self.retain_mesh_jobs(|key| in_range(&key.coord));
@@ -2273,7 +2867,11 @@ impl ChunkStreamer {
 
     fn collect_finished_meshes(&mut self) {
         let mut collected = 0usize;
-        while collected < CHUNK_MESH_COLLECT_BUDGET && self.ready_meshes.len() < MAX_READY_MESHES {
+        let stage_start = Instant::now();
+        while collected < self.frame_pace.completion_cap().min(CHUNK_MESH_COLLECT_BUDGET * self.frame_pace.scale())
+            && self.ready_meshes.len() < MAX_READY_MESHES
+            && !(collected > 0 && frame_pace::stage_spent(stage_start))
+        {
             let Ok(cpu_mesh) = self.mesh_result_rx.try_recv() else {
                 break;
             };
@@ -2294,8 +2892,12 @@ impl ChunkStreamer {
                 continue;
             }
             self.meshing.remove(&cpu_mesh.key);
+            inspect_stats::stamp_meshed(&mut self.stage_stamps, cpu_mesh.key, stage_start);
+            inspect_stats::note_completed(cpu_mesh.job_id);
+            live_mesh_ms::note_accepted(cpu_mesh.job_id);
             self.ready_meshes.push_back(cpu_mesh);
         }
+        crate::gameplay_trace::note("stream_collect_meshes", stage_start.elapsed().as_secs_f64() * 1000.0);
     }
 
     fn dispatch_ready_chunks(&mut self, cache: &mut ChunkCache, current_revision: u64) -> usize {
@@ -2303,14 +2905,26 @@ impl ChunkStreamer {
             return 0;
         }
         let mut dispatched = self.dispatch_player_edits(cache);
-        if dispatched >= CHUNK_MESH_DISPATCH_BUDGET || self.meshing.len() >= MAX_MESH_JOBS {
+        let dispatch_budget = CHUNK_MESH_DISPATCH_BUDGET * self.frame_pace.scale();
+        if dispatched >= dispatch_budget || self.meshing.len() >= mesh_job_cap() {
             return dispatched;
         }
+        let reprioritize_start = Instant::now();
         self.reprioritize_ready_chunks(cache);
+        crate::gameplay_trace::note("stream_reprioritize", reprioritize_start.elapsed().as_secs_f64() * 1000.0);
 
         // Discarded jobs and cache hits also consume frame time.
-        for _ in dispatched..CHUNK_MESH_DISPATCH_BUDGET {
-            if self.meshing.len() >= MAX_MESH_JOBS {
+        // A held transition goes to the tail. Visit each initial job at most
+        // once, even when it is the only job waiting on a small-memory device.
+        let scan_budget = self.ready_chunks.len().min(dispatch_budget - dispatched);
+        let dispatch_started = Instant::now();
+        for visited in 0..scan_budget {
+            if self.meshing.len() >= mesh_job_cap() {
+                break;
+            }
+            // Visit at least one job per frame, as the collector does, so an
+            // exhausted shared deadline slows dispatch instead of stopping it.
+            if visited > 0 && frame_pace::stage_spent(dispatch_started) {
                 break;
             }
             let Some(mut job) = self.ready_chunks.pop_front() else {
@@ -2342,6 +2956,11 @@ impl ChunkStreamer {
                 continue;
             }
 
+            if cache.lod_meshes.get(desired).is_some() && cache.lod_change_waits(desired) {
+                self.ready_chunks.push_back(job);
+                continue;
+            }
+
             if self.meshing.contains_key(&job.key) {
                 continue;
             }
@@ -2367,12 +2986,14 @@ impl ChunkStreamer {
             }) {
                 Ok(()) => {
                     self.meshing.insert(job.key, (job_id, cancelled));
-                    job.source.water_motion.seal();
+                    job.source.meta_without_blocks().water_motion.seal();
                     self.player_edit_dispatched(job.key.coord,job.revision);
                     dispatched += 1;
+                    inspect_stats::note_sent(job_id, MAX_MESH_JOBS * 2);
                     crate::egui_ui::map::note_chunk(job.key.coord);
                 }
                 Err(mpsc::TrySendError::Full(_)) => {
+                    inspect_stats::note_lane_full();
                     self.ready_chunks.push_front(job);
                     break;
                 }
@@ -2397,6 +3018,9 @@ impl ChunkStreamer {
                     self.worker_retry_after = Instant::now() + Duration::from_secs(1);
                     match spawn_mesh_workers(1, &self.mesh_budget) {
                         Ok((tx, urgent, rx)) => {
+                            if let Some(pool) = tx.pool() {
+                                self.terrain_generator.replace_pool(pool);
+                            }
                             self.urgent_job_tx = urgent;
                             self.mesh_job_tx = tx;
                             self.mesh_result_rx = rx;
@@ -2408,6 +3032,7 @@ impl ChunkStreamer {
                 }
             }
         }
+        crate::gameplay_trace::note("stream_dispatch_loop", dispatch_started.elapsed().as_secs_f64() * 1000.0);
         dispatched
     }
 
@@ -2422,17 +3047,27 @@ impl ChunkStreamer {
         if dirty_coords.is_empty() {
             return;
         }
+        struct DirtyTimer(Instant);
+        impl Drop for DirtyTimer {
+            fn drop(&mut self) {
+                crate::gameplay_trace::note("stream_rebuild_dirty", self.0.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        let _dirty_timer = DirtyTimer(Instant::now());
 
         // Index changed cells by the source halo they intersect. Remote activity
         // no longer makes each visible dirty chunk scan the entire edit batch.
-        let mut halo_edits: HashMap<IVec3, Vec<IVec3>> = HashMap::new();
+        let mut halo_edits: crate::fast_hash::FastMap<IVec3, Vec<IVec3>> = Default::default();
         for &p in dirty_blocks {
             let lo = crate::world::chunk_coord_from_world_block(p - IVec3::ONE);
             let hi = crate::world::chunk_coord_from_world_block(p + IVec3::ONE);
             for y in lo.y..=hi.y {
                 for z in lo.z..=hi.z {
                     for x in lo.x..=hi.x {
-                        halo_edits.entry(IVec3::new(x, y, z)).or_default().push(p);
+                        let coord = IVec3::new(x, y, z);
+                        if cache.cpu_chunks.contains_key(&coord) {
+                            halo_edits.entry(coord).or_default().push(p);
+                        }
                     }
                 }
             }
@@ -2447,7 +3082,27 @@ impl ChunkStreamer {
                 || (self.needs_player_restart(coord) && !self.pending_gpu_coords.contains_key(coord)))
             .collect();
         for &coord in dirty_coords {
-            self.dirty_revisions.insert(coord, revision);
+            use crate::world::BlockId::{Air, Water};
+            // Check the old source as well as the snapshot: destroying a
+            // solid into a wet cell is still a terrain edit, including in halos.
+            let only_water = !*crate::AB_OLD && snapshot.edits_ready(coord)
+                && !self.needs_player_restart(&coord)
+                && cache.cpu_chunks.get(&coord).zip(halo_edits.get(&coord)).is_some_and(|(source, edits)| {
+                    let mut wet = false;
+                    let all_liquid = edits.iter().all(|&p| {
+                        let before = source.get_world(p);
+                        let after = snapshot.get(p);
+                        wet |= before == Water || after == Water;
+                        matches!(before, Air | Water) && matches!(after, Air | Water)
+                    });
+                    all_liquid && wet
+                });
+            if only_water {
+                self.water_revisions.insert(coord, revision);
+            } else {
+                self.dirty_revisions.insert(coord, revision);
+                self.water_revisions.remove(&coord);
+            }
         }
         if !restart.is_empty() {
             self.cancel_coords(&restart);
@@ -2557,25 +3212,86 @@ impl ChunkStreamer {
         revision: u64,
         cache: &mut ChunkCache,
     ) {
+        // Surface frames own the shared stream deadline too. Without this the
+        // clock stays at the last `stream_space` frame after leaving orbit, and
+        // every capped stage reads as already spent for the rest of the session.
+        frame_pace::begin_stream_frame();
+        let mut lap = Instant::now();
         self.invalidate_changed_sources(snapshot,cache);
+        stage_lap(&mut lap, "enq.invalidate");
         cache.sync_residency_budget();
         crate::gameplay_trace::frame_stage("upload-residency-done");
+        stage_lap(&mut lap, "enq.residency");
         let water_dirty = std::mem::take(&mut cache.edit_proxies.water_dirty);
         if !water_dirty.is_empty() {
             self.rebuild_dirty(snapshot, cache, &HashSet::new(), &water_dirty, revision);
         }
-        let urgent: HashSet<_> = cache.dirty_meshes.iter().chain(cache.edit_proxies.coords.iter()).copied().collect();
+        // Chunks meshed bare by `--terrain-detail-range-m` remesh once the
+        // viewer comes within range. Nothing is recorded while the cap is off.
+        let detail_due: HashSet<IVec3> = crate::mesh::take_detail_range_due().into_iter()
+            .filter(|q| cache.gpu_meshes.get(q).is_some_and(|m| m.lod <= 1))
+            .collect();
+        // Chunks thinned or bared by `--ground-detail-distance-lod` remesh once
+        // the viewer comes closer. Nothing is recorded while the flag is off.
+        let lod_due: HashSet<IVec3> = crate::mesh::take_distance_lod_due().into_iter()
+            .filter(|q| !detail_due.contains(q) && cache.gpu_meshes.get(q).is_some_and(|m| m.lod <= 1))
+            .collect();
+        if !lod_due.is_empty() {
+            self.rebuild_dirty(snapshot, cache, &HashSet::new(), &lod_due, revision);
+        }
+        if !detail_due.is_empty() {
+            crate::mesh::note_detail_range_refills(detail_due.len());
+            self.rebuild_dirty(snapshot, cache, &HashSet::new(), &detail_due, revision);
+        }
+        // Chunks meshed without leaf sprays by `--far-foliage-detail-cap-m`
+        // remesh with full foliage once the viewer comes within range.
+        let foliage_due: HashSet<IVec3> = crate::mesh::take_far_foliage_due().into_iter()
+            .filter(|q| cache.gpu_meshes.contains_key(q))
+            .collect();
+        if !foliage_due.is_empty() {
+            crate::mesh::note_far_foliage_refills(foliage_due.len());
+            self.rebuild_dirty(snapshot, cache, &HashSet::new(), &foliage_due, revision);
+        }
+        // Sculpted crowns the viewer has left behind remesh flat
+        // (`--thin-far-crown-surface` only; nothing is recorded while off).
+        let crown_shed: HashSet<IVec3> = crate::mesh::take_far_crown_shed().into_iter()
+            .filter(|q| !foliage_due.contains(q) && cache.gpu_meshes.contains_key(q))
+            .collect();
+        if !crown_shed.is_empty() {
+            crate::mesh::note_far_crown_sheds(crown_shed.len());
+            self.rebuild_dirty(snapshot, cache, &HashSet::new(), &crown_shed, revision);
+        }
+        // Detailed chunks the viewer has left behind remesh bare (cap on only).
+        let detail_shed: HashSet<IVec3> = crate::mesh::take_detail_range_shed().into_iter()
+            .filter(|q| cache.gpu_meshes.get(q).is_some_and(|m| m.lod <= 1))
+            .collect();
+        if !detail_shed.is_empty() {
+            crate::mesh::note_detail_range_sheds(detail_shed.len());
+            self.rebuild_dirty(snapshot, cache, &HashSet::new(), &detail_shed, revision);
+        }
+        // Detailed chunks the viewer has left behind remesh thinner or bare
+        // under `--ground-detail-distance-lod` (flag on only).
+        let lod_shed: HashSet<IVec3> = crate::mesh::take_distance_lod_shed().into_iter()
+            .filter(|q| !detail_shed.contains(q) && cache.gpu_meshes.get(q).is_some_and(|m| m.lod <= 1))
+            .collect();
+        if !lod_shed.is_empty() {
+            crate::mesh::note_distance_lod_sheds(lod_shed.len());
+            self.rebuild_dirty(snapshot, cache, &HashSet::new(), &lod_shed, revision);
+        }
+        let urgent: FastSet<_> = cache.dirty_meshes.iter().chain(cache.edit_proxies.coords.iter()).copied().collect();
         if urgent != self.urgent_coords {
             self.urgent_coords = urgent;
             self.rebuild_pending_schedule(cache.center_chunk);
         }
         self.collect_finished_meshes();
+        stage_lap(&mut lap, "enq.urgent");
         let mut terrain_to_schedule = Vec::new();
         let mut terrain_generated = 0usize;
 
         let integration_started = Instant::now();
-        for _ in 0..CHUNK_GENERATION_COLLECT_BUDGET {
-            if integration_started.elapsed() >= CHUNK_GENERATION_INTEGRATE_TIME
+        let pace = self.frame_pace.scale();
+        for _ in 0..CHUNK_GENERATION_COLLECT_BUDGET * pace {
+            if integration_started.elapsed() >= CHUNK_GENERATION_INTEGRATE_TIME * pace as u32
                 || self.ready_chunks.len() >= MAX_READY_CHUNKS
             {
                 break;
@@ -2593,6 +3309,7 @@ impl ChunkStreamer {
                 continue;
             }
             self.generating.remove(&key);
+            inspect_stats::stamp_generated(&mut self.stage_stamps, key, integration_started);
             // Drop abandoned results without overlaying edits or requeuing them.
             let interested = cache.source_interested(&key.coord);
             let Some(chunk_data) = chunk_data else {
@@ -2630,6 +3347,7 @@ impl ChunkStreamer {
                 if ordinary && matches!(block, crate::world::BlockId::Air | crate::world::BlockId::Water) {
                     cache.seeded_sources.insert(key.coord);
                 }
+                inspect_stats::stamp_meshed(&mut self.stage_stamps, key, integration_started);
                 self.ready_meshes.push_back(CpuChunkMesh {
                     observation_source: Default::default(),
                     failed: false,
@@ -2642,7 +3360,7 @@ impl ChunkStreamer {
                     mesh: ChunkMesh::empty(),
                     shadow_casters: shadow_casters::Prepared::default(),
                             boundary_profile: collar::Prepared::Empty,
-                    connectivity: Some(crate::mesh::ChunkConnectivity::uniform(block)),
+                    connectivity: Some(Arc::new(crate::mesh::ChunkVisibility::uniform(block))),
                     _lease: None,
                 });
                 terrain_generated += 1;
@@ -2662,12 +3380,57 @@ impl ChunkStreamer {
             terrain_generated += 1;
         }
 
+        stage_lap(&mut lap, "enq.collect");
         crate::egui_ui::map::absorb(
             &snapshot.regions.root,
             snapshot.cfg.voxel_scale.meters(),
-            |c| cache.cpu_chunks.get(&c).map(|s| &***s),
+            |c| cache.cpu_chunks.get(&c).map(|s| &**s),
             engine_core::Budget::wall(Duration::from_micros(600)),
         );
+        stage_lap(&mut lap, "enq.map");
+
+        let settle_key = SettleKey {
+            center: cache.center_chunk,
+            revision,
+            visible: cache.visible.len(),
+            visible_keys: cache.visible_keys.len(),
+            gpu_meshes: cache.gpu_meshes.len(),
+            cpu_chunks: cache.cpu_chunks.len(),
+            seeded: cache.seeded_sources.len(),
+            pending: self.pending_keys.len(),
+            requested: self.requested.len(),
+            generating: self.generating.len(),
+            meshing: self.meshing.len(),
+            ready_chunks: self.ready_chunks.len(),
+            ready_meshes: self.ready_meshes.len(),
+            dirty: cache.dirty_meshes.len(),
+            edit_proxies: cache.edit_proxies.coords.len(),
+        };
+        if self.settle_key.as_ref() == Some(&settle_key) {
+            self.settled_frames = self.settled_frames.wrapping_add(1);
+        } else {
+            self.settled_frames = 0;
+            self.settle_key = Some(settle_key);
+        }
+        if crate::world::systems::Systems::active().enabled("stream_settle_skip")
+            && self.settled_frames % 60 != 0
+            && !cache.publication_dirty
+            && !cache.visible.is_empty()
+            && self.repair_idle_lap >= cache.visible.len()
+            && self.seed_idle_lap >= cache.visible.len()
+        {
+            self.last_stats.terrain_generated += terrain_generated;
+            self.last_stats.discover_scanned = self.terrain_generator.discover_scanned;
+            self.last_stats.discover_skipped = self.terrain_generator.discover_skipped;
+            self.last_stats.requested = self.requested.len();
+            self.last_stats.generating = self.generating.len();
+            self.last_stats.meshing = self.meshing.len();
+            self.last_stats.ready_chunks = self.ready_chunks.len();
+            self.last_stats.ready_meshes = self.ready_meshes.len();
+            self.last_stats.pending_schedule = self.pending_keys.len();
+            self.last_stats.parked_offscreen = self.parked_sources;
+            return;
+        }
 
         // Drain the pending queue rather than scanning all visible chunks each frame.
         // pending_schedule is populated by push_pending() when expand_visible() adds
@@ -2683,11 +3446,20 @@ impl ChunkStreamer {
         if self.source_admission_has_capacity() && !self.pending_keys.is_empty() {
             self.reprioritize_pending_sources(cache, gpu, snapshot);
         }
+        stage_lap(&mut lap, "enq.reprioritize");
         let scan_limit = self.pending_schedule.len().min(schedule_budget * 4);
         let mut scanned = 0usize;
         let mut request_budget = residency::RequestBudget::default();
+        let schedule_started = Instant::now();
+        let mut urgent_blocked = 0usize;
+        // --stream-far-cap (off by default): far admissions yield under rising backpressure.
+        let mut far_room = self.terrain_generator.far_cap_room(cache.center_chunk);
         while scheduled < schedule_budget && scanned < scan_limit {
             if !self.source_admission_has_capacity() {
+                break;
+            }
+            // AXIOM_STREAM_CAP=1: spread admission over frames after 3 ms.
+            if scanned % 16 == 15 && frame_pace::stage_spent(schedule_started) {
                 break;
             }
             if self.pending_schedule.peek().is_some_and(|priority| {
@@ -2727,6 +3499,10 @@ impl ChunkStreamer {
                 self.last_stats.lod_cache_hits += 1;
                 continue;
             }
+            if cache.lod_meshes.get(key).is_some() && cache.lod_change_waits(key) {
+                deferred_sources.push(key);
+                continue;
+            }
             // A running job owns the coordinate until completion, but a
             // cached mesh above can still cover it while that job is pending.
             if self.requested_coords.contains(&key.coord) {
@@ -2735,6 +3511,7 @@ impl ChunkStreamer {
             if let Some(source) = cache.cpu_chunks.get(&key.coord).cloned() {
                 self.requested.insert(key);
                 self.requested_coords.insert(key.coord);
+                inspect_stats::stamp_request(&mut self.stage_stamps, key, schedule_started, true);
                 self.ready_chunks.push_back(ChunkJob {
                     key,
                     revision,
@@ -2749,12 +3526,27 @@ impl ChunkStreamer {
             {
                 // A busy generator or an unloaded save region should not stop
                 // later keys that can reuse CPU voxels or an existing GPU LOD.
+                if terrain::cancel_stale_enabled()
+                    && snapshot.edits_ready(key.coord)
+                    && terrain::is_urgent(key.coord, cache.center_chunk)
+                {
+                    urgent_blocked += 1;
+                }
                 deferred_sources.push(key);
                 continue;
+            }
+            if let Some(room) = far_room.as_mut().filter(|_| !terrain::is_urgent(key.coord, cache.center_chunk)) {
+                if *room == 0 {
+                    terrain::note_far_throttled();
+                    deferred_sources.push(key);
+                    continue;
+                }
+                *room -= 1;
             }
             self.requested.insert(key);
             self.requested_coords.insert(key.coord);
             self.generating.insert(key);
+            inspect_stats::stamp_request(&mut self.stage_stamps, key, schedule_started, false);
             self.player_edit_dispatched(key.coord,revision);
             terrain_to_schedule.push(key);
             scheduled += 1;
@@ -2762,6 +3554,10 @@ impl ChunkStreamer {
 
         for key in deferred_sources {
             self.push_pending_key(key);
+        }
+        // --terrain-cancel-stale: far queued jobs yield to near chunks.
+        if urgent_blocked > 0 {
+            self.terrain_generator.cancel_stale_far(cache.center_chunk, urgent_blocked);
         }
 
         // Repair missed requests fairly with a rotating, bounded scan. Repair
@@ -2771,6 +3567,7 @@ impl ChunkStreamer {
                 self.repair_cursor %= cache.visible.len();
                 let key = cache.visible[self.repair_cursor];
                 self.repair_cursor += 1;
+                self.repair_idle_lap += 1;
                 if self.pending_keys.contains(&key) || self.requested_coords.contains(&key.coord) {
                     continue;
                 }
@@ -2781,19 +3578,22 @@ impl ChunkStreamer {
                     && cache.budget_allows_request(key, &mut request_budget)
                 {
                     self.push_pending_key(key);
+                    self.repair_idle_lap = 0;
                 }
             }
         }
+        stage_lap(&mut lap, "enq.schedule");
         let terrain_scheduled = terrain_to_schedule.len();
         self.terrain_generator
             .schedule_many(gpu, terrain_to_schedule.into_iter().map(|key| {
                 // Near voxels seed simulation before play. Coarse terrain can
                 // publish first and use the bounded seed promotion below.
                 (key, key.lod == 0 && cache.ordinary_source_interested(key.coord))
-            }), snapshot.cfg);
+            }), snapshot.cfg, cache.center_chunk);
         // A cached voxel source admitted above can start meshing this frame.
         // Sort it with completed generation results under the same dispatch budget.
         let mesh_dispatched = self.dispatch_ready_chunks(cache, revision);
+        stage_lap(&mut lap, "enq.dispatch");
         // A render-only source may already have its final GPU mesh when it
         // enters ordinary interest. Discover on workers once, without forcing
         // a remesh or merging proxy-generated activity into the simulation.
@@ -2802,23 +3602,44 @@ impl ChunkStreamer {
         // when the first thousands of sources have already seeded simulation.
         let seed_slots = self.terrain_generator.available_slots().min(4);
         let mut promoted = 0;
+        // Discover gate on: chunks deferred while far catch up nearest-first
+        // once inside the radius, before the slow rotation (off: empty list).
+        for coord in self.terrain_generator.deferred_in_range(cache.center_chunk, seed_slots) {
+            if promoted >= seed_slots { break; }
+            let Some(lod) = cache.gpu_meshes.get(&coord).map(|mesh| mesh.lod) else { continue };
+            if cache.seeded_sources.contains(&coord)
+                || self.requested_coords.contains(&coord)
+                || !cache.ordinary_source_interested(coord)
+                || self.terrain_generator.seed_pending(coord)
+            { continue; }
+            self.terrain_generator.schedule_seed(ChunkKey { coord, lod }, snapshot.cfg, cache.cpu_chunks.get(&coord).cloned());
+            self.seed_idle_lap = 0;
+            promoted += 1;
+        }
         for _ in 0..cache.visible.len().min(64) {
             if promoted >= seed_slots { break; }
             self.seed_cursor %= cache.visible.len();
             let key = cache.visible[self.seed_cursor];
             self.seed_cursor += 1;
+            self.seed_idle_lap += 1;
             if cache.seeded_sources.contains(&key.coord)
                 || !cache.gpu_meshes.contains_key(&key.coord)
                 || self.requested_coords.contains(&key.coord)
                 || !cache.ordinary_source_interested(key.coord)
                 || self.terrain_generator.seed_pending(key.coord)
+                || !terrain::within_discover_radius(key.coord, cache.center_chunk)
             { continue; }
             self.terrain_generator.schedule_seed(key, snapshot.cfg, cache.cpu_chunks.get(&key.coord).cloned());
+            self.seed_idle_lap = 0;
             promoted += 1;
         }
+        stage_lap(&mut lap, "enq.seed");
         cache.refresh_published_columns();
+        stage_lap(&mut lap, "enq.published");
         self.last_stats.terrain_generated += terrain_generated;
         self.last_stats.terrain_scheduled += terrain_scheduled;
+        self.last_stats.discover_scanned = self.terrain_generator.discover_scanned;
+        self.last_stats.discover_skipped = self.terrain_generator.discover_skipped;
         self.last_stats.mesh_dispatched += mesh_dispatched;
         self.last_stats.requested = self.requested.len();
         self.last_stats.generating = self.generating.len();
@@ -2827,6 +3648,11 @@ impl ChunkStreamer {
         self.last_stats.ready_meshes = self.ready_meshes.len();
         self.last_stats.pending_schedule = self.pending_keys.len();
         self.last_stats.parked_offscreen = self.parked_sources;
+    }
+
+    /// Upload time per frame, longer on slow frames (see `frame_pace`).
+    fn upload_time_budget(&self) -> Duration {
+        UPLOAD_TIME_BUDGET * self.frame_pace.scale() as u32
     }
 
     pub fn upload_error(&self) -> Option<&str> {
@@ -2840,8 +3666,16 @@ impl ChunkStreamer {
         current_revision: u64,
         max_uploads: usize,
     ) {
+        let mut lap = Instant::now();
         self.invalidate_changed_sources(snapshot,cache);
+        stage_lap(&mut lap, "up.invalidate");
         cache.sync_residency_budget();
+        stage_lap(&mut lap, "up.residency");
+        self.frame_pace.tick();
+        let pace = self.frame_pace.scale();
+        let max_uploads = max_uploads * pace;
+        let upload_time = self.upload_time_budget();
+        let max_in_flight = 16 * pace;
         // A previous redraw may have returned before submitting a frame.
         gpu.flush_chunk_uploads();
         let started=Instant::now();
@@ -2859,8 +3693,11 @@ impl ChunkStreamer {
             }
         }
         let (published,vertices,indices)=self.publish_pending_uploads(&gpu.device_lost,cache,max_uploads,started,poll_error);
+        stage_lap(&mut lap, "up.publish");
         crate::gameplay_trace::frame_stage("upload-poll-done");
         self.last_stats.meshes_uploaded+=published;
+        if published>0 {crate::render::indirect::note_chunks_dirty();}
+        view_missing::note_view_fill_uploads(published as u64);
         self.last_stats.uploaded_vertices+=vertices;
         self.last_stats.uploaded_indices+=indices;
         if !gpu.device_usable() {self.upload_error=Some("GPU device loss reported".into());return;}
@@ -2869,19 +3706,32 @@ impl ChunkStreamer {
         cache.arena.begin_frame();
         crate::gameplay_trace::frame_stage("upload-retirement-done");
         let mut staged=0usize;let mut staged_vertices=0usize;let mut staged_indices=0usize;
+        // Inspect-only: bytes and buffer writes staged this drain, and whether a budget stopped it.
+        let mut staged_bytes=0usize;let mut staged_writes=0usize;let mut upload_capped=false;
+        let mut staged_near_bytes=0usize;
+        // Inspect-only stop cause: 0 none, 1 time/in-flight gate, 2 count/geometry budget, 3 staging credit.
+        let mut cap_cause=0u8;
+        let byte_budget = frame_pace::upload_budget_bytes().saturating_mul(pace);
+        let mut budget_deferred = 0usize;
         let mut transfer_credits = Vec::new();
+        let mut batch_scopes = gpu_upload::BatchScopes::default();
         self.collect_finished_meshes();
-        if self.pending_uploads.len() < 16 && Instant::now() >= self.upload_retry_after
-            && (published == 0 || started.elapsed() < UPLOAD_TIME_BUDGET)
+        if self.pending_uploads.len() < max_in_flight && Instant::now() >= self.upload_retry_after
+            && (published == 0 || started.elapsed() < upload_time)
+            && !frame_pace::stage_spent(started)
         {
             self.reprioritize_ready_meshes(cache);
         }
+        stage_lap(&mut lap, "up.ready");
         crate::gameplay_trace::frame_stage("upload-ready-done");
-        for attempt in 0..CHUNK_UPLOAD_SCAN_BUDGET {
+        for attempt in 0..CHUNK_UPLOAD_SCAN_BUDGET * pace {
             if !gpu.device_usable() || Instant::now() < self.upload_retry_after
-                || self.pending_uploads.len() >= 16
-                || ((attempt > 0 || published > 0) && started.elapsed() >= UPLOAD_TIME_BUDGET)
+                || self.pending_uploads.len() >= max_in_flight
+                || ((attempt > 0 || published > 0) && started.elapsed() >= upload_time)
+                || (attempt > 0 && frame_pace::stage_spent(started))
             {
+                upload_capped = !self.ready_meshes.is_empty();
+                if upload_capped { cap_cause = 1; }
                 break;
             }
             // An in-flight upload owns its coordinate, but must not stall
@@ -2889,7 +3739,7 @@ impl ChunkStreamer {
             let Some(index) = self.ready_meshes.iter().position(|mesh|
                 !self.pending_gpu_coords.contains_key(&mesh.key.coord)
             ) else { break; };
-            let cpu_mesh = self.ready_meshes.remove(index).expect("ready mesh index");
+            let Some(mut cpu_mesh) = self.ready_meshes.remove(index) else { break; };
             let key=cpu_mesh.key;
             let mesh_vertices=cpu_mesh.mesh.vertices.len();let mesh_indices=cpu_mesh.mesh.indices.len();
             let has_geometry = mesh_vertices != 0 || mesh_indices != 0;
@@ -2900,15 +3750,20 @@ impl ChunkStreamer {
             let desired_lod=cache.desired_lod(key.coord);
             if older_than_display(cache,key.coord,cpu_mesh.revision) {
                 self.retire_upload_request(key);
-                if edited_mesh_is_stale(self.dirty_revisions.get(&key.coord).copied(),cpu_mesh.revision) {
+                if edited_mesh_is_stale(self.latest_mesh_edit(key.coord),cpu_mesh.revision) {
                     cache.dirty_meshes.insert(key.coord);
                     self.push_pending_key(ChunkKey{coord:key.coord,lod:desired_lod});
                 }
                 continue;
             }
-            if edited_mesh_is_stale(self.dirty_revisions.get(&key.coord).copied(),cpu_mesh.revision) {
+            if edited_mesh_is_stale(self.dirty_revisions.get(&key.coord).copied(), cpu_mesh.revision) {
+                self.retire_upload_request(key);
+                if self.source_refresh.remove(&key.coord) { cache.cpu_chunks.remove(&key.coord); }
                 cache.dirty_meshes.insert(key.coord);
-                self.push_pending_key(ChunkKey{coord:key.coord,lod:desired_lod});
+                if !self.requeue_player_edit(cache, key.coord) {
+                    self.push_pending_key(ChunkKey { coord: key.coord, lod: desired_lod });
+                }
+                continue;
             }
             if desired_lod!=key.lod && cache.gpu_meshes.get(&key.coord)
                 .is_some_and(|m|m.lod==desired_lod&&!cache.dirty_meshes.contains(&key.coord)) {
@@ -2928,11 +3783,27 @@ impl ChunkStreamer {
             }
             // Obsolete and oversized results must be retired even when a
             // valid mesh of the same size would exhaust this frame's budget.
-            let exceeds_geometry = vertices + staged_vertices + mesh_vertices > CHUNK_UPLOAD_VERTEX_BUDGET
-                || indices + staged_indices + mesh_indices > CHUNK_UPLOAD_INDEX_BUDGET;
+            let exceeds_geometry = vertices + staged_vertices + mesh_vertices > CHUNK_UPLOAD_VERTEX_BUDGET * pace
+                || indices + staged_indices + mesh_indices > CHUNK_UPLOAD_INDEX_BUDGET * pace;
             let geometry_started = staged != 0 || vertices != 0 || indices != 0;
             if has_geometry && (staged >= max_uploads || (geometry_started && exceeds_geometry)) {
                 self.ready_meshes.insert(index, cpu_mesh);
+                upload_capped = true;
+                cap_cause = 2;
+                break;
+            }
+            // Opt-in byte budget (--upload-budget-kb=N): the queue is already nearest/edit
+            // first; player edits, the first mesh and chunks within 64 m always pass,
+            // the outer rings carry over.
+            if has_geometry && frame_pace::budget_over(byte_budget, staged, staged_bytes, bytes)
+                && !self.player_edits.contains_key(&key.coord)
+                && !frame_pace::note_near_exempt(cache.cpu_chunks.get(&key.coord).is_some_and(|chunk|
+                    chunk_within_m(cache.center_chunk, key.coord, chunk.voxel_meters(), NEAR_FINE_RADIUS_M)))
+                && !frame_pace::aged_pass() {
+                self.ready_meshes.insert(index, cpu_mesh);
+                upload_capped = true;
+                cap_cause = 2;
+                budget_deferred = self.ready_meshes.len();
                 break;
             }
             let Some(reservation)=cache.reserve_pending_gpu(key,bytes) else {
@@ -2947,6 +3818,7 @@ impl ChunkStreamer {
                     observation_source: Default::default(),
                     alloc: None,
                     index_count: 0,
+                    faces: Default::default(),
                     sways: false,
                     source_revision: 0,
                     lod: key.lod,
@@ -2954,6 +3826,7 @@ impl ChunkStreamer {
                     outgoing_lod: None,
                     bytes: 0,
                     connectivity: None,
+                    y_range: None,
                 };
                 self.begin_pending_upload(cpu_mesh, Ok(empty), None, reservation, cache.gpu_world_epoch);
                 continue;
@@ -2961,27 +3834,52 @@ impl ChunkStreamer {
             let Some(transfer_credit) = gpu.upload_staging.reserve(bytes) else {
                 drop(reservation);
                 self.ready_meshes.insert(index, cpu_mesh);
+                upload_capped = true;
+                cap_cause = 3;
                 break;
             };
+            // Development switch, off by default; the pulled mesh is never larger.
+            crate::mesh::packed_quad::expand_for_upload(&mut cpu_mesh.mesh);
             // A full arena is a budget reject like the reservation above, not an upload error.
             let Ok(alloc)=cache.arena.alloc_mesh(&gpu.device,&cpu_mesh.mesh) else {
                 drop(reservation);self.retire_upload_request(key);continue;
             };
             crate::gameplay_trace::frame_stage("upload-allocation-done");
-            let(attempt,check)=gpu_upload::start(&gpu.device,&gpu.queue,&cpu_mesh.mesh,key,
-                cpu_mesh.lod_invariant,&cache.arena,alloc);
+            let(attempt,check)=if gpu_upload::batch_scopes_enabled() {
+                gpu_upload::start_in_batch(&mut batch_scopes,&gpu.device,&gpu.queue,&cpu_mesh.mesh,key,
+                    cpu_mesh.lod_invariant,&cache.arena,alloc)
+            } else {
+                gpu_upload::start(&gpu.device,&gpu.queue,&cpu_mesh.mesh,key,
+                    cpu_mesh.lod_invariant,&cache.arena,alloc)
+            };
             crate::gameplay_trace::frame_stage("upload-copy-done");
             // Even a failed second write can leave the first queued. Keep the
             // full conservative reservation until this batch completes.
             transfer_credits.push(transfer_credit);
             self.begin_pending_upload(cpu_mesh,attempt,check,reservation,cache.gpu_world_epoch);
             staged+=1;staged_vertices+=mesh_vertices;staged_indices+=mesh_indices;
+            staged_bytes+=bytes;staged_writes+=usize::from(mesh_vertices!=0)+usize::from(mesh_indices!=0);
+            // Inspect-only near/outer split of the staged bytes (64 m ring).
+            if cache.cpu_chunks.get(&key.coord).is_some_and(|chunk|
+                chunk_within_m(cache.center_chunk, key.coord, chunk.voxel_meters(), NEAR_FINE_RADIUS_M)) {
+                staged_near_bytes+=bytes;
+            }
         }
+        frame_pace::note_upload_split(staged_near_bytes, staged_bytes);
+        batch_scopes.finish();
+        inspect_stats::note_upload_frame(staged_bytes,staged_writes,upload_capped,self.ready_meshes.len());
+        inspect_stats::note_upload_cap_cause(cap_cause);
+        frame_pace::note_upload_budget(staged_bytes, budget_deferred);
+        self.last_stats.deferred_mesh_uploads = budget_deferred;
+        self.last_stats.mesh_upload_ms = started.elapsed().as_secs_f32() * 1000.0;
+        frame_pace::note_upload_drain(self.last_stats.mesh_upload_ms, budget_deferred);
         crate::gameplay_trace::frame_stage("upload-submit");
         if !transfer_credits.is_empty() {
-            *gpu.chunk_upload_credits.lock().unwrap() = transfer_credits;
+            *gpu.chunk_upload_credits.lock().unwrap_or_else(|e| e.into_inner()) = transfer_credits;
         }
+        stage_lap(&mut lap, "up.stage");
         crate::gameplay_trace::frame_stage("upload-submit-done");
+        self.repack_quiet_sources(cache);
         self.last_stats.upload_staging_bytes = gpu.upload_staging.bytes();
         self.last_stats.upload_staging_jobs = gpu.upload_staging.jobs();
         self.last_stats.cpu_resident_bytes =
@@ -2996,6 +3894,10 @@ impl ChunkStreamer {
             self.last_stats.gpu_resident_bytes,
             cache.budget_deferred.len(),
         );
+        if gpu_budget::mesh_snapshot_wanted() {
+            gpu_budget::store_mesh_snapshot(cache.gpu_meshes.values().map(|m| (m.lod, m.bytes)).collect());
+            gpu_budget::store_source_snapshot(cache.cpu_chunks.values().map(|c| (c.is_packed(), c.allocation_bytes())).collect());
+        }
         self.last_stats.lod_cache_bytes = cache.lod_meshes.bytes();
         self.last_stats.terrain_buffer_bytes = self.terrain_generator.buffer_bytes();
         self.last_stats.queued_mesh_bytes = self.mesh_budget.used();
@@ -3006,6 +3908,20 @@ impl ChunkStreamer {
         self.last_stats.ready_meshes = self.ready_meshes.len();
         self.last_stats.pending_schedule = self.pending_keys.len();
         self.last_stats.parked_offscreen = self.parked_sources;
+        catch_up::note_frame(
+            self.requested.len() + self.generating.len() + self.meshing.len() + self.pending_keys.len(),
+            staged,
+            staged_bytes,
+            render_distance_settings().view_distance_chunks,
+        );
+        inspect_stats::update_frame(
+            self.mesh_budget.used(),
+            cache.lod_meshes.bytes(),
+            cache.lod_meshes.fading_bytes(),
+            self.meshing.len() + self.ready_chunks.len() + self.ready_meshes.len(),
+        );
+        inspect_stats::update_arena(cache.arena.fill_stats());
+        inspect_stats::serve_band_request(cache);
     }
 
     pub fn expansion_pressure(&self) -> usize {
@@ -3079,6 +3995,21 @@ fn apply_snapshot_edits_cubic(chunk_data: &mut GeneratedChunk, snapshot: &WorldS
             }
         }
     }
+    // The block copy above bypasses `set_world`, so the generated column roofs
+    // still describe procedural terrain: a saved plank roof read as open sky
+    // and lit interiors by moon/sun. Rebuild roofs that lie inside this padded
+    // column from its blocks; a roof above the chunk keeps the generated value.
+    if has_edits && !chunk_data.sky_ceiling.is_empty() {
+        let top = max.y;
+        for z in 0..PADDED_CHUNK_SIZE {
+            for x in 0..PADDED_CHUNK_SIZE {
+                let i = (z * PADDED_CHUNK_SIZE + x) as usize;
+                if chunk_data.sky_ceiling[i] < top {
+                    chunk_data.sky_ceiling[i] = chunk_data.local_roof(x, z);
+                }
+            }
+        }
+    }
     let edited_cell = |p: IVec3| {
         has_edits && snapshot.chunks.contains_key(&crate::world::chunk_coord_from_world_block(p))
     };
@@ -3131,4 +4062,10 @@ mod caster_log_tests {
         let recent = cache.shadow_caster_revision - 1;
         assert_eq!(cache.shadow_caster_columns_since(recent).as_deref(), Some(&[(2099, 0)][..]));
     }
+}
+
+/// Adds the wall time since `lap` to a named `gameplay_trace` stage and restarts it.
+fn stage_lap(lap: &mut Instant, stage: &str) {
+    crate::gameplay_trace::note(stage, lap.elapsed().as_secs_f64() * 1000.0);
+    *lap = Instant::now();
 }

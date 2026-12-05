@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in63feebe7",
+ "parity": [
+  "ENG-ARCH-IN63FEEBE7"
+ ],
+ "note": "Planet world: planet_terrain_probe oblique_ramps_ab replies with an off/on A/B block (applies is a boolean).",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "world": "planet",
+   "oblique_ramps_ab": true,
+   "expect": {
+    "oblique_ramps_ab.applies": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsa9cbea87",
+ "parity": [
+  "ENG-ARCH-OBSA9CBEA87"
+ ],
+ "note": "New read-only op verify_fresh {} replies {fresh,record_tree,head_tree,reason} from target/verify/record.json vs HEAD tree. Compiles; not run.",
+ "steps": [
+  {
+   "op": "verify_fresh",
+   "expect": {
+    "reason": "no record"
+   }
+  }
+ ]
+}

@@ -17,6 +17,19 @@ pub enum Reactant {
     Block(BlockId),
     /// Every material with an ignition point and something it burns into. Allowed as `a` only.
     Burnable,
+    /// Every material (below `SIM_DIRECT`) listing this name in `reaction_tags` in materials.ron.
+    /// Expands after explicit rows, so a `Block` row for the same pair wins.
+    Tag(TagName),
+}
+
+/// A reaction tag name, leaked once at load so `Reactant` stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct TagName(pub &'static str);
+
+impl<'de> Deserialize<'de> for TagName {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        <String as Deserialize>::deserialize(d).map(|s| TagName(&*Box::leak(s.into_boxed_str())))
+    }
 }
 
 /// A temperature bound on `a`.
@@ -26,6 +39,38 @@ pub enum Threshold {
     K(f32),
     /// The material's own ignition point.
     Ignition,
+}
+
+/// Declarative place condition over sampled fields (fluid level, light level, kelvin).
+/// Each bound is inclusive; a missing bound is open. Used for room rules instead of coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldCondition {
+    #[serde(default)]
+    pub fluid_min: Option<u8>,
+    #[serde(default)]
+    pub fluid_max: Option<u8>,
+    #[serde(default)]
+    pub light_min: Option<u8>,
+    #[serde(default)]
+    pub light_max: Option<u8>,
+    /// Kelvin.
+    #[serde(default)]
+    pub kelvin_min: Option<f32>,
+    #[serde(default)]
+    pub kelvin_max: Option<f32>,
+}
+
+impl FieldCondition {
+    /// True when every sampled value lies inside its authored band.
+    pub fn holds(&self, fluid: u8, light: u8, kelvin: f32) -> bool {
+        self.fluid_min.is_none_or(|v| fluid >= v)
+            && self.fluid_max.is_none_or(|v| fluid <= v)
+            && self.light_min.is_none_or(|v| light >= v)
+            && self.light_max.is_none_or(|v| light <= v)
+            && self.kelvin_min.is_none_or(|v| kelvin >= v)
+            && self.kelvin_max.is_none_or(|v| kelvin <= v)
+    }
 }
 
 /// One authored reaction. On a heat tick, when `a`'s temperature is inside the bounds, it fires with
@@ -60,6 +105,91 @@ pub struct ReactionRow {
     pub b_temp: Option<f32>,
 }
 
+const SECRETS_RON: &str = include_str!("../../../assets/secret_reactions.ron");
+
+/// One authored slot of the per-world secret reaction pool.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSlot {
+    pub id: String,
+    pub why: String,
+    pub a_choices: Vec<Reactant>,
+    pub b_choices: Vec<Reactant>,
+    pub products: Vec<(BlockId, Option<BlockId>)>,
+    #[serde(default)]
+    pub a_above: Option<Threshold>,
+    pub rate: f64,
+    pub hint_item: String,
+}
+
+/// The secret reaction pool file.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SecretPool {
+    pub slots: Vec<SecretSlot>,
+}
+
+fn mix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Seeded picks per slot: (slot index, a index, b index, product index). Empty on a bad pool.
+pub fn roll_secrets(seed: u64) -> Vec<(usize, usize, usize, usize)> {
+    let Ok(pool) = ron::from_str::<SecretPool>(SECRETS_RON) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (i, s) in pool.slots.iter().enumerate() {
+        if s.a_choices.is_empty() || s.b_choices.is_empty() || s.products.is_empty() {
+            continue;
+        }
+        let h = mix(seed ^ mix(i as u64 + 1));
+        let pick = |salt: u64, n: usize| (mix(h ^ salt) % n as u64) as usize;
+        out.push((i, pick(1, s.a_choices.len()), pick(2, s.b_choices.len()), pick(3, s.products.len())));
+    }
+    out
+}
+
+/// Extra reaction rows for a seed.
+pub fn secret_rows(seed: u64) -> Vec<ReactionRow> {
+    let Ok(pool) = ron::from_str::<SecretPool>(SECRETS_RON) else { return Vec::new() };
+    roll_secrets(seed)
+        .into_iter()
+        .filter_map(|(i, a, b, p)| {
+            let s = pool.slots.get(i)?;
+            let (a_into, b_into) = *s.products.get(p)?;
+            Some(ReactionRow {
+                why: s.why.clone(),
+                batch_counts: None,
+                a: *s.a_choices.get(a)?,
+                b: Some(*s.b_choices.get(b)?),
+                a_above: s.a_above,
+                a_below: None,
+                rate: s.rate,
+                a_into: Some(a_into),
+                b_into,
+                a_temp: None,
+                b_temp: None,
+            })
+        })
+        .collect()
+}
+
+/// Hint text of each secret slot for a seed (authored copy only).
+pub fn hint_text(seed: u64) -> Vec<String> {
+    let Ok(pool) = ron::from_str::<SecretPool>(SECRETS_RON) else { return Vec::new() };
+    roll_secrets(seed).into_iter().filter_map(|(i, ..)| pool.slots.get(i).map(|s| s.hint_item.clone())).collect()
+}
+
+/// Base rows, plus the seeded secret rows when `secrets_on` (default off).
+pub fn reaction_rows_for(seed: u64, secrets_on: bool) -> Vec<ReactionRow> {
+    let mut rows: Vec<ReactionRow> = ron::from_str(REACTIONS_RON).unwrap_or_default();
+    if secrets_on {
+        rows.extend(secret_rows(seed));
+    }
+    rows
+}
+
 /// 1-based line where row `index` starts: the pretty printer opens each row on a line of its own.
 fn line_of_row(text: &str, index: usize) -> usize {
     text.lines().enumerate().filter(|(_, l)| l.trim_end() == "    (").nth(index).map_or(1, |(i, _)| i + 1)
@@ -87,7 +217,29 @@ fn expand(reactant: Reactant, table: &[SimMaterial; SIM_MATERIAL_ROWS]) -> Vec<u
         Reactant::Burnable => (0..crate::ALL_BLOCK_IDS.len().min(SIM_DIRECT) as u8)
             .filter(|&m| table[m as usize].ignite != 0 && table[m as usize].burns_into != MaterialId::NONE)
             .collect(),
+        Reactant::Tag(tag) => (0..crate::ALL_BLOCK_IDS.len().min(SIM_DIRECT) as u8)
+            .filter(|&m| crate::MATERIAL_TABLE[m as usize].reaction_tags.contains(&tag.0))
+            .collect(),
     }
+}
+
+/// Material ids (below `SIM_DIRECT`) listing `tag` in `reaction_tags`; what `Reactant::Tag` expands to.
+pub fn tagged_materials(tag: &str) -> Vec<u8> {
+    (0..crate::ALL_BLOCK_IDS.len().min(SIM_DIRECT) as u8)
+        .filter(|&m| crate::MATERIAL_TABLE[m as usize].reaction_tags.contains(&tag))
+        .collect()
+}
+
+/// (valid, total rows, rows using a Tag reactant) of the shipped `assets/reactions.ron`.
+pub fn shipped_row_counts() -> (bool, usize, usize) {
+    match parse(REACTIONS_RON) {
+        Ok(rows) => (true, rows.len(), rows.iter().filter(|r| has_tag(r)).count()),
+        Err(_) => (false, 0, 0),
+    }
+}
+
+fn has_tag(r: &ReactionRow) -> bool {
+    [Some(r.a), r.b].into_iter().flatten().any(|x| matches!(x, Reactant::Tag(_)))
 }
 
 /// Parse and validate drafts against the runtime material table. This also compiles
@@ -104,7 +256,11 @@ pub(crate) fn compile(rows: &[ReactionRow], text: &str, table: &[SimMaterial; SI
     let mut errors = Vec::new();
     let mut batch_pairs = std::collections::HashSet::new();
     let mut batch_products = std::collections::HashSet::new();
-    for (index, r) in rows.iter().enumerate() {
+    // Explicit rows first, tag rows after, so explicit rows keep priority.
+    let order = (0..rows.len()).filter(|&i| !has_tag(&rows[i])).chain((0..rows.len()).filter(|&i| has_tag(&rows[i])));
+    for index in order {
+        let r = &rows[index];
+        let tagged = has_tag(r);
         let line = line_of_row(text, index);
         let mut fail = |message: String| errors.push(format!("{FILE}:{line}: {message}"));
         if !(r.rate > 0.0 && r.rate <= 1.0) {
@@ -112,6 +268,13 @@ pub(crate) fn compile(rows: &[ReactionRow], text: &str, table: &[SimMaterial; SI
         }
         if r.b.is_none() && (r.b_into.is_some() || r.b_temp.is_some()) {
             fail("a single-cell row has no b_into or b_temp".into());
+        }
+        for x in [Some(r.a), r.b].into_iter().flatten() {
+            if let Reactant::Tag(tag) = x
+                && expand(x, table).is_empty()
+            {
+                fail(format!("no material has reaction tag {:?}", tag.0));
+            }
         }
         if r.b == Some(Reactant::Burnable) {
             fail("Burnable is only allowed as a".into());
@@ -199,10 +362,12 @@ pub(crate) fn compile(rows: &[ReactionRow], text: &str, table: &[SimMaterial; SI
                 None => out.add_unary(MaterialId(a), reaction).map_err(|e| (e, name(a))),
                 Some(b) => expand(b, table)
                     .into_iter()
+                    .filter(|&b| !(tagged && b == a))
                     .try_for_each(|b| out.add_pair(MaterialId(a), MaterialId(b), reaction).map_err(|e| (e, format!("{} + {}", name(a), name(b))))),
             };
             match added {
                 Ok(()) => {}
+                Err((ReactionError::Duplicate, _)) if tagged => {}
                 Err((ReactionError::Duplicate, who)) => fail(format!("{who} already has a row")),
                 Err((ReactionError::Full, _)) => fail("more than 255 compiled rows".into()),
             }

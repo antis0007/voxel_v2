@@ -9,11 +9,19 @@ struct GlobeUniform {
     sea_level_m: f32,
     focal_px: f32,
     // bit 0 lean tier, bit 1 cloud shadow, bit 2 night lights, bit 3 Hell,
-    // bit 4 coastal suspension, bit 5 reference cloud air march, bit 6 planet,
+    // bit 4 coastal suspension, bit 5 reference cloud air march, bit 6 planet, bit 7 sparse terrain grid,
     // bits 8-15 debug view, bits 16-17 surface review mode
     flags: u32,
     // xyz moon direction in body space, w moon intensity (LightingState::moon_intensity)
     moon_body: vec4<f32>,
+    // The light the planet cover is drawn with: sun transmittance at the camera and
+    // the sky dome (sky probe terms, copied in on the GPU: zenith, solar horizon,
+    // antisolar horizon, low solar sky), then sky fill and daylight (LightingState).
+    local_sun: vec4<f32>,
+    local_dome: array<vec4<f32>, 4>,
+    local_sky: vec4<f32>,
+    // Eye to the moon's centre in body space, metres; w its radius (0: no sky disc).
+    moon_disc: vec4<f32>,
     // Camera-relative body-space view-projection, reverse-Z.
     view_proj: mat4x4<f32>,
 };
@@ -28,6 +36,7 @@ struct TileInstance {
     centre: vec2<f32>,
     slot: u32,
     pad: u32,
+    edges: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> globe: GlobeUniform;
@@ -39,7 +48,9 @@ struct TileInstance {
 @group(0) @binding(5) var shell_sampler: sampler;
 @group(0) @binding(6) var<storage, read> night_lights: array<GlobeLight>;
 struct GlobeShellBlend {
-    weights: array<vec4<f32>, 2>, wind_m: vec4<f32>,
+    weights: array<vec4<f32>, 2>,
+    // xy: local wind drift, z: effects time, w: synced weather model time.
+    wind_m: vec4<f32>,
     previous: array<vec4<f32>, 6>, current: array<vec4<f32>, 6>,
     flow: vec4<f32>, flow_shape: vec4<f32>,
     previous_time: array<vec4<f32>, 2>, current_time: array<vec4<f32>, 2>,
@@ -55,6 +66,8 @@ struct GlobeLightGroups { bounds: array<vec4<f32>, 32>, };
 @group(0) @binding(11) var cloud_detail_lattice: texture_3d<f32>;
 @group(0) @binding(12) var cloud_detail_sampler: sampler;
 @group(0) @binding(13) var normal_atlas: texture_2d<f32>;
+@group(1) @binding(0) var cover_handoff_depth: texture_depth_2d;
+@group(1) @binding(1) var<uniform> cover_handoff_phase: vec4<u32>;
 
 struct GlobeLight {
     body: vec3<f32>,
@@ -92,6 +105,10 @@ const GLOBE_CLOUD_ALBEDO: f32 = 0.8;
 // shell::HANDOFF_M; the composite's `orbit_fade` uses the same band.
 const GLOBE_HANDOFF_LOW_M: f32 = 3200.0;
 const GLOBE_HANDOFF_HIGH_M: f32 = 6000.0;
+
+fn globe_cloud_readiness() -> f32 {
+    return select(1.0, f32(globe.flags >> 24u) / 255.0, (globe.flags & 64u) != 0u);
+}
 const GLOBE_CITY: vec3<f32> = vec3<f32>(1.0, 0.78, 0.48);
 // Linear radiance per unit light intensity at the splat centre.
 const GLOBE_CITY_GAIN: f32 = 0.03;
@@ -112,7 +129,7 @@ const GLOBE_PALETTE: array<vec3<f32>, 18> = array<vec3<f32>, 18>(
     vec3<f32>(0.1193, 0.0684, 0.0397), // log
     vec3<f32>(0.3424, 0.5705, 0.8689), // ice
     vec3<f32>(0.1960, 0.0108, 0.0066), // Hellstone
-    vec3<f32>(0.0331, 0.0363, 0.0470), // basalt
+    vec3<f32>(0.0467, 0.0382, 0.0300), // basalt (materials.ron 0.24, 0.215, 0.19)
     vec3<f32>(0.0301, 0.0272, 0.0245), // ash
     vec3<f32>(0.8, 0.12, 0.008),       // lava
     vec3<f32>(0.4200, 0.3801, 0.2429), // limestone
@@ -212,17 +229,21 @@ struct GlobeVsOut {
     @location(10) parent_lattice: vec2<f32>,
     @location(11) @interpolate(flat) parent_slot: u32,
     @location(12) @interpolate(flat) detail: f32,
+    @location(13) @interpolate(flat) instance: u32,
 };
 
-@vertex
-fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> GlobeVsOut {
-    let tile = tiles[instance];
-    let si = vertex % GLOBE_SKIRT_SIDE;
-    let sj = vertex / GLOBE_SKIRT_SIDE;
-    let i = clamp(si, 1u, GLOBE_SAMPLES) - 1u;
-    let j = clamp(sj, 1u, GLOBE_SAMPLES) - 1u;
-    // The skirt ring hangs below the edge, so a coarser neighbour's T-junction never opens onto the sky.
-    let skirt = si == 0u || sj == 0u || si == GLOBE_SKIRT_SIDE - 1u || sj == GLOBE_SKIRT_SIDE - 1u;
+struct GlobeVertexGeometry {
+    rel: vec3<f32>,
+    normal: vec3<f32>,
+    material: u32,
+    parent_lattice: vec2<f32>,
+    parent_slot: u32,
+    detail: f32,
+};
+
+fn globe_vertex_geometry(tile: TileInstance, lattice: vec2<u32>) -> GlobeVertexGeometry {
+    let i = lattice.x;
+    let j = lattice.y;
     let raw = textureLoad(height_atlas, globe_texel(tile.slot, i, j), 0).xy;
     let x = tile.chart_min.x + f32(i) * tile.cell_m;
     let z = tile.chart_min.y + f32(j) * tile.cell_m;
@@ -255,27 +276,90 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance
         height = mix(coarse_height,height,detail);
         normal = mix(coarse_normal,normal,detail);
     }
-    let h = height-select(0.0,mix(4.0,2.0,detail)*tile.cell_m,skirt);
     // Both folds are near the tile centre, so their difference keeps f32 precision.
-    let local = globe_fold(tile.face, x, z, h) - globe_fold(tile.face, tile.centre.x, tile.centre.y, 0.0);
+    let local = globe_fold(tile.face, x, z, height) - globe_fold(tile.face, tile.centre.x, tile.centre.y, 0.0);
     let rel = local + tile.origin_body.xyz;
+    return GlobeVertexGeometry(rel, normal, raw.y & 255u, parent_lattice, parent_slot, detail);
+}
 
+fn globe_edge_lattice(tile: TileInstance, own_face: u32, chart: vec2<f32>) -> vec2<f32> {
+    var neighbour_chart = chart;
+    if tile.face != own_face {
+        let a = globe_axes(tile.face);
+        let d = globe_dir(own_face, chart.x, chart.y);
+        let n = max(dot(d, a[1]), 0.01);
+        neighbour_chart = atan(vec2<f32>(dot(d, a[0]), dot(d, a[2])) / n)
+            * (GLOBE_HALF_M / GLOBE_FRAC_PI_4);
+    }
+    return clamp((neighbour_chart - tile.chart_min) / tile.cell_m, vec2<f32>(0.0), vec2<f32>(64.0));
+}
 
+fn globe_edge_owner(a: u32, b: u32) -> u32 {
+    if a == 0u { return b; }
+    if b == 0u { return a; }
+    let cell_a = tiles[a - 1u].cell_m;
+    let cell_b = tiles[b - 1u].cell_m;
+    return select(a, b, cell_b > cell_a || (cell_b == cell_a && b < a));
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> GlobeVsOut {
+    let tile = tiles[instance];
+    let si = vertex % GLOBE_SKIRT_SIDE;
+    let sj = vertex / GLOBE_SKIRT_SIDE;
+    let i = clamp(si, 1u, GLOBE_SAMPLES) - 1u;
+    let j = clamp(sj, 1u, GLOBE_SAMPLES) - 1u;
+    let skirt = si == 0u || sj == 0u || si == GLOBE_SKIRT_SIDE - 1u || sj == GLOBE_SKIRT_SIDE - 1u;
+    let chart = tile.chart_min + vec2<f32>(f32(i), f32(j)) * tile.cell_m;
+    let point = globe_vertex_geometry(tile, vec2<u32>(i, j));
+    var rel = point.rel;
+    var normal = point.normal;
+
+    let edge_x = select(select(0u, tile.edges.y, i == GLOBE_LAST), tile.edges.x, i == 0u);
+    let edge_y = select(select(0u, tile.edges.w, j == GLOBE_LAST), tile.edges.z, j == 0u);
+    let owner = globe_edge_owner(edge_x, edge_y);
+    if owner != 0u {
+        let neighbour = tiles[owner - 1u];
+        let q = globe_edge_lattice(neighbour, tile.face, chart);
+        // Round the fixed axis; the other axis follows the actual Cartesian
+        // chord between the two neighbouring vertices, including their morph.
+        let rounded = round(q);
+        let on_x_edge = min(q.x, 64.0 - q.x) <= min(q.y, 64.0 - q.y);
+        let stride = select(1u, 2u, (globe.flags & 128u) != 0u);
+        let position = select(q.x, q.y, on_x_edge) / f32(stride);
+        let along = select(position, round(position), neighbour.cell_m == tile.cell_m);
+        let fixed = u32(select(rounded.y, rounded.x, on_x_edge));
+        let start = u32(floor(along)) * stride;
+        let end = min(start + stride, GLOBE_LAST);
+        let a = globe_vertex_geometry(neighbour, select(vec2<u32>(start, fixed), vec2<u32>(fixed, start), on_x_edge));
+        rel = a.rel;
+        normal = a.normal;
+        if fract(along) > 1e-5 {
+            let b = globe_vertex_geometry(neighbour, select(vec2<u32>(end, fixed), vec2<u32>(fixed, end), on_x_edge));
+            rel = mix(rel, b.rel, fract(along));
+            normal = mix(normal, b.normal, fract(along));
+        }
+    }
+    if skirt {
+        // Still cover unpaired and frustum-bound edges as a safety net.
+        rel -= globe_dir(tile.face, chart.x, chart.y) * (mix(4.0, 2.0, point.detail) * tile.cell_m);
+    }
     var out: GlobeVsOut;
     out.clip = globe.view_proj * vec4<f32>(rel, 1.0);
     out.rel = rel;
     out.normal = normal;
-    out.material = raw.y & 255u;
-    out.chart = vec2<f32>(f32(tile.face) * GLOBE_PITCH_M + x, z);
+    out.material = point.material;
+    out.chart = chart + vec2<f32>(f32(tile.face) * GLOBE_PITCH_M, 0.0);
     if globe_column_owned(out.chart) {
         out.clip.z -= max(out.clip.z, 0.0) * 0.0015;
     }
     out.lattice = vec2<f32>(f32(i), f32(j));
     out.slot = tile.slot;
     out.cell_m = tile.cell_m;
-    out.parent_lattice = parent_lattice;
-    out.parent_slot = parent_slot;
-    out.detail = detail;
+    out.parent_lattice = point.parent_lattice;
+    out.parent_slot = point.parent_slot;
+    out.detail = point.detail;
+    out.instance = instance;
     return out;
 }
 
@@ -284,7 +368,34 @@ fn globe_air(rel: vec3<f32>, jitter: f32) -> PlanetAir {
     let dist = length(rel);
     let steps = select(10, 6, (globe.flags & 1u) != 0u);
     return planet_air_segment(globe.eye_body.xyz, rel / max(dist, 1e-3), normalize(globe.sun_dir_body.xyz),
-        globe.radius_m, dist, steps, jitter);
+        globe.radius_m, dist, steps, jitter, (globe.flags & 8u) != 0u);
+}
+
+// 0 where the globe continues the planet cover just above the ground, 1 by the
+// altitude where the surface stops loading (altitude.rs TRANSITION_M, LOAD_STOP_M).
+// Below it the globe takes the cover's light and thin air, or the two differ at the handoff.
+fn globe_orbit_share() -> f32 {
+    if (globe.flags & 8u) != 0u { return 1.0; }
+    return smoothstep(1500.0, 6000.0, length(globe.eye_body.xyz) - globe.radius_m);
+}
+
+// The cover's fill on open level ground (world_shader.wgsl `ambient`): authored sky
+// colour plus the probed sky dome, which leans to the low sky through twilight.
+fn globe_local_fill(sun: vec3<f32>) -> vec3<f32> {
+    let sun_height = dot(normalize(globe.eye_body.xyz), sun);
+    let twilight_fill = 1.0 - smoothstep(-0.10, 0.22, sun_height);
+    let clear_day = globe.local_sky.w * (1.0 - twilight_fill);
+    let low_sky = mix(globe.local_dome[2].rgb, globe.local_dome[3].rgb, 0.5);
+    let dome = mix(globe.local_dome[0].rgb, low_sky, 0.38 * twilight_fill);
+    let dusk_window = smoothstep(-0.26, -0.02, sun_height) * (1.0 - smoothstep(0.06, 0.40, sun_height));
+    let dusk_fill = min(max(globe.local_dome[0].rgb, globe.local_sky.rgb * vec3<f32>(0.65, 0.85, 1.15)), vec3<f32>(0.32))
+        * dusk_window * 0.65;
+    return globe.local_sky.rgb * mix(1.0, 0.55, clear_day) + dome * mix(0.24, 0.66, twilight_fill) + dusk_fill;
+}
+
+// The cover's sun on a diffuse surface: probed transmittance over pi (world_shader.wgsl `lit`).
+fn globe_local_sun() -> vec3<f32> {
+    return globe.local_sun.rgb * 0.318309886;
 }
 
 // Sunlight left after the air between a surface point and the sun; reddens the terminator.
@@ -439,14 +550,33 @@ fn globe_surface_sample(lattice: vec2<f32>, slot: u32, cell_m: f32, chart: vec2<
 // 256 KiB noise lattice replaces 24+ scalar hashes; no new texture is uploaded.
 // It modulates reflectance, never coastlines, relief, river paths or snow extent.
 fn globe_surface_detail(body: vec3<f32>, footprint_m: f32) -> vec2<f32> {
-    let broad = globe_cloud_noise(body / 420.0);
+    let broad_weight = 1.0 - smoothstep(85.0, 260.0, footprint_m);
+    var broad = 0.5;
+    if broad_weight > 0.0 { broad = globe_cloud_noise(body / 420.0); }
     let medium_weight = 1.0 - smoothstep(22.0, 80.0, footprint_m);
     let fine_weight = 1.0 - smoothstep(5.0, 20.0, footprint_m);
     var medium = 0.5;
     var fine = 0.5;
     if medium_weight > 0.0 { medium = globe_cloud_noise(body / 110.0 + vec3<f32>(7.3, 19.7, -11.4)); }
     if fine_weight > 0.0 { fine = globe_cloud_noise(body / 27.0 + vec3<f32>(-13.7, 9.3, 31.1)); }
-    return vec2<f32>(broad - 0.5, (medium - 0.5) * medium_weight + (fine - 0.5) * fine_weight * 0.35);
+    return vec2<f32>((broad - 0.5) * broad_weight,
+        (medium - 0.5) * medium_weight + (fine - 0.5) * fine_weight * 0.35);
+}
+
+// Continuous in body space across tile and face boundaries. The same
+// material-dependent relief disappears as it goes below the pixel footprint.
+fn globe_detail_normal(n: vec3<f32>, body: vec3<f32>, footprint_m: f32, fields: vec4<f32>) -> vec3<f32> {
+    let resolved = 1.0 - smoothstep(16.0, 65.0, footprint_m);
+    if resolved <= 0.0 { return n; }
+    let q = body / 150.0 + vec3<f32>(6.3, -14.7, 2.5);
+    let h = globe_cloud_noise(q);
+    let gradient = (vec3<f32>(
+        globe_cloud_noise(q + vec3<f32>(0.15, 0.0, 0.0)),
+        globe_cloud_noise(q + vec3<f32>(0.0, 0.15, 0.0)),
+        globe_cloud_noise(q + vec3<f32>(0.0, 0.0, 0.15))) - h) / 0.15;
+    let tangent = gradient - n * dot(n, gradient);
+    let strength = (0.035 + 0.07 * fields.w + 0.03 * fields.x) * resolved;
+    return normalize(n - tangent * strength);
 }
 
 fn globe_ecological_albedo(surface: GlobeSurfaceSample, body: vec3<f32>, footprint_m: f32, distance_m: f32) -> vec3<f32> {
@@ -454,14 +584,18 @@ fn globe_ecological_albedo(surface: GlobeSurfaceSample, body: vec3<f32>, footpri
     let heat = surface.fields.y;
     // These remain within the ground material families. Broadleaf woodland is
     // warmer than conifer cover; moisture is already in the sampled soil colour.
-    let conifer = vec3<f32>(0.040, 0.095, 0.070);
-    let broadleaf = vec3<f32>(0.068, 0.155, 0.052);
+    let conifer = vec3<f32>(0.037, 0.083, 0.050);
+    let broadleaf = vec3<f32>(0.072, 0.132, 0.048);
     let canopy_color = mix(conifer, broadleaf, smoothstep(0.28, 0.70, heat));
     // A tile cell stores one mean canopy, which drew each stand as a dark
     // slab with the cell's outline. Stands are ragged inside that mean:
     // clearings, edges and age classes, at scales the body-space lattice
     // carries until they fall under two pixels.
-    var stand = globe_cloud_noise(body / 190.0 + vec3<f32>(2.1, -6.3, 4.7));
+    var stand = 0.5;
+    let stand_weight = 1.0 - smoothstep(40.0, 130.0, footprint_m);
+    if stand_weight > 0.0 {
+        stand += (globe_cloud_noise(body / 190.0 + vec3<f32>(2.1, -6.3, 4.7)) - 0.5) * stand_weight;
+    }
     let crown_weight = 1.0 - smoothstep(12.0, 40.0, footprint_m);
     if crown_weight > 0.0 {
         stand = mix(stand, globe_cloud_noise(body / 60.0 + vec3<f32>(-8.4, 1.9, 3.3)), 0.4 * crown_weight);
@@ -479,10 +613,10 @@ fn globe_ecological_albedo(surface: GlobeSurfaceSample, body: vec3<f32>, footpri
 fn globe_orbital_grade(albedo: vec3<f32>, amount: f32) -> vec3<f32> {
     let luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
     let green = clamp((albedo.g - max(albedo.r, albedo.b)) / max(albedo.g, 1e-3), 0.0, 1.0);
-    var muted = mix(vec3<f32>(luma), albedo, 0.72 - 0.20 * green) * (1.0 - 0.30 * green);
+    var muted = mix(vec3<f32>(luma), albedo, 0.82 - 0.25 * green) * (1.0 - 0.18 * green);
     let chroma = (max(albedo.r, max(albedo.g, albedo.b)) - min(albedo.r, min(albedo.g, albedo.b))) / max(luma, 1e-3);
     let grey_rock = (1.0 - smoothstep(0.10, 0.30, chroma)) * (1.0 - smoothstep(0.30, 0.50, luma));
-    muted = mix(muted, luma * vec3<f32>(1.12, 1.0, 0.84), 0.55 * grey_rock);
+    muted = mix(muted, luma * vec3<f32>(1.08, 1.0, 0.91), 0.38 * grey_rock);
     return mix(albedo, muted, amount);
 }
 
@@ -543,19 +677,22 @@ struct SeaState {
     foam: f32,
 }
 
-// One deep-water swell train along fixed body axis `axis`; xyz slope, w unresolved variance.
-fn gs_swell(p: vec3<f32>, axis: vec3<f32>, wavelength: f32, steep: f32, t: f32, fp: f32) -> vec4<f32> {
-    let k = 6.2831853 / wavelength;
-    let ph = dot(p, axis) * k - sqrt(9.81 * k) * t;
-    // Retire coherent wave normals before they become a screen-space lattice.
-    // Their energy remains in slope variance, preserving the sun-glint lobe.
-    let resolved = exp(-0.5 * pow(fp * k * 0.5, 2.0)) * (1.0 - smoothstep(3.0, 14.0, fp));
-    let s = sin(ph) / (1.0 - 0.3 * cos(ph));
-    return vec4<f32>(axis * (s * steep * resolved), 0.5 * steep * steep * (1.0 - resolved * resolved));
+// One swell train in the planet's body frame, continuous across atlas faces.
+struct GlobeSwell {
+    slope: vec3<f32>,
+    variance: f32,
+    crest: f32,
+}
+
+fn gs_swell(p: vec3<f32>, axis: vec3<f32>, wavelength: f32, steep: f32,
+    t: f32, fp: f32, modulation: f32,
+) -> GlobeSwell {
+    let band = water_spectral_band(dot(p, axis), fp, wavelength, steep, t, modulation);
+    return GlobeSwell(axis * band.x, band.y, band.z);
 }
 
 // Wind sea from fixed-frame swell, gust patches and whitecaps; `fp` is metres per pixel.
-fn globe_sea_state(p: vec3<f32>, up: vec3<f32>, t: f32, fp: f32) -> SeaState {
+fn globe_sea_state(p: vec3<f32>, t: f32, fp: f32) -> SeaState {
     let warp = gs_noise(p / 2300.0);
     let gust = gs_noise(p / 700.0 + vec3<f32>(t * 0.002, warp * 1.7, 0.0));
     // Weather-scale wind: calm slicks and rough streaks kilometres across
@@ -563,30 +700,73 @@ fn globe_sea_state(p: vec3<f32>, up: vec3<f32>, t: f32, fp: f32) -> SeaState {
     let synoptic = gs_noise(p / 6100.0 + vec3<f32>(3.1, t * 0.0004, -7.7));
     let rough = smoothstep(0.22, 0.78, gust * 0.6 + synoptic * 0.4 + (warp - 0.5) * 0.2);
     let energy = mix(0.30, 1.35, rough);
-    if fp >= 14.0 {
-        // The four wave trains and whitecaps are entirely unresolved here.
-        // Analytic variance avoids both tiling and their trigonometry/noise.
-        return SeaState(vec3<f32>(0.0), 0.006 + 0.015225 * energy, 0.022 * rough * rough);
+    if fp >= 57.0 {
+        // No resolved phase at this scale. Keep the same highlight width.
+        return SeaState(vec3<f32>(0.0), 0.006 + 0.0130575 * energy * energy, 0.022 * rough * rough);
     }
-    let q = p + vec3<f32>(warp - 0.5, gust - 0.5, warp - gust) * 46.0;
-    let s0 = gs_swell(q, normalize(vec3<f32>(0.83, 0.2, 0.56)), 110.0, 0.035, t, fp);
-    let s1 = gs_swell(q, normalize(vec3<f32>(0.24, 0.5, 0.97)), 62.0, 0.040, t, fp);
-    let s2 = gs_swell(q, normalize(vec3<f32>(-0.66, 0.3, 0.75)), 34.0, 0.045, t, fp);
-    let s3 = gs_swell(q, normalize(vec3<f32>(0.90, -0.4, -0.44)), 19.0, 0.040, t, fp);
+    let break_up = mix(gs_noise(p / 112.0 + vec3<f32>(7.1, 0.0, -4.4)), 0.5, smoothstep(18.0, 57.0, fp));
+    let q = p + vec3<f32>(warp - 0.5, gust - 0.5, warp - gust) * 62.0
+        + vec3<f32>(break_up - 0.5) * vec3<f32>(23.0, -18.0, 27.0);
+    let s0 = gs_swell(q, normalize(vec3<f32>(0.83, 0.2, 0.56)), 151.0, 0.021, t, fp, gust * 3.4);
+    let s1 = gs_swell(q, normalize(vec3<f32>(0.24, 0.5, 0.97)), 71.0, 0.023, t, fp, break_up * 2.8);
+    let s2 = gs_swell(q, normalize(vec3<f32>(-0.66, 0.3, 0.75)), 34.0, 0.028, t, fp, break_up * 4.1);
+    let s3 = gs_swell(q, normalize(vec3<f32>(0.90, -0.4, -0.44)), 17.0, 0.019, t, fp, break_up * 5.3);
     var out: SeaState;
-    out.slope = (s0.xyz + s1.xyz + s2.xyz + s3.xyz) * energy;
+    out.slope = (s0.slope + s1.slope + s2.slope + s3.slope) * energy;
     // Cox-Munk wind-sea variance (~0.02 at 7 m/s) takes over as texels go sub-pixel.
-    out.variance = 0.006 + (s0.w + s1.w + s2.w + s3.w + 0.012 * smoothstep(0.5, 6.0, fp)) * energy;
-    let cap = smoothstep(0.80, 0.93, gs_noise(q / 7.0 + vec3<f32>(t * 0.11, 0.0, -t * 0.07)));
-    out.foam = mix(0.022, cap * 0.85, 1.0 - smoothstep(1.5, 5.0, fp)) * rough * rough;
+    out.variance = 0.006 + (s0.variance + s1.variance + s2.variance + s3.variance
+        + 0.012 * smoothstep(0.5, 6.0, fp)) * energy * energy;
+    let cap_resolved = 1.0 - smoothstep(1.5, 5.0, fp);
+    // Reuse the short-wave phases and existing breakup field. Foam now rides
+    // the moving crest, without another 3D noise evaluation per sea fragment.
+    let compression = s2.crest * 0.42 + s3.crest * 0.58;
+    let local_cap = smoothstep(0.52, 0.95, compression)
+        * smoothstep(0.48, 0.79, break_up) * 0.55;
+    out.foam = mix(0.022, local_cap, cap_resolved) * rough * rough;
     return out;
 }
 
-@fragment
-fn fs_main(in: GlobeVsOut) -> GlobeOutput {
+fn blend_globe_surface(a: GlobeSurfaceSample, b: GlobeSurfaceSample, weight: f32) -> GlobeSurfaceSample {
+    return GlobeSurfaceSample(mix(a.ground, b.ground, weight), mix(a.water, b.water, weight),
+        mix(a.suspended, b.suspended, weight), mix(a.fields, b.fields, weight));
+}
+
+fn globe_neighbour_surface(tile: TileInstance, q: vec2<f32>, footprint_m: f32, tone: vec3<f32>, orbital_blend: f32) -> GlobeSurfaceSample {
+    let chart = tile.chart_min + q * tile.cell_m;
+    let world_chart = chart + vec2<f32>(f32(tile.face) * GLOBE_PITCH_M, 0.0);
+    let detail = select(1.0, tile.origin_body.w, tile.pad != 0u);
+    var surface: GlobeSurfaceSample;
+    if detail > 0.0 {
+        surface = globe_surface_sample(q, tile.slot, tile.cell_m, world_chart, footprint_m / tile.cell_m, tone, orbital_blend);
+    }
+    if detail < 1.0 {
+        let cell = tile.cell_m * 2.0;
+        let span = cell * f32(GLOBE_LAST);
+        let origin = floor((tile.chart_min + GLOBE_HALF_M) / span) * span - GLOBE_HALF_M;
+        let parent_q = clamp((chart - origin) / cell, vec2<f32>(0.0), vec2<f32>(64.0));
+        let coarse = globe_surface_sample(parent_q, tile.pad - 1u, cell, world_chart,
+            footprint_m / cell, tone, orbital_blend);
+        surface = blend_globe_surface(coarse, surface, detail);
+    }
+    return surface;
+}
+
+// The moon's disc where the moon is nearer than this ground. The sky pass draws the
+// moon (celestial_bodies.wgsl) only where nothing wrote depth, so the globe leaves
+// these pixels to it; otherwise a moon in front of home vanished behind the globe.
+// Only a disc over a pixel wide cuts it; a smaller one is a point the globe outshines.
+fn globe_moon_in_front(rel: vec3<f32>) -> bool {
+    let m = globe.moon_disc;
+    let d = length(m.xyz);
+    if m.w <= 0.0 || m.w * globe.focal_px < d || d >= length(rel) { return false; }
+    let dir = normalize(rel);
+    return dot(dir, m.xyz) > 0.0 && length(cross(dir, m.xyz)) < m.w;
+}
+
+fn shade_globe_surface(in: GlobeVsOut) -> GlobeOutput {
     let fade = globe_mask_alpha(in.chart);
     // Under resident chunks the chunks draw the ground; a faded-out fragment must not write depth.
-    if fade < 1.0 / 255.0 {
+    if fade < 1.0 / 255.0 || globe_moon_in_front(in.rel) {
         discard;
     }
     let n = normalize(in.normal);
@@ -596,8 +776,9 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
     if surface_mode < 2u { tone = globe_bare_tone(globe.eye_body.xyz + in.rel, footprint * in.cell_m); }
     let dist = length(in.rel);
     // Sharpened material borders show the tile lattice once a cell spans
-    // several pixels; from a few kilometres the taps blend instead.
-    let orbital_blend = smoothstep(2500.0, 12000.0, dist);
+    // several pixels. The globe takes over from the planet cover with the
+    // ground about 1.5 km away, so the taps must already blend there.
+    let orbital_blend = smoothstep(600.0, 4000.0, dist);
     var surface: GlobeSurfaceSample;
     if in.detail <= 0.0 {
         surface = globe_surface_sample(in.parent_lattice,in.parent_slot,in.cell_m*2.0,in.chart,footprint*0.5,tone,orbital_blend);
@@ -605,10 +786,22 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
         surface = globe_surface_sample(in.lattice,in.slot,in.cell_m,in.chart,footprint,tone,orbital_blend);
         if in.detail < 1.0 {
             let coarse = globe_surface_sample(in.parent_lattice,in.parent_slot,in.cell_m*2.0,in.chart,footprint*0.5,tone,orbital_blend);
-            surface.ground = mix(coarse.ground,surface.ground,in.detail);
-            surface.water = mix(coarse.water,surface.water,in.detail);
-            surface.suspended = mix(coarse.suspended,surface.suspended,in.detail);
-            surface.fields = mix(coarse.fields,surface.fields,in.detail);
+            surface = blend_globe_surface(coarse, surface, in.detail);
+        }
+    }
+    let edge = min(in.lattice, vec2<f32>(64.0) - in.lattice);
+    if min(edge.x, edge.y) < 1.25 {
+        let tile = tiles[in.instance];
+        let a = select(0u, select(tile.edges.y, tile.edges.x, in.lattice.x < 32.0), edge.x < 1.25);
+        let b = select(0u, select(tile.edges.w, tile.edges.z, in.lattice.y < 32.0), edge.y < 1.25);
+        let owner = globe_edge_owner(a, b);
+        if owner != 0u {
+            let neighbour = tiles[owner - 1u];
+            let chart = tile.chart_min + in.lattice * tile.cell_m;
+            let q = globe_edge_lattice(neighbour, tile.face, chart);
+            let recv = globe_neighbour_surface(neighbour, q, footprint * tile.cell_m, tone, orbital_blend);
+            let distance = min(select(64.0, edge.x, owner == a), select(64.0, edge.y, owner == b));
+            surface = blend_globe_surface(surface, recv, 1.0 - smoothstep(0.0, 1.25, distance));
         }
     }
     var ground = surface.ground.rgb;
@@ -644,15 +837,24 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
         }
     }
     let hell = (globe.flags & 8u) != 0u;
-    let sun_light = select(GLOBE_SUN, vec3<f32>(1.0, 0.67, 0.38), hell) * globe_sun_through(p, sun);
+    let orbit_share = globe_orbit_share();
+    let sun_light = select(GLOBE_SUN, vec3<f32>(1.0, 0.67, 0.38), hell)
+        * mix(globe_local_sun(), globe_sun_through(p, sun), orbit_share);
     // A 500 m range is a few texels from orbit. Lean the shading normal
     // further off the vertical there so ranges keep a lit and a shaded side.
-    let relief_n = normalize(n + (n - up * dot(n, up)) * (0.9 * orbital_blend));
+    // Boost broad ridges, but avoid accentuating the coarse height triangles
+    // where the projected pixel approaches the atlas cell size.
+    let resolved_relief = 1.0 - smoothstep(0.25, 1.0, footprint);
+    let relief_gain = orbital_blend * mix(0.20, 0.65, resolved_relief);
+    var relief_n = normalize(n + (n - up * dot(n, up)) * relief_gain);
+    if surface_mode >= 2u && wet < 1.0 && (globe.flags & 1u) == 0u {
+        relief_n = normalize(mix(globe_detail_normal(relief_n, p, sea_footprint, surface.fields), relief_n, wet));
+    }
     let land_ndl = max(dot(relief_n, sun), 0.0);
     let sea_ndl = max(dot(up, sun), 0.0);
     var sun_visibility = 1.0;
     if (globe.flags & 2u) != 0u && (land_ndl > 0.0 || (wet > 0.0 && sea_ndl > 0.0)) {
-        sun_visibility -= 0.6 * globe_shell_alpha_along(p, sun);
+        sun_visibility -= 0.6 * globe_cloud_readiness() * globe_shell_alpha_along(p, sun);
     }
     let ndl = land_ndl * sun_visibility;
     // Same ids and encodings as the terrain pass (render/debug.rs), so one
@@ -660,10 +862,10 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
     let debug_view = (globe.flags >> 8u) & 255u;
     if debug_view != 0u {
         let albedo = select(ground, GLOBE_SHALLOW_WATER, wet > 0.5);
-        var out = color_of_debug_view(debug_view, albedo, n, ndl, in.material, in.rel);
+        var out = color_of_debug_view(debug_view, albedo, relief_n, ndl, in.material, in.rel);
         return GlobeOutput(vec4<f32>(out, fade), vec4<f32>(0.0));
     }
-    let ambient = GLOBE_AMBIENT * select(GLOBE_SKY, vec3<f32>(0.55, 0.25, 0.32), hell)
+    let ambient = mix(globe_local_fill(sun), GLOBE_AMBIENT * select(GLOBE_SKY, vec3<f32>(0.55, 0.25, 0.32), hell), orbit_share)
         * select(1.0, surface.fields.z, surface_mode == 3u);
     var color = ground * (ndl * sun_light + ambient);
     if wet > 0.0 {
@@ -675,7 +877,10 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
         // slope variance, and the part the pixel footprint cannot resolve widens the lobe.
         let ocean_depth = max(water.x, 0.0);
         let open_sea = ocean * (1.0 - inland) * smoothstep(1.0, 8.0, ocean_depth);
-        let sea = globe_sea_state(p, up, globe.sun_dir_body.w, sea_footprint);
+        var sea = SeaState(vec3<f32>(0.0), 0.01, 0.0);
+        if open_sea > 0.0 {
+            sea = globe_sea_state(p, globe.sun_dir_body.w, sea_footprint);
+        }
         let sea_n = normalize(up + (sea.slope - up * dot(up, sea.slope)) * open_sea);
         let half_vector = view + sun;
         let h = half_vector / max(length(half_vector), 0.0001);
@@ -727,8 +932,17 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
     // Moonlight keeps terrain and coastlines readable: a sky floor plus the moon itself.
     let night_albedo = mix(ground, GLOBE_DEEP_WATER * 0.6, wet);
     let moon = night_albedo * ((0.35 + 0.65 * max(dot(n, up), 0.0)) * GLOBE_MOON * 0.5 + globe_moonlight(n));
-    color = mix(GLOBE_NIGHT_FLOOR + moon, color, day);
-    color += vec3<f32>(1.2, 0.13, 0.008) * surface.ground.a * (1.0 - wet);
+    // Near the ground the game's light already carries dusk and night.
+    color = mix(GLOBE_NIGHT_FLOOR + moon, color, mix(1.0, day, orbit_share));
+    if hell {
+        let region = gs_noise(p / 6700.0 + vec3<f32>(17.0, -5.0, 8.0));
+        let flow_detail = mix(gs_noise(p / 540.0), 0.5, smoothstep(70.0, 320.0, sea_footprint));
+        let heat = smoothstep(0.24, 0.81, region * 0.67 + flow_detail * 0.33);
+        let lava = mix(vec3<f32>(0.25, 0.022, 0.009), vec3<f32>(0.94, 0.26, 0.044), heat);
+        color = color * vec3<f32>(1.0, 0.72, 0.63) + lava * surface.ground.a * (1.0 - wet);
+    } else {
+        color += vec3<f32>(1.2, 0.13, 0.008) * surface.ground.a * (1.0 - wet);
+    }
     if (globe.flags & 4u) != 0u {
         // Squared so twilight land does not show lights as white blooms.
         let dark = (1.0 - day) * (1.0 - day);
@@ -744,4 +958,25 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
     color += planet_aurora_ray(globe.eye_body.xyz, normalize(in.rel), length(in.rel),
         sun, globe.radius_m, globe_clock());
     return GlobeOutput(vec4<f32>(color, fade), vec4<f32>(0.0));
+}
+
+@fragment
+fn fs_main(in: GlobeVsOut) -> GlobeOutput {
+    return shade_globe_surface(in);
+}
+
+@fragment
+fn fs_cover_handoff(in: GlobeVsOut) -> GlobeOutput {
+    let pixel = vec2<u32>(in.clip.xy);
+    // Match world_shader.wgsl::terrain_dither. The cover keeps ranks at
+    // or above the phase; the globe fills lower ranks plus any holes.
+    let x = pixel.x ^ pixel.y;
+    let y = pixel.y;
+    let rank = ((x & 1u) << 5u) | ((y & 1u) << 4u)
+        | ((x & 2u) << 2u) | ((y & 2u) << 1u)
+        | ((x & 4u) >> 1u) | ((y & 4u) >> 2u);
+    if rank >= cover_handoff_phase.x && textureLoad(cover_handoff_depth, vec2<i32>(pixel), 0) > 0.0 {
+        discard;
+    }
+    return shade_globe_surface(in);
 }

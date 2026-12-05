@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs57b879d4",
+ "parity": [
+  "ENG-ARCH-OBS57B879D4"
+ ],
+ "note": "New read-only op wire_probe{pos,yaw,swing,seed,cases} -> pose_bytes,pose_tag,pose_roundtrip_equal,binary_flag,flush_cases,flush_ok,flush_err,flush_panics. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "wire_probe",
+   "seed": 7,
+   "cases": 256,
+   "expect": {
+    "flush_panics": 0,
+    "pose_tag": 31,
+    "pose_roundtrip_equal": true,
+    "flush_cases": 256
+   }
+  }
+ ]
+}

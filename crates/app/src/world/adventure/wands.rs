@@ -211,6 +211,8 @@ pub struct CastBlockEval {
     pub recharge_time: f32,
     pub spread_deg: f32,
     pub mods: ShotMods,
+    /// True when the nested-payload cast budget cut this cast short.
+    pub truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,6 +356,57 @@ pub fn stats(tier: u32, mode: u32, rank: u32) -> WandStats {
     }
 }
 
+/// Total draws one cast may spend on carriers and trigger payloads (0 = unlimited).
+pub static WAND_DRAW_BUDGET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Carrier and payload draws spent by the most recent cast evaluation (observed by the dev engine).
+/// Set when the draw-limit notice was shown; observed by the wand_draw op.
+pub static CAST_CUT_SHORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static LAST_CAST_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Set when a cast stopped drawing because the draw budget ran out; sticky until a reader clears it.
+/// Total action budget per cast (actions plus attached payloads and follows); 0 = off.
+/// Set by env VOXEL_WAND_CAST_BUDGET=N; default off keeps the old path.
+pub fn cast_budget() -> u32 {
+    let set = CAST_BUDGET_PREF.load(std::sync::atomic::Ordering::Relaxed);
+    if set != 0 {
+        return set;
+    }
+    static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *B.get_or_init(|| {
+        std::env::var("VOXEL_WAND_CAST_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    })
+}
+
+static CAST_BUDGET_PREF: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Preference hook: 0 leaves the env/off path, other values clamp to 1..=64.
+pub fn set_cast_budget(n: u32) {
+    CAST_BUDGET_PREF.store(n.min(64), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Read-only probe: evaluates the cast block at cursor 0 for `slots` under `budget` (0 = off),
+/// restoring the previous preference afterwards. Returns (truncated, action_count, mana_cost, budget_before).
+pub fn probe_cast_eval(wand: u32, slots: [u32; 4], budget: u32) -> (bool, usize, f32, u32) {
+    let before = CAST_BUDGET_PREF.load(std::sync::atomic::Ordering::Relaxed);
+    set_cast_budget(budget);
+    let loadout = Loadout { slots, aux_slots: [0; 4], cursor: 0, mode: 0, seed: 0 };
+    let eval = evaluate_programmed(wand, u32::MAX, u32::MAX, 0, &loadout, 0, 1.0, false, 0);
+    CAST_BUDGET_PREF.store(before, std::sync::atomic::Ordering::Relaxed);
+    (eval.truncated, eval.actions.len(), eval.mana_cost, cast_budget())
+}
+
+pub static DRAW_BUDGET_HIT: std::sync::atomic::AtomicBool =std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the draw cap per cast; 0 keeps the built-in unlimited path, other values clamp to 8..=64.
+pub fn set_wand_draw_budget(n: u32) {
+    let v = if n == 0 { 0 } else { n.clamp(8, 64) };
+    WAND_DRAW_BUDGET.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Current draw cap per cast (0 = unlimited).
+pub fn wand_draw_budget() -> u32 {
+    WAND_DRAW_BUDGET.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn evaluate_cast_block(
     wand: u32,
     rare_spells: u32,
@@ -375,9 +428,57 @@ pub fn evaluate_cast_block(
     )
 }
 
+/// Applies a spell row's data ops in list order; clamps run after each op.
+pub(super) fn apply_ops(ops: &[engine_content::spells::ShotOp], mods: &mut ShotMods) -> bool {
+    use engine_content::spells::{ElementName, ShotFlag, ShotOp};
+    for op in ops {
+        match *op {
+            ShotOp::DamageAdd(a, cap) => mods.damage_mul = (mods.damage_mul + a).min(cap),
+            ShotOp::DamageMul(f, lo, hi) => mods.damage_mul = (mods.damage_mul * f).clamp(lo, hi),
+            ShotOp::SpeedMul(f, lo, hi) => mods.speed_mul = (mods.speed_mul * f).clamp(lo, hi),
+            ShotOp::LifeMul(f, max) => mods.life_mul = (mods.life_mul * f).min(max),
+            ShotOp::Bounces(n, max) => mods.bounces = mods.bounces.saturating_add(n).min(max),
+            ShotOp::Pierce(n, max) => mods.pierce = mods.pierce.saturating_add(n).min(max),
+            ShotOp::Phase(n, max) => mods.phase = mods.phase.saturating_add(n).min(max),
+            ShotOp::Gravity(a, max) => mods.gravity = (mods.gravity + a).clamp(-max, max),
+            ShotOp::Radius(r) => mods.radius = r,
+            ShotOp::Path(p) => mods.path = p,
+            ShotOp::Element(e) => {
+                mods.element = Some(match e {
+                    ElementName::Fire => super::status::Element::Fire,
+                    ElementName::Shock => super::status::Element::Shock,
+                    ElementName::Toxic => super::status::Element::Toxic,
+                    ElementName::Wet => super::status::Element::Wet,
+                    ElementName::Frost => super::status::Element::Frost,
+                })
+            }
+            ShotOp::Flag(f) => match f {
+                ShotFlag::Homing => mods.homing = true,
+                ShotFlag::Orbit => mods.orbit = true,
+                ShotFlag::Bore => mods.bore = true,
+                ShotFlag::Trail => mods.trail = true,
+                ShotFlag::Volatile => mods.volatile = true,
+                ShotFlag::Siphon => mods.siphon = true,
+                ShotFlag::Chain => mods.chain = true,
+                ShotFlag::Shrapnel => mods.shrapnel = true,
+                ShotFlag::Reverse => mods.reverse = true,
+                ShotFlag::Fork => mods.fork = true,
+                ShotFlag::Explosive => mods.explosive = true,
+                ShotFlag::Crit => mods.crit = true,
+            },
+        }
+    }
+    true
+}
+
 /// Stat modifiers. Control-flow cards (multicast, trigger, divide, conditions,
 /// alpha) return false so the caller can nest the next draw.
 pub(super) fn paint_shot(spell: u32, mods: &mut ShotMods, salt: u32) -> bool {
+    if let Some(def) = super::spell_defs::def(spell) {
+        if !def.ops.is_empty() {
+            return apply_ops(&def.ops, mods);
+        }
+    }
     match spell {
         19 => mods.homing = true,
         20 => {
@@ -467,6 +568,7 @@ pub fn evaluate_programmed(
     foe_visible: bool,
     salt: u32,
 ) -> CastBlockEval {
+    let mut truncated = false;
     let cap = capacity(wand);
     let available = |spell| fits_instrument(spell, loadout.mode)
         && spell_available(spell, wand, rare_spells);
@@ -480,6 +582,7 @@ pub fn evaluate_programmed(
             recharge_time: 0.0,
             spread_deg: 0.0,
             mods: ShotMods::default(),
+            truncated: false,
         };
     }
     let wand_stats = super::wand_items::stats_for(wand, loadout, rank);
@@ -547,6 +650,7 @@ pub fn evaluate_programmed(
             recharge_time: recharge,
             spread_deg: if twin { 6.3 } else { wand_stats.spread_deg },
             mods: ShotMods::default(),
+            truncated: false,
         };
     }
 
@@ -572,6 +676,12 @@ pub fn evaluate_programmed(
     let mut actions = Vec::new();
     let mut last_slot = first_slot;
     let mut steps = 0usize;
+    // Per-cast draw budget shared by carrier and payload draws (0 = unlimited).
+    let mut draws_left = match WAND_DRAW_BUDGET.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => usize::MAX,
+        n => n as usize,
+    };
+    LAST_CAST_DRAWS.store(0, std::sync::atomic::Ordering::Relaxed);
 
     while draws > 0 && steps < cap {
         steps += 1;
@@ -634,6 +744,12 @@ pub fn evaluate_programmed(
                 cur = find_next(cur);
                 continue;
             }
+            if draws_left == 0 {
+                DRAW_BUDGET_HIT.store(true, std::sync::atomic::Ordering::Relaxed);
+                break;
+            }
+            draws_left -= 1;
+            LAST_CAST_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             draws -= 1;
             let fired = if copy_alpha { alpha.unwrap_or(s) } else { s };
             copy_alpha = false;
@@ -670,6 +786,12 @@ pub fn evaluate_programmed(
                 if scan != cur && (projectile(next_s) || next_s == 9 || is_effect(next_s)) {
                     payload = Some(next_s);
                     payload_slot = Some(scan);
+                    if draws_left > 0 {
+                        LAST_CAST_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        DRAW_BUDGET_HIT.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    draws_left = draws_left.saturating_sub(1);
                     mana_cost += inscriptions::cost(next_s, discoveries) * 0.85;
                     last_slot = scan;
                     cur = scan;
@@ -692,6 +814,18 @@ pub fn evaluate_programmed(
             for _ in 0..n {
                 if actions.len() >= 12 {
                     break;
+                }
+                let cap = cast_budget();
+                if cap > 0 {
+                    let used: usize = actions.iter()
+                        .map(|a: &CastAction| 1 + a.payload.is_some() as usize + a.follow.is_some() as usize)
+                        .sum();
+                    let cost = 1 + payload.is_some() as usize + follow.is_some() as usize;
+                    if used + cost > cap as usize {
+                        DRAW_BUDGET_HIT.store(true, std::sync::atomic::Ordering::Relaxed);
+                        truncated = true;
+                        break;
+                    }
                 }
                 actions.push(CastAction {
                     slot: carrier_slot,
@@ -755,6 +889,7 @@ pub fn evaluate_programmed(
         recharge_time: recharge,
         spread_deg,
         mods,
+        truncated,
     }
 }
 
@@ -992,6 +1127,13 @@ impl Adventure {
             );
             return;
         }
+        // Science-only world: every cast entry (including the forge spark)
+        // takes the failed-cast path; no mana spent, nothing spawned.
+        if world.rules.systems.discipline() == crate::world::systems::Discipline::ScienceOnly {
+            self.refuse_cast();
+            world.expedition.say("Magic is off in this world");
+            return;
+        }
         self.prepare_wand();
         // A bound rune phrase runs on its own path, never through the deck evaluator.
         if spark_speed.is_none() && self.cast_bound_runes(world, eye, forward) {
@@ -1044,6 +1186,20 @@ impl Adventure {
             return;
         }
 
+        if wand_draw_budget() != 0
+            && DRAW_BUDGET_HIT.swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            // Fixed-step debounce: one notice per 240 ticks (2.0 s at 120 Hz).
+            static LAST_NOTICE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let now = self.step_tick as u64 + 1;
+            let last = LAST_NOTICE.load(std::sync::atomic::Ordering::Relaxed);
+            if last == 0 || now.wrapping_sub(last) >= 240 {
+                LAST_NOTICE.store(now, std::sync::atomic::Ordering::Relaxed);
+                CAST_CUT_SHORT.store(true, std::sync::atomic::Ordering::Relaxed);
+                world.expedition.say("Cast cut short: draw limit reached");
+            }
+        }
+
         // A two-endpoint utility owns one cast transaction. Keep multicasts
         // from paying for unrelated actions before either endpoint is admitted.
         if eval.actions.iter().any(|a| a.spell == water_transfer::SPELL)
@@ -1074,11 +1230,13 @@ impl Adventure {
             if self.health <= health_cost + card_rules::BLOOD_PRICE_RESERVE {
                 self.cast_cd = 0.12;
                 self.mana_flash = 0.45;
+                self.failed_cast_tick = Some(self.step_tick);
                 return;
             }
         } else if self.mana < mana_cost {
             self.cast_cd = 0.12;
             self.mana_flash = 0.45;
+            self.failed_cast_tick = Some(self.step_tick);
             return;
         }
 
@@ -1141,6 +1299,7 @@ impl Adventure {
             self.health = (self.health - card_rules::RECKLESS_HEALTH).max(1.0);
         }
         self.last_cast = eval.actions[0].spell;
+        self.last_cast_cost = eval.mana_cost.max(0.0).round().min(u32::MAX as f32) as u32;
         self.cast_pose = 0.4;
 
         let total_actions = eval.actions.len();
@@ -1194,17 +1353,30 @@ impl Adventure {
                     played_pitch = pitch;
                 }
                 1 => {
+                    // Shared rules: the heal runs only if the sigil_mend sequence stays within Mend's capabilities.
+                    let sigil_ok = !world.rules.systems.enabled("magic")
+                        || crate::world::factory::chips::sequence::sequences().iter()
+                            .find(|s| s.id == "sigil_mend")
+                            .is_none_or(|s| crate::world::factory::chips::sequence::sigil_allows(s, &["attune", "mend"]).is_none());
+                    if sigil_ok {
                     self.health = (self.health + card_rules::MEND_BASE + rank as f32 * card_rules::MEND_PER_RANK).min(self.max_health());
                     if self.knows(6) {
                         self.hunger = (self.hunger + 12.0).min(100.0);
+                    }
                     }
                     self.effect(eye, spell_color(1), 1.0);
                     self.spawn_voxel_burst(eye + forward * 0.6, spell_color(1), 18, 1.4, 0.045);
                     played_cue.get_or_insert(Cue::Mend);
                 }
                 4 => {
+                    let sigil_ok = !world.rules.systems.enabled("magic")
+                        || crate::world::factory::chips::sequence::sequences().iter()
+                            .find(|s| s.id == "sigil_ward")
+                            .is_none_or(|s| crate::world::factory::chips::sequence::sigil_allows(s, &["attune", "ward"]).is_none());
+                    if sigil_ok {
                     self.ward = card_rules::ward_duration(self.discoveries);
                     self.ward_hits = card_rules::ward_hits(self.discoveries);
+                    }
                     self.effect(eye + forward * 0.7, spell_color(4), 0.7);
                     self.spawn_voxel_burst(eye + forward * 0.7, spell_color(4), 16, 1.1, 0.04);
                     played_cue.get_or_insert(Cue::Ward);
@@ -1606,6 +1778,19 @@ impl Adventure {
         self.concentration = None;
     }
 
+    /// Magic switched off (science-only rule): end every effect the player
+    /// keeps alive with mana. Drops queued casts, the concentration channel,
+    /// a sustained circle and the player's wand shots in flight; hostile and
+    /// farm shots are not wand casts and stay. Returns true when anything ended.
+    pub fn end_player_magic(&mut self) -> bool {
+        let shots = self.projectiles.len();
+        self.projectiles.retain(|p| p.hostile || p.farm.is_some());
+        let channel = self.concentration.is_some();
+        self.cancel_cast_input();
+        let circle = self.circles.release_sustained();
+        channel || circle || self.projectiles.len() != shots
+    }
+
     pub fn blast_visual(&mut self, pos: Vec3, radius: f32, normal: Vec3, color: [f32; 3]) {
         if self.blasts.len() >= 8 {
             self.blasts.remove(0);
@@ -1679,6 +1864,7 @@ mod acceptance {
             VoxelScalePreset::QuarterMeter,
         ] {
             let mut w = World::with_seed(WorldType::Superflat, scale, 17);
+            w.rules.mode = crate::world::rules::GameMode::Survival;
             let mut p = Player::new();
             p.pos = Vec3::new(-0.05, 150.0, scale.meters() * 0.5) / scale.meters();
             p.flying = true;
@@ -1710,11 +1896,17 @@ mod acceptance {
             VoxelScalePreset::QuarterMeter,
         ] {
             let mut w = World::with_seed(WorldType::Superflat, scale, 17);
+            w.rules.mode = crate::world::rules::GameMode::Survival;
             let mut p = Player::new();
             p.pos = Vec3::new(0.0, 150.0, 0.0) / scale.meters();
             p.flying = true;
-            w.adventure.wand = 3;
-            w.adventure.loadout.slots = [0, 2, EMPTY, EMPTY];
+            w.adventure.invulnerable = 0.0;
+            let deck = Loadout { slots: [0, 2, EMPTY, EMPTY], ..Default::default() };
+            let item = w.adventure.mint_wand(super::super::wand_items::WandRecord {
+                tier: 3, loadout: deck,
+            }).expect("fixture wand bank has room");
+            w.adventure.hand_slot = 0;
+            w.inventory.hotbar[0] = Some(crate::world::inventory::ItemStack::new(item, 1));
             super::super::tick(&mut w, &mut p, 0.0, true, false, false);
             assert!(w.adventure.projectiles.is_empty());
             super::super::tick(&mut w, &mut p, 1.0 / 60.0, false, false, false);
@@ -1970,7 +2162,8 @@ mod acceptance {
         let mut b = Adventure::default();
         b.wand = 3;
         b.rare_spells = !0;
-        b.loadout.slots = [18, 10, 11, 17];
+        b.loadout.slots = [18, 10, 3, 17];
+        assert!(projectile(3), "Burst is a trigger-eligible payload");
         b.loadout.aux_slots = [12, 0, 0, 0];
         b.swap_wand_slots(0, 4);
         assert_eq!(b.loadout.slot(0), 12);
@@ -1987,7 +2180,7 @@ mod acceptance {
         assert_eq!(eval.actions.len(), 1);
         assert_eq!(eval.actions[0].slot, 1);
         assert_eq!(eval.actions[0].spell, 10);
-        assert_eq!(eval.actions[0].payload, Some(11));
+        assert_eq!(eval.actions[0].payload, Some(3));
         assert_eq!(eval.actions[0].payload_slot, Some(2));
     }
 

@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-own-m21",
+ "parity": [
+  "ENG-OWN-M21"
+ ],
+ "note": "Field emitter cap (64 per pass) now counts turned-away emitters; /gamerule fieldEmitters shows Refused: N. Session-only, no save change. Cap under load and determinism NOT measured.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule fieldEmitters true",
+   "expect": {
+    "replies.0": {
+     "has": "Refused: 0"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule fieldEmitters false",
+   "expect": {
+    "replies.0": {
+     "has": "false"
+    }
+   }
+  }
+ ]
+}

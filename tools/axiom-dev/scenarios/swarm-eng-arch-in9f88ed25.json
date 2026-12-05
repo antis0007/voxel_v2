@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in9f88ed25",
+ "parity": [
+  "ENG-ARCH-IN9F88ED25"
+ ],
+ "note": "rigid_probe replies with counters; checks the rigid solver runs and reset_counters works, since sleeping-support behaviour has no direct field.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "reset_counters": true,
+   "far_contact_quota": 1,
+   "expect": {
+    "counters.far_quota.quota": 1
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "far_contact_quota": 0,
+   "expect": {
+    "counters.far_quota.quota": 0
+   }
+  }
+ ]
+}

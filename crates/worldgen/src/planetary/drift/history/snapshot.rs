@@ -2,11 +2,17 @@ use super::*;
 use crate::planetary::snapshot::{Decoder, Encoder, NODES, Result, require};
 
 impl Field {
+    /// History length the columns were built for.
+    pub(in crate::planetary) fn snapshot_duration(&self) -> Option<u16> {
+        self.records.first().map(|r| r.column.duration)
+    }
+
     pub(in crate::planetary) fn snapshot_write(&self, e: &mut Encoder) -> Result<()> {
         require(self.records.len() == NODES && self.next.is_empty(), "history is not sealed")?;
         e.len(self.records.len())?;
+        let duration = self.snapshot_duration().ok_or("invalid history duration")?;
         for r in &self.records {
-            require(r.column.duration == crate::planetary::DEEP_TIME_MYR, "invalid history duration")?;
+            require(r.column.duration == duration, "invalid history duration")?;
             e.u16(r.column.duration)?;
             // All stored beds, including future and otherwise latent fields.
             for b in r.column.beds.iter().chain(&r.column.recent) {
@@ -20,9 +26,12 @@ impl Field {
 
     pub(in crate::planetary) fn snapshot_read(d: &mut Decoder<'_>) -> Result<Self> {
         let count = d.count(NODES, NODES, 1322)?;
+        let mut shared = None;
         let records = d.items(count, 1322, |d| {
             let duration = d.u16()?;
-            require(duration == crate::planetary::DEEP_TIME_MYR, "invalid history duration")?;
+            // Every column shares one length; the plate snapshot checks it against the world.
+            require(*shared.get_or_insert(duration) == duration
+                && engine_voxel::PlanetSettings::snap_history(duration) == duration, "invalid history duration")?;
             let mut column = Column { duration, ..Column::default() };
             for b in column.beds.iter_mut().chain(&mut column.recent) {
                 *b = Bed { depth: d.f64()?, wet: d.f64()?, organic: d.f64()?,

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs269a7986",
+ "parity": [
+  "ENG-ARCH-OBS269A7986"
+ ],
+ "note": "storage_state op (no request fields) now also replies magic (header label); other fields: save_version, strong_digest_enabled, digest_trailer_len. Compiles; not run.",
+ "steps": [
+  {
+   "op": "storage_state",
+   "expect": {
+    "strong_digest_enabled": false,
+    "magic": {
+     "has": "VXWSAV"
+    }
+   }
+  }
+ ]
+}

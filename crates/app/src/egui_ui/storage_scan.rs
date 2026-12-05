@@ -51,7 +51,7 @@ pub fn panel(ui: &mut egui::Ui, world: &mut World, anchor: IVec3, eye_m: Vec3, n
         ui.selectable_value(&mut state.tab, 2, "Craft");
         ui.small(format!("{} nearby", index.containers.len())).on_hover_text(format!("16 m · {} free slots", index.free_slots));
     });
-    if !world.inventory.overflow.is_empty() && ui.button(format!("Recover · {} stacks", world.inventory.overflow.len())).clicked() {
+    if !world.inventory.overflow.is_empty() && ui.button(crate::text::tr_fmt("ui.storage.recover", "Recover · {0} stacks", &[&world.inventory.overflow.len().to_string()])).clicked() {
         action = Some(Action::Recover);
     }
     ui.horizontal(|ui| {
@@ -84,49 +84,77 @@ Available: {} · Reserved: {}
         });
         if let Some(item) = state.selected {
             let stock = index.stock.iter().find(|s| s.item == item);
-            let available = stock.map_or(0, |s| match state.source {
-                None => s.available,
-                Some(pos) => s.sources.iter().find(|(i,_)| index.containers[*i].pos == pos)
-                    .map_or(0, |&(_,n)| u64::from(n.saturating_sub(scanner::policy::get(world, pos).reserve))),
-            }).min(u64::from(u32::MAX)) as u32;
+            let total_available = stock.map_or(0, |s| s.available);
+            let source_available = |pos| {
+                stock.and_then(|s| s.sources.iter().find(|(i, _)| index.containers[*i].pos == pos))
+                    .map_or(0, |&(_, count)| count.saturating_sub(scanner::policy::get(world, pos).reserve))
+            };
+            let available = state.source.map_or(
+                total_available.min(u64::from(u32::MAX)) as u32,
+                source_available,
+            );
             let fit = available.min(world.inventory.remaining_capacity_for(item));
             ui.horizontal(|ui| {
                 ui.label(item.name());
-                ui.small(format!("{} available", compact(u64::from(available))));
+                ui.small(format!("{total_available} available across sources"));
             });
+            if let Some(pos) = state.source {
+                let status = if index.containers.iter().any(|c| c.pos == pos) {
+                    format!("{available} available")
+                } else {
+                    "Unavailable · Take disabled".to_owned()
+                };
+                ui.small(format!("{}, {}, {} · {status}", pos.x, pos.y, pos.z));
+            }
             ui.horizontal(|ui| {
                 for (label, n) in [("1", 1), ("Half", available.min(world.inventory.stack_limit(item)).div_ceil(2)), ("Stack", world.inventory.stack_limit(item)), ("Max", u32::MAX)] {
                     if ui.add_enabled(fit > 0, egui::Button::new(label)).clicked() { action = Some(Action::Withdraw(item, n, state.source)); }
                 }
                 ui.add(egui::DragValue::new(&mut state.quantity).range(1..=u32::MAX));
                 if ui.add_enabled(fit > 0, egui::Button::new("Take")).clicked() { action = Some(Action::Withdraw(item, state.quantity.max(1), state.source)); }
-            if let Some(stock) = stock {
                 ui.menu_button("Sources", |ui| {
                     ui.selectable_value(&mut state.source, None, "All locations");
-                    for &(i, count) in &stock.sources {
-                        let c = &index.containers[i];
-                        if ui.selectable_value(&mut state.source, Some(c.pos), format!("{count} · {:.0} m", c.distance_m)).clicked() { locate(ui.ctx(), c.pos); }
+                    if let Some(stock) = stock {
+                        for &(i, _) in &stock.sources {
+                            let c = &index.containers[i];
+                            let pos = c.pos;
+                            let count = source_available(pos);
+                            let label = format!("{}, {}, {} · {count} available · {:.0} m", pos.x, pos.y, pos.z, c.distance_m);
+                            if ui.selectable_value(&mut state.source, Some(pos), label).clicked() {
+                                locate(ui.ctx(), pos);
+                            }
+                        }
+                    }
+                    if !index.unavailable.is_empty() {
+                        ui.separator();
+                        ui.small("Unavailable inventories · contents unknown");
+                        for c in &index.unavailable {
+                            let pos = c.pos;
+                            ui.selectable_value(&mut state.source, Some(pos), format!("{}, {}, {} · Unavailable", pos.x, pos.y, pos.z));
+                        }
                     }
                 });
-            }
             });
         }
     } else if state.tab == 1 {
-        let centre = (anchor.as_vec3() + Vec3::splat(0.5)) * world.voxel_scale.meters();
-        let mut containers: Vec<_> = index.containers.iter().map(|c| c.pos).collect();
-        for &(x,y,z) in world.block_data.storage_policies.keys() {
-            let p = IVec3::new(x,y,z);
-            if !containers.contains(&p) && ((p.as_vec3()+Vec3::splat(0.5))*world.voxel_scale.meters()).distance(centre) <= scanner::RADIUS_M {
-                containers.push(p);
-            }
-        }
+        let containers = index.containers.iter().map(|c| (c, true))
+            .chain(index.unavailable.iter().map(|c| (c, false)));
         egui::ScrollArea::vertical().id_salt("scanner_containers").max_height(136.0).show(ui, |ui| {
-            for pos in containers {
+            for (container, available) in containers {
+                let pos = container.pos;
+                let kind = match container.source {
+                    scanner::Source::Chest(_) => "Chest",
+                    scanner::Source::Cache(_) => "Storage",
+                };
                 let mut p = scanner::policy::get(world, pos);
                 let old = p.clone();
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut p.enabled, "");
-                    if ui.selectable_value(&mut state.source, Some(pos), format!("Chest · {}, {}, {}", pos.x,pos.y,pos.z)).clicked() { locate(ui.ctx(), pos); }
+                    let label = format!("{kind} · {}, {}, {}", pos.x, pos.y, pos.z);
+                    if ui.selectable_value(&mut state.source, Some(pos), label).clicked() {
+                        locate(ui.ctx(), pos);
+                    }
+                    if !available { ui.small("Unavailable"); }
                     ui.label("Priority"); ui.add(egui::DragValue::new(&mut p.priority));
                 });
                 if state.source == Some(pos) {

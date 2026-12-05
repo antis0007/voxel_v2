@@ -160,7 +160,7 @@ fn drop_inventory(world: &mut World, feet: Vec3) -> u32 {
         .chain(std::iter::once(&mut inventory.cursor));
     let mut stacks = Vec::new();
     for slot in slots {
-        if inventory.dropped.len() + stacks.len() >= MAX_DROPPED {
+        if inventory.dropped.len().max(inventory.grave.len()) + stacks.len() >= MAX_DROPPED {
             break;
         }
         if let Some(stack) = slot.take() {
@@ -168,13 +168,53 @@ fn drop_inventory(world: &mut World, feet: Vec3) -> u32 {
         }
     }
     let count = stacks.len() as u32;
+    let grave = world.rules.systems.enabled("death_grave");
+    if grave {
+        // One grave per player: an older one spills as ordinary drops.
+        let old = std::mem::take(&mut world.inventory.grave);
+        let room = MAX_DROPPED.saturating_sub(world.inventory.dropped.len());
+        world.inventory.dropped.extend(old.into_iter().take(room));
+    }
     for (index, stack) in stacks.into_iter().enumerate() {
+        if grave {
+            world.inventory.grave.push(DroppedStack { pos: feet + Vec3::Y * 0.5, stack });
+            continue;
+        }
         let pos = scatter(feet, index);
         let free = world.get((pos / scale).floor().as_ivec3()).is_empty();
         let pos = if free { pos } else { feet + Vec3::Y * 0.5 };
         world.inventory.dropped.push(DroppedStack { pos, stack });
     }
     count
+}
+
+/// Reach, in metres, at which the owner takes the grave back.
+const GRAVE_REACH: f32 = 2.0;
+
+/// Returns grave stacks to the owner standing beside it; leftovers stay.
+/// Returns true when anything moved.
+pub fn reclaim_grave(world: &mut World, feet: Vec3) -> bool {
+    let inventory = &mut world.inventory;
+    if inventory.grave.first().is_none_or(|g| g.pos.distance(feet) > GRAVE_REACH) {
+        return false;
+    }
+    let mut moved = false;
+    let mut grave = std::mem::take(&mut inventory.grave);
+    grave.retain_mut(|drop| {
+        let (inserted, remaining) = inventory.try_insert(drop.stack);
+        if inserted > 0 {
+            inventory.notify_pickup(drop.stack.item, inserted);
+            moved = true;
+        }
+        drop.stack.count = remaining;
+        remaining > 0
+    });
+    let left = grave.len();
+    inventory.grave = grave;
+    if moved {
+        world.expedition.say(if left == 0 { "Grave recovered" } else { "Grave partly recovered: inventory full" });
+    }
+    moved
 }
 
 /// A fixed spiral around the feet, so drops are reproducible without `rand`.

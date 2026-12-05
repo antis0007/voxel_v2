@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inb7d14df9",
+ "parity": [
+  "ENG-ARCH-INB7D14DF9"
+ ],
+ "note": "Reads the cull report and checks that ab.lazy_pipelines has the new module and first-use timing fields.",
+ "steps": [
+  {
+   "op": "cull",
+   "expect": {
+    "ab.lazy_pipelines.first_use_ms": {
+     "ge": 0
+    },
+    "ab.lazy_pipelines.cull_module_ms": {
+     "ge": 0
+    },
+    "ab.lazy_pipelines.compact_module_ms": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

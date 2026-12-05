@@ -1,0 +1,4 @@
+// Passive wildlife considerations (BlockId names). hazards: a wander target whose
+// cell or the cell below matches is rejected. food: wander targets prefer a cell
+// standing on one of these.
+(hazards: ["Lava", "Fire", "Cactus", "Magma"], food: ["Grass"], species_food: {}, biome_food: {"Desert": ["Sand"], "Tundra": ["Snow"]}, biome_hazards: {"Tundra": ["Ice"]}, species_hazards: {"Salamander": ["Water"]}, species_sight: {"Salamander": 2.5}, species_hearing: {"Salamander": 3.5})

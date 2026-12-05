@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in84e05b71",
+ "parity": [
+  "ENG-ARCH-IN84E05B71"
+ ],
+ "note": "/gamerule meltwaterScaled session toggle for scaled meltwater film; scaled-face counter; water_probe scaled_film_faces. Owner measures scaled<flat<off melt ticks at 25C; not measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_meltwater_scaled.scaled_film_faces": {
+     "gt": 0
+    },
+    "ice_melt_meltwater_scaled.off_flat_scaled_film_faces": 0,
+    "ice_melt_meltwater_scaled.deterministic": true,
+    "ice_melt_meltwater_scaled.scaled_enabled": false
+   }
+  }
+ ]
+}

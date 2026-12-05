@@ -1,6 +1,7 @@
 // Mana hedrons: standing voxel crystals that leak one element's mana.
-// Read by crates/app/src/world/adventure/hedrons.rs. Positions come from the world
-// seed, so nothing here is saved; changing share moves every hedron.
+// Shared through engine_content::mana_sources by generation and gameplay.
+// Positions come from the seed; mined material persists through ordinary voxel
+// edits. Changing share moves installations, so it is not a cosmetic setting.
 (
     // Hedrons stand only beside surface sites (ruins, shrines, workshops), seated on a
     // carved plinth with a glyph slab. Share of sites that hold one.

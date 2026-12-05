@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-incc635236",
+ "parity": [
+  "ENG-ARCH-INCC635236"
+ ],
+ "note": "Planet terrain probe still returns generator 740 after the deep_time guard. Output is unchanged, so this is a smoke check only.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 740,
+   "x": 0,
+   "z": 0,
+   "expect": {
+    "generator": 740
+   }
+  }
+ ]
+}

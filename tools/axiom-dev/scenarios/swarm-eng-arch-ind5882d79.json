@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-ind5882d79",
+ "parity": [
+  "ENG-ARCH-IND5882D79"
+ ],
+ "note": "reload_table materials reply adds budget{parses_used,reload_cap,reloads_left} for the 256 leak cap. Owner: reload_ms<15, rev+1, in_sync, reloads_left falls per parse; NOT measured",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "materials",
+   "expect": {
+    "accepted": false,
+    "gate": false,
+    "budget.reload_cap": 256,
+    "budget.reloads_left": {
+     "gt": 0
+    },
+    "budget.parses_used": {
+     "le": 256
+    }
+   }
+  }
+ ]
+}

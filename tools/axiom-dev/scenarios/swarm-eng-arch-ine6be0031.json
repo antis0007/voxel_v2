@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-ine6be0031",
+ "parity": [
+  "ENG-ARCH-INE6BE0031"
+ ],
+ "note": "Planet terrain probe with explicit seed (forces Planet) and piercement_domes_ab; checks the A/B applies and reports domed_evaluations and grid_hit_dome.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "radius_m": 2000,
+   "step_m": 50,
+   "x": 0,
+   "z": 0,
+   "piercement_domes_ab": true,
+   "expect": {
+    "piercement_domes_ab.applies": true,
+    "piercement_domes_ab.domed_evaluations": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

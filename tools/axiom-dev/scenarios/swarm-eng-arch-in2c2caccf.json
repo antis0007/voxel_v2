@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in2c2caccf",
+ "parity": [
+  "ENG-ARCH-IN2C2CACCF"
+ ],
+ "note": "gpu_survivors adds cpu_triangles{candidates,cpu_path,cpu_retest} from same check frame's indirect args, no new readback; GPU triangles still null (needs shader counter). Not measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.stages.gpu_survivors.cpu_triangles": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

@@ -13,7 +13,7 @@ fn quality_plan_reuses_unchanged_snapshot_without_retaining_voxels() {
     let mut world = world();
     let snapshot = world.snapshot();
     let counts = (
-        Arc::strong_count(&snapshot.chunks),
+        Arc::strong_count(snapshot.chunks.identity()),
         Arc::strong_count(&snapshot.water_levels),
     );
     let mut inputs = Inputs::default();
@@ -23,7 +23,7 @@ fn quality_plan_reuses_unchanged_snapshot_without_retaining_voxels() {
     }
     assert_eq!(
         (
-            Arc::strong_count(&snapshot.chunks),
+            Arc::strong_count(snapshot.chunks.identity()),
             Arc::strong_count(&snapshot.water_levels)
         ),
         counts
@@ -41,7 +41,7 @@ fn quality_plan_invalidates_on_edits_outside_previous_vertical_membership() {
     assert_ne!(inputs.observe(&edited), before);
     let after = inputs.observe(&edited);
     let mut evicted = edited.clone();
-    Arc::make_mut(&mut evicted.chunks).clear();
+    evicted.chunks.clear();
     assert_ne!(inputs.observe(&evicted), after);
 }
 
@@ -78,9 +78,9 @@ fn quality_plan_invalidates_equal_path_world_replacement_and_configuration() {
 fn quality_plan_weak_roots_do_not_reuse_an_expired_snapshot() {
     let mut world = world();
     let mut snapshot = world.snapshot();
-    snapshot.chunks = Arc::new((*snapshot.chunks).clone());
+    snapshot.chunks = snapshot.chunks.rebuilt();
     let old = SnapshotIdentity::capture(&snapshot);
-    snapshot.chunks = Arc::new((*snapshot.chunks).clone());
+    snapshot.chunks = snapshot.chunks.rebuilt();
     assert!(old.chunks.upgrade().is_none());
     assert!(!old.matches(&snapshot));
 }

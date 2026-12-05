@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-inf4c89685",
+ "parity": [
+  "ENG-ARCH-INF4C89685"
+ ],
+ "note": "--thermal-step-quota far window now picks cells by O(n) partial selection instead of sorting all far keys each tick; same window, checked vs full sort. Owner: 4-core p95 NOT measured",
+ "steps": [
+  {
+   "op": "water_probe",
+   "thermal_step_quota": true,
+   "expect": {
+    "thermal_far_window_check": true,
+    "thermal_far_window_budget_check": true,
+    "thermal_step_quota": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_step_quota": false,
+   "expect": {
+    "thermal_far_window_check": true,
+    "thermal_step_quota": false
+   }
+  }
+ ]
+}

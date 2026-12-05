@@ -565,10 +565,10 @@ fn art(icon: Icon) -> (&'static [&'static str], C) {
             ],
             C::from_rgb(255, 138, 228),
         ),
-        Icon::Spell(id) if super::icons_spells::art(id).is_some() => {
-            super::icons_spells::art(id).expect("checked above")
-        }
         Icon::Spell(id) => {
+            if let Some(found) = super::icons_spells::art(id) {
+                found
+            } else {
             let shape: &[&str] = match id % 4 {
                 0 => &[
                     "      33      ",
@@ -612,6 +612,7 @@ fn art(icon: Icon) -> (&'static [&'static str], C) {
                 (80 + (id * 53) % 150) as u8,
             );
             (shape, color)
+            }
         }
         Icon::Sword(tier) => {
             let shape = &[
@@ -667,12 +668,24 @@ fn art(icon: Icon) -> (&'static [&'static str], C) {
                 C::from_rgb(196, 128, 70)
             } else if k == Kind::FluidPipe || k.water_port() {
                 C::from_rgb(83, 162, 210)
-            } else if k == Kind::Cable {
+            } else if k == Kind::Cable || k.tower_tier().is_some() {
                 TEAL
             } else {
                 GOLD
             };
-            let shape = if k == Kind::Battery {
+            let shape = if k.tower_tier().is_some() {
+                &[
+                    " 3   3   3 ",
+                    " 333333333 ",
+                    "    323    ",
+                    "    313    ",
+                    "   32123   ",
+                    "   31213   ",
+                    "  3211123  ",
+                    "  3132313  ",
+                    " 333333333 ",
+                ][..]
+            } else if k == Kind::Battery {
                 &[
                     "  33    33  ",
                     "  31    31  ",
@@ -856,10 +869,10 @@ fn art(icon: Icon) -> (&'static [&'static str], C) {
             "33        33", "323      323", " 3236666323 ", "  33366333  ",
             "    3663    ", "    3223    ", "    3223    ", "    3333    ",
         ], C::from_rgb(117, 192, 73)),
-        Icon::Armor(_, 11) => (&[
+        Icon::Armor(_, tier @ (11 | 12)) => (&[
             "            ", "  333  333  ", " 3222332223 ", "321123321123",
             "321123321123", " 3223  3223 ", "  33    33  ", "            ",
-        ], C::from_rgb(172, 122, 238)),
+        ], if tier == 11 { C::from_rgb(172, 122, 238) } else { C::from_rgb(79, 220, 125) }),
         Icon::Armor(_, 9) => (&[
             "     33     ", "    3223    ", "   322223   ", "  32233223  ",
             " 3223  3223 ", "333333333333", "    3  3    ", "     33     ",

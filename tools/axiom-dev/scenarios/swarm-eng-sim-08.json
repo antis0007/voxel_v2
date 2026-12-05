@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-sim-08",
+ "parity": [
+  "ENG-SIM-08"
+ ],
+ "note": "kernel_skip_probe on uniform filled box: skipped_blocks>0, repeat_equal true (deterministic), blocks>=skipped.",
+ "steps": [
+  {
+   "op": "kernel_skip_probe",
+   "material": 1,
+   "steps": 4,
+   "seed": 1,
+   "expect": {
+    "skipped_blocks": {
+     "gt": 0
+    },
+    "blocks": {
+     "gt": 0
+    },
+    "repeat_equal": true
+   }
+  }
+ ]
+}

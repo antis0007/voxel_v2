@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs060e53c3",
+ "parity": [
+  "ENG-ARCH-OBS060E53C3"
+ ],
+ "note": "Added read-only headless op chi {recipe,position}; replies id,steps,progress,advanced,last_msg,research_met,forcefields,contained_heat,third_progress,third_msg,stock,expedition_message. Unmeasured.",
+ "steps": [
+  {
+   "op": "chi",
+   "expect": {
+    "id": "reactor_containment",
+    "progress": 0
+   }
+  }
+ ]
+}

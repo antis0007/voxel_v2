@@ -48,10 +48,10 @@ fn exact_input_matches_frozen_setter_and_invalidation() {
 fn interest_memo_keeps_old_snapshot_readers_and_releases_removed_sources() {
     let mut w=world("snapshots");let q=IVec3::new(90,2,90);
     w.chunks.insert(q,Arc::new(ChunkData {modified_bounds:None,structural_bounds:None,
-        blocks:Box::new([BlockId::Air;VOXELS]),light:Box::new([0;VOXELS]),torches:HashSet::new()}));
+        blocks:Box::new([BlockId::Air;VOXELS]),light: Default::default(),torches:HashSet::new()}));
     let center=IVec3::new(0,2,0);let before=w.snapshot_near(center,2);assert!(!before.chunks.contains_key(&q));
     w.set_visual_region_interest(&[q]);let present=w.snapshot_near(center,2);assert!(present.chunks.contains_key(&q));
-    w.set_visual_region_interest(&[q]);let repeated=w.snapshot_near(center,2);assert!(Arc::ptr_eq(&present.chunks,&repeated.chunks));
+    w.set_visual_region_interest(&[q]);let repeated=w.snapshot_near(center,2);assert!(crate::world::ShardedChunks::ptr_eq(&present.chunks,&repeated.chunks));
     w.set_visual_region_interest(&[]);let removed=w.snapshot_near(center,2);
     assert!(!removed.chunks.contains_key(&q));assert!(present.chunks.contains_key(&q));assert!(!before.chunks.contains_key(&q));
 }

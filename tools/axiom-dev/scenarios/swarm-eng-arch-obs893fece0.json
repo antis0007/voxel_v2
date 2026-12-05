@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs893fece0",
+ "parity": [
+  "ENG-ARCH-OBS893FECE0"
+ ],
+ "note": "brick_observe now also replies dirty_bricks (take_all_dirty count after ground fill). Compiles; not measured.",
+ "steps": [
+  {
+   "op": "brick_observe",
+   "ground_y": 12,
+   "expect": {
+    "bricks_in_use": 32,
+    "filled_cells": 12288,
+    "dirty_bricks": 32,
+    "refused": 0
+   }
+  }
+ ]
+}

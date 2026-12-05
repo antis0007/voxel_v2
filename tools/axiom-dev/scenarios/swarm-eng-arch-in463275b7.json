@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-in463275b7",
+ "parity": [
+  "ENG-ARCH-IN463275B7"
+ ],
+ "note": "Turns worker_site_claims on via /gamerule, then checks the civilization report has the flag true and shared_sites 0. Turns it off and checks the flag is false.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule worker_site_claims true"
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.community.worker_site_claims": true,
+    "civilization.community.shared_sites": 0
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule worker_site_claims false"
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.community.worker_site_claims": false
+   }
+  }
+ ]
+}

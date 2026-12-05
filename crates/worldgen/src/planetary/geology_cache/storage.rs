@@ -96,8 +96,7 @@ impl Store {
 
     fn temporary(&self, key: &[u8]) -> io::Result<(File, Temporary)> {
         for _ in 0..16 {
-            let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
-            let nonce = time ^ NONCE.fetch_add(1, Ordering::Relaxed);
+            let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
             let path = self.root.join(format!("{}{}.{:x}.{nonce:016x}.tmp", format::PREFIX, digest_name(key), std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok((file, Temporary { path, published: false })),

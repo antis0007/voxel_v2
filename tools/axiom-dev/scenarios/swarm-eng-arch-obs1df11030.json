@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs1df11030",
+ "parity": [
+  "ENG-ARCH-OBS1DF11030"
+ ],
+ "note": "Added read-only op swarm_probe (no req fields; reply natural_swarms_env, natural_swarms_enabled). Spawn height/live bodies not observed. Not measured.",
+ "steps": [
+  {
+   "op": "swarm_probe",
+   "expect": {
+    "natural_swarms_enabled": false
+   }
+  }
+ ]
+}

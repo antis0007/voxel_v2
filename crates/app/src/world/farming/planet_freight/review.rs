@@ -278,7 +278,10 @@ impl Run {
                     "Market counter did not accept collection"
                 );
                 let collected = world.inventory.count_item(item) - before;
-                let remaining = world.farming.planet_freight.unwrap().market;
+                let Some(freight) = world.farming.planet_freight else {
+                    bail!("Planet freight state missing after collection");
+                };
+                let remaining = freight.market;
                 ensure!(
                     collected > 0 && remaining + collected == state.market,
                     "Collection did not conserve market stock"

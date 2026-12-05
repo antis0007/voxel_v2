@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-inc31b9e5f",
+ "parity": [
+  "ENG-ARCH-INC31B9E5F"
+ ],
+ "note": "Live-toggles gpu_cull through the cull op, with the required revision field, and checks gpu_cull_live reads true, then false.",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 0,
+   "gpu_cull": true,
+   "expect": {
+    "gpu_cull_live": true
+   }
+  },
+  {
+   "op": "cull",
+   "revision": 1,
+   "gpu_cull": false,
+   "expect": {
+    "gpu_cull_live": false
+   }
+  }
+ ]
+}

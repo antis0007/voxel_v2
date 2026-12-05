@@ -1,0 +1,28 @@
+{
+ "id": "swarm-l006",
+ "parity": [
+  "L006"
+ ],
+ "note": "Enables automation, inspects civilization.fortress_loot: rod chance 500, looting 100, 12 eyes; portal opens at 12 but not 11.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "automation": true
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.fortress_loot.rod_chance_permille": 500,
+    "civilization.fortress_loot.looting_bonus_permille": 100,
+    "civilization.fortress_loot.eyes_to_open_portal": 12,
+    "civilization.fortress_loot.portal_opens_11": false,
+    "civilization.fortress_loot.portal_opens_12": true
+   }
+  }
+ ]
+}

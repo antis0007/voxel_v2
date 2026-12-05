@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-inf1efe9a7",
+ "parity": [
+  "ENG-ARCH-INF1EFE9A7"
+ ],
+ "note": "Tune adaptive_indirect_terrain_budget_hz 60 then 144 with revision supplied; expects applied live, session scope.",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "adaptive_indirect_terrain_budget_hz": 60
+   },
+   "expect": {
+    "applied": "live",
+    "scope": "session"
+   }
+  },
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "adaptive_indirect_terrain_budget_hz": 144
+   },
+   "expect": {
+    "applied": "live",
+    "scope": "session"
+   }
+  }
+ ]
+}

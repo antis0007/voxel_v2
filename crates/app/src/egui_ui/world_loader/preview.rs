@@ -10,11 +10,15 @@ use super::{GlobeMap, StageRow, StageState, WorldLoadReport, sphere, survey, tim
 
 const SEED: u32 = 1337;
 /// Review fixtures run the shortest history the slider allows, so captures do
-/// not wait on the full 720 Myr solve. `VOXEL_HISTORY_MYR` still wins.
+/// not wait on the full 720 Myr solve.
 const REVIEW_HISTORY_MYR: u16 = *engine_voxel::HISTORY_MYR_RANGE.start();
 
+/// The development history override (`VOXEL_HISTORY_MYR=720`) lengthens the
+/// fixtures too: a 20 Myr planet has hardly any ranges, so judging how relief
+/// reads needs the history a played world has.
 fn review_planet() -> Option<engine_voxel::PlanetSettings> {
-    Some(engine_voxel::PlanetSettings { history_myr: REVIEW_HISTORY_MYR, ..Default::default() })
+    let history_myr = engine_worldgen::planetary::history_override_myr().unwrap_or(REVIEW_HISTORY_MYR);
+    Some(engine_voxel::PlanetSettings { history_myr, ..Default::default() })
 }
 
 fn row(key: &'static str, name: &'static str, state: StageState, count: Option<(u64, u64)>, unit: &'static str) -> StageRow {
@@ -86,15 +90,18 @@ fn survey_map() -> GlobeMap {
 }
 
 /// `world-load-history-<k>`: a real deep-time history for the fixture seed,
-/// held at step `k` of 4 across one frame interval three fifths through.
-/// Uses the short review history; `VOXEL_HISTORY_MYR` overrides it.
+/// held at step `k` of 4 across one frame interval three fifths through;
+/// steps 5-8 continue across the next interval, so a frame swap is captured.
+/// Uses the short review history.
 pub fn history_report(label: &str) -> Option<(WorldLoadReport, f64)> {
     let k: u32 = label.strip_prefix("world-load-history-")?.parse().ok()?;
     static FRAMES: OnceLock<Vec<Arc<engine_worldgen::planetary::DriftFrame>>> = OnceLock::new();
     let frames = FRAMES.get_or_init(|| {
         let cfg = WorldSampleConfig {
             planet: review_planet(),
-            generator_version: engine_voxel::PLANET_GENERATOR_VERSION,
+            // `VOXEL_HISTORY_GENERATOR=<n>` previews another generator's history.
+            generator_version: std::env::var("VOXEL_HISTORY_GENERATOR").ok()
+                .and_then(|v| v.trim().parse().ok()).unwrap_or(engine_voxel::PLANET_GENERATOR_VERSION),
             seed: SEED,
             world_type: WorldType::Planet,
             voxel_scale: engine_core::VoxelScalePreset::OneMeter,
@@ -102,12 +109,15 @@ pub fn history_report(label: &str) -> Option<(WorldLoadReport, f64)> {
         engine_worldgen::planetary::review::history::frames(&cfg)
     });
     if frames.len() < 2 { return None; }
+    let k = k.min(8);
     let i = (frames.len() * 3 / 5).min(frames.len() - 2);
+    let i = if k > 4 && i + 2 < frames.len() { i + 1 } else { i };
+    let k = if i > (frames.len() * 3 / 5).min(frames.len() - 2) { k - 4 } else { k.min(4) };
     let (a, b) = (f64::from(frames[i].myr), f64::from(frames[i + 1].myr));
     let mut report = report("world-load-planet-stream");
     report.world_key = 0xF1C7_4000;
     report.drift = frames.clone();
-    Some((report, a + (b - a) * f64::from(k.min(4)) / 4.0))
+    Some((report, a + (b - a) * f64::from(k) / 4.0))
 }
 
 /// Starts every heavy fixture on its own thread, so the solves overlap each
@@ -180,9 +190,24 @@ pub fn report(label: &str) -> WorldLoadReport {
     };
     let face_km = (engine_worldgen::geo::face_edge_m(&hills()) / 1000.0) as f32;
     let spawn = (!planet).then_some(glam::Vec3::X);
-    let report = WorldLoadReport { world_key: 0xF1C7_0000 | u64::from(streaming), seed: SEED, stages, map, drift: Vec::new(), planet: false, face_km, spawn, pose, regional: None, ready: false };
+    let report = WorldLoadReport { world_key: 0xF1C7_0000 | u64::from(streaming), seed: SEED, stages, map, atlas: None, drift: Vec::new(), planet: false, face_km, spawn, pose, regional: None, ready: false };
     report.prime();
     report
+}
+
+/// Captures only: `-elevation`, `-temperature` and `-moisture` labels show that
+/// layer, and a `-probe` label reads a fixed point on the globe.
+pub fn set_view(ctx: &egui::Context, report: &WorldLoadReport, label: &str) {
+    use super::ledger::Layer;
+    let layer = Layer::ALL.into_iter().skip(1)
+        .find(|l| label.ends_with(&format!("-{l:?}").to_lowercase())).unwrap_or(Layer::Terrain);
+    super::ledger::set_layer(ctx, report.world_key, layer);
+    let id = egui::Id::new("world_loader_probe");
+    if label.contains("probe") {
+        ctx.data_mut(|d| d.insert_temp(id, [0.18_f32, -0.22]));
+    } else {
+        ctx.data_mut(|d| d.remove::<[f32; 2]>(id));
+    }
 }
 
 /// Replays the fixture over the 20 s before `now` so clocks and rates exist.

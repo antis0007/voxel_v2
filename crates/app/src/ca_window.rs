@@ -36,6 +36,7 @@ impl Session {
         let directory = PathBuf::from(directory).canonicalize()?;
         let mut restored = storage::session::load(&directory)?;
         if gpu { restored.region.enable_gpu().map_err(anyhow::Error::msg)?; }
+        restored.region.set_prelaunch(gpu && args.iter().any(|a| a == "--ca-prelaunch"));
         let status = restored.saved.recovery_notice.clone();
         Ok(Some(Self { loaded: Some(restored), directory, writer: storage::session::Writer::new()?, pending: false,
             next_due: Instant::now() + Duration::from_secs(storage::autosave_seconds() as u64),

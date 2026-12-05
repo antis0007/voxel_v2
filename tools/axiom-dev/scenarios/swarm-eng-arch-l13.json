@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-l13",
+ "parity": [
+  "ENG-ARCH-L13"
+ ],
+ "note": "low_spec_probe: 16 threads reserves 2 or 4 (weak); 2 threads still keeps budget 1 (never zero workers).",
+ "steps": [
+  {
+   "op": "low_spec_probe",
+   "threads": 16,
+   "expect": {
+    "reserved_threads": {
+     "ge": 2
+    },
+    "background_budget": {
+     "le": 14
+    }
+   }
+  },
+  {
+   "op": "low_spec_probe",
+   "threads": 2,
+   "expect": {
+    "background_budget": 1,
+    "reserved_threads": 1
+   }
+  }
+ ]
+}

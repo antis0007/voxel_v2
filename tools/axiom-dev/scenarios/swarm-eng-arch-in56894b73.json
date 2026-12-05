@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in56894b73",
+ "parity": [
+  "ENG-ARCH-IN56894B73"
+ ],
+ "note": "prepass_auto discards trials whose windows hit paused or cost-split frames; report tainted_cycles. Default off. Owner: view-64 A/B terrain ms+p95 via frame-compare.mjs, NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "prepass_auto": true,
+   "expect": {
+    "prepass_auto.enabled": true,
+    "prepass_auto.tainted_cycles": 0,
+    "prepass_auto.state": "on"
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "prepass_auto": false,
+   "expect": {
+    "prepass_auto.enabled": false,
+    "prepass_auto.tainted_cycles": 0
+   }
+  }
+ ]
+}

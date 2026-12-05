@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-ina665ee7e",
+ "parity": [
+  "ENG-ARCH-INA665EE7E"
+ ],
+ "note": "Magic-only world: placing a powered/storage machine says it won't run (once, at placement). Ticks+chip refusals pre-existing. Owner: measure 600-step power flat, Both unchanged; NOT measured.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule magicOnly true"
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "discipline": "magic_only"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule magicOnly false"
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "discipline": "both"
+   }
+  }
+ ]
+}

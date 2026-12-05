@@ -2,9 +2,19 @@
 
 <!-- axiom-system-board -->
 
-Natural places are recovery destinations. Healthy mana pressure stays below
-poisoning while providing a large regeneration bonus. Location, nearby plants,
-water, enclosure, time of day and weather choose the visible and audible effects.
+Woodlands, gardens and other living surface habitats are recovery destinations.
+Canopy, flowers and crops enrich the local reading. Ordinary enclosed caves
+settle near half normal mana; cave fungi and crystals have modest local effects.
+Shrines, Holy Mountain sanctums and the Hall of Wandering Stars retain strong
+mana. Healthy sources stay below the poisoning threshold.
+
+Some dungeon approaches have seeded, two-way openings into their orrery.
+The portal camera uses the destination's sky and fog. Void stone and star glass
+show a distant sky through drifting layers of nebula, with starlight in the
+air of the chamber.
+
+New Planet worlds use generator 351 to place orrery complexes in the
+continuous terrain. Hills and Ridged use their existing dungeon layout.
 
 - [[crates/app/src/world/ambience.rs#rust%3ANATURAL_DENSITY_MAX|Natural mana ceiling]]
 - [[crates/app/src/world/ambience.rs#rust%3AMANA_RECOVERY_MAX|Maximum natural mana regeneration]]
@@ -14,6 +24,7 @@ water, enclosure, time of day and weather choose the visible and audible effects
 - [[crates/app/src/world/adventure/affinity.rs#rust%3APOISON_AT|Toxic pressure threshold]]
 - [[crates/app/src/soundscape/ambience.rs|Actual plants, canopy, water and enclosure]]
 - [[crates/app/src/shaders/mood_shared.wgsl|Living air shapes and motion]]
+- [[crates/worldgen/src/dungeon/v2/starry.rs|Seeded orrery openings]]
 - [[docs/design/LOCATION_MANA_AMBIENCE.md|Design, critique and native evidence]]
 - [[tools/axiom-dev/ENGINE_WORKBENCH.md|Live controls, inspection, captures and presets]]
 

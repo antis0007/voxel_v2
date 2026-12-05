@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
-pub const VERSION: u32 = engine_voxel::HELL_BIOME_GENERATOR;
+pub const VERSION: u32 = engine_voxel::ROMANTIC_REALMS_GENERATOR;
 fn original_version() -> u32 { engine_voxel::HELL_PORTAL_GENERATOR }
 pub const MAX_GATES: usize = 32;
 
@@ -27,8 +27,7 @@ impl Threshold {
                 "Hell aperture exceeds cell limit");
             a.frame(meters, true).validate()?;
         }
-        ensure!(self.local.axis == self.remote.axis && self.local.max - self.local.min == self.remote.max - self.remote.min,
-            "Hell aperture sizes differ");
+        // Additional return frames can differ from the original surface frame.
         Ok(())
     }
     pub fn intact(self, world: &World) -> bool { self.local.intact_with(world, B::Basalt) }
@@ -60,18 +59,45 @@ pub fn aimed(world: &World, eye: Vec3, dir: Vec3) -> Option<Aperture> {
     let a = gates::find_with(world, cell, dir, B::Basalt)?;
     let size = (a.max - a.min + IVec3::ONE).as_vec3() * scale;
     // Bounds in metres, independent of the world's cell resolution.
-    (size[a.across()] >= 2.0 && size.y >= 3.0 && size[a.across()] <= 4.0 && size.y <= 5.0).then_some(a)
+    engine_worldgen::nether::dimension::gate_opening(size[a.across()], size.y).then_some(a)
 }
 
 /// Called only by a paid Spark cast. Normal wand payment, delay and animation
 /// still apply. A reverse modifier cannot ignite a frame behind the caster.
 pub fn ignite(world: &mut World, eye: Vec3, dir: Vec3) -> bool {
-    if !matches!(world.world_type, WorldType::Planet | WorldType::Hills) { return false; }
     let Some(a) = aimed(world, eye, dir) else { return false; };
+    ignite_aperture(world, a)
+}
+
+/// Creative summons already know their frame. Keep the same size, material,
+/// destination and link checks, without imposing the Spark ray's 5 m reach.
+pub(crate) fn ignite_aperture(world: &mut World, a: Aperture) -> bool {
+    if !matches!(world.world_type, WorldType::Planet | WorldType::Hills | WorldType::Nether)
+        || !matches!(a.axis, 0 | 2) || !a.max.cmpge(a.min).all()
+        || a.min[a.axis] != a.max[a.axis] {
+        return false;
+    }
+    let size = (a.max - a.min + IVec3::ONE).as_vec3() * world.voxel_scale.meters();
+    if !engine_worldgen::nether::dimension::gate_opening(size[a.across()], size.y)
+        || !a.intact_with(world, B::Basalt) {
+        return false;
+    }
     let home = world.sample_config();
     if a.min.y <= home.min_world_y() || a.max.y >= home.max_world_y() - 1 { return false; }
     if world.portals.hell.iter().any(|g| g.local == a) { return false; }
     if world.portals.hell.len() >= MAX_GATES { return false; }
+    if world.world_type == WorldType::Nether {
+        if !super::has_built_parent(world) { return false; }
+        let Some(home_gate) = world.portals.hell.iter().min_by_key(|gate| {
+            let offset = gate.local.min.as_i64vec3() - a.min.as_i64vec3();
+            offset.abs().element_sum()
+        }).copied() else { return false; };
+        let gate = Threshold { local: a, ..home_gate };
+        if gate.validate(f64::from(world.voxel_scale.meters())).is_err() { return false; }
+        world.portals.hell.push(gate);
+        world.expedition.say("Return portal active");
+        return true;
+    }
     let mut cfg = world.sample_config();
     cfg.world_type = WorldType::Nether;
     cfg.generator_version = world.portals.hell.first().map_or(VERSION, |gate| gate.generator);
@@ -126,8 +152,13 @@ pub fn prompt(world: &World, player: &Player, network: bool) -> Option<crate::wo
     }
     let a = aimed(world, player.eye(world.voxel_scale) * world.voxel_scale.meters(), player.forward_dir())?;
     let active = world.portals.hell.iter().any(|g| g.local == a);
-    Some(crate::world::interaction::Prompt { title: "Hell portal", action: if active { "Active" }
-        else if world.world_type == WorldType::Nether { "Unlinked frame" } else { "Ignition: Spark" } })
+    let returning = world.world_type == WorldType::Nether;
+    Some(crate::world::interaction::Prompt {
+        title: if returning { "Surface portal" } else { "Hell portal" },
+        action: if active { "Active" }
+            else if returning && world.portals.hell.is_empty() { "No linked surface portal" }
+            else { "Ignition: Spark" },
+    })
 }
 
 pub fn append_lights(world: &World, eye_m: Vec3, lights: &mut Vec<crate::render::TorchLight>) {
@@ -141,8 +172,8 @@ pub fn append_lights(world: &World, eye_m: Vec3, lights: &mut Vec<crate::render:
     for (_, gate, frame) in nearby.into_iter().take(2) {
         if !gate.intact(world) { continue; }
         if lights.len() >= crate::render::MAX_TORCH_LIGHTS { lights.pop(); }
-        lights.insert(0, crate::render::TorchLight { position: frame.center.as_vec3(),
-            radius: 5.0, color: [1.0, 0.18, 0.035], strength: 0.9, moving: false });
+        lights.insert(0, crate::render::TorchLight { temperature_c: crate::fire_style::fallback_temperature(), position: frame.center.as_vec3(),
+            radius: 5.0, color: [1.0, 0.18, 0.035], strength: 0.9, moving: false, flame: false });
     }
 }
 
@@ -150,11 +181,15 @@ pub fn append_lights(world: &World, eye_m: Vec3, lights: &mut Vec<crate::render:
 /// crossing. No pre-existing solid, fluid or edit is excavated or overwritten.
 pub fn receive(world: &mut World, source: Threshold) -> Result<()> {
     let gate = source.reverse();
+    if world.world_type != WorldType::Nether {
+        let home = world.portals.hell.iter().find(|g| g.local == gate.local && g.generator == gate.generator);
+        ensure!(home.is_some_and(|g| g.intact(world)), "Linked surface portal is missing, broken or blocked");
+        return Ok(());
+    }
     if world.portals.hell.iter().any(|g| *g == gate) {
         ensure!(gate.intact(world), "Return portal frame broken or blocked");
         return Ok(());
     }
-    ensure!(world.world_type == WorldType::Nether, "Return portal link missing");
     ensure!(world.portals.hell.len() < MAX_GATES, "Hell portal limit reached");
     let a = gate.local;
     let pad = (2.0 / world.voxel_scale.meters()).ceil() as i32;

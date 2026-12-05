@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-col-13",
+ "parity": [
+  "ENG-COL-13"
+ ],
+ "note": "zone_layer_probe on a fresh world reports no painted zones (empty true, count 0), so the zone layer is reachable. It does not exercise the filter table.",
+ "steps": [
+  {
+   "op": "zone_layer_probe",
+   "expect": {
+    "empty": true,
+    "count": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+// Tiered far environment cadence, reference run: frame_steps_one_fixed_env.ron with
+// TieredFarEnvCadence on, so soil cells beyond 64 m of the player reschedule at
+// quarter cadence with a seeded phase. Save this summary and point the
+// TraceMatches path in frame_steps_four_tiered_far_env.ron at it. Compare the
+// env_quota cost_us_per_tick line against the frame_steps_*_fixed_env pair.
+Scenario(
+    name: "frame_steps_one_tiered_far_env",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FixedEnvQuota(on: true),
+        TieredFarEnvCadence(on: true),
+        StepCountedResidency(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        MeasureCheckpoint(expect_equal: false),
+        Expect(Finite),
+        TieredFarEnvCadence(on: false),
+    ],
+)

@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in49709b16",
+ "parity": [
+  "ENG-ARCH-IN49709B16"
+ ],
+ "note": "Fault rotation now also slides each gate 740 block along the fold axis by its own 4-7 deg fold phase, using the existing blend. Off by default. Owner: measure rotation_ab riser/bed-variety delta at ge",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 740,
+   "radius_m": 256,
+   "step_m": 8,
+   "rotation_ab": true,
+   "expect": {
+    "rotation_ab.applies": true,
+    "rotation_ab.delta.identical": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in77238468",
+ "parity": [
+  "ENG-ARCH-IN77238468"
+ ],
+ "note": "water_probe ice_melt_condensation_non_ice: 25C stone cell with condensation on vs off (must match, 0 faces). Default unchanged. Owner: 25C ice melt ticks off vs on; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_condensation_non_ice.on_matches_off": true,
+    "ice_melt_condensation_non_ice.on_faces": 0,
+    "ice_melt_condensation_subzero.on_matches_off": true,
+    "ice_melt_condensation.on_faster": true,
+    "ice_melt_condensation.deterministic": true
+   }
+  }
+ ]
+}

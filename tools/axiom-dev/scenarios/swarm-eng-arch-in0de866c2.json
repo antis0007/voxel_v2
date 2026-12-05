@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in0de866c2",
+ "parity": [
+  "ENG-ARCH-IN0DE866C2"
+ ],
+ "note": "planet_terrain_probe baseline/delta now report marker_bed_hits for marker-bed A/B. Owner must measure delta>0 and bed variety rise with --tilted-marker-beds; not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 740,
+   "baseline": 736,
+   "radius_m": 64,
+   "step_m": 4,
+   "x": 0,
+   "z": 0,
+   "expect": {
+    "baseline.marker_bed_hits": 0,
+    "delta.marker_bed_hits": 0,
+    "marker_bed_hits": 0
+   }
+  }
+ ]
+}

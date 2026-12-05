@@ -1,0 +1,16 @@
+// Z-levels counted from sea level (z = 0 at WATER_LEVEL_METERS).
+// Readout only: no generator reads this table. Bands are listed top-down;
+// a position belongs to the first band whose `top_z` it is at or below.
+(
+    // Metres per z-level step.
+    level_m: 1.0,
+    bands: [
+        (top_z: 100000, name: "Surface"),
+        (top_z: -1, name: "Below sea level"),
+        (top_z: -24, name: "Upper caverns"),
+        (top_z: -48, name: "Middle caverns"),
+        (top_z: -72, name: "Deep caverns"),
+        (top_z: -96, name: "Lowest caverns"),
+        (top_z: -128, name: "Bedrock layer"),
+    ],
+)

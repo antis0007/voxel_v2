@@ -5,7 +5,7 @@ use engine_voxel::WorldSampleConfig;
 use engine_worldgen::civilization::regional::{self, RegionalSurvey};
 use glam::{Vec2, Vec3};
 
-const MAP_SIDE: usize = 48;
+const MAP_SIDE: usize = 96;
 
 pub struct Map {
     terrain: Vec<Color32>,
@@ -72,6 +72,7 @@ pub fn draw(p: &Painter, center: Pos2, radius: f32, view: &View, map: &Map) {
     let radius = (radius * 0.37).min(112.0);
     let rect = egui::Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
     let p = p.with_clip_rect(rect);
+    let frame = rect;
     let project = |at: Vec2| center + vec2(at.x - origin.x, at.y - origin.y) * (radius / regional::RADIUS_M);
     let step = rect.width() / MAP_SIDE as f32;
     let mut mesh = egui::Mesh::default();
@@ -92,6 +93,22 @@ pub fn draw(p: &Painter, center: Pos2, radius: f32, view: &View, map: &Map) {
         p.rect_stroke(egui::Rect::from_center_size(project(*city), vec2(7.0, 7.0)), 1.0,
             Stroke::new(1.4, ruins), egui::StrokeKind::Inside);
     }
+    let wall = Color32::from_rgb(214, 196, 160);
+    for town in &survey.towns {
+        let c = project(town.center);
+        let half = (town.half * radius / regional::RADIUS_M).max(3.0);
+        let rect = egui::Rect::from_center_size(c, vec2(half * 2.0, half * 2.0));
+        p.rect_filled(rect, 1.0, Color32::from_rgba_unmultiplied(214, 196, 160, 70));
+        p.rect_stroke(rect, 1.0, Stroke::new(1.6, wall), egui::StrokeKind::Inside);
+        // Street grid hint: a cross through the plaza so a city reads as dense, not a dot.
+        p.line_segment([c - vec2(half, 0.0), c + vec2(half, 0.0)], Stroke::new(0.8, wall));
+        p.line_segment([c - vec2(0.0, half), c + vec2(0.0, half)], Stroke::new(0.8, wall));
+        // A town near the map edge keeps its whole name inside the frame.
+        let name = p.layout_no_wrap(town.tier.name().to_owned(), egui::FontId::proportional(9.0), wall);
+        let half_w = name.size().x * 0.5 + 3.0;
+        let x = c.x.clamp(frame.left() + half_w, (frame.right() - half_w).max(frame.left() + half_w));
+        p.galley(egui::pos2(x - name.size().x * 0.5, c.y + half + 2.0), name, wall);
+    }
     for site in &survey.settlements {
         let point = project(Vec2::new(site.center.x, site.center.z));
         let population = view.populations.get(&site.id).copied().unwrap_or(site.history.households as usize);
@@ -103,7 +120,22 @@ pub fn draw(p: &Painter, center: Pos2, radius: f32, view: &View, map: &Map) {
     }
     p.circle_stroke(center, 4.0, Stroke::new(1.0, Color32::WHITE));
     p.text(rect.left_top() + vec2(8.0, 6.0), egui::Align2::LEFT_TOP,
-        "Regional civilization", egui::FontId::proportional(12.0), Color32::WHITE);
-    p.text(rect.left_bottom() + vec2(8.0, -6.0), egui::Align2::LEFT_BOTTOM,
-        "Settlements · city ruins", egui::FontId::proportional(10.0), Color32::LIGHT_GRAY);
+        format!("Region  ·  {:.0} km", 2.0 * regional::RADIUS_M / 1000.0), egui::FontId::proportional(12.0), Color32::WHITE);
+    // The key is a count of what the map marks, each in its marker's colour,
+    // stacked so no entry runs past the frame.
+    let lived = survey.settlements.iter()
+        .filter(|site| view.populations.get(&site.id).copied().unwrap_or(site.history.households as usize) > 0)
+        .count();
+    let key = [
+        (lived, "Settlements", living),
+        (survey.settlements.len() - lived, "Abandoned", ruins),
+        (survey.towns.len(), "Walled Towns", wall),
+        (survey.cities.len(), "City Ruins", ruins),
+    ];
+    let mut y = rect.bottom() - 6.0;
+    for (count, name, color) in key.into_iter().rev().filter(|(count, ..)| *count > 0) {
+        p.text(egui::pos2(rect.left() + 8.0, y), egui::Align2::LEFT_BOTTOM,
+            format!("{count} {name}"), egui::FontId::proportional(10.0), color);
+        y -= 12.0;
+    }
 }

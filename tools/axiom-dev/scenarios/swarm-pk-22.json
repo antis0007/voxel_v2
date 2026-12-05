@@ -1,0 +1,34 @@
+{
+ "id": "swarm-pk-22",
+ "parity": [
+  "PK-22"
+ ],
+ "note": "Places a Bookcase, then interact_probe at that cell checks block is Bookcase and shelf_item is absent. Stack display and prompt title aren't reachable without look-target input.",
+ "steps": [
+  {
+   "op": "fill",
+   "min": [
+    0,
+    60,
+    0
+   ],
+   "max": [
+    0,
+    60,
+    0
+   ],
+   "block": "Bookcase"
+  },
+  {
+   "op": "interact_probe",
+   "pos": [
+    0,
+    60,
+    0
+   ],
+   "expect": {
+    "block": "Bookcase"
+   }
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-indd8ead88",
+ "parity": [
+  "ENG-ARCH-INDD8EAD88"
+ ],
+ "note": "--pacer-skip-far-shadow-wind: far layer wind skip now bounded to 8 consecutive skips then forced redraw; shadow_stats far_wind_pacer_skip.forced/max_consecutive. Frame/shadow ms NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "far_wind_pacer_skip.enabled": false,
+    "far_wind_pacer_skip.max_consecutive": 8,
+    "far_wind_pacer_skip.forced": 0,
+    "far_wind_pacer_skip.skipped": 0
+   }
+  }
+ ]
+}

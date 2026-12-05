@@ -1,0 +1,37 @@
+{
+ "id": "swarm-eng-arch-obs52f15f29",
+ "parity": [
+  "ENG-ARCH-OBS52F15F29"
+ ],
+ "note": "Place Battery with energy 500 via machine_test, then portable_probe: found, packable, kind Battery, roundtrip true.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Battery",
+   "set": {
+    "energy": 500
+   },
+   "ticks": 1
+  },
+  {
+   "op": "portable_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": true,
+    "packable": true,
+    "kind": "Battery",
+    "is_tank": false,
+    "roundtrip": true
+   }
+  }
+ ]
+}

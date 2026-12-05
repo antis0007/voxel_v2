@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-obs883fa7fc",
+ "parity": [
+  "ENG-ARCH-OBS883FA7FC"
+ ],
+ "note": "quarry_probe live reply adds live_face_budget, live_width, live_length (read from placed node). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Quarry",
+   "live": true,
+   "shape": 0,
+   "width": 3,
+   "length": 3,
+   "target": 4,
+   "expect": {
+    "live.live_width": 3
+   }
+  }
+ ]
+}

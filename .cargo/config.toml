@@ -2,6 +2,10 @@
 # every cargo project on this machine at Pyrenet's shared cache; this overrides it.
 [build]
 target-dir = "target"
+# sccache shares compiled dependencies across worktrees and agents. Incremental
+# crates (workspace members in dev/release-fast) bypass it; registry deps hit.
+# Cache cap: %APPDATA%\Mozilla\sccache\config. Stats: `sccache --show-stats`.
+rustc-wrapper = "sccache"
 
 # rust-lld ships with the toolchain (no install) and links faster than
 # link.exe for this binary. Measured in docs/PLAN.md P1.

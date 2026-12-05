@@ -18,7 +18,7 @@ fn model_materials_keep_terrain_off_creatures_and_held_tools() {
         world.adventure.wand = 0;
         for weapon in [0, 5] {
             world.adventure.weapon = weapon;
-            let vertices = models::build(&world, &player, &DayNightCycle::new(0.5, 600.0), 0.001, &crate::render::ChunkCache::new(IVec3::ZERO));
+            let vertices = models::build(&world, &player, &DayNightCycle::new(0.5, 600.0), 0.001, &crate::render::ChunkCache::new(IVec3::ZERO), 1.0);
             assert!(!vertices.is_empty());
             for v in &vertices {
                 let family = v.surface[2].round() as u32 % 64;

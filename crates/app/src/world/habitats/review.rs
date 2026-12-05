@@ -128,7 +128,8 @@ pub(crate) fn install(world: &mut World, player: &mut Player) {
     } else {
         Family::Matron
     };
-    let mut s = Source::new(1, family, Some(Vec3::new(0.5, 80.0, 0.5)));
+    let pos = Vec3::new(0.5, 80.0, 0.5);
+    let mut s = Source::new(1, family, Some(pos));
     s.feed = 4096;
     s.charge = 64;
     if farm {
@@ -139,7 +140,7 @@ pub(crate) fn install(world: &mut World, player: &mut Player) {
         s.reserve = true;
         s.mana = 4096;
     } else {
-        s.resident = Some(Resident::new(s.pos.unwrap(), family.kind()));
+        s.resident = Some(Resident::new(pos,family.kind()));
         s.births = 1;
     }
     world.habitats = State {

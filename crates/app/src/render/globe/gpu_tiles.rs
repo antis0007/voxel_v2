@@ -157,6 +157,7 @@ pub(crate) fn instance(id: TileId, slot: u32, eye_body: DVec3) -> TileInstance {
         centre: [centre.x as f32, centre.y as f32],
         slot,
         pad: 0,
+        edges: [0; 4],
     }
 }
 

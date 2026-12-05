@@ -23,8 +23,10 @@ pub(super) fn load_spawn_neighborhood(w: &mut World, feet: Vec3) {
     let cx = (feet.x / PATCH_METERS).floor() as i32;
     let cz = (feet.z / PATCH_METERS).floor() as i32;
     for x in cx - 1..=cx + 1 { for z in cz - 1..=cz + 1 { for slot in 0..2 {
-        let (_, mut point) = candidate(w.seed, x, z, slot);
+        let (_, mut point) = candidate(w.seed, x, z, slot, PATCH_METERS);
         let cell = (point / scale).floor().as_ivec3();
+        point.x = (cell.x as f32 + 0.5) * scale;
+        point.z = (cell.z as f32 + 0.5) * scale;
         point.y = (w.terrain_height_at(cell.x, cell.z) + 1) as f32 * scale + 0.02;
         include(point, 3.0);
     } } }

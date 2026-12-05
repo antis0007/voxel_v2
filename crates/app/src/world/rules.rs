@@ -125,6 +125,21 @@ pub struct Rules {
     /// Horizontal radius around x 0, z 0 that players stay inside; 0 is off.
     /// Session-only: the sidecar never stores it, so a reload clears it.
     pub border_m: u32,
+    /// Loose powders run on the integer kernel near players (ENG-SIM-10) instead of the legacy
+    /// rule. Session-only like the border, so the sidecar format is unchanged.
+    pub kernel_powders: bool,
+    /// Environment wakes also rotate through connected guests, one per fixed step.
+    /// Session-only: not saved, not sent.
+    pub water_follows_all_players: bool,
+    /// A full ripple field keeps splashes near the player over far ones. Session-only.
+    pub ripple_near_priority: bool,
+    /// Simulation source results land on the step after their request, applied in chunk
+    /// order, instead of whenever the worker finishes. Session-only.
+    pub step_counted_residency: bool,
+    /// A block left touching no structural face neighbour after a removal falls. Session-only.
+    pub loose_blocks_fall: bool,
+    /// Ice already in loaded chunks above its melt point joins the thermal step. Session-only.
+    pub warm_ice_melts: bool,
     /// Gameplay systems this world plays with; stored in `systems::FILE`.
     pub systems: super::systems::Systems,
 }
@@ -140,6 +155,12 @@ impl Default for Rules {
             pvp: true,
             spawn_protection_m: 0,
             border_m: 0,
+            kernel_powders: false,
+            water_follows_all_players: false,
+            ripple_near_priority: false,
+            step_counted_residency: false,
+            loose_blocks_fall: false,
+            warm_ice_melts: false,
             systems: super::systems::Systems::default(),
         }
     }
@@ -215,6 +236,12 @@ impl Rules {
             pvp: flags & PVP != 0,
             spawn_protection_m,
             border_m: 0,
+            kernel_powders: false,
+            water_follows_all_players: false,
+            ripple_near_priority: false,
+            step_counted_residency: false,
+            loose_blocks_fall: false,
+            warm_ice_melts: false,
             systems: super::systems::Systems::default(),
         })
     }
@@ -249,6 +276,8 @@ impl Rules {
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, &path).with_context(|| format!("Cannot publish {}", path.display()))?;
+        #[cfg(unix)]
+        std::fs::File::open(world_dir)?.sync_all()?;
         self.systems.save(world_dir)
     }
 }

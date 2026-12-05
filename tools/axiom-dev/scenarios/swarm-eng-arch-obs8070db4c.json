@@ -1,0 +1,45 @@
+{
+ "id": "swarm-eng-arch-obs8070db4c",
+ "parity": [
+  "ENG-ARCH-OBS8070DB4C"
+ ],
+ "note": "chunk_pace op: with 4 recorded batches, avg_ns_per_chunk is positive and desired/window are present. With none recorded, the reply still has an interval field.",
+ "steps": [
+  {
+   "op": "chunk_pace",
+   "batches": 4,
+   "chunks": 8,
+   "nanos": 2000000,
+   "peers": 2,
+   "queued": 100,
+   "expect": {
+    "avg_ns_per_chunk": {
+     "gt": 0
+    },
+    "desired": {
+     "ge": 1
+    },
+    "window": {
+     "ge": 1
+    },
+    "unacked": {
+     "ge": 0
+    },
+    "interval": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "chunk_pace",
+   "expect": {
+    "desired": {
+     "ge": 1
+    },
+    "second_interval": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

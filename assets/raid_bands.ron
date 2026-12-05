@@ -1,0 +1,1 @@
+(rows: [(id: "raider_band_small", incident: "small_raid", size_min: 3, size_max: 6, approach_days: 1, retreat_morale: 0.4, target: GuardTower, loot_food: 6, standing_cost: -10, warn_days: 1)], raids_enabled: false, repelled_delta: 4, retreated_delta: 1, breached_delta: -6, band_breach_cost: false)

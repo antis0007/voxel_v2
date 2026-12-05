@@ -1,0 +1,37 @@
+{
+ "id": "swarm-eng-arch-inbb297c22",
+ "parity": [
+  "ENG-ARCH-INBB297C22"
+ ],
+ "note": "terrain_cost_split reply adds translucent_ab: previous finished run's water range + full ms vs this run, full_ms_drop. Owner: A/B view-64 terrain ms; NOT measured here.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 8,
+   "translucent_range_m": 0,
+   "expect": {
+    "started": true,
+    "translucent_ab.range_m": 0,
+    "translucent_ab.baseline": false
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "frames": 8,
+   "translucent_range_m": 256,
+   "expect": {
+    "started": true,
+    "translucent_ab.range_m": 256,
+    "translucent_ab.baseline": false,
+    "translucent_range_m": 256
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "translucent_range_m": -1,
+   "expect": {
+    "translucent_range_m": 0
+   }
+  }
+ ]
+}

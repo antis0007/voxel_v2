@@ -1,0 +1,49 @@
+{
+ "id": "swarm-eng-sim-19",
+ "parity": [
+  "ENG-SIM-19"
+ ],
+ "note": "ca_region_state with 8-aligned origin: stall flag false at waits 4, true at waits 5 with prelaunch, false without prelaunch.",
+ "steps": [
+  {
+   "op": "ca_region_state",
+   "origin": [
+    0,
+    32,
+    0
+   ],
+   "prelaunch": true,
+   "waits": 4,
+   "expect": {
+    "ca_stall_exceeded": false,
+    "stall_bound": 4
+   }
+  },
+  {
+   "op": "ca_region_state",
+   "origin": [
+    0,
+    32,
+    0
+   ],
+   "prelaunch": true,
+   "waits": 5,
+   "expect": {
+    "ca_stall_exceeded": true
+   }
+  },
+  {
+   "op": "ca_region_state",
+   "origin": [
+    0,
+    32,
+    0
+   ],
+   "prelaunch": false,
+   "waits": 5,
+   "expect": {
+    "ca_stall_exceeded": false
+   }
+  }
+ ]
+}

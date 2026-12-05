@@ -32,7 +32,7 @@ impl Store {
     pub fn shared(root: &Path) -> Arc<Self> {
         static STORES: OnceLock<Mutex<HashMap<PathBuf, Weak<Store>>>> = OnceLock::new();
         let key = std::env::current_dir().unwrap_or_default().join(root);
-        let mut stores = STORES.get_or_init(Mutex::default).lock().unwrap();
+        let mut stores = STORES.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
         stores.retain(|_, s| s.strong_count() > 0);
         if let Some(store) = stores.get(&key).and_then(Weak::upgrade) {
             return store;
@@ -52,7 +52,7 @@ impl Store {
         store
     }
     pub fn ensure_owner(&self, root: &Path) -> Result<()> {
-        let mut owner = self.owner.lock().unwrap();
+        let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
         if owner.is_none() {
             fs::create_dir_all(root).with_context(|| {
                 format!("Cannot create world save directory {}", root.display())
@@ -130,7 +130,7 @@ impl RegionView {
         let start = Instant::now();
         let mut stats = ReclaimStats::default();
         while stats.scanned < 128 && stats.files < 16 {
-            let Some(entry) = scan.as_mut().unwrap().next() else {
+            let Some(entry) = scan.as_mut().and_then(|s| s.next()) else {
                 *scan = None;
                 break;
             };
@@ -320,7 +320,10 @@ impl CheckpointEdits {
         let mut changed = Vec::new();
         let mut written = HashSet::new();
         for job in self.jobs {
+            let started = std::time::Instant::now();
             let record = write_record_inner(&self.view.root, &self.view.store, &job, false)?;
+            let elapsed = started.elapsed();
+            super::record_io(&self.view.io, |s| s.record_write(record.len as usize, elapsed));
             written.insert(region_path(&self.view.root, job.coord, record.generation));
             Arc::make_mut(&mut self.view.records).insert(job.coord, record.clone());
             changed.push((job.coord, record));
@@ -371,7 +374,7 @@ fn compact(view: &mut RegionView, changed: &mut Vec<(IVec3, Record)>) -> Result<
             let Some((_, group)) = best else { break };
             view.ensure_owner()?;
             let generation = unique_id();
-            let first = *group.keys().next().unwrap();
+            let Some(&first) = group.keys().next() else { break };
             let (file, pin) = {
                 let _writer = store.writer.lock().unwrap_or_else(|e| e.into_inner());
                 let pin = store.pin(first, generation);
@@ -390,7 +393,7 @@ fn compact(view: &mut RegionView, changed: &mut Vec<(IVec3, Record)>) -> Result<
                 pin,
             });
         }
-        let mut job = state.take().unwrap();
+        let Some(mut job) = state.take() else { break };
         while let Some((coord, old)) = job.todo.front() {
             if old.len as usize > remaining {
                 break;
@@ -424,7 +427,7 @@ fn compact(view: &mut RegionView, changed: &mut Vec<(IVec3, Record)>) -> Result<
             store
                 .active
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .insert(region, Arc::clone(&job.pin));
         }
         for (c, old, new) in job.copied {

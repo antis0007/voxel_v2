@@ -184,9 +184,10 @@ pub(super) fn observe(w: &mut World, city: &mut Community, pile: IVec3, feet: Ve
                 && (root || block == row.crop) && w.farming.plots.len() < farming::MAX_PLOTS
                 && !w.farming.plots.contains_key(&(at.x, at.y, at.z))
             {
+                if w.farming.jobs.production.is_none() { continue; }
                 w.farming.plots.insert((at.x, at.y, at.z),
                     farming::Plot { crop: index, planted: w.farming.clock, rolled: 0, stage: row.mature() });
-                let p = w.farming.jobs.production.as_mut().unwrap();
+                let Some(p) = w.farming.jobs.production.as_mut() else { continue; };
                 if root { production::enable_forestry(p); }
                 p.beds.push(bed);
                 continue;

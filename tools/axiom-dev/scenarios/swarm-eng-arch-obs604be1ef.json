@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-obs604be1ef",
+ "parity": [
+  "ENG-ARCH-OBS604BE1EF"
+ ],
+ "note": "text op reply gains chars (char count of found text). Op: text{key,locale?} -> key,locale,text,found,chars. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "text",
+   "key": "ui.common.reset",
+   "expect": {
+    "found": true,
+    "chars": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "text",
+   "key": "no.such.key",
+   "expect": {
+    "found": false,
+    "chars": 0
+   }
+  }
+ ]
+}

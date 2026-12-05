@@ -1,0 +1,27 @@
+{
+ "id": "swarm-a05-13",
+ "parity": [
+  "A05-13"
+ ],
+ "note": "Space system now spawns and drives a rover body from bodies.ron in the adventure tick; body stepping runs when space is on. Compiles; untested in game.",
+ "steps": [
+  {
+   "op": "systems",
+   "action": "set",
+   "id": "space",
+   "enabled": true
+  },
+  {
+   "op": "step_factory",
+   "ticks": 240
+  },
+  {
+   "op": "bodies",
+   "expect": {
+    "bodies": {
+     "has": "rover"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in432b8dbf",
+ "parity": [
+  "ENG-ARCH-IN432B8DBF"
+ ],
+ "note": "culling inspect gains tiers.full/coarse/horizon {chunks,triangles} + coarse_triangle_share; read-only counters. View 16 vs 48 on seed 74 NOT measured; only cargo check run.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.tiers.full.chunks": {
+     "ge": 0
+    },
+    "culling.tiers.coarse.triangles": {
+     "ge": 0
+    },
+    "culling.tiers.horizon.triangles": {
+     "ge": 0
+    },
+    "culling.tiers.coarse_triangle_share": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

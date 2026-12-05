@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in1f78fa35",
+ "parity": [
+  "ENG-ARCH-IN1F78FA35"
+ ],
+ "note": "ca_region_probe with VOXEL_CA_REGION unset: env_switch false and no last_region_step snapshot (default-off behaviour).",
+ "steps": [
+  {
+   "op": "ca_region_probe",
+   "expect": {
+    "env_switch": false,
+    "last_region_step_present": false
+   }
+  }
+ ]
+}

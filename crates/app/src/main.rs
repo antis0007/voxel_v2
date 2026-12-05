@@ -1,5 +1,26 @@
+#![recursion_limit = "512"]
+#[allow(dead_code)]
+#[path = "../worker_boundary.rs"]
+mod worker_boundary;
+// engine_civ's dependency-free agenda/crowd sources, compiled in directly for the crowd_day dev op.
+#[path = "../../civ/src/agenda.rs"]
+#[allow(dead_code)]
+mod agenda;
+#[path = "../../civ/src/crowd.rs"]
+#[allow(dead_code)]
+mod crowd;
+#[cfg(test)]
+#[path = "../../civ/src/draw.rs"]
+#[allow(dead_code)]
+mod draw;
+mod cli;
+mod dev_switches;
+mod fire_style;
+mod fertility;
 mod dungeon_review;
+#[cfg(any(test, debug_assertions))]
 mod workshop_review;
+#[cfg(any(test, debug_assertions))]
 mod industrial_review;
 use anyhow::Result;
 use glam::{DVec2, IVec3, Mat4, Vec3, Vec3Swizzles};
@@ -28,11 +49,14 @@ mod relief_cache;
 mod ca_window;
 mod comfort;
 mod gamepad;
+mod job_pool;
 mod keybinds;
+mod text;
 use keybinds::Action as BindAction;
 mod screenshot;
 use engine_content as material;
 mod material_studio;
+mod foliage;
 mod mesh;
 #[cfg(feature = "multiplayer")]
 mod multiplayer;
@@ -41,6 +65,7 @@ pub mod social;
 mod local_commands;
 mod dev_panel;
 mod world_commands;
+mod world_actions;
 mod perf;
 mod player;
 mod planet;
@@ -49,7 +74,8 @@ mod quality;
 mod reference_environment;
 mod render;
 // TEMP A/B switch, removed before commit.
-pub(crate) static AB_OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("VOXEL_AB_OLD").is_some());
+pub(crate) static AB_OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| dev_switches::is_set("VOXEL_AB_OLD"));
+#[cfg(any(test, debug_assertions))]
 mod sandbox_review;
 mod receiver_review;
 mod shader_sources;
@@ -58,7 +84,9 @@ mod soundscape;
 mod space_nav;
 mod tool_effects;
 mod torch_review;
+mod bin_review;
 mod terrain_review;
+#[cfg_attr(not(any(test, debug_assertions)), path = "review_stubs/horizon_review.rs")]
 mod horizon_review;
 mod low_spec;
 mod loading_report;
@@ -70,13 +98,17 @@ mod shader_contract_tests;
 #[cfg(test)]
 mod interaction_tests;
 mod wand_review;
+#[cfg(any(test, debug_assertions))]
 mod latency_probe;
 mod gameplay_trace;
+#[cfg(any(test, debug_assertions))]
 mod picking_review_gate;
+mod review_hooks;
 mod viewmodel_review;
 mod wand_appearance;
 mod wand_style;
 mod water_review;
+#[cfg_attr(not(any(test, debug_assertions)), path = "review_stubs/river_review.rs")]
 mod river_review;
 mod world;
 mod manyfold;
@@ -129,6 +161,9 @@ enum StartupState {
     Failed(String),
 }
 
+/// Set by `--benchmark-profile=integrated`; read by the dev engine `observe` op.
+pub(crate) static BENCHMARK_PROFILE_INTEGRATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Clone, Copy, Debug)]
 struct BenchmarkConfig {
     tollkeeper_review: bool,
@@ -146,7 +181,13 @@ struct BenchmarkConfig {
     weather_preset: Option<WeatherPreset>,
     width: u32,
     height: u32,
+    /// `--benchmark-profile=integrated`: the first-run integrated-GPU settings.
+    profile_integrated: bool,
+    /// `--benchmark-scene=igpu-surface`: named flag set plus a low-power GPU.
+    scene: Option<&'static str>,
     view_distance_chunks: Option<i32>,
+    /// Full-detail radius in chunks; weak-hardware presets shorten it.
+    lod_start_chunks: Option<i32>,
     cpu_mib: Option<usize>,
     gpu_mib: Option<usize>,
     profile_physics: bool,
@@ -169,6 +210,7 @@ struct BenchmarkConfig {
     /// Calendar day for reviews of seasons and sky events.
     review_day: Option<u32>,
     terrain_camera: Option<[f32; 5]>,
+    terrain_approach: Option<[f32; 2]>,
     terrain_sweep: bool,
     horizon_sweep: bool,
     debug_view: RenderDebugView,
@@ -181,6 +223,7 @@ enum BenchmarkMotionMode {
     CloudReview,
     CloudReviewFar,
     Ascent,
+    CoastRoundtrip,
     LodTravel,
 }
 
@@ -192,6 +235,7 @@ impl BenchmarkMotionMode {
             Self::CloudReview => "cloud-review",
             Self::CloudReviewFar => "cloud-review-far",
             Self::Ascent => "ascent",
+            Self::CoastRoundtrip => "coast-roundtrip",
             Self::LodTravel => "lod-travel",
         }
     }
@@ -215,7 +259,10 @@ impl Default for BenchmarkConfig {
             weather_preset: None,
             width: 1280,
             height: 720,
+            profile_integrated: false,
+            scene: None,
             view_distance_chunks: None,
+            lod_start_chunks: None,
             cpu_mib: None,
             gpu_mib: None,
             profile_physics: false,
@@ -235,6 +282,7 @@ impl Default for BenchmarkConfig {
             review_orbital_time_end: None,
             review_day: None,
             terrain_camera: None,
+            terrain_approach: None,
             terrain_sweep: false,
             horizon_sweep: false,
             debug_view: RenderDebugView::None,
@@ -291,23 +339,34 @@ static BENCHMARK_GENERATOR_VERSION:std::sync::atomic::AtomicU32=std::sync::atomi
 fn new_planet_generator(custom: bool) -> u32 {
     static TERRAIN_OVERRIDE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     if let Some(version) = *TERRAIN_OVERRIDE.get_or_init(|| {
-        if std::env::args().any(|arg| arg == "--dungeon-mechanisms") {
+        let cli = cli::Cli::parse_from(std::env::args().skip(1));
+        if cli.has("--watershed-walks") {
+            Some(engine_voxel::PLANET_WATERSHED_WALKS_GENERATOR)
+        } else if cli.has("--riverside-trails") {
+            Some(engine_voxel::PLANET_RIVERSIDE_TRAILS_GENERATOR)
+        } else if cli.has("--mobile-channels") {
+            Some(engine_voxel::PLANET_MOBILE_CHANNELS_GENERATOR)
+        } else if cli.has("--rainforest-branching") {
+            Some(engine_voxel::RAINFOREST_BRANCHING_GENERATOR)
+        } else if cli.has("--dungeon-climb") {
+            Some(engine_worldgen::dungeon::v2::climb::VERSION)
+        } else if cli.has("--dungeon-mechanisms") {
             Some(engine_voxel::DUNGEON_MECHANISMS_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--branching-watersheds") {
+        } else if cli.has("--branching-watersheds") {
             Some(engine_worldgen::planetary::BRANCHING_WATERSHEDS_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--resolved-history") {
+        } else if cli.has("--resolved-history") {
             Some(engine_worldgen::planetary::RESOLVED_HISTORY_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--evolved-watersheds") {
+        } else if cli.has("--evolved-watersheds") {
             Some(engine_worldgen::planetary::EVOLVED_WATERSHEDS_GENERATOR)
-        } else if std::env::args().any(|arg| matches!(arg.as_str(), "--rifted-margins" | "--geological-history")) {
+        } else if cli.has("--rifted-margins") || cli.has("--geological-history") {
             Some(engine_worldgen::planetary::GEOLOGICAL_HISTORY_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--watershed-terrain") {
+        } else if cli.has("--watershed-terrain") {
             Some(engine_worldgen::planetary::LAYERED_CANYON_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--volcanic-terrain") {
+        } else if cli.has("--volcanic-terrain") {
             Some(engine_worldgen::planetary::VOLCANIC_SECTOR_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--tectonic-terrain") {
+        } else if cli.has("--tectonic-terrain") {
             Some(engine_voxel::WATERSHED_EROSION_GENERATOR)
-        } else if std::env::args().any(|arg| arg == "--real-terrain") {
+        } else if cli.has("--real-terrain") {
             Some(engine_worldgen::planetary::reference_relief::VERSION)
         } else {
             None
@@ -329,11 +388,27 @@ fn review_configured_world(kind:WorldType,scale:VoxelScalePreset,seed:u32)->Worl
     world
 }
 
+const IGPU_SURFACE_ARGS: &[&str] = &["--benchmark-profile=integrated", "--benchmark-world=planet", "--benchmark-seed=74", "--benchmark-render-scale=60", "--benchmark-view-chunks=6", "--benchmark-no-clouds", "--benchmark-no-shadows", "--benchmark-no-indirect"];
+
 fn parse_benchmark_config() -> BenchmarkConfig {
     let mut config = BenchmarkConfig::default();
 
-    for arg in std::env::args().skip(1) {
-        if arg == "--city-quarter" || arg == "--city-livelihood" {
+    let user_args: Vec<String> = std::env::args().skip(1).collect();
+    let mut all_args: Vec<String> = Vec::new();
+    for arg in &user_args {
+        if let Some(scene) = arg.strip_prefix("--benchmark-scene=") {
+            if scene == "igpu-surface" {
+                config.scene = Some("igpu-surface");
+                render::GPU_POWER_LOW.store(true, std::sync::atomic::Ordering::Relaxed);
+                all_args.extend(IGPU_SURFACE_ARGS.iter().map(|s| s.to_string()));
+            } else {
+                println!("[benchmark] unknown scene {scene}");
+            }
+        }
+    }
+    all_args.extend(user_args);
+    for arg in all_args.iter().cloned() {
+        if arg == "--city-quarter"|| arg == "--city-livelihood" {
             config.enabled = true;
             config.world_type = WorldType::Superflat;
             config.voxel_scale = VoxelScalePreset::OneMeter;
@@ -376,6 +451,53 @@ fn parse_benchmark_config() -> BenchmarkConfig {
             config.saved_review = true;
             continue;
         }
+        if arg == "--terrain-ring-sort" {
+            render::set_terrain_ring_sort(true);
+            continue;
+        }
+        if arg == "--horizon-batch-reuse" {
+            render::horizon::batches::set_horizon_batch_reuse(true);
+            continue;
+        }
+        if arg == "--horizon-front-to-back" {
+            render::horizon::batches::set_horizon_front_to_back(true);
+            continue;
+        }
+        if arg == "--horizon-front-to-back-alternate" {
+            render::horizon::batches::set_horizon_front_to_back_alternate(true);
+            continue;
+        }
+        if arg == "--thermal-phase-priority" {
+            simulation::set_thermal_phase_priority(true);
+            continue;
+        }
+        if arg == "--thermal-step-quota" {
+            simulation::set_thermal_step_quota(true);
+            // Optional `<N>` after the flag sets the per-tick cell count (bare flag = default).
+            let next = all_args.iter().skip_while(|a| *a != "--thermal-step-quota").nth(1).cloned();
+            if let Some(n) = next.as_deref().and_then(simulation::parse_thermal_step_quota_arg) {
+                // N = 0 keeps the legacy unbounded path.
+                simulation::set_thermal_step_quota(n > 0);
+                simulation::set_thermal_step_quota_cells(n);
+            }
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--thermal-step-quota=") {
+            if let Some(n) = simulation::parse_thermal_step_quota_arg(value) {
+                simulation::set_thermal_step_quota(n > 0);
+                simulation::set_thermal_step_quota_cells(n);
+            }
+            continue;
+        }
+        if arg == "--terrain-front-to-back" {
+            render::set_terrain_front_to_back(true);
+            continue;
+        }
+        // Discovery radius in chunks for streamed terrain; absent or <= 0 keeps scanning every chunk.
+        if let Some(value) = arg.strip_prefix("--stream-discover-radius=") {
+            render::set_stream_discover_radius(value.parse::<i32>().ok());
+            continue;
+        }
         if arg == "--benchmark-no-multidraw" {
             config.enabled = true;
             render::set_multidraw_enabled(false);
@@ -386,9 +508,63 @@ fn parse_benchmark_config() -> BenchmarkConfig {
             render::set_indirect_lighting_enabled(false);
             continue;
         }
+        if arg == "--benchmark-profile=integrated" {
+            config.enabled = true;
+            config.profile_integrated = true;
+            BENCHMARK_PROFILE_INTEGRATED.store(true, std::sync::atomic::Ordering::Relaxed);
+            let profile = low_spec::apply_benchmark_integrated();
+            config.view_distance_chunks.get_or_insert(profile.view);
+            config.lod_start_chunks.get_or_insert(profile.lod);
+            if low_spec::bench_full_profile() {
+                // The benchmark start re-applies residency from this field.
+                config.cpu_mib.get_or_insert(profile.cpu);
+            }
+            continue;
+        }
         if arg == "--benchmark-no-clouds" {
             config.enabled = true;
             render::set_clouds_enabled(false);
+            continue;
+        }
+        if arg == "--shadow-cascade-radius-cull" {
+            render::shadow::set_cascade_radius_cull(true);
+            continue;
+        }
+        if arg == "--shadow-far-cascade-dirty-gate" {
+            render::shadow::set_shadow_far_cascade_dirty_gate(true);
+            continue;
+        }
+        if arg == "--shadow-far-cascade-dirty-gate-beyond-64m" {
+            render::shadow::set_shadow_far_dirty_gate_beyond_64m(true);
+            continue;
+        }
+        if arg == "--shadow-caster-distance-cap" {
+            render::shadow::set_caster_distance_cap(true);
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--shadow-terrain-max-dist-from-layer=") {
+            match value.parse::<u32>() {
+                Ok(n) => render::shadow::set_terrain_max_dist_from_layer(n),
+                Err(_) => eprintln!("ignoring --shadow-terrain-max-dist-from-layer={value}: expected a layer index"),
+            }
+            continue;
+        }
+        if arg == "--shadow-terrain-max-dist-pages" {
+            render::shadow::set_terrain_max_dist_pages(true);
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--shadow-terrain-max-dist=") {
+            match value.parse::<u32>() {
+                Ok(m) => render::shadow::set_terrain_max_dist_m(m),
+                Err(_) => eprintln!("ignoring --shadow-terrain-max-dist={value}: expected metres (0 = off)"),
+            }
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--shadow-far-cascade-cadence=") {
+            match value.parse::<u8>() {
+                Ok(n) => render::shadow::set_far_cascade_cadence(n),
+                Err(_) => eprintln!("ignoring --shadow-far-cascade-cadence={value}: expected 1..=8"),
+            }
             continue;
         }
         if arg == "--benchmark-no-shadows" {
@@ -456,11 +632,23 @@ fn parse_benchmark_config() -> BenchmarkConfig {
             config.enabled = true;
             continue;
         }
+        if arg == "--terrain-lean" {
+            render::enable_terrain_lean_ab();
+            render::set_terrain_lean(true);
+            continue;
+        }
         if arg == "--benchmark-horizon-sweep" {
             config.enabled = true;
             config.horizon_sweep = true;
             config.motion = BenchmarkMotionMode::CloudReview;
             config.terrain_camera = Some([0.0, 0.0, 90.0, 0.0, -0.12]);
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--benchmark-lod-start=") {
+            if let Ok(chunks) = value.parse::<i32>() {
+                config.enabled = true;
+                config.lod_start_chunks = Some(chunks.clamp(2, 63));
+            }
             continue;
         }
         if let Some(value) = arg.strip_prefix("--benchmark-view-chunks=") {
@@ -478,6 +666,15 @@ fn parse_benchmark_config() -> BenchmarkConfig {
             if values.len() == 5 && values.iter().all(|v| v.is_finite()) {
                 config.terrain_camera =
                     Some([values[0], values[1], values[2], values[3], values[4]]);
+            }
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--benchmark-terrain-approach=") {
+            if let Some((far, near)) = value.split_once(',')
+                && let (Ok(far), Ok(near)) = (far.parse::<f32>(), near.parse::<f32>())
+                && far.is_finite() && near >= 1.0 && near < far
+            {
+                config.terrain_approach = Some([far, near]);
             }
             continue;
         }
@@ -557,6 +754,7 @@ fn parse_benchmark_config() -> BenchmarkConfig {
                 "sky-stars" => RenderDebugView::SkyStars,
                 "sky-visibility" => RenderDebugView::SkyVisibility,
                 "surface-distance" => RenderDebugView::SurfaceDistance,
+                "fertility" => RenderDebugView::Fertility,
                 other => {
                     eprintln!("[benchmark] unknown --benchmark-debug={other}; rendering without a debug view");
                     RenderDebugView::None
@@ -598,6 +796,7 @@ fn parse_benchmark_config() -> BenchmarkConfig {
                 "lightless" => WorldType::Realm(engine_voxel::RealmKind::Lightless),
                 "highfold" => WorldType::Realm(engine_voxel::RealmKind::Highfold),
                 "gloaming" => WorldType::Realm(engine_voxel::RealmKind::Gloaming),
+                "moon" => WorldType::Realm(engine_voxel::RealmKind::Moon),
                 "gilded" => WorldType::Realm(engine_voxel::RealmKind::Gilded),
                 // Explicit legacy selections let reviews reproduce old terrain.
                 "hills" => WorldType::Hills,
@@ -625,14 +824,7 @@ fn parse_benchmark_config() -> BenchmarkConfig {
         }
         if let Some(value) = arg.strip_prefix("--benchmark-weather=") {
             config.enabled = true;
-            config.weather_preset = match value.to_ascii_lowercase().as_str() {
-                "clear" => Some(WeatherPreset::Clear),
-                "partly" | "partlycloudy" | "partly_cloudy" => Some(WeatherPreset::PartlyCloudy),
-                "overcast" => Some(WeatherPreset::Overcast),
-                "storm" | "stormy" => Some(WeatherPreset::Stormy),
-                "winter" | "winter_sky" | "wintersky" => Some(WeatherPreset::WinterSky),
-                _ => None,
-            };
+            config.weather_preset = WeatherPreset::from_name(value);
             continue;
         }
         if let Some(value) = arg.strip_prefix("--benchmark-width=") {
@@ -670,6 +862,7 @@ fn parse_benchmark_config() -> BenchmarkConfig {
                 "cloud-review" => BenchmarkMotionMode::CloudReview,
                 "cloud-review-far" => BenchmarkMotionMode::CloudReviewFar,
                 "ascent" => BenchmarkMotionMode::Ascent,
+                "coast-roundtrip" => BenchmarkMotionMode::CoastRoundtrip,
                 "lod-travel" => BenchmarkMotionMode::LodTravel,
                 _ => BenchmarkMotionMode::Static,
             };
@@ -723,7 +916,8 @@ fn benchmark_motion_active(benchmark: Option<&BenchmarkState>) -> bool {
             && !state.config.ossuary_review
             && !(state.config.world_type == world::WorldType::Planet && planet::review::walking())
             && (state.config.torch_review
-                || (state.config.hart_review.is_some() && std::env::var_os("VOXEL_HART_ORBIT").is_some())
+                || (!state.config.saved_review && terrain_review::workshop_enabled())
+                || (state.config.hart_review.is_some() && dev_switches::is_set("VOXEL_HART_ORBIT"))
                 || state.config.terrain_camera.is_some()
                 || !matches!(state.config.motion, BenchmarkMotionMode::Static))
     })
@@ -804,7 +998,7 @@ fn apply_benchmark_camera_motion(
     if river_review::camera(player, &terrain) { return; }
     if dungeon_review::camera(player,&terrain,state.motion_started_at.elapsed().as_secs_f32()) {return;}
     if world::adventure::enemy_review_camera(player, terrain.voxel_scale.meters()) { return; }
-    if state.config.hart_review.is_some() && std::env::var_os("VOXEL_HART_ORBIT").is_some() {
+    if state.config.hart_review.is_some() && dev_switches::is_set("VOXEL_HART_ORBIT") {
         world::adventure::hart_review_camera(player, terrain.voxel_scale.meters(), state.motion_started_at.elapsed().as_secs_f32());
         return;
     }
@@ -818,17 +1012,13 @@ fn apply_benchmark_camera_motion(
     }
     if let Some([x, z, clearance, yaw, pitch]) = state.config.terrain_camera {
         let scale = terrain.voxel_scale.meters();
-        let ground = world::terrain_height(
-            &terrain,
-            (x / scale).floor() as i32,
-            (z / scale).floor() as i32,
-        ) as f32;
         // A clearance at or below -500 is an absolute eye height in metres,
         // -(clearance + 500), for rooms whose floor is not under the local surface.
         let eye_y = if clearance <= -500.0 {
             -(clearance + 500.0) / scale
         } else {
-            ground + clearance / scale
+            world::terrain_height(&terrain, (x / scale).floor() as i32,
+                (z / scale).floor() as i32) as f32 + clearance / scale
         };
         player.pos = Vec3::new(x / scale, eye_y, z / scale);
         player.yaw = yaw;
@@ -837,7 +1027,32 @@ fn apply_benchmark_camera_motion(
         player.underwater =
             world::sample_block(&terrain, player.eye(terrain.voxel_scale).floor().as_ivec3())
                 == BlockId::Water;
-        if state.config.horizon_sweep {
+        if state.config.motion == BenchmarkMotionMode::CoastRoundtrip {
+            let fraction = if state.measuring {
+                (state.phase_started_at.elapsed().as_secs_f32() / state.config.duration_seconds)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            // Linger at the coast and at orbit. A smooth climb and descent
+            // drive the normal streaming and atmosphere handoffs in both directions.
+            let leg = ((fraction.min(1.0 - fraction) - 0.08) / 0.35).clamp(0.0, 1.0);
+            let height = leg * leg * (3.0 - 2.0 * leg);
+            player.pos.y += 40_000.0 * height / scale;
+            player.pitch = glam::FloatExt::lerp(pitch, -1.52, height.sqrt());
+            player.flying = true;
+            player.fly_mode = FlyMode::Noclip;
+            player.on_ground = false;
+            player.underwater = false;
+        } else if let Some([far, near]) = state.config.terrain_approach {
+            let fraction = if state.measuring {
+                (state.phase_started_at.elapsed().as_secs_f32() / state.config.duration_seconds).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let travel = (far - near) * (1.0 - (2.0 * fraction - 1.0).abs()) / scale;
+            player.pos += Vec3::new(yaw.sin(), pitch.tan(), -yaw.cos()) * travel;
+        } else if state.config.horizon_sweep {
             let t = (state.motion_started_at.elapsed().as_secs_f32() - 20.0).max(0.0);
             player.pos.x += t * 12.0 / scale;
             player.pos.z += (t * 0.1).sin() * 32.0 / scale;
@@ -1118,11 +1333,12 @@ fn reset_gameplay_input(
 
 /// Local solar clock at which a new planet world begins (0.5 is noon).
 const PLANET_START_LOCAL_TIME: f32 = 0.36;
-const TORCH_LIGHT_RADIUS: f32 = 18.0;
+const TORCH_LIGHT_RADIUS: f32 = 14.0;
 // Warm lamplight keeps pale stone, timber and brass distinguishable; the
 // visible flame retains its hotter core and orange edge in the material pass.
-const TORCH_LIGHT_COLOR: [f32; 3] = [1.00, 0.64, 0.36];
-const TORCH_LIGHT_STRENGTH: f32 = 4.40;
+const TORCH_LIGHT_COLOR: [f32; 3] = [1.00, 0.47, 0.17];
+const TORCH_LIGHT_STRENGTH: f32 = 3.50;
+const LUMEN_LANTERN_LIGHT_STRENGTH: f32 = 4.40;
 // Amber gills: a small warm pool under each clump, well below a torch.
 const AMBER_LIGHT_RADIUS: f32 = 9.0;
 const AMBER_LIGHT_COLOR: [f32; 3] = [1.00, 0.60, 0.26];
@@ -1135,6 +1351,10 @@ const FOXFIRE_LIGHT_STRENGTH: f32 = 1.35;
 const SUNSTONE_LIGHT_RADIUS: f32 = 32.0;
 const SUNSTONE_LIGHT_COLOR: [f32; 3] = [1.00, 0.86, 0.62];
 const SUNSTONE_LIGHT_STRENGTH: f32 = 4.6;
+/// Station light strip: cool white, room-sized reach, one light per 4 m run.
+const STRIP_LIGHT_RADIUS: f32 = 11.0;
+const STRIP_LIGHT_COLOR: [f32; 3] = [0.86, 0.93, 1.00];
+const STRIP_LIGHT_STRENGTH: f32 = 3.4;
 /// Gilded gate: a gold glow around the heart stone.
 const GILDED_GATE_LIGHT_RADIUS: f32 = 10.0;
 const GILDED_GATE_LIGHT_COLOR: [f32; 3] = [1.00, 0.74, 0.36];
@@ -1176,7 +1396,7 @@ fn placed_flame_can_burn(world: &world::World, cache: &ChunkCache, owner: IVec3,
         let source = cache.cpu_chunks.get(&coord).or(owner_source);
         source.map_or((BlockId::Air, 0.0), |source| {
             let block = source.get_world(p);
-            (block, if block == BlockId::Water { source.water_fill(p) } else { 0.0 })
+            (block, if block == BlockId::Water { source.meta_without_blocks().water_fill(p) } else { 0.0 })
         })
     };
     if flame_in_sampled_liquid(flame, cell, &liquid) { return false; }
@@ -1212,14 +1432,23 @@ fn held_torch_light(world: &world::World, player: &Player) -> Option<TorchLight>
     use mesh::models::held_item;
     if held_item::stowed(world, player) { return None; }
     let lumen_lantern = world.expedition.lamp_enabled();
+    let tier_scale=held_item::displayed(world,player).and_then(|i|i.placeable_block())
+        .filter(|b|b.is_torch()).or_else(||world.inventory.offhand.and_then(|s|s.item.placeable_block()))
+        .map_or(1.0,|b|b.torch_light_scale());
     let forward = player.forward_dir();
     let right = forward.cross(player.up_dir()).normalize_or_zero();
     let up = right.cross(forward).normalize_or_zero();
     let motion = player.viewmodel;
+    let main_torch = held_item::visible(world, player) && held_item::displayed(world, player)
+        .and_then(|item| item.placeable_block()).is_some_and(|block| block.is_torch());
     let view = held_item::View {
         eye: Vec3::ZERO, forward, right, up,
         time: world.adventure.time, sway: motion.sway.value, gait: motion.gait, speed: motion.speed,
-        clip: motion.pose(), lowered: 0.0, torch_lit: false,
+        clip: motion.pose(if main_torch {
+            player::viewmodel::clips::MeleeStyle::Hafted
+        } else {
+            player::viewmodel::clips::MeleeStyle::Weapon
+        }), lowered: 0.0, torch_lit: false,
     };
     let left_view = held_item::View { clip: Default::default(), ..view };
     let offhand = held_item::offhand_torch(world);
@@ -1228,20 +1457,21 @@ fn held_torch_light(world: &world::World, player: &Player) -> Option<TorchLight>
     } else {
         [
             (offhand, &left_view, true),
-            (held_item::main_hand_torch(world, player), &view, false),
+            (main_torch, &view, false),
         ].into_iter().filter(|(held, _, _)| *held)
             .map(|(_, view, left)| held_item::torch_position(world, player, view, left))
             .find(|&position| held_flame_can_burn(world, player, position))?
     };
-    Some(TorchLight {
+    Some(TorchLight { temperature_c: crate::fire_style::temperature_at(world, (position / f64::from(world.voxel_scale.meters())).floor().as_ivec3()),
+        flame: !lumen_lantern,
         position: position.as_vec3(),
-        radius: if lumen_lantern { 22.0 } else { TORCH_LIGHT_RADIUS },
+        radius: if lumen_lantern { 22.0 } else { TORCH_LIGHT_RADIUS * tier_scale.sqrt() },
         color: if lumen_lantern {
             [0.88, 1.00, 0.90]
         } else {
             TORCH_LIGHT_COLOR
         },
-        strength: TORCH_LIGHT_STRENGTH,
+        strength: if lumen_lantern { LUMEN_LANTERN_LIGHT_STRENGTH } else { TORCH_LIGHT_STRENGTH * tier_scale },
         moving: true,
     })
 }
@@ -1264,7 +1494,8 @@ fn push_cast_light(
         }
         lights.insert(
             0,
-            TorchLight {
+            TorchLight { temperature_c: crate::fire_style::fallback_temperature(),
+                flame: false,
                 position,
                 radius,
                 color,
@@ -1281,15 +1512,16 @@ fn collect_nearby_torches(
     cache: &ChunkCache,
     player_pos: Vec3,
     world_scale: f32,
+    admission: &mut TorchAdmission,
 ) -> (Vec<TorchLight>, Vec<[i32; 3]>) {
     let center = player_pos.floor().as_ivec3();
     let center_chunk = chunk_coord_from_world_block(center);
     // Match visible terrain range, with a bounded light-selection budget. Iterate
     // indexed sources instead of probing a large cube of empty chunk coordinates.
-    let max_distance = (render::render_distance_settings().view_distance_chunks as f32
+    let terrain_distance = render::render_distance_settings().view_distance_chunks as f32
         * world::CHUNK_SIZE as f32
-        * world_scale)
-        .clamp(64.0, 192.0);
+        * world_scale;
+    let max_distance = (terrain_distance + TORCH_LIGHT_RADIUS).clamp(96.0, 240.0);
     let max_radius_blocks = max_distance / world_scale.max(1e-6);
     let max_radius_sq = max_radius_blocks * max_radius_blocks;
     let chunk_radius = render::render_distance_settings().view_distance_chunks.max(
@@ -1310,13 +1542,23 @@ fn collect_nearby_torches(
         sources.extend(engine_worldgen::manyfold::guide_lights(&snapshot.cfg).into_iter()
             .filter(|&p| snapshot.get(p) == BlockId::Crystal).map(|p| (p, BlockId::Crystal)));
     }
+    // A machine painted with a glowing facade shines like that block. Same
+    // filter as the facade mesh, so only drawn facades emit.
+    if world.rules.systems.enabled("automation") {
+        sources.extend(world.factory.nodes.iter().filter_map(|(&p, n)| {
+            let skin = n.skin.filter(|b| b.is_light_source() && !b.is_torch())?;
+            (!n.kind.conduit() && n.kind.tower_tier().is_none()
+                && (chunk_coord_from_world_block(p) - center_chunk).abs().max_element() <= chunk_radius)
+                .then_some((p, skin))
+        }));
+    }
     // Amber gills grow in clumps: one light per 4 m cell, chosen from the
     // cell's own positions so the pick does not hop as the player moves.
     // Snapshot and cache own disjoint chunks. Only gills need grouping.
     let cell = (4.0 / world_scale.max(1e-6)).max(1.0) as i32;
     let mut amber_cells = fast_hash::FastMap::default();
     sources.retain(|&(pos, block)| {
-        if !matches!(block, BlockId::AmberCap | BlockId::GlowBerries | BlockId::FoxfireMoss | BlockId::LightlessShaft | BlockId::Sunstone) { return true; }
+        if !matches!(block, BlockId::AmberCap | BlockId::GlowBerries | BlockId::FoxfireMoss | BlockId::LightlessShaft | BlockId::Sunstone | BlockId::LightStrip) { return true; }
         amber_cells.entry(pos.div_euclid(IVec3::splat(cell)))
             .and_modify(|best: &mut (IVec3, BlockId)| {
                 if pos.to_array() < best.0.to_array() { *best = (pos, block); }
@@ -1371,31 +1613,65 @@ fn collect_nearby_torches(
     };
     torches.truncate(budget);
     torches.sort_unstable_by(compare);
-    let lights = torches
+    admission.begin(snapshot.cfg);
+    let now = std::time::Instant::now();
+    let mut lights = torches
         .into_iter()
-        .map(|(distance_sq, _, block, position)| {
+        .map(|(distance_sq, pos, block, position)| {
             let amber = matches!(block, BlockId::AmberCap | BlockId::GlowBerries);
             let foxfire = matches!(block, BlockId::FoxfireMoss | BlockId::LightlessShaft);
             let sunstone = block == BlockId::Sunstone;
             let gate = block == BlockId::GildedGate;
-            TorchLight {
+            let strip = block == BlockId::LightStrip;
+            TorchLight { temperature_c: crate::fire_style::temperature_at(world, pos),
+                flame: block.is_torch(),
                 position,
-                radius: if sunstone { SUNSTONE_LIGHT_RADIUS } else if gate { GILDED_GATE_LIGHT_RADIUS } else if foxfire { FOXFIRE_LIGHT_RADIUS } else if amber { AMBER_LIGHT_RADIUS } else { TORCH_LIGHT_RADIUS },
-                color: if sunstone { SUNSTONE_LIGHT_COLOR } else if gate { GILDED_GATE_LIGHT_COLOR } else if foxfire { FOXFIRE_LIGHT_COLOR } else if amber { AMBER_LIGHT_COLOR } else { TORCH_LIGHT_COLOR },
+                radius: if strip { STRIP_LIGHT_RADIUS } else if sunstone { SUNSTONE_LIGHT_RADIUS } else if gate { GILDED_GATE_LIGHT_RADIUS } else if foxfire { FOXFIRE_LIGHT_RADIUS } else if amber { AMBER_LIGHT_RADIUS } else { TORCH_LIGHT_RADIUS * block.torch_light_scale().sqrt() },
+                color: if strip { STRIP_LIGHT_COLOR } else if sunstone { SUNSTONE_LIGHT_COLOR } else if gate { GILDED_GATE_LIGHT_COLOR } else if foxfire { FOXFIRE_LIGHT_COLOR } else if amber { AMBER_LIGHT_COLOR } else { TORCH_LIGHT_COLOR },
                 strength: {
                     let distance = distance_sq.sqrt() * world_scale;
                     let fade_start = (fade_end * 0.8).max(fade_end - 24.0);
                     let t = ((fade_end - distance) / (fade_end - fade_start).max(0.001))
                         .clamp(0.0, 1.0);
-                    let peak = if sunstone { SUNSTONE_LIGHT_STRENGTH } else if gate { GILDED_GATE_LIGHT_STRENGTH } else if foxfire { FOXFIRE_LIGHT_STRENGTH } else if amber { AMBER_LIGHT_STRENGTH } else { TORCH_LIGHT_STRENGTH };
-                    peak * t * t * (3.0 - 2.0 * t)
+                    let peak = if strip { STRIP_LIGHT_STRENGTH } else if sunstone { SUNSTONE_LIGHT_STRENGTH } else if gate { GILDED_GATE_LIGHT_STRENGTH } else if foxfire { FOXFIRE_LIGHT_STRENGTH } else if amber { AMBER_LIGHT_STRENGTH } else { TORCH_LIGHT_STRENGTH * block.torch_light_scale() };
+                    peak * t * t * (3.0 - 2.0 * t) * admission.weight(pos, block, now)
                 },
                 moving: false,
             }
         })
         .collect();
+    mesh::models::bin::append_lights(world, player_pos * world_scale, &mut lights);
+    admission.finish();
     extinguished.sort_unstable();
     (lights, extinguished)
+}
+
+/// A source published by streaming or promoted into the light budget eases
+/// into its normal distance envelope. Edits can still extinguish immediately.
+#[derive(Default)]
+struct TorchAdmission {
+    world: Option<world::WorldSampleConfig>,
+    active: fast_hash::FastMap<(IVec3, BlockId), (std::time::Instant, bool)>,
+}
+
+impl TorchAdmission {
+    fn begin(&mut self, world: world::WorldSampleConfig) {
+        if self.world != Some(world) {
+            self.active.clear();
+            self.world = Some(world);
+        }
+    }
+
+    fn weight(&mut self, cell: IVec3, block: BlockId, now: std::time::Instant) -> f32 {
+        let (arrival, seen) = self.active.entry((cell, block)).or_insert((now, true));
+        *seen = true;
+        let t = (now.saturating_duration_since(*arrival).as_secs_f32() / 0.4).min(1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn finish(&mut self) {
+        self.active.retain(|_, (_, seen)| std::mem::take(seen));
+    }
 }
 
 /// Fire used to be emissive but did not illuminate the cave wall beside it.
@@ -1428,7 +1704,8 @@ fn append_fire_lights(
         let flicker = 0.88 + 0.12 * (position.x * 3.7 + position.z * 2.3).sin();
         lights.insert(
             0,
-            TorchLight {
+            TorchLight { temperature_c: crate::fire_style::fallback_temperature(),
+                flame: false,
                 position,
                 radius: 7.0,
                 color: [1.0, 0.43, 0.12],
@@ -1473,6 +1750,11 @@ fn use_offhand(world: &mut World, player: &Player, slot: usize,
         if let Item::Food(food) = stack.item { return world.eat_food(food, Some(slot)); }
         let Some(selected) = stack.item.placeable_block() else { return false };
         let Some((cell, place)) = hit else { return false };
+        if engine_content::shaped::requires_solid_placement_face(selected)
+            && !world.get(cell).is_solid()
+        {
+            return false;
+        }
         let Some(block) = resolve_placement_block(selected, place-cell,
             player.look_axis(), player.up_dir()) else { return false };
         let (min, max) = player.bounds(world.voxel_scale);
@@ -1495,7 +1777,7 @@ fn resolve_placement_block(selected: BlockId, support_normal: glam::IVec3, forwa
     } else if engine_content::thin::is_climbable(selected) {
         engine_content::thin::attach(selected, support_normal)
     } else if selected.is_torch() {
-        BlockId::torch_for_face(support_normal, up)
+        BlockId::torch_for_face(support_normal, up).map(|b| b.with_torch_tier(selected.torch_tier().unwrap_or(0)))
     } else {
         Some(selected)
     }
@@ -1524,7 +1806,7 @@ fn is_torch_supported(world: &World, pos: glam::IVec3, block: BlockId) -> bool {
     }
     // A standing torch on the shell is supported by the floor under local up,
     // which is not world down once the tube leaves the bottom.
-    if block == BlockId::Torch {
+    if block.torch_shape() == BlockId::Torch {
         let metres = (pos.as_vec3() + glam::Vec3::splat(0.5)) * world.voxel_scale.meters();
         let g = engine_worldgen::manyfold::acceleration_for(world.generator_version, metres);
         if let Some(up) = (-g).try_normalize() {
@@ -1586,6 +1868,8 @@ fn start_world(
 ) {
     // A new world invalidates any grounded position from the previous one.
     *last_safe = glam::Vec3::splat(f32::NAN);
+    perf::session_log::reset_world_marks();
+    perf::session_log::mark("world-create-begin");
     let mut new_world = review_configured_world(selected_world, selected_voxel_scale, selected_seed);
     if selected_world == WorldType::Planet {
         new_world.generator_version = new_planet_generator(planet.is_some());
@@ -1596,8 +1880,9 @@ fn start_world(
     world::workshop_fit::fit(&mut new_world);
     *player = Player::new();
     day_night.reset(DEFAULT_START_TIME_OF_DAY);
-    day_night.set_day_length_seconds(DEFAULT_DAY_LENGTH_SECONDS);
+    day_night.set_day_length_seconds(world::default_day_length_seconds(selected_world));
     player.pos = new_world.suggested_spawn();
+    world::spawn::face_arrival(&new_world, player);
     if selected_world == WorldType::Planet {
         // The spawn is fixed by terrain, so the sun moves instead: begin in local mid-morning,
         // whatever longitude the spawn face sits at. Deterministic, no wall clock.
@@ -1606,26 +1891,27 @@ fn start_world(
         // Face the widest view rather than whatever hillside happens to be at yaw 0.
         player.yaw = planet::spawn_yaw(&new_world.sample_config(), player.pos);
     }
-    if std::env::args().any(|a| a == "--city-livelihood") {
+    let scene_cli = cli::Cli::parse_from(std::env::args().skip(1));
+    if scene_cli.has("--city-livelihood") {
         if std::env::var_os("VOXEL_SAVE_DIR").is_none_or(|p| p.is_empty()) {
             eprintln!("[city-livelihood] an explicit scratch VOXEL_SAVE_DIR is required");
         } else if let Err(error) = world::farming::jobs::production::scene::install(&mut new_world, player) {
             eprintln!("[city-livelihood] {error}");
-        } else if let Some(steps) = std::env::args().find_map(|a| a.strip_prefix("--city-livelihood-preview-ticks=").and_then(|n| n.parse::<usize>().ok())) {
+        } else if let Some(steps) = scene_cli.parsed::<usize>("--city-livelihood-preview-ticks") {
             world::farming::jobs::production::check::preview(&mut new_world, player, steps);
         }
     }
-    if std::env::args().any(|a| a == "--city-livelihood")
-        && let Some(speed) = std::env::args().find_map(|a| a.strip_prefix("--city-livelihood-speed=").and_then(|n| n.parse::<u8>().ok()))
+    if scene_cli.has("--city-livelihood")
+        && let Some(speed) = scene_cli.parsed::<u8>("--city-livelihood-speed")
         {
         world::farming::jobs::production::scene::set_speed(&mut new_world, speed);
     }
-    if std::env::args().any(|a| a == "--city-quarter") {
+    if scene_cli.has("--city-quarter") {
         if std::env::var_os("VOXEL_SAVE_DIR").is_none() {
             eprintln!("[city-quarter] an explicit scratch VOXEL_SAVE_DIR is required");
         } else if let Err(error) = world::farming::jobs::quarter::install(&mut new_world, player) {
             eprintln!("[city-quarter] {error}");
-        } else if let Some(ticks)=std::env::args().find_map(|a|a.strip_prefix("--city-quarter-preview-ticks=").and_then(|v|v.parse::<usize>().ok())) {
+        } else if let Some(ticks)=scene_cli.parsed::<usize>("--city-quarter-preview-ticks") {
             world::farming::jobs::quarter::check::preview(&mut new_world,player,ticks);
         }
     }
@@ -1649,6 +1935,7 @@ fn start_world(
     dirty_blocks.clear();
     dirty_chunks.clear();
     *world = Some(new_world);
+    perf::session_log::mark("world-create-done");
     *mode = AppMode::Playing;
     capture_mouse(window, grabbed, false, focused);
     *last = Instant::now();
@@ -1661,14 +1948,21 @@ fn release_mouse(window: &Window, grabbed: &mut bool) {
 }
 
 fn capture_mouse(window: &Window, grabbed: &mut bool, paused: bool, focused: bool) {
-    if paused || !focused {
+    if paused || !focused || crate::dev_switches::is_set("VOXEL_FIRE_TUNING") {
         return;
     }
     let capture = window
         .set_cursor_grab(CursorGrabMode::Locked)
         .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
-    *grabbed = capture.is_ok();
-    window.set_cursor_visible(!*grabbed);
+    if let Err(error) = capture
+        && std::env::var_os("VOXEL_TOOL_REVIEW").is_some()
+    {
+        eprintln!("[tool-review] gameplay pointer confinement unavailable: {error}");
+    }
+    // A focused gameplay window still owns its input if the platform cannot
+    // confine the desktop pointer. Release this ownership on pause or UI entry.
+    *grabbed = true;
+    window.set_cursor_visible(false);
 }
 
 fn sync_creative_ui_cursor(
@@ -1698,7 +1992,7 @@ fn log_benchmark_summary(snapshot: &PerfSnapshot, config: &BenchmarkConfig, vsyn
             use std::io::Write;
             std::fs::create_dir_all(&root)?;
             let mut output = std::io::BufWriter::new(std::fs::File::create(root.join("frames.csv"))?);
-            writeln!(output, "frame,total_ms,gameplay_ms,stream_ms,render_cpu_ms,gpu_supported,gpu_pass_ms,cloud_ms,cloud_composite_ms,terrain_ms,render_frame_id,render_config_id,gpu_sample_count,gpu_frame_id,gpu_config_id,acquire_ms,submit_ms,present_ms,gpu_shadow_ms,terrain_draws,terrain_triangles,shadow_draws,chunk_upload_bytes,worker_pending,cpu_resident_bytes,gpu_resident_bytes,horizon_ms,visible_missing,near_missing,globe_ms,globe_upload_bytes,globe_wanted,parked_offscreen,draw_chunks,gpu_sky_probe_ms")?;
+            writeln!(output, "frame,total_ms,gameplay_ms,stream_ms,render_cpu_ms,gpu_supported,gpu_pass_ms,cloud_ms,cloud_composite_ms,terrain_ms,render_frame_id,render_config_id,gpu_sample_count,gpu_frame_id,gpu_config_id,acquire_ms,submit_ms,present_ms,gpu_shadow_ms,terrain_draws,terrain_triangles,shadow_draws,chunk_upload_bytes,worker_pending,cpu_resident_bytes,gpu_resident_bytes,horizon_ms,visible_missing,near_missing,globe_ms,globe_upload_bytes,globe_wanted,parked_offscreen,draw_chunks,gpu_sky_probe_ms,shadow_layers,shadow_staged,shadow_cause,shadow_patched,deferred_mesh_uploads,mesh_upload_ms,terrain_indirect_runs,terrain_compacted,terrain_ring_sort,terrain_indirect_slots,cull_readback_frame,cull_tested,cull_surviving,coarse_ring_chunks,far_governor_level,shadow_adaptive_held")?;
             for (index, sample) in snapshot.history.iter().enumerate() {
                 let cpu = sample.cpu;
                 let gpu = sample.render;
@@ -1711,14 +2005,22 @@ fn log_benchmark_summary(snapshot: &PerfSnapshot, config: &BenchmarkConfig, vsyn
                 let chunk = sample.chunk;
                 let uploaded_bytes = chunk.uploaded_vertices * std::mem::size_of::<mesh::Vertex3>()
                     + chunk.uploaded_indices * std::mem::size_of::<u32>();
-                writeln!(output, ",{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.4},{},{},{:.4},{},{},{},{},{:.4}",
+                let shadow = gpu.shadow_trace;
+                write!(output, ",{:.4},{:.4},{:.4},{:.4},{},{},{},{},{},{},{},{:.4},{},{},{:.4},{},{},{},{},{:.4},{},{},{},{},{},{:.4},{},{},{}",
                     gpu.surface_acquire_ms, gpu.submit_ms, gpu.present_ms, gpu.gpu_shadow_ms,
                     gpu.terrain_draw_calls, sample.counters.terrain_triangles, gpu.shadow_draw_calls,
                     uploaded_bytes, chunk.generating + chunk.meshing + chunk.pending_schedule,
                     chunk.cpu_resident_bytes, chunk.gpu_resident_bytes, cpu.horizon_ms,
                     sample.counters.visible_missing, sample.counters.near_missing,
                     cpu.globe_ms, cpu.globe_upload_bytes as usize, cpu.globe_wanted as usize,
-                    chunk.parked_offscreen, sample.counters.draw_chunks, gpu.gpu_sky_probe_ms)?;
+                    chunk.parked_offscreen, sample.counters.draw_chunks, gpu.gpu_sky_probe_ms,
+                    shadow.layers, shadow.staged.map_or(-1, i32::from), shadow.causes, shadow.patched,
+                    chunk.deferred_mesh_uploads, chunk.mesh_upload_ms, gpu.terrain_indirect_runs,
+                    u8::from(gpu.terrain_compacted), u8::from(gpu.terrain_ring_sort))?;
+                // Held GPU-cull readback; -1 until the first one lands.
+                let cull = gpu.terrain_cull_readback.map_or([-1i64; 3], |c| c.map(i64::from));
+                // Last column: `--adaptive-shadow-cascades` held-layer bits (0 when off).
+                writeln!(output, ",{},{},{},{},{},{},{}", gpu.terrain_indirect_slots, cull[0], cull[1], cull[2], gpu.terrain_coarse_ring_chunks, gpu.terrain_far_governor_level, shadow.adaptive_held)?;
             }
             output.flush()
         };
@@ -1731,7 +2033,7 @@ fn log_benchmark_summary(snapshot: &PerfSnapshot, config: &BenchmarkConfig, vsyn
     let sample_count = snapshot.sample_count.max(1) as f32;
     let percent = |frames: usize| 100.0 * frames as f32 / sample_count;
     println!(
-        "[benchmark] adapter=\"{}\" res={}x{} view_chunks={} lod_start={} lod_levels={} motion={} samples={}",
+        "[benchmark] adapter=\"{}\" res={}x{} view_chunks={} lod_start={} lod_levels={} motion={} samples={} render_scale={} scene={}x{} terrain_prepass={}",
         snapshot.adapter_summary,
         snapshot.resolution[0],
         snapshot.resolution[1],
@@ -1739,8 +2041,45 @@ fn log_benchmark_summary(snapshot: &PerfSnapshot, config: &BenchmarkConfig, vsyn
         snapshot.render_settings.lod_start_chunks,
         snapshot.render_settings.lod_levels,
         config.motion.label(),
-        snapshot.sample_count
+        snapshot.sample_count,
+        render::scene_scale_percent(),
+        render::scene_dims(snapshot.resolution[0], snapshot.resolution[1]).0,
+        render::scene_dims(snapshot.resolution[0], snapshot.resolution[1]).1,
+        render::terrain_prepass() as u8
     );
+    // Live values at the end of the run, so a VOXEL_BENCH_FULL_PROFILE on/off
+    // pair can be compared from the output alone.
+    println!(
+        "[benchmark] applied full_profile={} ground_detail={:?} horizon_m={} cpu_mib={} mesh_mib={} clouds={} indirect={} shadows={}",
+        config.profile_integrated && low_spec::bench_full_profile(),
+        mesh::ground_detail(),
+        render::horizon_range_m(),
+        render::world_residency_budgets_mib().0,
+        render::mesh_budget_mib(),
+        render::clouds_enabled(),
+        render::indirect_lighting_enabled(),
+        render::shadow::enabled()
+    );
+    // `--skip-far-ground-detail` A/B tag for the frames.csv pair: which side
+    // this run was and what the skip did (estimates, never exact counts).
+    {
+        let (saved_v, _, saved_bytes, near) = mesh::far_ground_detail_saved_estimate();
+        let (plan_far_us, plan_near_us) = mesh::far_ground_detail_plan_micros();
+        println!(
+            "[benchmark] far_ground_detail_skip={} skip_m={} skipped_chunks={} est_saved_vertices={} est_saved_bytes={} near_sample_chunks={} plan_us_skipped_mean={} plan_us_full_mean={}",
+            mesh::skip_far_ground_detail_enabled(),
+            mesh::FAR_GROUND_DETAIL_SKIP_M,
+            mesh::far_ground_detail_skipped_chunks(),
+            saved_v,
+            saved_bytes,
+            near,
+            plan_far_us,
+            plan_near_us
+        );
+    }
+    // `--shadow-single-cascade-budget` A/B tag for the frames.csv pair: which
+    // side this run was and how often the budget held, staged or bypassed.
+    println!("[benchmark] shadow_single_cascade_budget={}", render::shadow::single_cascade_budget_report());
     println!(
         "[benchmark] avg_fps={:.2} avg_frame_ms={:.3} p50_frame_ms={:.3} p95_frame_ms={:.3} p99_frame_ms={:.3} max_frame_ms={:.3} fps_1pct={:.2}",
         snapshot.fps_avg,
@@ -1764,6 +2103,14 @@ fn log_benchmark_summary(snapshot: &PerfSnapshot, config: &BenchmarkConfig, vsyn
         snapshot.cpu_avg.render_ms,
         snapshot.cpu_avg.horizon_ms
     );
+    {
+        // Named gameplay/streaming sub-stages (gameplay_trace::note), ms per measured frame.
+        let (_, mut stages) = gameplay_trace::take_stages();
+        stages.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let frames = snapshot.sample_count.max(1) as f64;
+        let line: Vec<String> = stages.iter().take(16).map(|(name, ms)| format!("{name}={:.3}", ms / frames)).collect();
+        println!("[benchmark] stages_ms {}", line.join(" "));
+    }
     println!(
         "[benchmark] render_avg_ms acquire={:.3} uploads={:.3} shadow={:.3} terrain={:.3} clouds={:.3} ui={:.3} overlay={:.3} submit={:.3} present={:.3}",
         snapshot.render_avg.surface_acquire_ms,
@@ -1851,11 +2198,279 @@ fn main() -> Result<()> {
 
 #[cfg(not(all(axiom_native_edit_review, feature = "multiplayer")))]
 fn main() -> Result<()> {
+    let cli = cli::Cli::parse_from(std::env::args().skip(1));
+    if cli.has("--rigid-sleep-stagger") {
+        simulation::rigid::set_sleep_flood_stagger(true);
+    }
+    // Per-tick rigid fracture-site quota (body-key order, carry to next tick), default off.
+    if cli.has("--rigid-fracture-quota") {
+        simulation::rigid::fracture::set_rigid_fracture_quota(
+            simulation::rigid::fracture::MAX_FRACTURE_CHECKS_PER_TICK,
+        );
+    }
+    // Weather column quota: 64 m near ring first, far ring round-robin capped per step. Default off.
+    if cli.has("--storms-column-quota") {
+        simulation::storms::set_storms_column_quota(true);
+    }
+    // Far soil (>64 m) quarter cadence, default off; parsed once at startup.
+    if cli.has("--tiered-far-environment-cadence") {
+        simulation::set_tiered_far_environment_cadence(true);
+    }
+    if let Some(budget) = cli.parsed::<u32>("--rigid-step-budget") {
+        simulation::rigid::set_rigid_step_budget(budget);
+    }
+    // 256-pair rigid contact budget + far-body (>48 m) relaxed sleep, default off.
+    if cli.has("--rigid-contact-budget") {
+        simulation::rigid::set_rigid_contact_budget(true);
+    }
+    // Far-body (> 64 m) sleep after 30 calm fixed steps, default off.
+    if cli.has("--rigid-far-sleep") {
+        simulation::rigid::set_rigid_far_sleep(true);
+    }
+    // Far-body (> 64 m) swept substeps capped to 1 per fixed tick, default off.
+    if cli.has("--rigid-far-substep-cap") {
+        simulation::rigid::set_rigid_far_substep_cap(true);
+    }
+    // Far-body (> 64 m) contact quota per fixed tick, round-robin; 0 = unlimited (default).
+    if let Some(quota) = cli.parsed::<u32>("--rigid-far-contact-quota") {
+        simulation::rigid::contact::set_rigid_far_contact_quota(quota);
+    }
+    if cli.has("--tilted-undercut") {
+        engine_worldgen::planetary::set_tilted_undercut(true);
+    }
+    if cli.has("--tilted-outcrop-ribs") {
+        engine_worldgen::planetary::set_tilted_outcrop_ribs(true);
+    }
+    if cli.has("--tilted-soft-recess") {
+        engine_worldgen::planetary::set_tilted_soft_recess(true);
+    }
+    if cli.has("--tilted-scarp-notches") {
+        engine_worldgen::planetary::set_tilted_scarp_notches(true);
+    }
+    if cli.has("--scarp-contrast-notches") {
+        engine_worldgen::planetary::set_scarp_contrast_notches(true);
+    }
+    if cli.has("--tilted-scarp-asymmetry") {
+        engine_worldgen::planetary::set_tilted_scarp_asymmetry(true);
+    }
+    if cli.has("--tilted-fold-plunge") {
+        engine_worldgen::planetary::set_tilted_fold_plunge(true);
+    }
+    if cli.has("--tilted-cross-fold") {
+        engine_worldgen::planetary::set_tilted_cross_fold(true);
+    }
+    if cli.has("--tilted-fault-throw") {
+        engine_worldgen::planetary::set_tilted_fault_throw(true);
+    }
+    if cli.has("--tilted-drag-folds") {
+        engine_worldgen::planetary::set_tilted_drag_folds(true);
+    }
+    if cli.has("--tilted-thrust-asymmetry") {
+        engine_worldgen::planetary::set_tilted_thrust_asymmetry(true);
+    }
+    if cli.has("--tilted-ramp-flat") {
+        engine_worldgen::planetary::set_tilted_ramp_flat(true);
+    }
+    if cli.has("--tilted-pop-up-wedge") {
+        engine_worldgen::planetary::set_tilted_pop_up_wedge(true);
+    }
+    if cli.has("--tilted-crestal-grabens") {
+        engine_worldgen::planetary::set_tilted_crestal_grabens(true);
+    }
+    if cli.has("--tilted-duplex-horses") {
+        engine_worldgen::planetary::set_tilted_duplex_horses(true);
+    }
+    if cli.has("--tilted-chevron-hinges") {
+        engine_worldgen::planetary::set_tilted_chevron_hinges(true);
+    }
+    if cli.has("--tilted-imbricate-splay") {
+        engine_worldgen::planetary::set_tilted_imbricate_splay(true);
+    }
+    if cli.has("--tilted-listric-rollover") {
+        engine_worldgen::planetary::set_tilted_listric_rollover(true);
+    }
+    if cli.has("--tilted-box-folds") {
+        engine_worldgen::planetary::set_tilted_box_folds(true);
+    }
+    if cli.has("--tilted-monocline-flexure") {
+        engine_worldgen::planetary::set_tilted_monocline_flexure(true);
+    }
+    if cli.has("--tilted-backthrust-steps") {
+        engine_worldgen::planetary::set_tilted_backthrust_steps(true);
+    }
+    if cli.has("--tilted-antiformal-stack") {
+        engine_worldgen::planetary::set_tilted_antiformal_stack(true);
+    }
+    if cli.has("--tilted-relay-ramp") {
+        engine_worldgen::planetary::set_tilted_relay_ramp(true);
+    }
+    if cli.has("--tilted-unconformity-cap") {
+        engine_worldgen::planetary::set_tilted_unconformity_cap(true);
+    }
+    if cli.has("--tilted-rim-synclines") {
+        engine_worldgen::planetary::set_tilted_rim_synclines(true);
+    }
+    if cli.has("--tilted-boudinage-lenses") {
+        engine_worldgen::planetary::set_tilted_boudinage_lenses(true);
+    }
+    if cli.has("--tilted-axial-cleavage") {
+        engine_worldgen::planetary::set_tilted_axial_cleavage(true);
+    }
+    if cli.has("--tilted-cuesta-benches") {
+        engine_worldgen::planetary::set_tilted_cuesta_benches(true);
+    }
+    if cli.has("--tilted-pull-apart-basins") {
+        engine_worldgen::planetary::set_tilted_pull_apart_basins(true);
+    }
+    if cli.has("--tilted-restraining-pushups") {
+        engine_worldgen::planetary::set_tilted_restraining_pushups(true);
+    }
+    if cli.has("--tilted-flexural-slip-steps") {
+        engine_worldgen::planetary::set_tilted_flexural_slip_steps(true);
+    }
+    if cli.has("--tilted-horst-graben") {
+        engine_worldgen::planetary::set_tilted_horst_graben(true);
+    }
+    if cli.has("--tilted-half-graben-steps") {
+        engine_worldgen::planetary::set_tilted_half_graben_steps(true);
+    }
+    if cli.has("--tilted-en-echelon-folds") {
+        engine_worldgen::planetary::set_tilted_en_echelon_folds(true);
+    }
+    if cli.has("--tilted-domino-blocks") {
+        engine_worldgen::planetary::set_tilted_domino_blocks(true);
+    }
+    if cli.has("--tilted-rollover-faults") {
+        engine_worldgen::planetary::set_tilted_rollover_faults(true);
+    }
+    if cli.has("--tilted-thrust-window") {
+        engine_worldgen::planetary::set_tilted_thrust_window(true);
+    }
+    if cli.has("--tilted-piercement-domes") {
+        engine_worldgen::planetary::set_tilted_piercement_domes(true);
+    }
+    if cli.has("--tilted-triangle-zone") {
+        engine_worldgen::planetary::set_tilted_triangle_zone(true);
+    }
+    if cli.has("--tilted-fault-propagation-forelimb") {
+        engine_worldgen::planetary::set_tilted_fault_propagation_forelimb(true);
+    }
+    if cli.has("--tilted-klippe-outliers") {
+        engine_worldgen::planetary::set_tilted_klippe_outliers(true);
+    }
+    if cli.has("--tilted-perched-synclines") {
+        engine_worldgen::planetary::set_tilted_perched_synclines(true);
+    }
+    if cli.has("--tilted-flower-structures") {
+        engine_worldgen::planetary::set_tilted_flower_structures(true);
+    }
+    if cli.has("--tilted-inverted-buttress") {
+        engine_worldgen::planetary::set_tilted_inverted_buttress(true);
+    }
+    if cli.has("--tilted-flatiron-fold-facets") {
+        engine_worldgen::planetary::set_tilted_flatiron_fold_facets(true);
+    }
+    if cli.has("--tilted-oblique-ramps") {
+        engine_worldgen::planetary::set_tilted_oblique_ramps(true);
+    }
+    if cli.has("--tilted-overturned-limbs") {
+        engine_worldgen::planetary::set_tilted_overturned_limbs(true);
+    }
+    if cli.has("--tilted-breached-anticline") {
+        engine_worldgen::planetary::set_tilted_breached_anticline(true);
+    }
+    if cli.has("--tilted-parasitic-folds") {
+        engine_worldgen::set_tilted_parasitic_folds(true);
+    }
+    if cli.has("--tilted-tear-faults") {
+        engine_worldgen::planetary::set_tilted_tear_faults(true);
+    }
+    if cli.has("--tilted-kink-bands") {
+        engine_worldgen::planetary::set_tilted_kink_bands(true);
+    }
+    if cli.has("--tilted-bed-thickness-warp") {
+        engine_worldgen::planetary::set_tilted_bed_thickness_warp(true);
+    }
+    if cli.has("--fine-relief-micro-ledges") {
+        engine_worldgen::planetary::set_fine_relief_micro_ledges(true);
+    }
+    if cli.has("--fine-relief-slump-steps") {
+        engine_worldgen::planetary::set_fine_relief_slump_steps(true);
+    }
+    if cli.has("--fine-relief-joint-clefts") {
+        engine_worldgen::planetary::set_fine_relief_joint_clefts(true);
+    }
+    if cli.has("--fine-relief-glacial-whalebacks") {
+        engine_worldgen::planetary::set_fine_relief_glacial_whalebacks(true);
+    }
+    if cli.has("--tilted-dip-joints") {
+        engine_worldgen::planetary::set_tilted_dip_joints(true);
+    }
+    if cli.has("--tilted-foothill-bridge") {
+        engine_worldgen::planetary::set_tilted_foothill_bridge(true);
+    }
+    if cli.has("--tilted-marker-beds") {
+        engine_worldgen::planetary::set_tilted_marker_beds(true);
+    }
+    if cli.has("--tilted-cap-snap") {
+        engine_worldgen::planetary::set_tilted_cap_snap(true);
+    }
+    if cli.has("--tilted-fault-bench") {
+        engine_worldgen::planetary::set_tilted_fault_bench(true);
+    }
+    if cli.has("--tilted-fine-partings") {
+        engine_worldgen::planetary::set_tilted_fine_partings(true);
+    }
+    if cli.has("--tilted-fine-steps") {
+        engine_worldgen::planetary::set_tilted_fine_steps(true);
+    }
+    if cli.has("--tilted-fault-recess") {
+        engine_worldgen::planetary::set_tilted_fault_recess(true);
+    }
+    if cli.has("--tilted-contact-knickpoints") {
+        engine_worldgen::planetary::set_tilted_contact_knickpoints(true);
+    }
+    if cli.has("--channel-bed-incision") {
+        engine_worldgen::planetary::set_channel_bed_incision(true);
+    }
+    if cli.has("--channel-strike-incision") {
+        engine_worldgen::planetary::set_channel_strike_incision(true);
+    }
+    if cli.has("--channel-water-gap-notches") {
+        engine_worldgen::planetary::set_channel_water_gap_notches(true);
+    }
+    if cli.has("--tilted-fault-rotation") {
+        engine_worldgen::planetary::set_tilted_fault_rotation(true);
+    }
+    if cli.has("--tilted-joints") {
+        engine_worldgen::planetary::set_tilted_joints(true);
+    }
+    if cli.has("--tilted-scarp-exposure") {
+        engine_worldgen::planetary::set_tilted_scarp_exposure(true);
+    }
+    if cli.has("--tilted-low-hill-ledges") {
+        engine_worldgen::planetary::set_tilted_low_hill_ledges(true);
+    }
+    if cli.has("--tilted-bed-thickness") {
+        engine_worldgen::planetary::set_tilted_bed_thickness(true);
+    }
+    if cli.has("--tilted-bed-resistance") {
+        engine_worldgen::planetary::set_tilted_bed_resistance(true);
+    }
+    if cli.has("--tilted-bed-thickness-cycle") {
+        engine_worldgen::planetary::set_tilted_bed_thickness_cycle(true);
+    }
+    if let Some(result) = review_hooks::run_cli(&cli) {
+        return result;
+    }
+    if let Some(code) = dev_switches::get("VOXEL_LOCALE") {
+        let _ = text::set_locale(code.trim());
+    }
     // Before the startup checks: a draft spell table must load first.
-    if std::env::args().any(|arg| arg == "--wand-lab") {
+    if cli.has("--wand-lab") {
         return dev_panel::wand_lab::run_headless();
     }
-    if std::env::args().any(|arg| arg == "--factory-lab") {
+    if cli.has("--factory-lab") {
         return dev_panel::factory_lab::run_headless();
     }
     geology_cache::configure();
@@ -1864,93 +2479,135 @@ fn main() -> Result<()> {
     world::adventure::enchanting::validate();
     world::adventure::hedrons::validate();
     #[cfg(feature = "multiplayer")]
-    if std::env::args().any(|arg| arg == "--edit-admission-review") {
+    if cli.has("--edit-admission-review") {
         return multiplayer::edit_admission_review::run(std::env::var_os("VOXEL_ADMISSION_BASELINE").is_none());
     }
-    if std::env::args().any(|arg| arg == "--spillway-playtest") {
+    if cli.has("--spillway-playtest") {
         return world::mill::review::run();
     }
-    if let Some(root) = std::env::args().find_map(|a| a.strip_prefix("--onboarding-check=").map(std::path::PathBuf::from)) {
+    if let Some(root) = cli.path("--onboarding-check") {
         return egui_ui::goals_hud::review::run(&root);
     }
-    if let Some(root) = std::env::args().find_map(|a| a.strip_prefix("--city-livelihood-check=").map(std::path::PathBuf::from)) {
+    if let Some(root) = cli.path("--city-livelihood-check") {
         return world::farming::jobs::production::check::run(&root);
     }
-    if let Some(root)=std::env::args().find_map(|a|a.strip_prefix("--city-service-check=").map(std::path::PathBuf::from)) {
+    if let Some(root)=cli.path("--city-service-check") {
         return world::farming::jobs::routine::check::services::run(&root);
     }
-    if let Some(root)=std::env::args().find_map(|a|a.strip_prefix("--city-group-check=").map(std::path::PathBuf::from)) {
+    if let Some(root)=cli.path("--city-group-check") {
         return world::farming::jobs::groups::check::run(&root);
     }
-    if let Some(root)=std::env::args().find_map(|a|a.strip_prefix("--city-quarter-check=").map(std::path::PathBuf::from)) {
+    if let Some(root)=cli.path("--city-quarter-check") {
         return world::farming::jobs::quarter::check::run(&root);
     }
     #[cfg(feature="multiplayer-sdr")]
     let _steam_runtime=engine_net::steam::RuntimeScope;
     env_logger::init();
     crash_log::install();
-    if let Ok(path)=std::env::var("VOXEL_TOOL_ART_SHEET") {
+    if let Some(path)=dev_switches::get("VOXEL_TOOL_ART_SHEET") {
         return egui_ui::icons::tools::export_sheet(std::path::Path::new(&path));
     }
-    if let Some(path) = std::env::args().find_map(|arg| arg.strip_prefix("--anchor-studio-pack=").map(str::to_owned)) {
+    if let Some(path) = cli.value("--marine-art-export").map(str::to_owned) {
+        return world::adventure::export_marine_art(std::path::Path::new(&path));
+    }
+    if let Some(path) = cli.value("--aquatic-art-export").map(str::to_owned) {
+        return mesh::models::export_aquatic_art(std::path::Path::new(&path));
+    }
+    if let Some(path) = cli.value("--anchor-studio-pack").map(str::to_owned) {
         use std::io::Read;
         use engine_worldgen::anchor_studio::{Design, MAX_PLAN_BYTES, install_city_review};
         let scratch = std::env::var_os("VOXEL_SAVE_DIR").filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow::anyhow!("Anchor Studio needs a fresh review save folder"))?;
         anyhow::ensure!(parse_benchmark_config().enabled
-            && !std::env::args().any(|a| a.starts_with("--multiplayer") || a.starts_with("--headless") || a.starts_with("--ca-window"))
+            && !cli.any_prefix(&["--multiplayer", "--headless", "--ca-window"])
             && std::fs::read_dir(scratch)?.next().is_none(),
             "Anchor Studio city review requires a benchmark and an empty save folder");
         let mut source = String::new();
         std::fs::File::open(path)?.take(MAX_PLAN_BYTES as u64 + 1).read_to_string(&mut source)?;
         install_city_review(Design::parse(&source)?)?;
     }
+    // Read-only review of a player's save folder; must precede the first save-folder lookup.
+    let review_save = cli.value("--review-save").map(str::to_owned);
+    if let Some(dir) = review_save.as_deref() {
+        world::storage::begin_review(std::path::Path::new(dir))?;
+        eprintln!("[review] Opening {} read-only; saving is turned off", world::storage::save_directory().display());
+    }
     // Before any recipe read: the tables are built once on first use.
     world::inventory::datapack::install(&world::storage::save_directory());
-    anyhow::ensure!(!std::env::args().any(|a| a.starts_with("--ca-window"))
-        || !std::env::args().any(|a| a.starts_with("--headless") || a.starts_with("--multiplayer")),
+    anyhow::ensure!(!cli.any_prefix(&["--ca-window"])
+        || !cli.any_prefix(&["--headless", "--multiplayer"]),
         "cellular window cannot share another driver");
     #[cfg(feature = "multiplayer")]
     if multiplayer::browse_cli()? || multiplayer::run_headless()? { return Ok(()); }
 
-    if let Some(path) = std::env::args().find_map(|arg| arg.strip_prefix("--capture-menu=").map(str::to_owned)) {
+    if let Some(path) = cli.value("--capture-menu").map(str::to_owned) {
         return pollster::block_on(egui_ui::menu_capture::run(std::path::Path::new(&path)));
     }
 
-    if let Some(path) = std::env::args().find_map(|arg| arg.strip_prefix("--headless=").map(str::to_owned)) {
+    if cli.has("--headless-verify") || cli.value("--headless-verify").is_some() {
+        let budget = cli.parsed("--headless-verify").unwrap_or(600_000);
+        std::process::exit(headless::verify_main(budget));
+    }
+    if cli.has("--verify-fresh") {
+        std::process::exit(headless::verify_fresh_main());
+    }
+    if let Some(path) = cli.value("--replay-check").map(str::to_owned) {
+        std::process::exit(headless::replay_check_main(&path));
+    }
+    if let Some(pair) = cli.value("--headless-trace-diff").map(str::to_owned) {
+        std::process::exit(headless::trace_diff_main(&pair));
+    }
+    if let Some(path) = cli.value("--headless").map(str::to_owned) {
         std::process::exit(headless::main(&path));
     }
     let mut ca_window = ca_window::Session::parse()?;
     anyhow::ensure!(ca_window.is_some() ||
-        !std::env::args().any(|arg| arg.starts_with("--ca-cpu-region") || arg.starts_with("--ca-checkpoint-") || arg.starts_with("--ca-session-") || arg.starts_with("--ca-backend")),
+        !cli.any_prefix(&["--ca-cpu-region", "--ca-checkpoint-", "--ca-session-", "--ca-backend"]),
         "CPU region and checkpoint options require --headless=<command-document.ron>"
     );
     let benchmark_config = parse_benchmark_config();
-    if let Some(value)=std::env::args().find_map(|arg|arg.strip_prefix("--benchmark-generator-version=").map(str::to_owned)) {
+    if benchmark_config.enabled {
+        // Testing worlds load fast: 20 Myr of plate history and erosion
+        // instead of 720. Saved and menu-created worlds keep their own recipe.
+        engine_worldgen::planetary::set_testing_history_myr(20);
+    }
+    if let Some(value)=cli.value("--benchmark-generator-version").map(str::to_owned) {
         let version=value.parse::<u32>()?;
         // Freeze the legacy general range: a new default must not admit
         // every dormant or unknown number below it. Keep the former Planet
         // default explicit because it was already reviewable for every kind.
         let reviewable = (1..=engine_voxel::WORKSHOP_SUPPLY_GENERATOR).contains(&version)
             || version == engine_voxel::SHARED_SURFACE_GENERATOR
+            || matches!(version, engine_voxel::PLANET_VALLEY_ROUTING_GENERATOR | engine_voxel::FORKED_BARE_TREES_GENERATOR)
+            || version == engine_voxel::SETTINGS_TRUTH_GENERATOR || version == engine_voxel::CITY_DISTRICTS_GENERATOR
+            || version == engine_voxel::PALM_FRONDS_GENERATOR
+            || (engine_voxel::MULTISCALE_SURFACE_GENERATOR..=engine_voxel::FINE_TREE_BRANCHES_GENERATOR).contains(&version)
             || version == engine_voxel::CLEAN_RIVERBED_GENERATOR || version == engine_voxel::CUSTOM_PLANET_VERSION || version == engine_voxel::CUSTOM_PLANET_GENERATOR_VERSION || version == engine_worldgen::geo::GEO_GENERATOR || version == engine_voxel::PLANET_GENERATOR_VERSION || version == engine_worldgen::ground_exposure::OUTCROP_GENERATOR || version == engine_worldgen::basin::VERSION || version == engine_worldgen::TREE_FOLIAGE_VERSION || version == engine_worldgen::surface::MEADOW_GROUND_VERSION || version == engine_worldgen::vistas::FORM_VERSION || version == engine_worldgen::planet_climate::VERSION || version == engine_worldgen::planet_ocean::VERSION;
         // Compare the dormant regional pass with its immediate baseline using
         // one executable, without changing the default or loading real saves.
-        let reviewable = reviewable || (engine_worldgen::geo::corridor::VERSION
+        let reviewable = reviewable
+            || (engine_voxel::is_realm_landscape_generator(version)
+                && matches!(benchmark_config.world_type.realm(), Some(engine_voxel::RealmKind::Highfold | engine_voxel::RealmKind::Gloaming)))
+            || (engine_worldgen::geo::corridor::VERSION
             ..=engine_worldgen::geo::corridor::LOD_VERSION).contains(&version)
             || version == engine_worldgen::plants::VERSION
             || version == engine_worldgen::landscape::WOODLAND_GENERATOR
             || matches!(benchmark_config.world_type, WorldType::Hills | WorldType::Ridged | WorldType::Planet)
-                && version == engine_worldgen::WOODLAND_HABITAT_PREVIEW
+                && matches!(version, engine_worldgen::WOODLAND_HABITAT_PREVIEW | engine_voxel::ROOTED_VEGETATION_GENERATOR)
             || version == engine_worldgen::dungeon::v2::TREASURE_VERSION
             || version == engine_voxel::DUNGEON_MECHANISMS_GENERATOR
+            || version == engine_worldgen::dungeon::v2::climb::VERSION
+            || engine_voxel::is_integrated(version)
+            || version == engine_voxel::RAINFOREST_BRANCHING_GENERATOR
             || version == engine_worldgen::undercrown::v2::props::VERSION
             || version == engine_worldgen::undercrown::v2::life::VERSION
             || matches!(benchmark_config.world_type, WorldType::Hills | WorldType::Ridged)
                 && matches!(version, engine_worldgen::geo::MOUNTAIN_EROSION_GENERATOR | engine_worldgen::geo::RAVINE_GENERATOR)
             || benchmark_config.world_type == WorldType::Manyfold && version == engine_worldgen::manyfold::maze::TWISTED
+            || benchmark_config.world_type == WorldType::Manyfold && version == engine_worldgen::manyfold::belfry::VERSION
             || benchmark_config.world_type == WorldType::Planet
-                && ((engine_voxel::COASTAL_PLANET_GENERATOR..=engine_voxel::PLANET_FREIGHT_DETOUR_GENERATOR).contains(&version)
+                && (engine_voxel::uses_watershed_habitats(version)
+                    || (engine_voxel::COASTAL_PLANET_GENERATOR..=engine_voxel::PLANET_FREIGHT_DETOUR_GENERATOR).contains(&version)
                     || matches!(version, engine_worldgen::civilization::CHRONICLE_GENERATOR
                         | engine_worldgen::planetary::ESTUARY_OUTLOOK_GENERATOR
                         | engine_worldgen::planetary::ERODED_RELIEF_GENERATOR
@@ -1988,6 +2645,9 @@ fn main() -> Result<()> {
                         | engine_worldgen::planetary::DIKE_SWARM_GENERATOR
                         | engine_worldgen::planetary::CARVED_SURFACE_GENERATOR
                         | engine_worldgen::planetary::ROCK_RELIEF_GENERATOR
+                        | engine_worldgen::planetary::PLATE_LOCKED_RELIEF_GENERATOR
+                        | engine_worldgen::planetary::RIVER_VALLEY_GENERATOR
+                        | engine_worldgen::planetary::VALLEY_ROUTING_GENERATOR
                         | engine_worldgen::planetary::CONNECTED_RELIEF_GENERATOR
                         | engine_worldgen::planetary::LAYERED_CANYON_GENERATOR
                         | engine_worldgen::planetary::reference_relief::VERSION
@@ -2002,19 +2662,19 @@ fn main() -> Result<()> {
                         | engine_worldgen::planetary::DELTA_FEEDBACK_GENERATOR
                         | engine_worldgen::planetary::DISTRIBUTARY_GENERATOR))
             || benchmark_config.world_type == WorldType::Nether
-                && matches!(version, engine_voxel::HELL_ECOLOGY_GENERATOR | engine_voxel::HELL_RUINS_GENERATOR | engine_voxel::HELL_SURVEYED_RUINS_GENERATOR | engine_voxel::HELL_MIRROR_GENERATOR | engine_voxel::HELL_BIOME_GENERATOR);
+                && matches!(version, engine_voxel::HELL_ECOLOGY_GENERATOR | engine_voxel::HELL_RUINS_GENERATOR | engine_voxel::HELL_SURVEYED_RUINS_GENERATOR | engine_voxel::HELL_MIRROR_GENERATOR | engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR);
         anyhow::ensure!(benchmark_config.enabled && reviewable,"unsupported benchmark generator version {version}");
         BENCHMARK_GENERATOR_VERSION.store(version,std::sync::atomic::Ordering::Relaxed);
         println!("[benchmark] generator_version={version} current_default={}",world::CURRENT_GENERATOR_VERSION);
     }
-    if std::env::args().any(|arg| arg == "--horizon-probe-only") {
+    if cli.has("--horizon-probe-only") {
         let review_world = review_configured_world(benchmark_config.world_type, benchmark_config.voxel_scale, benchmark_config.seed);
         horizon_review::probe_only(review_world.sample_config())?;
         return Ok(());
     }
     // Find reproducible visual-review locations without opening a window or
     // touching saves. Uses the same generator as streamed gameplay chunks.
-    if std::env::args().any(|arg| arg == "--terrain-survey") {
+    if cli.has("--terrain-survey") {
         let review_world = review_configured_world(
             benchmark_config.world_type,
             benchmark_config.voxel_scale,
@@ -2102,6 +2762,7 @@ fn main() -> Result<()> {
         preferences.loaded.apply_globals();
     }
     let mut quality_governor = quality::Governor::default();
+    let mut view_governor = render::view_governor::ViewGovernor::default();
     let mut preferences_render_applied = false;
     let mut windowed_size = (preferences.loaded.width, preferences.loaded.height);
     let mut combat_audio = audio::Audio::new();
@@ -2110,11 +2771,20 @@ fn main() -> Result<()> {
     let mut window: Option<Arc<Window>> = None;
 
     let mesh_workers = thread::available_parallelism()
-        .map(|count| (count.get() / 3).clamp(1, 8))
+        .map(|count| {
+            let budget = low_spec::background_budget(count.get());
+            low_spec::claim_background(low_spec::mesh_workers_for(count.get(), budget), budget)
+        })
         .unwrap_or(1);
 
     let mut startup = StartupState::WaitingForWindow;
     let startup_started = Instant::now();
+    perf::session_log::init(startup_started, benchmark_config.enabled);
+    perf::session_log::mark("process-start");
+    let mut session_frames = perf::session_log::Frames::default();
+    let mut perf_report_pending = cli.has("--perf-report");
+    let mut reload_chunks_pending = false;
+    let mut perf_report: Option<perf::route::PerfReport> = None;
     let playable_probe = terrain_review::option("VOXEL_PLAYABLE_PROBE");
     let mut playable_probe_start = None::<Instant>;
     let mut playable_probe_spawn = false;
@@ -2125,7 +2795,7 @@ fn main() -> Result<()> {
     let mut selected_world = preferences.loaded.kind();
     let mut selected_voxel_scale = preferences.loaded.voxel_scale();
     let mut selected_seed = default_random_seed();
-    if std::env::args().any(|arg| arg == "--real-terrain") {
+    if cli.has("--real-terrain") {
         selected_world = WorldType::Planet;
     }
     if benchmark_config.enabled {
@@ -2152,6 +2822,8 @@ fn main() -> Result<()> {
     let mut input = Input::default();
     let mut view_zoom = comfort::Zoom::default();
     let mut pending_screenshot: Option<std::path::PathBuf> = None;
+    // Photo mode (F4) freezes the fixed-step simulation in single player.
+    let mut photo_freeze = false;
     // Shown a frame after the request so the notice is not in the image.
     let mut screenshot_notice: Option<String> = None;
     let mut creative = CreativeState::default();
@@ -2180,7 +2852,9 @@ fn main() -> Result<()> {
     let mut hall_gate = world::hall_gate::Travel::default();
     // Feet in metres where the player last stood under open sky; never saved.
     let mut library = world::storage::WorldLibrary::new(!benchmark_config.enabled && ca_window.is_none());
-    let mut pending_loaded: Option<anyhow::Result<world::storage::SavedSession>> = None;
+    // A review save loads through the production checkpoint decoder with its saved pose and time.
+    let mut pending_loaded: Option<anyhow::Result<world::storage::SavedSession>> =
+        review_save.as_ref().map(|_| world::storage::load_review_checkpoint());
     let mut next_library_refresh = Instant::now();
     let mut exit_pending = false;
     let mut last = Instant::now();
@@ -2197,6 +2871,7 @@ fn main() -> Result<()> {
     let mut star_count = 0u32;
 
     let mut chunk_cache = ChunkCache::new(glam::IVec3::ZERO);
+    let mut torch_admission = TorchAdmission::default();
     chunk_cache.reset(glam::IVec3::ZERO);
     let mut dirty_blocks = HashSet::new();
     let mut dirty_chunks = HashSet::new();
@@ -2224,15 +2899,15 @@ fn main() -> Result<()> {
     #[cfg(feature = "multiplayer")]
     let mut network_ready_reported=false;
     #[cfg(feature = "multiplayer")]
-    let mut network_capture=std::env::args().find_map(|a|a.strip_prefix("--multiplayer-capture=").map(std::path::PathBuf::from));
+    let mut network_capture=cli.path("--multiplayer-capture");
     #[cfg(feature = "multiplayer")]
-    let network_capture_delay:f32=std::env::args().find_map(|a|a.strip_prefix("--multiplayer-capture-delay=").and_then(|s|s.parse().ok())).unwrap_or(0.0);
+    let network_capture_delay:f32=cli.parsed("--multiplayer-capture-delay").unwrap_or(0.0);
     #[cfg(feature = "multiplayer")]
     let mut network_ready_at:Option<Instant>=None;
     let mut chat_ui = egui_ui::chat::ChatUi::default();
     let mut local_social = social::Social::default();
     #[cfg(not(feature = "multiplayer"))]
-    anyhow::ensure!(!std::env::args().any(|arg| arg.starts_with("--multiplayer-")), "build with --features multiplayer to host or join");
+    anyhow::ensure!(!cli.any_prefix(&["--multiplayer-"]), "build with --features multiplayer to host or join");
     let mut physics_enabled = true;
     let mut fps_counter = FpsCounter::new();
     let mut altitude_state = altitude::TierState::new();
@@ -2240,40 +2915,48 @@ fn main() -> Result<()> {
     let mut break_was_down = false;
     let mut place_repeat_timer = 0.0f32;
     let mut break_repeat_timer = 0.0f32;
-    let mut readonly_picker = world::ReadOnlyPicker::default();
-    let readonly_pick_review = std::env::var_os("AXIOM_READONLY_PICK_REVIEW").is_some_and(|v| v == "1");
     let mut mining_progress = world::mining::Progress::default();
     let mut next_outpost_view = Instant::now();
     let mut heavy_charge = world::mining::charge::Charge::default();
     let mut pending_tool_action: Option<egui_ui::ToolUseAction> = None;
+    let mut surface_erase_spent = false;
     let mut perf_tracker = PerfTracker::default();
     let mut perf_snapshot = PerfSnapshot::default();
     let mut next_perf_snapshot = Instant::now();
-    let live_profile = std::env::var_os("VOXEL_LIVE_PROFILE").is_some();
+    let live_profile = dev_switches::is_set("VOXEL_LIVE_PROFILE");
     let mut last_live_profile = Instant::now();
     let mut benchmark_hitch_reports = 0u32;
     let mut last_presented_at: Option<Instant> = None;
     let mut redraw_requested_at: Option<Instant> = None;
     let mut present_gap = perf::route::PresentGap::default();
+    let event_clock = perf::route::EventClock::default();
     let mut gpu_retry_at: Option<Instant> = None;
     let mut gpu_retry_simulation_at = None;
     let benchmark_barrier = std::env::var_os("VOXEL_BENCHMARK_BARRIER").map(std::path::PathBuf::from);
     let mut benchmark_barrier_open = benchmark_barrier.is_none();
-    let mut sandbox_review = benchmark_config
-        .sandbox_review
-        .then(sandbox_review::SandboxReview::default);
     let mut wand_review = wand_review::Review::from_env(benchmark_config.enabled);
-    let mut latency_probe = latency_probe::Probe::from_env(benchmark_config.enabled);
-    let mut workshop_review = workshop_review::Review::from_env(benchmark_config.enabled);
-    let mut industrial_review = industrial_review::Review::enabled(benchmark_config.enabled);
+    let mut bin_review = (benchmark_config.torch_review && bin_review::enabled())
+        .then(bin_review::Review::default);
+    if bin_review.is_some() {
+        anyhow::ensure!(std::env::var_os("VOXEL_SAVE_DIR").is_some_and(|p| !p.is_empty())
+            && !world::storage::quicksave_path().exists(), "Bin review requires a fresh scratch VOXEL_SAVE_DIR");
+        anyhow::ensure!(benchmark_config.voxel_scale == VoxelScalePreset::OneMeter,
+            "Bin review requires --benchmark-scale=1");
+    }
+    let mut review_hooks = review_hooks::ReviewHooks::from_env(
+        benchmark_config.enabled,
+        benchmark_config.sandbox_review,
+    );
     let mut receiver_review = receiver_review::Review::from_env(benchmark_config.enabled);
-    let open_block_scene = std::env::args().any(|arg| arg == "--benchmark-water-block");
+    let open_block_scene = cli.has("--benchmark-water-block");
     let mut water_review = benchmark_config.water_review.then(|| {
         if open_block_scene {
             water_review::WaterReview::open_block()
-        } else if std::env::var_os("VOXEL_WATER_SEAM_REVIEW").is_some() {
+        } else if terrain_review::option("VOXEL_WATER_DRAIN_REVIEW") {
+            water_review::WaterReview::drain_view()
+        } else if dev_switches::is_set("VOXEL_WATER_SEAM_REVIEW") {
             water_review::WaterReview::seam_view()
-        } else if std::env::var_os("VOXEL_WATER_SURFACE_REVIEW").is_some() {
+        } else if dev_switches::is_set("VOXEL_WATER_SURFACE_REVIEW") {
             water_review::WaterReview::splash_view()
         } else {
             water_review::WaterReview::default()
@@ -2308,9 +2991,9 @@ fn main() -> Result<()> {
     let route_raw_input = terrain_review::option("VOXEL_HORIZON_ROUTE_RAW_INPUT");
     let quiet_benchmark_input = benchmark_config.enabled && terrain_review::option("VOXEL_BENCHMARK_QUIET_INPUT");
     let benchmark_profile_logs = perf::profile_log::enabled(
-        std::env::args().any(|arg| arg == "--city-quarter" || arg == "--city-livelihood"),
-        std::env::args().any(|arg| arg == "--benchmark-profile-physics"),
-        std::env::var("VOXEL_BENCHMARK_PROFILE_LOG").ok().as_deref(),
+        cli.has("--city-quarter") || cli.has("--city-livelihood"),
+        cli.has("--benchmark-profile-physics"),
+        dev_switches::get("VOXEL_BENCHMARK_PROFILE_LOG"),
     );
     let sprint_benchmark = benchmark_config.enabled
         && terrain_review::option("VOXEL_BENCHMARK_SPRINT");
@@ -2319,6 +3002,7 @@ fn main() -> Result<()> {
 
     #[allow(deprecated)]
     event_loop.run(move |event, elwt| {
+        let _event_clock_scope = benchmark_config.enabled.then(|| event_clock.enter());
         if matches!(&event, Event::WindowEvent { event: WindowEvent::RedrawRequested, .. })
             && let Some(requested) = redraw_requested_at.take()
         {
@@ -2395,7 +3079,7 @@ fn main() -> Result<()> {
                     // Keep both rendered review clients visible. Overlapping,
                     // covered swapchains can be throttled by the compositor.
                     if benchmark_config.enabled
-                        && let Ok(side) = std::env::var("VOXEL_REVIEW_WINDOW_SIDE")
+                        && let Some(side) = dev_switches::get("VOXEL_REVIEW_WINDOW_SIDE")
                         && let Some(monitor) = created_window.current_monitor()
                     {
                         let origin = monitor.position();
@@ -2496,22 +3180,75 @@ fn main() -> Result<()> {
                             window.set_fullscreen(fullscreen);
                             break 'bound;
                         }
+                        if fresh_press && action == Some(BindAction::PerfReport) {
+                            perf_report_pending = true;
+                            break 'bound;
+                        }
                         if fresh_press && action == Some(BindAction::Debug) {
                             if let Some(ui) = egui_ui.as_mut() { ui.toggle_debug(); }
                             break 'bound;
                         }
+                        if fresh_press && action == Some(BindAction::ReloadChunks) {
+                            // Player recovery for a stuck or corrupted view: the
+                            // render pass drops resident meshes and streams again.
+                            reload_chunks_pending = true;
+                            break 'bound;
+                        }
+                        if fresh_press && action == Some(BindAction::FertilityView) {
+                            // Fertility analysis view; the HUD shows its legend while active.
+                            render_debug_view = if render_debug_view == RenderDebugView::Fertility {
+                                RenderDebugView::None
+                            } else {
+                                RenderDebugView::Fertility
+                            };
+                            break 'bound;
+                        }
+                        if fresh_press && escape && photo_freeze {
+                            // Escape leaves photo mode: restore the interface and resume the simulation.
+                            if let Some(ui) = egui_ui.as_mut() { ui.show_hud = true; }
+                            photo_freeze = false;
+                            break 'bound;
+                        }
                         if fresh_press && action == Some(BindAction::ToggleHud) {
-                            if let Some(ui) = egui_ui.as_mut() { ui.show_hud = !ui.show_hud; }
+                            if let Some(ui) = egui_ui.as_mut() {
+                                let (s, _) = keybinds::photo_key(keybinds::PhotoState { show_hud: ui.show_hud, freeze: photo_freeze }, keybinds::PhotoKey::ToggleHud);
+                                ui.show_hud = s.show_hud;
+                                photo_freeze = s.freeze;
+                            }
+                            break 'bound;
+                        }
+                        if fresh_press && action == Some(BindAction::PhotoMode) {
+                            // Hide the interface and save a shot; press again to restore it.
+                            if let Some(ui) = egui_ui.as_mut() {
+                                let (s, shot) = keybinds::photo_key(keybinds::PhotoState { show_hud: ui.show_hud, freeze: photo_freeze }, keybinds::PhotoKey::PhotoMode);
+                                ui.show_hud = s.show_hud;
+                                photo_freeze = s.freeze;
+                                if shot { pending_screenshot = Some(screenshot::next_path()); }
+                            }
                             break 'bound;
                         }
                         if fresh_press && action == Some(BindAction::Screenshot) {
                             pending_screenshot = Some(screenshot::next_path());
                             break 'bound;
                         }
+                        if fresh_press && action == Some(BindAction::CommandView) && matches!(mode, AppMode::Playing) {
+                            if creative.command_view.is_some() {
+                                creative.command_view = None;
+                            } else if !creative.any_ui_open() && let Some(w) = world.as_ref() {
+                                creative.command_view = Some(egui_ui::command_view::View::open(w, &player, None));
+                            }
+                            input.clear();
+                            sync_creative_ui_cursor(window, &mut grabbed, focused, &mode, &creative);
+                            break 'bound;
+                        }
+                        // The command view owns WASD/QE and the mouse; only Escape reaches panels.
+                        if creative.command_view.is_some() && !escape { break 'bound; }
                         if matches!(mode, AppMode::Paused)
                             && !escape { break 'bound; }
                         if matches!(mode,AppMode::WorldSelect) {break 'bound;}
                         match action {
+                            // Escape cancels a command-view drag or selection before closing it.
+                            _ if escape && fresh_press && creative.command_view.as_mut().is_some_and(|v| v.escape()) => {}
                             _ if escape && fresh_press => {
                                 player.jump_tap_timer = 0.0;
                                 player.jump_was_down = false;
@@ -2725,7 +3462,11 @@ fn main() -> Result<()> {
                                 creative.choose_tool(creative::ToolKind::Brush);
                             }
                             Some(BindAction::ToolBuilders) if fresh_press && !creative.any_ui_open() => {
-                                creative.choose_tool(creative::ToolKind::BuildersWand);
+                                if grabbed && creative.tool == creative::ToolKind::BuildersWand {
+                                    creative.builder_wand.spread = creative.builder_wand.spread.cycle(1);
+                                } else {
+                                    creative.choose_tool(creative::ToolKind::BuildersWand);
+                                }
                             }
                             Some(BindAction::ToolDestructor) if fresh_press && !creative.any_ui_open() => {
                                 creative.choose_tool(creative::ToolKind::DestructorWand);
@@ -2735,6 +3476,9 @@ fn main() -> Result<()> {
                             }
                             Some(BindAction::ToolExplosive) if fresh_press && !creative.any_ui_open() => {
                                 creative.choose_tool(creative::ToolKind::ExplosiveWand);
+                            }
+                            Some(BindAction::ToolGrab) if fresh_press && !creative.any_ui_open() => {
+                                creative.choose_tool(creative::ToolKind::Grab);
                             }
                             Some(BindAction::HotbarPrev | BindAction::HotbarNext)
                                 if fresh_press && grabbed && !creative.any_ui_open() => {
@@ -2763,6 +3507,14 @@ fn main() -> Result<()> {
                         }
                         if !pressed || (matches!(mode, AppMode::Playing) && grabbed && !creative.any_ui_open()) {
                             input.pad(button, pressed);
+                        }
+                        if !text_editing
+                            && (!matches!(mode, AppMode::Playing) || creative.any_ui_open())
+                            && let Some(k) = gamepad::nav_event(button)
+                            && let Some(ui) = egui_ui.as_mut()
+                            && ui.pad_nav
+                        {
+                            ui.push_pad_nav(k, pressed);
                         }
                         if pressed && !text_editing {
                             // Menu is fixed like Escape; B also backs out of open panels.
@@ -2876,6 +3628,12 @@ fn main() -> Result<()> {
                         };
                         let lookup_chord = input.alt_down
                             && matches!(key.physical_key, PhysicalKey::Code(KeyCode::KeyR | KeyCode::KeyU));
+                        // Ctrl+H toggles the Ctrl raise brush between a full patch and its rim.
+                        if fresh_press && input.ctrl_down && !input.alt_down && matches!(mode, AppMode::Playing) && grabbed
+                            && key.physical_key == PhysicalKey::Code(KeyCode::KeyH) && !creative.any_ui_open() {
+                            creative.surface_hollow = !creative.surface_hollow;
+                            return;
+                        }
                         // Alt+F6 opens the HUD editor: the mouse is freed and the HUD keeps
                         // drawing, so elements can be dragged in place (hud_layout::editor).
                         if fresh_press && input.alt_down && matches!(mode, AppMode::Playing)
@@ -2888,7 +3646,10 @@ fn main() -> Result<()> {
                         }
                         // Releases always reach gameplay; presses belong to the active surface.
                         if let PhysicalKey::Code(code) = key.physical_key
-                            && (!pressed || (matches!(mode, AppMode::Playing) && grabbed && !egui_consumed && !lookup_chord)) {
+                            && (!pressed || (matches!(mode, AppMode::Playing) && grabbed && !lookup_chord
+                                && (!egui_consumed || (matches!(code, KeyCode::AltLeft | KeyCode::AltRight)
+                                    && focused && !creative.any_ui_open() && !chat_ui.is_open()
+                                    && !egui_ui::hud_layout::editing())))) {
                                 input.keyboard(code, pressed);
                             }
                         let text_editing = egui_ui.as_ref().is_some_and(|ui| ui.ctx.egui_wants_keyboard_input());
@@ -2919,7 +3680,9 @@ fn main() -> Result<()> {
                         }
 
                         let pressed = state == ElementState::Pressed;
-                        if world_entry_press!(pressed) { return; }
+                        // The mouse turns and zooms the finished globe; it
+                        // enters the world through the loader's prompt.
+                        if world_entry_press!(false) { return; }
                         if pressed && keybinds::offer(keybinds::Binding::Mouse(button)) {
                             return;
                         }
@@ -2928,10 +3691,12 @@ fn main() -> Result<()> {
                             input.mouse(button, false);
                             return;
                         }
-                        if egui_consumed {
-                            return;
-                        }
-                        if matches!(mode, AppMode::Playing) && grabbed && !creative.any_ui_open() {
+                        // A captured pointer belongs to gameplay. HUD hover
+                        // can mark the event consumed even with every panel closed.
+                        if matches!(mode, AppMode::Playing)
+                            && focused && grabbed && !creative.any_ui_open()
+                            && !chat_ui.is_open() && !egui_ui::hud_layout::editing()
+                        {
                             input.mouse(button, true);
                         }
                     }
@@ -2940,17 +3705,20 @@ fn main() -> Result<()> {
                         if !matches!(startup, StartupState::Ready { .. }) {
                             return;
                         }
-                        if egui_consumed {
+                        // A captured wheel belongs to gameplay even over a HUD widget.
+                        if !matches!(mode, AppMode::Playing) || !focused || !grabbed
+                            || creative.any_ui_open() || chat_ui.is_open() || egui_ui::hud_layout::editing()
+                        {
                             return;
                         }
                         let delta = match delta {
                             MouseScrollDelta::LineDelta(_, y) => y,
                             MouseScrollDelta::PixelDelta(p) => p.y as f32 / 50.0,
                         };
-                        if !matches!(mode,AppMode::WorldSelect) {input.wheel += delta;}
+                        input.wheel += delta;
                     }
 
-                    WindowEvent::RedrawRequested => match &mut startup {
+                    WindowEvent::RedrawRequested => match { crash_log::heartbeat(); &mut startup } {
                         StartupState::Failed(err) => {
                             eprintln!("Startup failed: {err}");
                         }
@@ -3135,6 +3903,7 @@ fn main() -> Result<()> {
                                         "[startup-timing] ready total_s={:.2}",
                                         startup_started.elapsed().as_secs_f64()
                                     );
+                                    perf::session_log::mark("renderer-ready");
                                     startup = StartupState::Ready {
                                         gpu,
                                         chunk_streamer,
@@ -3199,7 +3968,8 @@ fn main() -> Result<()> {
                             if !exit_pending && let Some(cfg) = preparing_planet
                                 && engine_worldgen::planetary::drift_active(&cfg) {
                                 let entry = engine_worldgen::geo::entry_for(&cfg);
-                                if !entry.ready() {
+                                // The solve, then the spawn area's first terrain queries, both off this thread.
+                                if !entry.ready() || !world::spawn::warm_ready(cfg) {
                                     engine_worldgen::geo::prewarm_for(cfg);
                                     egui_ui.begin_frame(window.as_ref());
                                     egui_ui.build_world_loading_ui(&loading_report::preparing(&cfg, &entry));
@@ -3254,6 +4024,12 @@ fn main() -> Result<()> {
                                                     ..render_distance_settings()
                                                 });
                                             }
+                                            if let Some(lod_start_chunks) = review.config.lod_start_chunks {
+                                                set_render_distance_settings(render::RenderDistanceSettings {
+                                                    lod_start_chunks,
+                                                    ..render_distance_settings()
+                                                });
+                                            }
                                         }
                                     }
                                     Ok(None) => {}
@@ -3261,9 +4037,15 @@ fn main() -> Result<()> {
                                 }
                             }
                             if !preferences_render_applied {
-                                if !benchmark_config.enabled && !low_spec::active() && render::integrated_gpu() {
-                                    low_spec::apply_integrated(&mut preferences.loaded, !preferences.from_file);
+                                if low_spec::apply_suggested(&mut preferences.loaded, !benchmark_config.enabled) {
                                     preferences.loaded.apply_globals();
+                                }
+                                if !benchmark_config.enabled && !low_spec::active() && low_spec::detect_weak() {
+                                    low_spec::apply_integrated(&mut preferences.loaded, !preferences.from_file | low_spec::take_class_change(true));
+                                    preferences.loaded.apply_globals();
+                                } else if !benchmark_config.enabled && !low_spec::active() {
+                                    // Record the strong class so a later move to a weak GPU counts as a change.
+                                    low_spec::take_class_change(false);
                                 }
                                 if !benchmark_config.enabled {
                                     gpu.set_vsync(preferences.loaded.vsync);
@@ -3271,6 +4053,17 @@ fn main() -> Result<()> {
                                     atmosphere_mode=preferences.loaded.atmosphere();
                                 }
                                 preferences_render_applied=true;
+                            }
+                            // One line naming this machine and the profile it got: stderr, session log and
+                            // hardware.txt, so a player can report a slow frame without a benchmark.
+                            low_spec::report_hardware(gpu.adapter_summary(), &preferences.loaded);
+                            // Ground cover is baked into chunk meshes: rebuild resident terrain.
+                            { let c=chunk_coord_from_world_block(player.pos.floor().as_ivec3()); crate::mesh::set_viewer_chunk(c.x,c.z); }
+                            if (crate::mesh::take_ground_detail_change() | std::mem::take(&mut reload_chunks_pending)) && let Some(w)=world.as_mut() {
+                                let center=chunk_coord_from_world_block(player.pos.floor().as_ivec3());
+                                chunk_cache.reset_with_snapshot(center,&w.snapshot_near(center,render_distance_settings().view_distance_chunks));
+                                chunk_streamer.reset();
+                                chunk_streamer.queue_needed_visible(&chunk_cache,center);
                             }
                             #[cfg(feature = "multiplayer")]
                             if network_mode && !network_stream_initialized && let Some(w)=world.as_mut() {
@@ -3416,8 +4209,12 @@ fn main() -> Result<()> {
                                 egui_ui.quality_notice = Some((text, 3.0));
                             }
                             if let Some(path) = pending_screenshot.take() {
+                                // Photo mode hides every other sign that it is on; name it and its key.
+                                let prefix = if photo_freeze {
+                                    format!("Photo Mode · [{}] · ", keybinds::hint(BindAction::PhotoMode))
+                                } else { String::new() };
                                 screenshot_notice = Some(format!(
-                                    "Screenshot {}",
+                                    "{prefix}Screenshot {}",
                                     path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
                                 ));
                                 gpu.request_capture(path);
@@ -3527,9 +4324,31 @@ fn main() -> Result<()> {
                             let lead_before = simulation_clock.lead_seconds();
                             let simulation_steps = simulation_clock.advance(
                                 raw_frame_dt * world.as_ref().map_or(1.0, world::farming::jobs::production::scene::speed),
-                                matches!(mode, AppMode::Playing) && !spawning && !hell_gate.busy() && !hall_gate.busy(),
+                                matches!(mode, AppMode::Playing) && !spawning && !hell_gate.busy() && !hall_gate.busy()
+                                    && !(photo_freeze && !network_mode),
                             );
                             let mut gameplay_dt = simulation_steps as f32 * simulation::STEP_SECONDS;
+                            // Photo mode free camera: fly the frozen player with the move keys, no collision.
+                            if photo_freeze && !network_mode && matches!(mode, AppMode::Playing)
+                                && raw_frame_dt.is_finite() && player.pos.is_finite() {
+                                let (sy, cy) = player.yaw.sin_cos();
+                                let (sp, cp) = player.pitch.sin_cos();
+                                let fwd = glam::Vec3::new(sy * cp, sp, -cy * cp);
+                                let right = glam::Vec3::new(cy, 0.0, sy);
+                                let axis = |a: bool, b: bool| f32::from(u8::from(a)) - f32::from(u8::from(b));
+                                let wish = fwd * axis(input.forward, input.back) + right * axis(input.right, input.left)
+                                    + glam::Vec3::Y * axis(input.jump, input.sneak);
+                                // The camera keeps the flight cruise envelope: a fixed walking pace cannot frame anything from orbit.
+                                let metres = world.as_ref().map_or(1.0, |w| w.voxel_scale.meters()).max(0.01);
+                                let altitude = if world.as_ref().is_some_and(|w| w.sample_config().is_planet()) { player.pos.y * metres } else { 0.0 };
+                                let cruise = player::creative_flight::speed(&player.flight, &input, altitude) / player::creative_flight::speed(&player.flight, &input, 0.0).max(0.01);
+                                let step = wish * (if input.sprint { 24.0 } else { 8.0 } * cruise / metres) * raw_frame_dt.min(0.1);
+                                if step.is_finite() && step != glam::Vec3::ZERO {
+                                    player.pos += step;
+                                    player.precise_pos = player.pos.as_dvec3();
+                                    player.vel = glam::Vec3::ZERO;
+                                }
+                            }
                             let mut presented_dt = simulation_clock.presented_seconds(lead_before, simulation_steps);
 
                             gpu.begin_frame_stats();
@@ -3593,11 +4412,6 @@ fn main() -> Result<()> {
                                         chunk_cache.reset_with_snapshot(center,&w.snapshot_near(center,4));
                                         chunk_streamer.reset();chunk_streamer.queue_needed_visible(&chunk_cache,center);
                                     }
-                                    if let (Some(review),Some(w))=(sandbox_review.as_mut(),world.as_mut()) {
-                                        review.install(w,&mut player);
-                                        let center=chunk_coord_from_world_block(player.pos.floor().as_ivec3());
-                                        let snapshot=w.snapshot_near(center,4);chunk_cache.reset_with_snapshot(center,&snapshot);chunk_streamer.reset();chunk_streamer.queue_needed_visible(&chunk_cache,center);
-                                    }
                                     if let (Some(review), Some(w)) = (water_review.as_mut(), world.as_mut()) {
                                         review.install(w, &mut player);
                                         let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
@@ -3612,7 +4426,7 @@ fn main() -> Result<()> {
                                         chunk_streamer.reset();
                                         chunk_streamer.queue_needed_visible(&chunk_cache, center);
                                     }
-                                    if std::env::var_os("VOXEL_REVIEW_ENEMIES").is_some()
+                                    if dev_switches::is_set("VOXEL_REVIEW_ENEMIES")
                                         && let Some(w) = world.as_mut() {
                                             world::adventure::install_enemy_review(w, &mut player);
                                             let center=chunk_coord_from_world_block(player.pos.floor().as_ivec3());
@@ -3686,6 +4500,7 @@ fn main() -> Result<()> {
                                         && let Some(w) = world.as_mut() {
                                             torch_review::install(w);
                                             torch_review::camera(&mut player, selected_voxel_scale.meters());
+                                            if let Some(t) = benchmark_state.config.review_time_of_day { day_night.set_time_of_day(t); freeze_time = true; }
                                             let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
                                             let snapshot = w.snapshot_near(center, 4);
                                             chunk_cache.reset_with_snapshot(center, &snapshot);
@@ -3696,32 +4511,13 @@ fn main() -> Result<()> {
                                         day_night.set_weather_preset(preset);
                                     }
                                     cloud_weather.reset(selected_seed);
-                                    if let (Some(probe),Some(w))=(latency_probe.as_mut(),world.as_mut()) {
-                                        probe.install(w,&mut player,&mut creative);
-                                        let center=chunk_coord_from_world_block(player.pos.floor().as_ivec3());
-                                        chunk_cache.reset_with_snapshot(center,&w.snapshot_near(center,4));
-                                        chunk_streamer.reset();chunk_streamer.queue_needed_visible(&chunk_cache,center);
+                                    if let Some(w) = world.as_mut() {
+                                        review_hooks.install_on_world_start(w, &mut player, &mut creative, &mut chunk_cache, chunk_streamer);
                                     }
 
                                     physics_enabled = benchmark_state.config.profile_physics;
-                                    if let (Some(review), Some(w)) = (industrial_review.as_mut(), world.as_mut()) {
-                                        review.install(w, &mut player);
-                                        let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
-                                        chunk_cache.reset_with_snapshot(center, &w.snapshot_near(center, 4));
-                                        chunk_streamer.reset();
-                                        chunk_streamer.queue_needed_visible(&chunk_cache, center);
-                                    }
-                                    if workshop_review.is_some() {
-                                        if let Some(w) = world.as_mut() {
-                                            use world::rules::{GameMode, Rules};
-                                            w.set_rules(Rules::new_world(GameMode::Survival));
-                                            w.adventure.set_difficulty(world::adventure::difficulty::Difficulty::Normal);
-                                            println!("[workshop-loop] mode=Survival difficulty=Normal");
-                                        }
-                                        physics_enabled = true;
-                                    }
-                                    if industrial_review.is_some() { physics_enabled = true; }
                                     freeze_time = benchmark_state.config.saved_review || receiver_review.is_some();
+                                    review_hooks.apply_world_start_flags(&mut physics_enabled, &mut day_night, &mut freeze_time);
                                     if benchmark_state.config.motion == BenchmarkMotionMode::LodTravel {
                                         day_night.set_time_of_day(benchmark_state.config.review_time_of_day.unwrap_or(0.5));
                                         freeze_time = true;
@@ -3770,7 +4566,10 @@ fn main() -> Result<()> {
                                         }
                                     }
                                     println!(
-                                        "[benchmark] starting world={:?} voxel_scale={:?} seed={} weather={:?} motion={} warmup_s={:.1} duration_s={:.1}",
+                                        "[benchmark] starting profile={} scene={} full_profile={} world={:?} voxel_scale={:?} seed={} weather={:?} motion={} warmup_s={:.1} duration_s={:.1}",
+                                        if benchmark_state.config.profile_integrated { "integrated" } else { "default" },
+                                        benchmark_state.config.scene.unwrap_or("none"),
+                                        benchmark_state.config.profile_integrated && low_spec::bench_full_profile(),
                                         benchmark_state.config.world_type,
                                         benchmark_state.config.voxel_scale,
                                         benchmark_state.config.seed,
@@ -3818,6 +4617,7 @@ fn main() -> Result<()> {
                             creative.sync_world_scale(world.as_ref().map_or(selected_voxel_scale.meters(),|w|w.voxel_scale.meters()));
                             let pre_ui_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
                             let ui_start = Instant::now();
+                            let mut ui_trace = gameplay_trace::Trace::new();
                             if let Some(review) = benchmark.as_mut().filter(|b|
                                 b.auto_started && matches!(b.config.motion, BenchmarkMotionMode::CloudReview | BenchmarkMotionMode::CloudReviewFar))
                             {
@@ -3844,8 +4644,13 @@ fn main() -> Result<()> {
                                     }
                                     review.cloud_review_phase = phase;
                                     let location = if phase < 5 { "origin" } else if phase == 5 { "travel" } else { "16 km" };
-                                    window.set_title(&format!("Cloud review: {preset:?} | {location}"));
-                                    println!("[cloud-review] phase={phase} preset={preset:?} location={location} elapsed={elapsed:.1} camera_m={:?} mouse_grabbed={grabbed}", player.pos * world.as_ref().map_or(1.0, |w| w.voxel_scale.meters()));
+                                    // Native title changes and diagnostic output can wait on
+                                    // the OS. Quiet reviews retain the same camera/weather,
+                                    // without inserting these stalls into measured frames.
+                                    if benchmark_profile_logs {
+                                        window.set_title(&format!("Cloud review: {preset:?} | {location}"));
+                                        println!("[cloud-review] phase={phase} preset={preset:?} location={location} elapsed={elapsed:.1} camera_m={:?} mouse_grabbed={grabbed}", player.pos * world.as_ref().map_or(1.0, |w| w.voxel_scale.meters()));
+                                    }
                                 }
                                 let sunset = phase >= 11;
                                 let start_time = review.config.review_time_of_day
@@ -4142,7 +4947,9 @@ fn main() -> Result<()> {
                                 day_night.set_time_of_day(if matches!(mode, "survival" | "ui") { 0.35 } else if mode == "factory" || mode == "station" || mode == "wildlife" || (mode == "minerals" && phase == 0) { 0.5 } else if phase == 1 || !mode.is_empty() { 0.0 } else { 0.5 });
                                 if mode == "factory" && !workbench_factory { egui_ui.show_hud = (elapsed / 3.0) as usize % 2 == 1; }
                                 freeze_time = true;
-                                if mode == "combustion" {
+                                if mode == "flames" {
+                                    creative.close_panels();
+                                } else if mode == "combustion" {
                                     if let Some(w) = world.as_mut() {
                                         torch_review::combustion_phase(w, ((elapsed / 4.0) as usize).min(2));
                                     }
@@ -4156,12 +4963,12 @@ fn main() -> Result<()> {
                                 } else if !workbench_factory && (!matches!(mode, "interactive" | "drag" | "ui") || elapsed < 2.0) {
                                     creative.show_palette = matches!(mode, "interactive" | "drag") || (phase >= 2 && mode != "minerals");
                                     // VOXEL_REVIEW_PANEL=<page> picks the panel to capture (7 Production, 3 Machines).
-                                    let review_page = std::env::var("VOXEL_REVIEW_PANEL").ok().and_then(|v| v.parse::<u32>().ok());
+                                    let review_page = dev_switches::get("VOXEL_REVIEW_PANEL").and_then(|v| v.parse::<u32>().ok());
                                     if review_page.is_some() { creative.show_palette = true; }
-                                    if let Ok(scale) = std::env::var("VOXEL_REVIEW_UI_SCALE").unwrap_or_default().parse::<f32>() { egui_ui.ui_scale = scale.clamp(0.75,2.5); }
+                                    if let Ok(scale) = dev_switches::get("VOXEL_REVIEW_UI_SCALE").unwrap_or_default().parse::<f32>() { egui_ui.ui_scale = scale.clamp(0.75,2.5); }
                                     egui_ui.ctx.data_mut(|d| d.insert_temp(egui::Id::new("inventory_page"), review_page.unwrap_or(if mode.is_empty() && phase == 3 { 2u32 } else { 4u32 })));
                                 }
-                                let capture_phase = if mode == "combustion" { ((elapsed / 4.0) as usize).min(2) } else if mode.is_empty() { phase } else { (elapsed / 3.0) as usize };
+                                let capture_phase = if mode == "flames" { (elapsed / review.config.capture_interval) as usize } else if mode == "combustion" { ((elapsed / 4.0) as usize).min(2) } else if mode.is_empty() { phase } else { (elapsed / 3.0) as usize };
                                 let capture_ready = if mode == "combustion" {
                                     elapsed % 4.0 >= 2.5
                                 } else {
@@ -4180,7 +4987,7 @@ fn main() -> Result<()> {
                                     }
                                     if mode == "motion" || mode == "combustion" {
                                         let snapshot = world.as_mut().unwrap().snapshot();
-                                        let (lights, extinguished) = collect_nearby_torches(world.as_ref().unwrap(), &snapshot, &chunk_cache, player.pos, selected_voxel_scale.meters());
+                                        let (lights, extinguished) = collect_nearby_torches(world.as_ref().unwrap(), &snapshot, &chunk_cache, player.pos, selected_voxel_scale.meters(), &mut torch_admission);
                                         if mode == "combustion" {
                                             println!("[combustion-review] phase={capture_phase} extinguished={extinguished:?}");
                                         }
@@ -4194,12 +5001,12 @@ fn main() -> Result<()> {
                             }
                             if let Some(review)=benchmark.as_mut().filter(|b| b.auto_started && b.config.reference_review) {
                                 let elapsed=review.motion_started_at.elapsed().as_secs_f32();
-                                let phase=std::env::var("VOXEL_REFERENCE_PHASE").ok().and_then(|v| v.parse::<usize>().ok()).filter(|v|*v<4).unwrap_or(((elapsed / 16.0) as usize).min(3));
+                                let phase=dev_switches::get("VOXEL_REFERENCE_PHASE").and_then(|v| v.parse::<usize>().ok()).filter(|v|*v<4).unwrap_or(((elapsed / 16.0) as usize).min(3));
                                 reference_environment::camera(&mut player,selected_voxel_scale.meters());
                                 day_night.set_time_of_day([0.5,0.73,0.0,0.5][phase]); freeze_time=true;
                                 day_night.set_weather_preset(if phase==3 {WeatherPreset::Stormy} else {WeatherPreset::Clear});
                                 egui_ui.show_hud=false;
-                                creative.show_material_editor=std::env::var_os("VOXEL_REVIEW_EDITOR").is_some();
+                                creative.show_material_editor=dev_switches::is_set("VOXEL_REVIEW_EDITOR");
                                 if elapsed%16.0>=13.0 && review.last_capture_key!=phase {
                                     let root=std::env::var_os("VOXEL_CAPTURE_DIR").map(std::path::PathBuf::from).unwrap_or_else(||"target/reference-review".into());
                                     gpu.request_capture(root.join(format!("{:?}-{}.png",selected_voxel_scale,["noon","sunset","night","rain"][phase])));
@@ -4215,6 +5022,7 @@ fn main() -> Result<()> {
                                     gpu.request_capture(root.join("saved-world.png"));
                                     review.last_capture_key = 0;
                                 }
+                            ui_trace.mark("ui.reviews");
                             egui_ui.begin_frame(window.as_ref());
                             if let Some(world) = world.as_ref() {
                                 let cfg = world.sample_config();
@@ -4229,8 +5037,15 @@ fn main() -> Result<()> {
                                     egui_ui.danger = world.adventure.danger_at(player.pos * cfg.voxel_meters(), Some(biome));
                                 }
                             }
+                            ui_trace.mark("ui.begin");
+                            // On planets the sky follows local solar time, so the clock the player
+                            // reads (HUD, F3, settings slider) is local too; the global calendar
+                            // clock read 03:04 over a lit afternoon sky (2026-12-04).
+                            let clock_eye_m = world.as_ref().map(|w| (w.world_type, (player.pos * w.voxel_scale.meters()).as_dvec3()));
+                            let shown_time = clock_eye_m.map_or(day_night.time_of_day(),
+                                |(kind, eye)| planet::local_time(kind, eye, &day_night));
                             let mut time_ui = TimeUiState {
-                                time_of_day: day_night.time_of_day(),
+                                time_of_day: shown_time,
                                 day_length_seconds: day_night.day_length_seconds(),
                                 freeze_time,
                                 cloud_controls: day_night.cloud_controls(),
@@ -4251,6 +5066,19 @@ fn main() -> Result<()> {
                                 debug_view: render_debug_view,
                                 atmosphere_mode,
                             };
+                            crash_log::checkpoint(world.as_ref().filter(|_| !network_mode).map(|w| {
+                                crash_log::Checkpoint {
+                                    replay: (w.seed, w.generator_version, u32::from(w.world_type.code())),
+                                    voxel_meters: w.voxel_scale.meters().to_bits(),
+                                    vsync: render_ui.vsync,
+                                    fxaa: render_ui.fxaa_enabled,
+                                    atmosphere: render_ui.atmosphere_mode.as_u32(),
+                                    view_chunks: render_ui.settings.view_distance_chunks as u32,
+                                    lod_start_chunks: render_ui.settings.lod_start_chunks as u32,
+                                    lod_levels: render_ui.settings.lod_levels as u32,
+                                    autosave: world::storage::autosave_enabled(),
+                                }
+                            }));
                             egui_ui.region_status = world.as_ref().map(World::region_status);
                             egui_ui.manyfold_hint = world.as_ref().and_then(|w| manyfold::hint(w, &player));
                             egui_ui.world_difficulty = world.as_ref().map_or_else(Default::default, |w| w.adventure.difficulty);
@@ -4265,14 +5093,25 @@ fn main() -> Result<()> {
                                 }
                                 w.inventory.dropped = drops;
                             }
+                            // A co-op guest's goals and records are decided by its host.
+                            #[cfg(feature = "multiplayer")]
+                            let co_op_guest = network_mode && multiplayer.as_ref().is_some_and(|s| !s.is_host());
+                            #[cfg(not(feature = "multiplayer"))]
+                            let co_op_guest = false;
+                            ui_trace.mark("ui.rules");
                             if let Some(w) = world.as_mut() {
-                                world::goals::update(w, gameplay_dt, world::bed::is_night(day_night.time_of_day()));
-                                world::goals::visit(w, player.pos * w.voxel_scale.meters());
+                                if co_op_guest {
+                                    world::goals::mirror(w, gameplay_dt);
+                                    w.stats.tick_toast(gameplay_dt);
+                                } else {
+                                    world::goals::update(w, gameplay_dt, world::bed::is_night(day_night.time_of_day()));
+                                    world::goals::visit(w, player.pos * w.voxel_scale.meters());
+                                }
                                 world::chests::step(w, creative.block_page, player.pos, gameplay_dt);
                             }
                             egui_ui.expedition = world.as_ref().map(|w|w.expedition.clone());
                             if !hell_gate.busy() && !hall_gate.busy() && let Some(w) = world.as_mut() {
-                                hell_gate.ambience(w, &player);
+                                hell_gate.ambience(w, &player, gameplay_dt);
                                 if !network_mode && ca_window.is_none() && !benchmark_config.enabled
                                     && hell_gate.crossing(w, &mut player) {
                                     hell_gate.request(&mut saves);
@@ -4280,6 +5119,7 @@ fn main() -> Result<()> {
                                     player.vel = Vec3::ZERO;
                                 }
                             }
+                            ui_trace.mark("ui.expedition");
                             let mut outposts = std::mem::take(&mut egui_ui.factory.outposts);
                             let production_open = creative.show_palette && egui_ui.ctx.data(|d|
                                 d.get_temp::<u32>(egui::Id::new("inventory_page")) == Some(7));
@@ -4306,6 +5146,16 @@ fn main() -> Result<()> {
                                 && let Some(w) = world.as_ref()
                             {
                                 egui_ui.factory.iron_line = Some(world::factory::overview::workshop_iron(w, player.pos));
+                                egui_ui.factory.gate_line = if w.rules.systems.enabled("automation") {
+                                    world::factory::overview::gate_route_text(w.seed as u64)
+                                } else {
+                                    None
+                                };
+                                egui_ui.factory.primer_line = if w.rules.systems.enabled("automation") {
+                                    world::factory::overview::primer_live_with_lesson(w, world::factory::overview::LESSON_HOOKS.load(std::sync::atomic::Ordering::Relaxed) || dev_switches::is_set("LESSON_HOOKS"))
+                                } else {
+                                    None
+                                };
                             }
                             // The ledger includes a day of pass predictions. Do not
                             // build its presentation while playing or on other pages.
@@ -4326,6 +5176,7 @@ fn main() -> Result<()> {
                                     }
                                 }).unwrap_or_default();
                             }
+                            ui_trace.mark("ui.orbital-view");
                             egui_ui.adventure = world
                                 .as_ref()
                                 .map(|w| {
@@ -4334,7 +5185,10 @@ fn main() -> Result<()> {
                                     view.hell_biome = engine_worldgen::nether::biome(&w.sample_config(), origin.x, origin.z)
                                         .map(engine_worldgen::nether::Biome::name);
                                     view.workshop_available = w.generator_version >= 48 && w.world_type != WorldType::Superflat;
+                                    view.forging = w.rules.systems.enabled("forging");
+                                    ui_trace.mark("ui.adv.view");
                                     view.quest = egui_ui::quest_log::sync(w, origin, creative.selected_slot);
+                                    ui_trace.mark("ui.adv.quest-sync");
                                     #[cfg(feature = "multiplayer")]
                                     let gate_locked = network_mode && !multiplayer.as_ref().is_some_and(multiplayer::Session::can_cross_realm);
                                     #[cfg(not(feature = "multiplayer"))]
@@ -4356,13 +5210,35 @@ fn main() -> Result<()> {
                                     } else if let Some(prompt) = world::progression::study::prompt(w, &player) {
                                         view.undercrown_focus = Some(prompt);
                                     }
-                                    if let Some(prompt) = world::interaction::prompt(w, &player, creative.selected_slot) {
+                                    ui_trace.mark("ui.adv.gate-prompts");
+                                    let local_hand = !network_mode && grabbed && !creative.any_ui_open()
+                                        && creative.tool == creative::ToolKind::Hand && !creative.show_panel;
+                                    if let Some(mut prompt) = world::interaction::prompt(w, &player, creative.selected_slot, &day_night) {
+                                        if local_hand && !input.sneak && prompt.action == "[F] Open Chest" {
+                                            prompt.action = "[Secondary] Open Chest";
+                                        }
                                         view.relic_focus = Some(prompt);
                                         view.undercrown_focus = None;
+                                    } else if local_hand && view.undercrown_focus.is_none()
+                                        && w.rules.mode.edits_blocks() && creative.pending_cells() == 0
+                                        && let Some(world::inventory::Item::Block(block)) = w.inventory.hotbar[creative.selected_slot].map(|s| s.item)
+                                        && engine_content::shaped::requires_solid_placement_face(block)
+                                    {
+                                        let forward = player.forward_dir();
+                                        let origin = player.precise_eye(w.voxel_scale) + forward.as_dvec3() * 0.0005;
+                                        let hit = world::raycast_block_precise(w, origin, forward,
+                                            creative.reach_distance_blocks(w.voxel_scale));
+                                        let action = match world::interaction::plank_placement(w, &player, block, hit) {
+                                            Ok(_) => "[Secondary] Place",
+                                            Err(message) => message,
+                                        };
+                                        view.relic_focus = Some(world::interaction::Prompt { title: block.display_name(), action });
                                     }
+                                    ui_trace.mark("ui.adv.interaction");
                                     view
                                 })
                                 .unwrap_or_default();
+                            ui_trace.mark("ui.adventure-view");
                             if let Some(w) = world.as_mut() {
                                 world::containers::flush(w);
                                 if !creative.show_palette { w.inventory.container = None; }
@@ -4377,13 +5253,27 @@ fn main() -> Result<()> {
                                 egui_ui.survival_eat_timer = w.inventory.eat_timer;
                                 egui_ui.survival_armor_points = w.inventory.armor_points();
                                 egui_ui::progression_hud::publish(&egui_ui.ctx, w.progression.view(&w.inventory));
+                                egui_ui::progression_hud::publish_dose(&egui_ui.ctx, w.industry.dose, world::industry::radiation::table().safe_dose, world::industry::radiation::dose_gear_cut_worn(w), world::industry::radiation::field_dose_here(w, &player));
+                                egui_ui::progression_hud::publish_dose_rise(&egui_ui.ctx, world::industry::radiation::field_dose_rise(w, &player).and_then(|(i, v)| world::industry::radiation::RISE_NAME.get(i).map(|n| (*n, v))));
                                 egui_ui::goals_hud::publish_world(&egui_ui.ctx, w);
                                 let mut records = w.stats.view(w.progression.level());
                                 let held = w.inventory.hotbar.get(creative.selected_slot).copied().flatten().map(|s| s.item);
                                 records.clock = (held == Some(world::stats::CLOCK)).then(|| day_night.time_of_day());
+                                let season = records.clock.map(|_| day_night.season_label());
+                                egui_ui.ctx.data_mut(|d| d.insert_temp(egui::Id::new("clock_season"), season));
                                 egui_ui::records::publish(&egui_ui.ctx, records);
-                                egui_ui.ctx.data_mut(|d| d.insert_temp(egui::Id::new("threshold_research"), w.progression.lore));
+                                egui_ui.ctx.data_mut(|d| {
+                                    d.insert_temp(egui::Id::new("threshold_research"), w.progression.lore);
+                                    d.insert_temp(egui::Id::new("pickup_receipts"), w.progression.pickup_receipts.clone());
+                                    let legends = w.rules.systems.enabled("legends").then_some(selected_seed as u64);
+                                    d.insert_temp(egui::Id::new("legends_seed"), legends);
+                                });
                                 egui_ui::publish_study(&egui_ui.ctx, world::progression::study::view(w, &player));
+                                egui_ui::publish_guide(
+                                    &egui_ui.ctx,
+                                    &w.adventure.guidebook,
+                                    world::factory::focused_status(w, player.pos),
+                                );
                             }
                             egui_ui.region_error = fluid_sim.authority_error.clone()
                                 .or_else(|| world.as_ref().and_then(|w|w.regions.view.error()))
@@ -4401,15 +5291,21 @@ fn main() -> Result<()> {
                                     egui_ui.target_block = Some(block);
                                     egui_ui.target_volume_ul = wet.map(|_| w.water_microlitres(p));
                                     egui_ui.target_machine = None;
+                                    egui_ui.target_wire = None;
+                                    egui_ui.target_wire_plan = None;
                                     egui_ui.target_environment = None;
+                                    egui_ui.target_crop = None;
                                     egui_ui.target_cell_temp_c = None;
+                                    egui_ui.target_chisel_shape = None;
                                     egui_ui.target_harvest = None;
                                 }
                             }
                             // The HUD editor closes when play pauses or the mouse is captured again.
+                            ui_trace.mark("ui.target");
                             if egui_ui::hud_layout::editing() && (grabbed || !matches!(mode, AppMode::Playing)) {
                                 egui_ui::hud_layout::set_editing(false);
                             }
+                            ui_trace.mark("ui.pre-build-views");
                             let mut action = egui_ui.build_ui(
                                 if spawning { UiMode::Loading } else { ui_mode(&mode) },
                                 &mut selected_world,
@@ -4433,6 +5329,10 @@ fn main() -> Result<()> {
                                 }
                                 egui_ui::blueprints::draw(&egui_ui.ctx, &mut creative.show_blueprints, &mut blueprints, edit_history.depth(),
                                     world.as_ref().is_some_and(|w| w.sample_config().civilization_enabled()));
+                                if let Some(undo) = blueprints.history_request.take() && !network_mode && !creative.locked() {
+                                    let direction = if undo { world::edit_history::Direction::Undo } else { world::edit_history::Direction::Redo };
+                                    edit_history.request(direction);
+                                }
                                 egui_ui::records::draw(&egui_ui.ctx, &mut creative.show_records);
                                 if egui_ui.show_hud {
                                     egui_ui::records::hud(&egui_ui.ctx);
@@ -4458,7 +5358,7 @@ fn main() -> Result<()> {
                                     let size = window.inner_size();
                                     let aspect = size.width.max(1) as f32 / size.height.max(1) as f32;
                                     let view_proj = glam::camera::rh::proj::directx::perspective(
-                                        view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(),
+                                        view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1).to_radians(),
                                         aspect,
                                         0.05,
                                         4096.0,
@@ -4483,14 +5383,15 @@ fn main() -> Result<()> {
                                 world::containers::flush(w);
                                 w.sync_from_inventory();
                             }
+                            ui_trace.mark("ui.build");
                             if let Some(w) = world.as_mut() {
                                 let was_open = creative.block_page.is_some() || creative.trade_page.is_some();
                                 let nav_was_open = creative.show_system_map;
-                                if benchmark_config.enabled && !spawning && std::env::var_os("VOXEL_REVIEW_NAVIGATION").is_some() {
+                                if benchmark_config.enabled && !spawning && dev_switches::is_set("VOXEL_REVIEW_NAVIGATION") {
                                     egui_ui::system_map::review_frame(&egui_ui.ctx, &mut creative, w, &player);
                                     egui_ui.show_hud = true;
                                 }
-                                if benchmark_config.enabled && !spawning && std::env::var_os("VOXEL_REVIEW_SCANNER").is_some()
+                                if benchmark_config.enabled && !spawning && dev_switches::is_set("VOXEL_REVIEW_SCANNER")
                                     && !egui_ui.ctx.data_mut(|d| d.get_temp::<bool>(egui::Id::new("scanner_native_prepared")).unwrap_or(false)) {
                                     creative.close_panels();
                                     creative.block_page = Some(world::scanner::review::prepare(w, &player));
@@ -4520,6 +5421,14 @@ fn main() -> Result<()> {
                                 }
                                 let _trades = egui_ui::trade_page::draw(&egui_ui.ctx, &mut creative.trade_page, w,
                                     eye * w.voxel_scale.meters(), network_mode);
+                                if let Some(id) = egui_ui::trade_page::take_command_request(&egui_ui.ctx) {
+                                    creative.close_panels();
+                                    creative.command_view = Some(egui_ui::command_view::View::open(w, &player, Some(id)));
+                                    input.clear();
+                                }
+                                let posts_overlay = matches!(mode, AppMode::Playing) && !spawning && egui_ui.show_hud && !creative.any_ui_open();
+                                egui_ui::command_view::draw(&egui_ui.ctx, &mut creative.command_view, w, &player,
+                                    view_zoom.lens(egui_ui.fov_degrees, 0.0), posts_overlay, network_mode);
                                 #[cfg(feature = "multiplayer")]
                                 if let Some(session) = multiplayer.as_mut() {
                                     for (villager, action) in _trades { session.queue_resident(villager, action); }
@@ -4549,21 +5458,34 @@ fn main() -> Result<()> {
                             if let Some(c) = world.as_ref().map(|w| w.sample_config()).filter(engine_worldgen::geo::active) {
                                 engine_worldgen::geo::prewarm_for(c);
                             }
+                            ui_trace.mark("ui.world-pages");
                             if spawning && let Some(w) = world.as_ref() {
                                 egui_ui.build_world_loading_ui(&loading_report::build(&loading_report::Inputs {
                                     world: w, gpu: &gpu, spawn: spawn_progress,
                                     spawn_ready: chunk_cache.spawn_ready, player_voxel: player.pos, ready: continue_ready,
                                 }));
+                                let clicked = egui_ui::world_loader::take_continue(&egui_ui.ctx);
+                                let _ = world_entry_press!(clicked);
                             }
+                            ui_trace.mark("ui.world-loading");
                             let mut cpu_stats = CpuFrameStats::default();
                             cpu_stats.ui_ms = ui_start.elapsed().as_secs_f32() * 1000.0;
+                            let ui_end = Instant::now();
+                            let mut uniform_end = ui_end;
+                            cpu_stats.input_ms = ui_start.duration_since(frame_start).as_secs_f32() * 1000.0;
                             player.selected_block = creative.selected_block();
                             #[cfg(feature="multiplayer")]
                             let clock_owner=multiplayer.as_ref().is_none_or(|s|s.is_host());
                             #[cfg(not(feature="multiplayer"))]
                             let clock_owner=true;
+                            if clock_owner && time_ui.time_of_day != shown_time {
+                                // Only a UI change moves the clock; it was shown as local time.
+                                match clock_eye_m {
+                                    Some((kind, eye)) => planet::set_local_time(kind, eye, &mut day_night, time_ui.time_of_day),
+                                    None => day_night.set_time_of_day(time_ui.time_of_day),
+                                }
+                            }
                             if clock_owner {
-                                day_night.set_time_of_day(time_ui.time_of_day);
                                 day_night.set_day_length_seconds(time_ui.day_length_seconds);
                                 day_night.set_cloud_controls(time_ui.cloud_controls);
                             }
@@ -4657,6 +5579,20 @@ fn main() -> Result<()> {
                                 }), &mut player, &mut day_night)
                             } else { action };
                             if let Some(path) = dev_panel::engine::take_capture() { gpu.request_capture(path); }
+                            if let Some(show) = dev_panel::engine::take_hud() { egui_ui.show_hud = show; }
+                            if dev_panel::engine::take_weather_rebuild() { cloud_weather.reset(selected_seed); }
+                            if let Some((open, select)) = dev_panel::engine::take_command_view() && let Some(w) = world.as_ref() {
+                                creative.close_panels();
+                                if open { creative.command_view = Some(egui_ui::command_view::View::open(w, &player, select)); }
+                                input.clear();
+                                sync_creative_ui_cursor(window, &mut grabbed, focused, &mode, &creative);
+                            }
+                            if dev_panel::engine::take_portal_cross() && let Some(w) = world.as_ref() {
+                                if world::hall_gate::usable(w, &player) { hall_gate.request(&mut saves); }
+                                else if world::hell_gate::focused(w, &player) { hell_gate.request(&mut saves); }
+                                input.clear();
+                                player.vel = Vec3::ZERO;
+                            }
                             // A realm layout edit in the dev tools: rebuild every resident chunk from worldgen.
                             if dev_panel::gilded_layout::take_regen() && let Some(w) = world.as_mut() {
                                 let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
@@ -4685,45 +5621,32 @@ fn main() -> Result<()> {
                             match if exit_pending {UiAction::None} else {action} {
                                 UiAction::LocalChat(_) => {}
                                 UiAction::None => {}
-                                UiAction::Study(lesson) => {
-                                    if let Some(w) = world.as_mut()
-                                        && world::progression::study::buy(w, &player, lesson)
-                                    {
-                                        saves.request(true);
-                                    }
-                                }
-                                UiAction::StudyMaterials(lesson, research) => {
-                                    if let Some(w) = world.as_mut()
-                                        && world::progression::study::buy_materials(w, &player, lesson, research)
-                                    {
-                                        saves.request(true);
-                                    }
-                                }
-                                UiAction::DropInventory(slot) => {
+                                UiAction::Gameplay(action) => {
                                     if let Some(w) = world.as_mut() {
-                                        if w.inventory.dropped.len() < 1024 {
-                                            let stack = w.inventory.cursor.take().or_else(|| w.inventory.hotbar.get_mut(slot).and_then(Option::take));
-                                            if let Some(stack) = stack {
-                                                let scale = w.voxel_scale.meters();
-                                                let origin = player.eye(w.voxel_scale);
-                                                let dir = player.forward_dir();
-                                                // A drag-out throw lands to the side of the
-                                                // aim ray, so the stack visibly leaves the
-                                                // hand instead of appearing under the feet.
-                                                let toss = (dir + player.right_dir() * 0.45).normalize_or_zero();
-                                                let mut pos = origin * scale;
-                                                for i in 1..=8 {
-                                                    let candidate = origin * scale + toss * (i as f32 * 0.2);
-                                                    if !w.get((candidate / scale).floor().as_ivec3()).is_empty() { break; }
-                                                    pos = candidate;
+                                        use crash_log::AcceptedLocalAction;
+                                        use world_actions::Action;
+                                        let event = match &action {
+                                            Action::Study(_) => Some(AcceptedLocalAction::Study),
+                                            Action::StudyMaterials(..) => Some(AcceptedLocalAction::StudyMaterials),
+                                            Action::DropInventory(_) => Some(AcceptedLocalAction::DropInventory),
+                                            _ => None,
+                                        };
+                                        match action.apply(w, &player, &day_night, creative.selected_slot, &mut dirty_blocks, &mut dirty_chunks) {
+                                            Ok(outcome) => {
+                                                if let Some(block) = outcome.selected {
+                                                    creative.assign_hotbar_slot(creative.selected_slot, block);
+                                                    creative.tool = creative::ToolKind::Hand;
+                                                    player.selected_block = block;
                                                 }
-                                                if std::env::var_os("VOXEL_TOOL_REVIEW").is_some() { eprintln!("[tool-review] dropped {:?} count={} at={:?}",stack.item,stack.count,pos); }
-                                                w.inventory.dropped.push(world::inventory::DroppedStack { pos, stack });
-                                                w.inventory.pickup_cooldown = 0.6;
-                                                w.sync_from_inventory();
-                                                w.expedition.say("Stack dropped");
+                                                if outcome.accepted && let Some(event) = event {
+                                                    crash_log::note_action(event);
+                                                }
+                                                if outcome.save {
+                                                    saves.request(true);
+                                                }
                                             }
-                                        } else { w.expedition.say("Retrieve some dropped stacks first."); }
+                                            Err(error) => w.expedition.say(error.to_string()),
+                                        }
                                     }
                                 }
                                 UiAction::SelectCreativeItem(item,count,slot) => {
@@ -4765,56 +5688,16 @@ fn main() -> Result<()> {
                                         }
                                     }
                                 }
-                                UiAction::Factory(action) => {
-                                    if let Some(world) = world.as_mut()
-                                        && let Some(block) = world::factory::action(world,player.pos,action) {
-                                            creative.assign_hotbar_slot(creative.selected_slot,block);
-                                            creative.tool = creative::ToolKind::Hand;
-                                            player.selected_block = block;
-                                        }
-                                }
                                 UiAction::WorkshopMap(target) => {
                                     if let Some(world) = world.as_ref() {
                                         egui_ui::map::show_workshop(&mut creative, world.sample_config(), target);
                                         input.clear();
                                     }
                                 }
-                                UiAction::Chip(action) => {
-                                    if let Some(w) = world.as_mut() {
-                                        world::factory::chips::chip_action(w, player.pos, action);
-                                    }
-                                }
-                                UiAction::RequestOrbital(cell, channel) => {
-                                    if let Some(w) = world.as_mut() {
-                                        let message = world::orbital::radio::request(w, &day_night,
-                                            &player, cell, channel);
-                                        w.expedition.say(message);
-                                        saves.request(true);
-                                    }
-                                }
                                 UiAction::SystemMap => {
                                     egui_ui::system_map::toggle(&mut creative, world.as_ref());
                                     input.clear();
                                     sync_creative_ui_cursor(window, &mut grabbed, focused, &mode, &creative);
-                                }
-                                UiAction::OrbitalRadio(action) => {
-                                    if let Some(w) = world.as_mut() {
-                                        for cell in world::orbital::radio::action(w, &day_night, &player, action) {
-                                            dirty_blocks.insert(cell);
-                                            mark_chunk_and_neighbors_dirty(&mut dirty_chunks, cell);
-                                        }
-                                        saves.request(true);
-                                    }
-                                }
-                                UiAction::OrbitalReceiver(action) => {
-                                    if let Some(w) = world.as_mut() {
-                                        let changed = world::orbital::receiver::action(w, &day_night, &player, action);
-                                        for cell in changed {
-                                            dirty_blocks.insert(cell);
-                                            mark_chunk_and_neighbors_dirty(&mut dirty_chunks, cell);
-                                        }
-                                        saves.request(true);
-                                    }
                                 }
                                 UiAction::SaveWorld => {
                                     #[cfg(feature = "multiplayer")]
@@ -5042,7 +5925,9 @@ fn main() -> Result<()> {
 
                             if benchmark_config.enabled && !egui_ui::nav_console::manual_review() && !world::adventure::enemy_review_manual() && wand_review.as_ref().is_none_or(|r| r.automatic) {
                                 if grabbed { release_mouse(window, &mut grabbed); }
-                            } else if world.as_ref().is_some_and(|w| w.adventure.is_dead()) {
+                            } else if chat_ui.is_open() || egui_ui::hud_layout::editing()
+                                || world.as_ref().is_some_and(|w| w.adventure.is_dead())
+                            {
                                 if grabbed { release_mouse(window, &mut grabbed); }
                             } else { sync_creative_ui_cursor(
                                 window,
@@ -5068,6 +5953,7 @@ fn main() -> Result<()> {
                                 && let Some(world) = world.as_mut()
                             {
                                 let gameplay_start = Instant::now();
+                                cpu_stats.pre_sim_ms = gameplay_start.duration_since(ui_end).as_secs_f32() * 1000.0;
                                 let mut frame_gameplay_trace = gameplay_trace::Trace::new();
                                 creative.set_locked(!world.rules.mode.creative_tools());
                                 creative.update_feedback(gameplay_dt);
@@ -5082,13 +5968,30 @@ fn main() -> Result<()> {
                                     active_input.clear();
                                 }
 
-                                if let Some(probe)=latency_probe.as_mut() {
-                                    probe.input(world,&mut player,&mut creative,&mut active_input,&mut dirty_blocks,&mut dirty_chunks,!spawning);
-                                }
+                                review_hooks.per_frame_input(world, &mut player, &mut creative, &mut active_input, &mut dirty_blocks, &mut dirty_chunks, !spawning);
                                 if !creative.any_ui_open() && grabbed && !spawning {
                                     let dir = input.wheel.trunc() as i32;
                                     if dir != 0 {
-                                        if active_input.ctrl_down {
+                                        if creative.tool == creative::ToolKind::Grab
+                                            && world.sandbox.grip.is_some() {
+                                            creative.adjust_grab_distance(dir);
+                                        } else if creative.tool == creative::ToolKind::BuildersWand
+                                            && active_input.shift_down() && active_input.ctrl_down && !active_input.alt_down {
+                                            creative.builder_wand.spread = creative.builder_wand.spread.cycle(dir);
+                                        } else if creative.tool == creative::ToolKind::BuildersWand
+                                            && active_input.shift_down() && active_input.alt_down && !active_input.ctrl_down {
+                                            let max = i32::from(creative::builder_wand::MAX_LAYERS);
+                                            let layers = i32::from(creative.builder_wand.layers);
+                                            creative.builder_wand.layers = layers.saturating_add(dir).clamp(1, max) as u8;
+                                        } else if active_input.ctrl_down && active_input.shift_down()
+                                            && !active_input.alt_down && creative.tool == creative::ToolKind::Hand
+                                            && world.rules.mode.edits_blocks() {
+                                            creative.adjust_wand_size(dir);
+                                        } else if active_input.ctrl_down && active_input.alt_down
+                                            && !active_input.shift_down() && creative.tool == creative::ToolKind::Hand
+                                            && world.rules.mode.edits_blocks() {
+                                            creative.adjust_surface_courses(dir);
+                                        } else if active_input.ctrl_down {
                                             creative.adjust_range(dir);
                                         } else if active_input.alt_down {
                                             creative.adjust_cursor_size(dir);
@@ -5116,7 +6019,8 @@ fn main() -> Result<()> {
                                         release_mouse(window, &mut grabbed);
                                     }
                                     if !spawning && world::interaction::gameplay_enabled(focused, grabbed, creative.any_ui_open(), egui_ui.ctx.egui_wants_keyboard_input())
-                                        && (active_input.interact || (active_input.place_pressed && !active_input.sneak))
+                                        && (active_input.interact || (active_input.place_pressed && !active_input.sneak
+                                            && creative.tool != creative::ToolKind::BuildersWand))
                                         && let Some((cell, _)) = world::raycast_block(world, player.eye(world.voxel_scale), player.forward_dir(), 6.0 / world.voxel_scale.meters())
                                         && world.get(cell).chest_tier().is_some() {
                                         creative.close_panels(); creative.block_page = Some(cell);
@@ -5141,20 +6045,48 @@ fn main() -> Result<()> {
                                     outline.clear();
                                     invert_outline.clear();
                                     let can_act = matches!(mode, AppMode::Playing) && grabbed && !spawning && !creative.any_ui_open();
-                                    let mining = session.mining_feedback(world, &player, &active_input, can_act, raw_frame_dt);
-                                    egui_ui.target_block = mining.target.map(|(cell, _)| world.get(cell));
-                                    egui_ui.tool_feedback.break_progress = mining.progress;
-                                    egui_ui.tool_feedback.break_requires = mining.requires;
-                                    if egui_ui.show_hud && can_act && let Some((cell, _)) = mining.target {
-                                        let expand = 0.003 / world.voxel_scale.meters();
-                                        outline.extend(build_outline_vertices(cell, [0.82, 0.90, 0.94, 0.85], expand));
-                                        if let Some(progress) = mining.progress {
-                                            mesh::mining::append_block(world, cell, progress, expand * 1.5, &mut outline);
+                                    egui_ui.tool_feedback = Default::default();
+                                    let mut digging = None;
+                                    if creative.tool == creative::ToolKind::BuildersWand {
+                                        egui_ui.target_block = None;
+                                        egui_ui.tool_feedback.placement_held = active_input.place_block && !active_input.place_pressed;
+                                        if egui_ui.show_hud && can_act && !egui_ui.tool_feedback.placement_held {
+                                            let scale = world.voxel_scale;
+                                            let forward = player.forward_dir();
+                                            let origin = player.precise_eye(scale) + forward.as_dvec3() * 0.0005;
+                                            let ray = creative::RaycastTarget::from(world::raycast_block_precise(
+                                                world, origin, forward, creative.reach_distance_blocks(scale),
+                                            ));
+                                            let preview = creative::get_preview(&creative, world, ray, false, false, false, false);
+                                            egui_ui.target_block = ray.hit.map(|cell| world.get(cell));
+                                            egui_ui.tool_feedback.total_cells = preview.total_cells;
+                                            egui_ui.tool_feedback.visible_cells = preview.total_cells;
+                                            outline = preview.line_vertices(player.eye(scale), scale.meters());
+                                            if let Some(cell) = preview.center_block {
+                                                outline.extend(build_outline_vertices(cell, preview.color, 0.003 / scale.meters()));
+                                            }
                                         }
+                                    } else {
+                                        let mining = session.mining_feedback(world, &player, &active_input, can_act, raw_frame_dt);
+                                        egui_ui.target_block = mining.target.map(|(cell, _)| world.get(cell));
+                                        egui_ui.tool_feedback.break_progress = mining.progress;
+                                        egui_ui.tool_feedback.break_requires = mining.requires;
+                                        if egui_ui.show_hud && can_act && let Some((cell, _)) = mining.target {
+                                            let expand = 0.003 / world.voxel_scale.meters();
+                                            // A hedron's smooth cut passes through its voxel cells, so a cube outline
+                                            // would draw straight lines through the gem; its own prompt marks the target.
+                                            let hedron_cut = world.get(cell) == BlockId::Crystal
+                                                && world::adventure::hedrons::voxel_tint(&world.sample_config(), cell).is_some();
+                                            if !hedron_cut {
+                                                outline.extend(build_outline_vertices(cell, [0.82, 0.90, 0.94, 0.85], expand));
+                                            }
+                                            if let Some(progress) = mining.progress {
+                                                mesh::mining::append_block(world, cell, progress, expand * 1.5, &mut outline);
+                                            }
+                                        }
+                                        digging = mining.target.filter(|_| mining.progress.is_some());
                                     }
-                                    let digging = mining.target.filter(|_| mining.working && mining.progress.is_some());
-                                    player.viewmodel.mine_timing = mining.timing;
-                                    soundscape.dig(&mut combat_audio, digging, mining.timing, world, player.eye(world.voxel_scale) * world.voxel_scale.meters(), player.forward_dir());
+                                    soundscape.dig(&mut combat_audio, digging, player.viewmodel.mine_contacts, world, player.eye(world.voxel_scale) * world.voxel_scale.meters(), player.forward_dir());
                                     if session.take_world_reset() {
                                         let center=chunk_coord_from_world_block(player.pos.floor().as_ivec3());
                                         chunk_streamer.reset();
@@ -5179,10 +6111,16 @@ fn main() -> Result<()> {
                                 let mut edit_frame_started = None;
                                 let gameplay_deadline=Instant::now()+std::time::Duration::from_millis(8);
                                 frame_gameplay_trace.mark("gameplay-frame-setup");
+                                simulation::thread::begin_frame_steps();
                                 for step_index in 0..if network_mode { 0 } else { simulation_steps } {
                                 let mut step_trace = gameplay_trace::Trace::new();
-                                if step_index>0 && Instant::now()>=gameplay_deadline {
-                                    simulation_clock.defer_steps(simulation_steps-step_index);
+                                let deferred = simulation_clock.defer_over_budget(simulation_steps, step_index,
+                                    // Rule step_counted_residency, --deterministic-residency-clock or system
+                                    // fixed_step_sim_quota: no wall deadline splits a frame's steps.
+                                    step_index > 0 && simulation::frame_steps_wall_split(&world) && Instant::now() >= gameplay_deadline);
+                                if deferred != 0 {
+                                    cpu_stats.simulation_work.fixed_steps_deferred_by_budget = deferred;
+                                    simulation::thread::note_deferred(u64::try_from(deferred).unwrap_or(u64::MAX));
                                     gameplay_dt=step_index as f32*simulation::STEP_SECONDS;
                                     presented_dt=simulation_clock.presented_seconds(lead_before,step_index);
                                     break;
@@ -5194,9 +6132,11 @@ fn main() -> Result<()> {
                                     break;
                                 }
                                 let gameplay_dt = simulation::STEP_SECONDS;
+                                let step_start_pos = player.precise_pos;
+                                let step_began = Instant::now();
                                 outline.clear();
                                 invert_outline.clear();
-                                if creative.any_ui_open() || (!grabbed && !benchmark_camera_active && latency_probe.is_none()) { active_input.clear(); }
+                                if creative.any_ui_open() || (!grabbed && !benchmark_camera_active && !review_hooks.latency_active()) { active_input.clear(); }
                                 if sprint_benchmark && !spawning
                                     && benchmark.as_ref().is_some_and(|run| run.measuring)
                                 {
@@ -5206,6 +6146,17 @@ fn main() -> Result<()> {
                                     if badlands_sprint {
                                         sprint_route.steer(&player, &mut active_input, gameplay_dt);
                                     }
+                                }
+                                if gameplay_trace::recording() {
+                                    let cfg = world.sample_config();
+                                    gameplay_trace::begin_recording(&format!("{:?}", cfg.world_type), &format!("{:?}", cfg.voxel_scale), cfg.seed);
+                                    let a = &active_input;
+                                    gameplay_trace::record_step(gameplay_trace::HeldKeys {
+                                        forward: a.forward, back: a.back, left: a.left, right: a.right,
+                                        jump: a.jump, sprint: a.sprint, cast: a.cast_pressed, sneak: a.sneak,
+                                        dash: a.dash_pressed, place: a.place_block, mine: a.break_block, pick: a.pick_block,
+                                        aim: gameplay_trace::HeldKeys::look(player.yaw, player.pitch),
+                                    }, ca_window.is_some(), [player.pos.x, player.pos.y, player.pos.z, player.vel.x, player.vel.y, player.vel.z]);
                                 }
                                 if ca_window.is_some() {
                                     let target = simulation::tools::step(fluid_sim, world, &mut player, &mut active_input,
@@ -5236,13 +6187,16 @@ fn main() -> Result<()> {
                                             &mut player,
                                             world.sample_config(),
                                         );
-                                        if std::env::var_os("VOXEL_REVIEW_NAVIGATION").is_some() {
+                                        if dev_switches::is_set("VOXEL_REVIEW_NAVIGATION") {
                                             for cell in egui_ui::nav_console::prepare_review(world, &player) {
                                                 dirty_blocks.insert(cell);
                                                 mark_chunk_and_neighbors_dirty(&mut dirty_chunks, cell);
                                             }
                                         }
                                         terrain_review::frame(&mut player, world, benchmark_state.motion_started_at.elapsed().as_secs_f32(), &mut dirty_blocks, &mut dirty_chunks);
+                                        if !benchmark_state.config.saved_review && terrain_review::workshop_enabled() {
+                                            terrain_review::workshop(&mut player, world, benchmark_state.motion_started_at.elapsed().as_secs_f32(), &mut dirty_blocks, &mut dirty_chunks);
+                                        }
                                         benchmark_state.scripted_stream_velocity = horizon_review::frame(&mut player, world, benchmark_state.horizon_route_started_at.map_or(0.0,|t|t.elapsed().as_secs_f32()), &mut dirty_blocks, &mut dirty_chunks);
                                     }
                                 step_trace.mark("gameplay-step-camera");
@@ -5269,8 +6223,23 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 let (mut place_edit, mut break_edit, mut can_act) = (false, false, false);
+                                let mut mining_press = false;
+                                let mut placement_press = false;
+                                let mut surface_place = false;
+                                let surface_tool = active_input.ctrl_down && !active_input.alt_down
+                                    && creative.tool == creative::ToolKind::Hand && world.rules.mode.edits_blocks();
                                 step_trace.mark("gameplay-step-reviews");
                                 player.glide.wind = player::glide::weather_wind(&world, &day_night, player.pos);
+                                let original_walk = (active_input.forward, active_input.jump);
+                                let review_walk = if benchmark_config.enabled && !network_mode
+                                    && !spawning && !creative.any_ui_open() && !benchmark_camera_active
+                                {
+                                    dev_panel.as_ref().and_then(|bridge| bridge.walk_input(world, &player))
+                                } else { None };
+                                if let Some(jump) = review_walk {
+                                    active_input.forward = true;
+                                    active_input.jump = jump;
+                                }
                                 let melee_consumed = simulation::fixed::gameplay(
                                     world, &mut player, &mut active_input, !benchmark_camera_active,
                                     |hook, world, player, active_input| {
@@ -5286,13 +6255,10 @@ fn main() -> Result<()> {
                                                 if !benchmark_camera_active {
                                         world::adventure::enemy_review_input(world,player,active_input);
                                         if benchmark.as_ref().is_some_and(|b|b.config.ossuary_review) {world::adventure::ossuary_review_input(world,player,active_input);}
-                                        if let Some(review) = workshop_review.as_mut() {
-                                            review.input(world, player, active_input);
-                                        }
                                         if benchmark.as_ref().is_some_and(|b|b.config.tollkeeper_review) {
                                             world::adventure::tollkeeper_review_input(world,player,active_input);
                                         }
-                                        if let Some(review)=sandbox_review.as_mut(){review.input(player,active_input,simulation::STEP_SECONDS);}
+                                        review_hooks.before_player_input(world, player, active_input, simulation::STEP_SECONDS);
                                         if let Some(review) = water_review.as_mut() {
                                             review.input(player, active_input, world, simulation::STEP_SECONDS);
                                         }
@@ -5301,7 +6267,7 @@ fn main() -> Result<()> {
                                             }
                                             simulation::fixed::Hook::BeforeAdventure => {
                                                 if !benchmark_camera_active {
-                                        if let Some(review)=sandbox_review.as_mut(){review.observe(player);}
+                                        review_hooks.before_adventure(player);
                                         if let Some(review) = water_review.as_mut()
                                             && let Some(shot) = review.observe(player, world.voxel_scale.meters()) {
                                                 let root = std::env::var_os("VOXEL_CAPTURE_DIR").map(std::path::PathBuf::from)
@@ -5319,7 +6285,26 @@ fn main() -> Result<()> {
                                 if let Some(review)=wand_review.as_mut() {
                                     review.input(world,player,&mut creative,active_input,&mut dirty_blocks,&mut dirty_chunks);
                                 }
+                                if !spawning && let Some(review) = bin_review.as_mut()
+                                    && let Err(error) = review.input(world, player, &day_night, &mut creative, active_input)
+                                {
+                                    eprintln!("[bin-review] FAIL {error:#}");
+                                    elwt.exit();
+                                    return simulation::fixed::Actions::default();
+                                }
+                                // Preserve this tick's edge before gameplay consumes it.
+                                mining_press = active_input.break_pressed;
+                                placement_press = active_input.place_pressed;
+                                surface_place = surface_tool && active_input.place_pressed && !player.traversal.sling;
+                                if !surface_tool || mining_press || !active_input.break_block {
+                                    surface_erase_spent = false;
+                                }
                                 let edit_repeat_interval = creative.edit_repeat_interval_seconds();
+                                let break_repeat_interval = match creative.tool {
+                                    creative::ToolKind::Hand => 0.15,
+                                    creative::ToolKind::ExplosiveWand => f32::INFINITY,
+                                    _ => edit_repeat_interval,
+                                };
                                 if active_input.place_pressed { place_was_down = false; }
                                 if active_input.break_pressed { break_was_down = false; }
                                 place_edit = consume_tool_action(
@@ -5329,58 +6314,68 @@ fn main() -> Result<()> {
                                     edit_repeat_interval,
                                     gameplay_dt,
                                 );
+                                if creative.tool == creative::ToolKind::BuildersWand {
+                                    place_edit = active_input.place_pressed && !player.traversal.sling;
+                                }
                                 break_edit = consume_tool_action(
                                     active_input.break_block || active_input.break_pressed,
                                     &mut break_was_down,
                                     &mut break_repeat_timer,
-                                    if creative.tool==creative::ToolKind::ExplosiveWand {f32::INFINITY}else{edit_repeat_interval},
+                                    break_repeat_interval,
                                     gameplay_dt,
                                 );
+                                if surface_tool {
+                                    place_edit = false;
+                                    break_edit = mining_press && !surface_erase_spent;
+                                }
+                                // The grab tool reads the raw buttons below; it never edits blocks.
+                                if creative.tool == creative::ToolKind::Grab {
+                                    place_edit = false;
+                                    break_edit = false;
+                                }
 
                                 let hart_review_cast = benchmark.as_ref().is_some_and(|b| b.config.hart_review.is_some()) && world::adventure::hart_review_cast(world, player);
                                 let tollkeeper_review_cast=benchmark.as_ref().is_some_and(|b|b.config.tollkeeper_review) && world::adventure::tollkeeper_review_cast(world,player);
                                 let ossuary_review_cast=benchmark.as_ref().is_some_and(|b|b.config.ossuary_review) && world::adventure::ossuary_review_cast(world);
                                 let ossuary_review_auto=benchmark.as_ref().is_some_and(|b|b.config.ossuary_review) && world::adventure::ossuary_review_automatic();
                                 let enemy_review_cast=world::adventure::enemy_review_casting(world);
-                                can_act=(grabbed || workshop_review.is_some() || world::adventure::enemy_review_automated() || hart_review_cast || tollkeeper_review_cast || ossuary_review_auto || wand_review.as_ref().is_some_and(|r|r.automatic) || latency_probe.is_some()) && !creative.any_ui_open() && !spawning
+                                can_act=(grabbed || review_hooks.workshop_active() || bin_review.is_some() || world::adventure::enemy_review_automated() || hart_review_cast || tollkeeper_review_cast || ossuary_review_auto || wand_review.as_ref().is_some_and(|r|r.automatic) || review_hooks.latency_active()) && !creative.any_ui_open() && !spawning
                                     && world.rules.mode.interacts();
                                 if !can_act {world.adventure.cancel_cast_input();}
-                                combat_audio.set_active(matches!(mode,AppMode::Playing) && (focused || workshop_review.is_some() || wand_review.as_ref().is_some_and(|r|r.automatic)) && !spawning);
+                                combat_audio.set_active(matches!(mode,AppMode::Playing) && (focused || review_hooks.workshop_active() || wand_review.as_ref().is_some_and(|r|r.automatic)) && !spawning);
                                 world.adventure.hand_slot = creative.selected_slot;
+                                if !network_mode {
+                                    let slot = creative.selected_slot;
+                                    let spraying = can_act && active_input.alt_down && !active_input.cast_spell
+                                        && !player.traversal.sling && creative.tool == creative::ToolKind::Hand
+                                        && (active_input.place_block || active_input.place_pressed)
+                                        && world::water_tools::stream_reservoir(world, slot).is_some();
+                                    if spraying { place_edit = false; }
+                                    world::water_tools::step_stream(
+                                        world, fluid_sim, player, spraying.then_some(slot), gameplay_dt,
+                                        &mut dirty_blocks, &mut dirty_chunks,
+                                    );
+                                }
                                                 simulation::fixed::Actions {
                                                     cast: (active_input.cast_spell || active_input.cast_pressed || enemy_review_cast || hart_review_cast || tollkeeper_review_cast || ossuary_review_cast) && can_act,
                                                     cycle: active_input.cycle_spell && can_act,
-                                                    melee: break_edit && can_act && creative.tool == creative::ToolKind::Hand,
+                                                    melee: break_edit && can_act && !surface_tool && creative.tool == creative::ToolKind::Hand,
                                                 }
                                             }
                                         }
                                     },
                                 );
+                                if review_walk.is_some() {
+                                    (active_input.forward, active_input.jump) = original_walk;
+                                }
                                 step_trace.mark("gameplay-and-input");
                                 if melee_consumed { break_edit = false; }
-                                if let Some(review) = industrial_review.as_mut() {
-                                    if review.frame(world, &mut player, &mut day_night, &mut saves,
-                                        &mut dirty_blocks, &mut dirty_chunks) {
-                                        fluid_sim.reset_for_world(world.voxel_scale);
-                                        chunk_streamer.reset();
-                                        let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
-                                        chunk_cache.reset_with_snapshot(center, &world.snapshot_near(center, 4));
-                                        chunk_streamer.queue_needed_visible(&chunk_cache, center);
-                                    }
-                                    if let Some(path) = review.capture() { gpu.request_capture(path); }
-                                }
-                                if let Some(review) = workshop_review.as_mut() {
-                                    review.after(world, &mut player, &mut creative, &mut day_night, &mut saves,
-                                        &mut dirty_blocks, &mut dirty_chunks);
-                                    if review.take_reloaded() {
-                                        fluid_sim.reset_for_world(world.voxel_scale);
-                                        chunk_streamer.reset();
-                                        let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
-                                        chunk_cache.reset_with_snapshot(center, &world.snapshot_near(center, 4));
-                                        chunk_streamer.queue_needed_visible(&chunk_cache, center);
-                                    }
-                                    if let Some(path) = review.capture() { gpu.request_capture(path); }
-                                }
+                                review_hooks.after_gameplay(
+                                    world, &mut player, &mut creative, &mut day_night, &mut saves,
+                                    fluid_sim, &mut chunk_cache, chunk_streamer,
+                                    &mut dirty_blocks, &mut dirty_chunks,
+                                    |path| gpu.request_capture(path),
+                                );
                                 input.cast_pressed=false;
                                 if let Some(path) = planet::review::capture(world, &player) { gpu.request_capture(path); }
                                 input.place_pressed=false;
@@ -5410,10 +6405,11 @@ fn main() -> Result<()> {
                                 let review_action = place_edit || break_edit || (input.pick_block && !pick_block)
                                     || active_input.interact || active_input.place_block || active_input.break_block
                                     || active_input.place_pressed || active_input.break_pressed || active_input.alt_down;
-                                let review_pick = picking_review_gate::enabled(readonly_pick_review,
-                                    world::ReadOnlyPicker::supports(world), tool_hud, pick_block, review_action);
-                                let review_result = review_pick.then(|| readonly_picker.poll(world, ray_origin, forward,
-                                    creative.reach_distance_blocks(world.voxel_scale)));
+                                let review_result = review_hooks.poll_picking(
+                                    world, ray_origin, forward,
+                                    creative.reach_distance_blocks(world.voxel_scale),
+                                    tool_hud, pick_block, review_action,
+                                );
                                 let (hit, review_material, pick_resolved) = if let Some(result) = &review_result {
                                     match result {
                                         world::Readiness::Ready(Some(h)) => (Some((h.cell,h.previous)),Some(h.block),true),
@@ -5428,13 +6424,7 @@ fn main() -> Result<()> {
                                 step_trace.mark("tool-ray");
                                 if input.pick_block {
                                     let target = if let Some(result) = &review_result {
-                                        use picking_review_gate::ClickDecision;
-                                        match picking_review_gate::consume_click(&mut input.pick_block, result) {
-                                            ClickDecision::Pick(block) => Some(block),
-                                            ClickDecision::Pending => { world.expedition.say("Terrain Loading"); None },
-                                            ClickDecision::Failed => { world.expedition.say("Terrain Unavailable"); None },
-                                            ClickDecision::Idle | ClickDecision::Miss => None,
-                                        }
+                                        review_hooks.consume_pick_click(&mut input.pick_block, result, world)
                                     } else {
                                         hit.filter(|_| grabbed && !creative.any_ui_open()).map(|(cell, _)| world.get(cell))
                                     };
@@ -5445,7 +6435,16 @@ fn main() -> Result<()> {
                                             if survival_hand {
                                                 if let Some(canon) = world::inventory::Item::canonical_block(target) {
                                                     let item = world::inventory::Item::Block(canon);
-                                                    if let Some(slot) = world.inventory.pick_into_hotbar(item, creative.selected_slot) {
+                                                    let mut picked = world.inventory.pick_into_hotbar(item, creative.selected_slot);
+                                                    // Creative mode conjures a full stack when the block is not owned.
+                                                    if picked.is_none() && world.rules.mode == world::rules::GameMode::Creative {
+                                                        let slot = creative.selected_slot.min(world::inventory::HOTBAR_SLOTS - 1);
+                                                        if !world.inventory.is_protected(world::inventory::SlotAddr::Hotbar(slot)) {
+                                                            world.inventory.hotbar[slot] = Some(world::inventory::ItemStack::new(item, item.max_stack()));
+                                                            picked = Some(slot);
+                                                        }
+                                                    }
+                                                    if let Some(slot) = picked {
                                                         creative.select_slot(slot);
                                                         player.selected_block = canon;
                                                     }
@@ -5460,13 +6459,32 @@ fn main() -> Result<()> {
                                 egui_ui.target_block = inspected.map(|(_, block)| block);
                                 egui_ui.target_environment = inspected.and_then(|(cell, _)|
                                     world::environment::inspect::at(world, cell));
+                                egui_ui.target_crop = inspected.and_then(|(cell, _)| {
+                                    let held = match world.inventory.hotbar[creative.selected_slot].map(|s| s.item) {
+                                        Some(world::inventory::Item::Block(b)) => Some(b),
+                                        _ => None,
+                                    };
+                                    world::farming::agronomy::read(world, cell, held)
+                                });
                                 egui_ui.environment_lag = world.environment.lag_seconds();
                                 egui_ui.target_machine =
                                     inspected.and_then(|(cell, _)| world::factory::probe(world, cell));
+                                egui_ui.target_wire = if tool_hud && world.inventory.electrician_goggles() {
+                                    mesh::models::transmission::inspect(world, eye * world.voxel_scale.meters(),
+                                        forward, hit.map(|(cell, _)| cell))
+                                } else { None };
+                                egui_ui.target_chisel_shape = inspected
+                                    .and_then(|(cell, block)| world::chisel::look_shape(cell.to_array(), block));
                                 egui_ui.target_cell_temp_c = inspected.and_then(|(cell, block)| {
                                     let t = world.sandbox.cell_for(cell, block).temperature;
                                     t.is_finite().then_some(t)
                                 });
+                                match (inspected, egui_ui.target_cell_temp_c) {
+                                    (Some((cell, _)), Some(t)) if crate::comfort::look_at_temperature_trend() => {
+                                        egui_ui.temperature_trend.push(cell, world.environment.fixed_steps, t)
+                                    }
+                                    _ => egui_ui.temperature_trend.clear(),
+                                }
                                 egui_ui.target_ambient_c = inspected.map(|(cell, block)| world.sandbox.climate.ambient_for(cell, block));
                                 // Jade's harvest line: survival only, solid cells with a hardness.
                                 egui_ui.target_harvest = inspected
@@ -5477,7 +6495,7 @@ fn main() -> Result<()> {
                                     })
                                     .map(|(_, block)| {
                                         let held = world.inventory.hotbar[creative.selected_slot].map(|s| s.item);
-                                        let broken = world::mining::survival_break(block, world::mining::tool_for_world(world, held));
+                                        let broken = world::mining::survival_break_in(world, block, world::mining::tool_for_world(world, held));
                                         egui_ui::look_at::Harvest {
                                             tool: world::recipe_index::harvest_tool(block),
                                             tier: broken.required_tier,
@@ -5517,13 +6535,20 @@ fn main() -> Result<()> {
                                 egui_ui.tool_feedback.air_placement = pick_resolved && hit.is_none() && active_input.alt_down
                                     && creative.tool == creative::ToolKind::Hand;
                                 step_trace.mark("tool-inspection");
+                                if can_act && (place_edit || placement_press)
+                                    && creative.tool == creative::ToolKind::Hand && !player.traversal.sling
+                                    && let Some((cell, _)) = hit
+                                    && world::factory::bin::use_secondary(world, &player, cell, creative.selected_slot,
+                                        placement_press, active_input.sneak)
+                                {
+                                    place_edit = false;
+                                }
                                 // Block use takes priority over either hand, except while sneaking.
                                 // A held torch lights TNT.
                                 if place_edit && can_act && !active_input.sneak && creative.tool == creative::ToolKind::Hand
                                     && let Some((cell, _)) = hit
-                                    && (world.inventory.hotbar[creative.selected_slot].map(|s| s.item)
-                                        == Some(world::inventory::Item::Block(BlockId::Torch))
-                                        || creative.selected_block() == BlockId::Torch)
+                                    && (world.inventory.hotbar[creative.selected_slot].and_then(|s| s.item.placeable_block()).is_some_and(|b|b.is_torch())
+                                        || creative.selected_block().is_torch())
                                     && world::block_data::tnt::ignite(world, cell) {
                                     place_edit = false;
                                 }
@@ -5557,15 +6582,25 @@ fn main() -> Result<()> {
                                                 if world::block_data::opens_page(target) {
                                                     creative.close_panels(); creative.block_page = Some(cell);
                                                 } else if target == BlockId::Bed {
-                                                    let feet = (cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5)) * world.voxel_scale.meters();
+                                                    let feet = (cell.as_vec3() + Vec3::new(0.5, 1.0, 0.5)) * world.voxel_scale.meters();
                                                     let local = planet::local_time(world.world_type, feet.as_dvec3(), &day_night);
-                                                    let slept = world::bed::sleep(&mut day_night, &mut world.adventure.respawn_point, feet, local);
-                                                    if slept.is_ok() { world.goals.placed(world::BlockId::Bed); world.goals.note(world::goals::Event::Slept); }
-                                                    world.expedition.say(match slept {
-                                                        Ok(true) => "Slept through the night. Morning came the next day.",
-                                                        Ok(false) => "Slept until dawn.",
-                                                        Err(_) => "Beds take sleepers after sunset.",
-                                                    });
+                                                    if !world::bed::is_night(local) {
+                                                        world.expedition.say("Beds take sleepers after sunset.");
+                                                    } else if !world::spawn::bind_bed(world, &player, cell) {
+                                                        world.expedition.say("Bed obstructed or unavailable.");
+                                                    } else if let Ok(next_day) = world::bed::sleep(
+                                                        &mut day_night, &mut world.adventure.respawn_point, feet, local,
+                                                    ) {
+                                                        world.goals.placed(world::BlockId::Bed);
+                                                        world.goals.note(world::goals::Event::Slept);
+                                                        world.expedition.say(if next_day {
+                                                            "Slept through the night. Morning came the next day."
+                                                        } else {
+                                                            "Slept until dawn."
+                                                        });
+                                                    }
+                                                } else if world::factory::multiblock::hammer_strike(world, cell,
+                                                    world.inventory.hotbar[creative.selected_slot].map(|s| s.item)) {
                                                 } else {
                                                     world::expedition::interact(world, cell, player.pos, &mut dirty_blocks, &mut dirty_chunks);
                                                     let page = if world::factory::Kind::from_block(target) == Some(world::factory::Kind::Storage)
@@ -5577,13 +6612,20 @@ fn main() -> Result<()> {
                                                     }
                                                 }
                                             }
+                                            Effect::None if !active_input.sneak && player.on_ground && !player.seated => {
+                                                if let Some(seat) = world::interaction::seat_surface(world, &player) {
+                                                    if player.sit(world, seat) {
+                                                        egui_ui.quality_notice = Some(("Seated. Move or jump to stand".to_string(), 2.0));
+                                                    }
+                                                }
+                                            }
                                             Effect::None | Effect::Taken => {}
                                         }
-                                        if creative.any_ui_open() { input.clear(); active_input.clear(); release_mouse(window, &mut grabbed); }
+                                        if creative.any_ui_open() { player.seated = false; input.clear(); active_input.clear(); release_mouse(window, &mut grabbed); }
                                     }
                                 }
-                                if place_edit && can_act
-                                    && matches!(world.inventory.hotbar[creative.selected_slot].map(|s|s.item), Some(world::inventory::Item::Bucket(_))) {
+                                if place_edit && can_act && creative.tool != creative::ToolKind::BuildersWand
+                                    && matches!(world.inventory.hotbar[creative.selected_slot].map(|s|s.item), Some(world::inventory::Item::Bucket(a)) if !world::water_tools::is_soul_vial(a)) {
                                     if let Some((hit, before)) = world::water_tools::target(world, &player) {
                                         let cell = world::water_tools::use_cell(world, hit, before, active_input.sneak);
                                         if fluid_sim.prepare_tool_edit(world, cell) {
@@ -5608,7 +6650,7 @@ fn main() -> Result<()> {
                                     if creative.pending_cells()==0
                                         && let Some((cell,_))=hit
                                             && (cell.as_vec3()-eye).length()*world.voxel_scale.meters()<=6.0 {
-                                                let targets=world::expedition::bore_targets(world,cell,player.pos,simulation::Budget::wall(std::time::Duration::from_millis(2)));
+                                                let targets=world::expedition::bore_targets(world,cell,player.pos);
                                                 creative.queue_edit(world,creative::BrushMode::Erase,BlockId::Air,targets);
                                             }
                                     break_edit=false;
@@ -5630,7 +6672,20 @@ fn main() -> Result<()> {
                                     },
                                 ) };
 
-                                let mut preview = if pick_resolved && (tool_hud || can_act) { creative::get_preview(
+                                let surface_mode = if active_input.break_block || mining_press
+                                    || (active_input.shift_down() && !active_input.place_block && !surface_place)
+                                { creative::BrushMode::Erase } else { creative::BrushMode::Place };
+                                egui_ui.tool_feedback.surface_mode = (can_act && surface_tool).then_some(surface_mode);
+                                creative.surface_fill = surface_tool && active_input.shift_down() && surface_mode == creative::BrushMode::Place;
+                                let builder = creative.tool == creative::ToolKind::BuildersWand;
+                                egui_ui.tool_feedback.placement_held = builder && active_input.place_block && !place_edit;
+                                let mut preview = if builder && (egui_ui.tool_feedback.placement_held || creative.pending_cells() != 0) {
+                                    creative::PreviewResult::default()
+                                } else if can_act && surface_tool && creative.pending_cells() != 0 {
+                                    creative::PreviewResult { total_cells: creative.pending_cells(), ..Default::default() }
+                                } else if pick_resolved && can_act && surface_tool {
+                                    creative::surface_preview(&creative, world, raycast_target, surface_mode)
+                                } else if pick_resolved && (tool_hud || can_act) { creative::get_preview(
                                     &creative,
                                     world,
                                     raycast_target,
@@ -5645,7 +6700,13 @@ fn main() -> Result<()> {
                                     let available = world.inventory.hotbar[creative.selected_slot]
                                         .filter(|s| s.item.placeable_block().is_some())
                                         .map_or(0, |s| world.inventory.count_item(s.item));
-                                    if active_input.alt_down || active_input.place_block {
+                                    if surface_tool && surface_mode == creative::BrushMode::Place && creative.locked() {
+                                        let selected = world.inventory.hotbar[creative.selected_slot]
+                                            .filter(|s| matches!(s.item, world::inventory::Item::Block(_)))
+                                            .map_or(0, |s| s.count);
+                                        egui_ui.tool_feedback.material_budget = Some(selected);
+                                        if (selected as usize) < preview.total_cells { preview.color = [1.0, 0.68, 0.22, 0.9]; }
+                                    } else if !surface_tool && (active_input.alt_down || active_input.place_block) {
                                         if let Some((_, targets)) = creative::edit_blocks(&creative, world, &player, raycast_target, true, false, active_input.alt_down) {
                                             preview.total_cells = targets.len();
                                         }
@@ -5655,6 +6716,13 @@ fn main() -> Result<()> {
                                 }
                                 egui_ui.tool_feedback.total_cells = preview.total_cells;
                                 egui_ui.tool_feedback.visible_cells = preview.total_cells;
+
+                                // Runs every frame so a tool switch or an opened panel lets go.
+                                creative.grab_step(world, eye, forward, raycast_target.hit, creative::GrabInput {
+                                    press: mining_press && can_act && !network_mode,
+                                    hold: active_input.break_block && can_act && !network_mode,
+                                    throw: placement_press && can_act && !network_mode,
+                                });
 
                                 // The explosive wand uses the normal break press, but edits
                                 // a bounded spherical blast. Dirty cells wake the local
@@ -5693,10 +6761,7 @@ fn main() -> Result<()> {
                                     }
 
                                 let lines = if tool_hud {
-                                    preview.segments.iter().flat_map(|segment| segment.iter().map(|&p| {
-                                        let p = p + (eye-p).normalize_or_zero() * (0.003/world.voxel_scale.meters());
-                                        mesh::LineVertex {pos:p.to_array(),color:preview.color}
-                                    })).collect()
+                                    preview.line_vertices(eye, world.voxel_scale.meters())
                                 } else {
                                     Vec::new()
                                 };
@@ -5717,13 +6782,31 @@ fn main() -> Result<()> {
                                         build_outline_vertices(center, preview.color, 0.003/world.voxel_scale.meters());
                                     outline.extend(center_lines);
                                 }
+                                egui_ui.target_wire_plan = None;
                                 if tool_hud {
+                                    let held_block = if creative.tool == creative::ToolKind::Hand && !creative.show_panel {
+                                        world.inventory.hotbar[creative.selected_slot]
+                                            .and_then(|stack| stack.item.placeable_block())
+                                    } else {
+                                        Some(creative.selected_block())
+                                    };
+                                    egui_ui.target_wire_plan =
+                                        mesh::models::transmission::overlay(world, &player, hit, held_block, &mut outline);
+                                    review_hooks.observe_wire_preview(world, hit, egui_ui.target_wire_plan);
                                     blueprints.overlay(creative.tool, eye, 0.003/world.voxel_scale.meters(), &mut outline);
                                     let scale = world.voxel_scale.meters();
                                     for (cell, color) in world::farming::jobs::markers(world) {
                                         if cell.as_vec3().distance_squared(eye) * scale * scale < 32.0 * 32.0 {
                                             outline.extend(build_outline_vertices(cell, color, 0.008 / scale));
                                         }
+                                    }
+                                }
+                                // Dose plane cells near the player, with the debug overlay on or
+                                // the table's dose sight head gear worn.
+                                if egui_ui.show_debug_overlay() || world::industry::radiation::dose_sight(world) {
+                                    let expand = 0.008 / world.voxel_scale.meters();
+                                    for (cell, byte) in world::industry::radiation::field_dose_cells(world, &player) {
+                                        outline.extend(build_outline_vertices(cell, world::industry::radiation::field_dose_color(byte), expand));
                                     }
                                 }
                                 // Pastes share the tool edit path, so they wait for residency like a brush stroke.
@@ -5735,7 +6818,11 @@ fn main() -> Result<()> {
                                 };
                                 blueprints.frame(world, &mut creative, raycast_target, network_mode, &mut edit_history, &mut sink,
                                     simulation::Budget::wall(std::time::Duration::from_millis(3)));
-                                if let Some(message) = edit_history.step(world, &mut sink, simulation::Budget::wall(std::time::Duration::from_millis(3)), usize::MAX) {
+                                // Rule step_counted_residency: undo/redo advances a fixed cell count per step run.
+                                let (edit_budget, edit_cells) = simulation::residency::edit_budget(world,
+                                    if network_mode { 0 } else { u32::try_from(simulation_steps).unwrap_or(u32::MAX) });
+                                if creative.pending_cells() == 0
+                                    && let Some(message) = edit_history.step(world, &mut sink, edit_budget, edit_cells) {
                                     world.expedition.say(message);
                                 }
                                 if !edit_chunks.is_empty() {
@@ -5763,6 +6850,14 @@ fn main() -> Result<()> {
                                     && let Some((cell, _)) = hit
                                     && world::farming::planet_freight::collect(world, cell)
                                 {
+                                    place_edit = false;
+                                }
+                                if place_edit && can_act && creative.tool == creative::ToolKind::Hand
+                                    && active_input.sneak
+                                    && world::chisel::shapes_enabled()
+                                    && world.inventory.hotbar.get(creative.selected_slot).copied().flatten().is_some_and(|s| s.item == world::chisel::CHISEL)
+                                {
+                                    world::chisel::use_held(world, eye * world.voxel_scale.meters(), forward, true, creative.selected_slot);
                                     place_edit = false;
                                 }
                                 if place_edit && can_act && creative.tool == creative::ToolKind::Hand {
@@ -5830,15 +6925,39 @@ fn main() -> Result<()> {
                                 egui_ui.tool_feedback.break_requires = None;
                                 if let Some(tool) = mining_tool.filter(|_| !active_input.alt_down) {
                                     let target = hit.map(|(cell, _)| (cell, review_material.unwrap_or_else(|| world.get(cell))));
-                                    let held = (active_input.break_block || active_input.break_pressed)
-                                        && can_act && !melee_consumed;
-                                    let heavy = tool.heavy && target.is_some_and(|(p, _)| world::mining::crater::can_crack(world, p, tool));
-                                    if heavy && can_act && !melee_consumed
+                                    let held = (active_input.break_block || mining_press)
+                                        && can_act && !creative.any_ui_open() && !melee_consumed
+                                        && !(surface_tool && surface_erase_spent);
+                                    let heavy = !surface_tool && tool.heavy && target.is_some_and(|(p, _)| world::mining::crater::can_crack(world, p, tool));
+                                    if heavy && can_act && !creative.any_ui_open() && !melee_consumed
                                         && let Some((cell, material)) = target
                                     {
-                                        if let Some(fraction) = heavy_charge.track((cell, material), held, gameplay_dt) {
+                                        // A carried charged battery widens the crater and pays per mined cell.
+                                        let powered_radius = |fraction: f32, world: &world::World| {
+                                            let base = world::mining::charge::radius_m(fraction);
+                                            let wide = base + world::mining::crater::POWERED_BONUS_M;
+                                            let cost = world::mining::crater::cell_budget(wide) as u32 * world::mining::crater::POWER_PER_CELL;
+                                            if world::mining::crater::carried_energy(world) >= cost { (wide, Some(cost)) } else { (base, None) }
+                                        };
+                                        // A release consumes charge only after foreground edit admission.
+                                        if (held || (heavy_charge.display().is_some() && fluid_sim.prepare_tool_edit(world, cell)))
+                                            && let Some(fraction) = heavy_charge.track((cell, material), held, gameplay_dt) {
                                             let mut impact_chunks = HashSet::new();
-                                            let result = world::mining::crater::crack(world, cell, world::mining::charge::radius_m(fraction), tool, &mut dirty_blocks, &mut impact_chunks);
+                                            let (radius, powered) = powered_radius(fraction, world);
+                                            let barrel_before = world::mining::charge::barrel_len(world, cell, forward, 16);
+                                            let result = world::mining::crater::crack(world, cell, radius, tool, &mut dirty_blocks, &mut impact_chunks);
+                                            if powered.is_some() && result.mined > 0 {
+                                                world::mining::crater::drain_carried(world, result.mined as u32 * world::mining::crater::POWER_PER_CELL);
+                                            }
+                                            // Heavy swing acts as a short cannon: charge and barrel set how far the report carries.
+                                            if world.rules.systems.enabled("cannons")
+                                                && let barrel = barrel_before
+                                                && let Some(shot) = world::mining::charge::cannon_shot(barrel >= 2, barrel, (fraction * 8.0).round() as u32)
+                                            {
+                                                world.adventure.make_noise((shot.range_voxels as f32 / 80.0).clamp(0.0, 1.0));
+                                                // Recoil pushes the shooter back, scaled from the shot's milli-units.
+                                                player.vel -= forward * (shot.recoil_milli as f32 / 1000.0).min(12.0);
+                                            }
                                             if result.mined > 0 {
                                                 pending_tool_action = Some(egui_ui::ToolUseAction::Break);
                                                 soundscape.block(&mut combat_audio, audio::Contact::Break, material, cell, world, eye * world.voxel_scale.meters(), forward);
@@ -5847,18 +6966,19 @@ fn main() -> Result<()> {
                                             }
                                         }
                                         egui_ui.tool_feedback.break_progress = heavy_charge.display();
+                                        egui_ui.tool_feedback.break_area = heavy_charge.display()
+                                            .map(|f| powered_radius(f.max(world::mining::charge::MIN_FRACTION), world));
                                         if let Some(progress) = heavy_charge.display() {
                                             mesh::mining::append_block(world, cell, progress, 0.0045 / world.voxel_scale.meters(), &mut outline);
                                         }
                                     } else {
                                         heavy_charge = Default::default();
                                     }
-                                    let mined = target.map(|(_, block)| world::mining::survival_break(block, tool));
+                                    let mined = target.map(|(_, block)| world::mining::survival_break_in(world, block, tool));
                                     break_edit = mining_progress.tick(target, held && !heavy, mined.map_or(0.0, |m| m.seconds), gameplay_dt);
                                     // Breaking stone carries: listening hunters turn toward it.
                                     if break_edit { world.adventure.make_noise(0.6); }
-                                    if !heavy { egui_ui.tool_feedback.break_progress = mining_progress.fraction(); }
-                                    player.viewmodel.mine_timing = mining_progress.timing();
+                                    if !heavy { egui_ui.tool_feedback.break_progress = mining_progress.fraction(); egui_ui.tool_feedback.break_area = None; }
                                     egui_ui.tool_feedback.break_requires = mined.filter(|m| !m.drops).map(|m| m.required_tier);
                                     if let (Some(progress), Some((cell, _))) = (mining_progress.fraction(), target) {
                                         for cell in preview.blocks.iter().copied().chain(std::iter::once(cell)).collect::<HashSet<_>>() {
@@ -5866,18 +6986,36 @@ fn main() -> Result<()> {
                                         }
                                     }
                                     let digging = held && mining_progress.fraction().is_some();
-                                    soundscape.dig(&mut combat_audio, target.filter(|_| digging), mining_progress.timing(), world, eye * world.voxel_scale.meters(), forward);
+                                    soundscape.dig(&mut combat_audio, target.filter(|_| digging), player.viewmodel.mine_contacts, world, eye * world.voxel_scale.meters(), forward);
                                 } else {
                                     heavy_charge = Default::default();
                                     mining_progress = world::mining::Progress::default();
-                                    player.viewmodel.mine_timing = None;
+                                    soundscape.skip_dig_contacts(player.viewmodel.mine_contacts);
                                 }
                                 if egui_ui.show_hud {
                                     mesh::mining::append_fractures(world, eye, &mut outline);
                                 }
                                 if !edits_blocks { break_edit = false; }
 
-                                if let Some((edit_mode, targets)) = creative::edit_blocks(
+                                if surface_tool {
+                                    if can_act && creative.pending_cells() == 0 && let Some((cell, prev)) = hit {
+                                        let slot = creative.selected_slot;
+                                        let block = world.inventory.hotbar[slot].and_then(|s| match s.item {
+                                            world::inventory::Item::Block(block) => Some(block),
+                                            _ => None,
+                                        });
+                                        let source = world.get(cell);
+                                        if break_edit {
+                                            let targets = creative::surface_targets(&creative, world, raycast_target, false);
+                                            surface_erase_spent = creative.queue_surface_edit(world, creative::BrushMode::Erase,
+                                                BlockId::Air, targets, source, mining_tool);
+                                        } else if surface_place && let Some(block) = block {
+                                            let block = resolve_placement_block(block, prev - cell, player.look_axis(), player.up_dir()).unwrap_or(block);
+                                            let targets = creative::surface_targets(&creative, world, raycast_target, true);
+                                            creative.queue_surface_edit(world, creative::BrushMode::Place, block, targets, source, None);
+                                        }
+                                    }
+                                } else if let Some((edit_mode, targets)) = creative::edit_blocks(
                                     &creative,
                                     world,
                                     &player,
@@ -5896,8 +7034,35 @@ fn main() -> Result<()> {
                                     } else {
                                         creative.selected_block()
                                     };
+                                    let mut targets = targets;
                                     let placement_block = if active_block == BlockId::Air {
                                         None
+                                    } else if survival_hand && edit_mode == creative::BrushMode::Place
+                                        && engine_content::shaped::requires_solid_placement_face(active_block)
+                                    {
+                                        match world::interaction::plank_placement(world, &player, active_block, hit) {
+                                            Ok((destination, block)) => {
+                                                targets = vec![destination];
+                                                Some(block)
+                                            }
+                                            Err(message) => {
+                                                world.expedition.say(message);
+                                                None
+                                            }
+                                        }
+                                    } else if edit_mode == creative::BrushMode::Place
+                                        && engine_content::shaped::requires_solid_placement_face(active_block)
+                                    {
+                                        let block = hit
+                                            .filter(|(cell, _)| world.get(*cell).is_solid())
+                                            .and_then(|(cell, prev)| {
+                                                resolve_placement_block(active_block, prev - cell,
+                                                    player.look_axis(), player.up_dir())
+                                            });
+                                        if block.is_none() {
+                                            world.expedition.say("Placement blocked");
+                                        }
+                                        block
                                     } else {
                                         hit.and_then(|(cell, prev)| {
                                             resolve_placement_block(active_block, prev - cell,
@@ -5934,6 +7099,14 @@ fn main() -> Result<()> {
                                         if edit_started.elapsed()>=std::time::Duration::from_millis(if explosive_edit {4}else{2}) {break;}
                                         let mut cell_trace=gameplay_trace::Trace::new();
                                         let Some(next)=creative.next_edit_position(cfg) else {break;};
+                                        // Hollow brushes can contain thousands of known empty
+                                        // cells. Skipping these also avoids waking their simulation.
+                                        if creative.pending_mode() == Some(creative::BrushMode::Erase)
+                                            && world.resident_block(next) == Some(BlockId::Air)
+                                        {
+                                            creative.next_edit(cfg);
+                                            continue;
+                                        }
                                         // One unreadable cell must not wedge the stroke:
                                         // the queue front used to retry forever and every
                                         // later click was refused behind it.
@@ -5946,29 +7119,59 @@ fn main() -> Result<()> {
                                             }
                                             continue;
                                         }
-                                        if creative.pending_mode()==Some(creative::BrushMode::Erase) && world.get(next)==BlockId::Air {
-                                            creative.next_edit(cfg);continue;
-                                        }
                                         cell_trace.mark("tool-residency");
+                                        let (surface_material, surface_slot, surface_tool) = creative.surface_edit().unwrap_or_default();
                                         let Some((edit_mode,cell,queued_block))=creative.next_edit(cfg) else {break;};
+                                        let previous_block = world.get(cell);
+                                        if surface_material.is_some_and(|material| previous_block != material) { continue; }
+                                        if edit_mode == creative::BrushMode::Place {
+                                            if !previous_block.is_empty() && !previous_block.is_liquid() {
+                                                if engine_content::shaped::requires_solid_placement_face(queued_block) {
+                                                    world.expedition.say("Placement blocked");
+                                                }
+                                                continue;
+                                            }
+                                        }
                                         if edit_mode==creative::BrushMode::Place && creative::placement_traps_body(queued_block,cell,body_min,body_max){
-                                            let old=world.get(cell);
-                                            let Some(lift)=creative::pillar_lift(world,&player,cell).filter(|_| !lifted&&(old.is_empty()||old.is_liquid())) else {continue;};
+                                            let Some(lift)=creative::pillar_lift(world,&player,cell).filter(|_| !lifted) else {
+                                                if engine_content::shaped::requires_solid_placement_face(queued_block) {
+                                                    world.expedition.say("Placement blocked");
+                                                }
+                                                continue;
+                                            };
                                             creative::apply_pillar_lift(&mut player,lift,world.voxel_scale.meters());
                                             lifted=true;
                                             (body_min,body_max)=player.bounds(world.voxel_scale);
                                         }
                                         let placement_block=Some(queued_block);
-                                        let previous_block = world.get(cell);
                                         match edit_mode {
                                             creative::BrushMode::Erase => {
-                                                if world.get(cell) == BlockId::Air {
+                                                if previous_block == BlockId::Air {
                                                     continue;
                                                 }
                                                 let changed = if spell_blast {creative.spell_blast_cell(world,cell,&mut dirty_blocks,&mut player_edit_chunks)}
                                                 else if explosive_edit {world::expedition::blast_harvest(world,cell,&mut dirty_blocks,&mut player_edit_chunks)}
-                                                else {world::mining::harvest(world,cell,mining_tool,&mut dirty_blocks,&mut player_edit_chunks,
-                                                    (!creative.locked()).then_some(&mut edit_history), forward)};
+                                                else {
+                                                    let vein = if surface_material.is_none() && !creative.surface_flatten() && creative.locked() {
+                                                        world::mining::harvest_iron_vein(
+                                                            world, fluid_sim, cell, mining_tool,
+                                                            &mut dirty_blocks, &mut player_edit_chunks, forward,
+                                                            |world, changed, blocks, chunks| {
+                                                                if changed != cell {
+                                                                    cleanup_detached_torches(world, changed, blocks, chunks, None);
+                                                                    mark_chunk_and_neighbors_dirty(chunks, changed);
+                                                                }
+                                                            },
+                                                        )
+                                                    } else {
+                                                        None
+                                                    };
+                                                    vein.unwrap_or_else(|| world::mining::harvest(
+                                                        world, cell, if surface_material.is_some() || creative.surface_flatten() { surface_tool } else { mining_tool },
+                                                        &mut dirty_blocks, &mut player_edit_chunks,
+                                                        (!creative.locked()).then_some(&mut edit_history), forward,
+                                                    ))
+                                                };
                                                 // A refused/deferred break has no mesh changes. Completed
                                                 // survival progress retries without rebuilding intact terrain.
                                                 if !changed { continue; }
@@ -5986,8 +7189,10 @@ fn main() -> Result<()> {
                                                 let Some(place_block) = placement_block else {
                                                     continue;
                                                 };
-                                                let held = if survival_hand { world.inventory.hotbar[creative.selected_slot].map(|s|s.item) } else { None };
-                                                if world::fittings::place(world,cell,place_block,&player,survival_hand.then_some(creative.selected_slot),&mut dirty_blocks,&mut player_edit_chunks) { continue; }
+                                                let survival_slot = surface_slot.or((survival_hand && creative.locked()).then_some(creative.selected_slot));
+                                                let held = surface_slot.or(survival_hand.then_some(creative.selected_slot))
+                                                    .and_then(|slot| world.inventory.hotbar[slot].map(|s|s.item));
+                                                if world::fittings::place(world,cell,place_block,&player,survival_slot,&mut dirty_blocks,&mut player_edit_chunks) { continue; }
                                                 if world::factory::place(world,cell,place_block,&player,held,&mut dirty_blocks,&mut player_edit_chunks) {
                                                     continue;
                                                 }
@@ -6000,10 +7205,15 @@ fn main() -> Result<()> {
                                                     continue;
                                                 }
                                                 if world::effects::place(world, cell, previous_block, place_block,
-                                                    survival_hand.then_some(creative.selected_slot),
+                                                    survival_slot,
                                                     &mut dirty_blocks, &mut player_edit_chunks).is_err() {
                                                     world.expedition.say("Placement blocked");
                                                     continue;
+                                                }
+                                                if survival_hand && surface_slot.is_none()
+                                                    && engine_content::shaped::requires_solid_placement_face(place_block)
+                                                {
+                                                    world.expedition.say("Placed");
                                                 }
                                                 if engine_content::shaped::text_limits(place_block).is_some() {
                                                     creative.block_page = Some(cell);
@@ -6011,12 +7221,13 @@ fn main() -> Result<()> {
                                             }
                                         }
                                         cell_trace.mark("tool-material-commit");
-                                        if world.get(cell) != previous_block {
-                                            if edit_mode == creative::BrushMode::Place && !creative.locked() { edit_history.record(world, cell, previous_block, world.get(cell)); }
+                                        let current_block = world.get(cell);
+                                        if current_block != previous_block {
+                                            if edit_mode == creative::BrushMode::Place && !creative.locked() { edit_history.record(world, cell, previous_block, current_block); }
                                             mark_chunk_and_neighbors_dirty(&mut player_edit_chunks,cell);
-                                            if let Some(probe)=latency_probe.as_mut() {probe.after_edit(world,cell,previous_block);}
+                                            review_hooks.after_edit(world, cell, previous_block);
                                         }
-                                        if !emitted_tool_burst && world.get(cell) != previous_block {
+                                        if !emitted_tool_burst && current_block != previous_block {
                                             pending_tool_action = Some(match edit_mode { creative::BrushMode::Place => egui_ui::ToolUseAction::Place, creative::BrushMode::Erase => egui_ui::ToolUseAction::Break });
                                             let scale = world.voxel_scale.meters();
                                             let center = (cell.as_vec3() + Vec3::splat(0.5)) * scale;
@@ -6030,7 +7241,7 @@ fn main() -> Result<()> {
                                             }
                                             let contact = if placing { audio::Contact::Place } else { audio::Contact::Break };
                                             soundscape.block(&mut combat_audio, contact, if placing { queued_block } else { previous_block }, cell, world, eye * scale, forward);
-                                            if std::env::var_os("VOXEL_TOOL_REVIEW").is_some() { eprintln!("[tool-review] committed tool={:?} mode={:?} cell={:?} before={:?} after={:?}",creative.tool,edit_mode,cell,previous_block,world.get(cell)); }
+                                            if crate::dev_switches::is_set("VOXEL_TOOL_REVIEW") { eprintln!("[tool-review] committed tool={:?} mode={:?} cell={:?} before={:?} after={:?}",creative.tool,edit_mode,cell,previous_block,current_block); }
                                             emitted_tool_burst = true;
                                             cell_trace.mark("tool-audio-feedback");
                                         }
@@ -6047,21 +7258,37 @@ fn main() -> Result<()> {
                                     }
                                 }
                                 step_trace.mark("gameplay-and-tools");
-                                if let Some(review)=sandbox_review.as_ref(){fluid_sim.set_enabled(review.running());}
+                                review_hooks.before_sim_finish(fluid_sim);
                                 simulation::fixed::finish(
                                     fluid_sim, world, &player, &mut day_night,
                                     &mut dirty_blocks, &mut dirty_chunks,
                                     // One wall budget for the whole frame. A fresh one per step let
                                     // up to 16 catch-up steps each spend it, so a busy water front
                                     // lengthened the frame, which granted more steps next frame.
-                                    *simulation_budget.get_or_insert_with(|| simulation::WorldSimulation::live_budget(world)),
+                                    *simulation_budget.get_or_insert_with(|| simulation::residency::frame_budget(world)),
                                     false, !freeze_time,
                                 );
+                                // Publish this step's pose so the drawn camera blends between steps.
+                                if simulation::thread::blend_enabled() {
+                                    simulation::fixed::publish_pose(&player, step_start_pos, world.voxel_scale);
+                                }
+                                simulation::thread::end_inline_step(step_began);
+                                if fluid_sim.cpu_region.is_none() && fluid_sim.authority_error.is_none() {
+                                    let stats = fluid_sim.stats();
+                                    let work = &mut cpu_stats.simulation_work;
+                                    work.cellular_ticks_sampled += 1;
+                                    work.cellular_chunk_visits += stats.simulated_chunks_last_step;
+                                    work.cellular_updates += stats.applied_updates_last_step;
+                                    work.cellular_peak_tick_updates = work.cellular_peak_tick_updates
+                                        .max(stats.applied_updates_last_step);
+                                }
                                 planet::influence::sync_hell_anchor(world, &mut player);
                                 step_trace.mark("finish");
-                                if let Some(probe)=latency_probe.as_mut() {probe.after_sim(world);}
+                                if let Some(path) = review_hooks.after_sim(world, &player) {
+                                    gpu.request_capture(path);
+                                }
                                 if let Some(review)=wand_review.as_mut()
-                                    && let Some(shot)=review.observe(world,&player,&creative,&preview) {
+                                    && let Some(shot)=review.observe(world,&player,&creative,&preview,&mut edit_history) {
                                         let root=std::env::var_os("VOXEL_CAPTURE_DIR").map(std::path::PathBuf::from).unwrap_or_else(||"target/wand-review".into());
                                         gpu.request_capture(root.join(shot));
                                     }
@@ -6080,10 +7307,12 @@ fn main() -> Result<()> {
                                 }
                                 #[cfg(feature="multiplayer")]
                                 if let Some(session)=multiplayer.as_mut() {session.play_contacts(&mut combat_audio,world,&player);}
-                                if let Some(review)=sandbox_review.as_mut(){
-                                    let (reloaded,shot)=review.tick(world,&mut player,&day_night,fluid_sim,&mut dirty_blocks,&mut dirty_chunks);
-                                    if reloaded {chunk_streamer.reset();let c=chunk_coord_from_world_block(player.pos.floor().as_ivec3());chunk_cache.reset_with_snapshot(c,&world.snapshot_near(c,4));chunk_streamer.queue_needed_visible(&chunk_cache,c);}
-                                    if let Some(shot)=shot {let root=std::env::var_os("VOXEL_CAPTURE_DIR").map(std::path::PathBuf::from).unwrap_or_else(||"target/sandbox-review".into());gpu.request_capture(root.join(format!("{shot}.png")));}
+                                if let Some(path) = review_hooks.after_sim_tick(
+                                    world, &mut player, &day_night, fluid_sim,
+                                    &mut chunk_cache, chunk_streamer,
+                                    &mut dirty_blocks, &mut dirty_chunks,
+                                ) {
+                                    gpu.request_capture(path);
                                 }
                                 step_trace.mark("gameplay-step-tail");
                                 }
@@ -6095,8 +7324,11 @@ fn main() -> Result<()> {
                                     if reloaded {chunk_streamer.reset();let c=chunk_coord_from_world_block(player.pos.floor().as_ivec3());chunk_cache.reset_with_snapshot(c,&world.snapshot_near(c,4));chunk_streamer.queue_needed_visible(&chunk_cache,c);}
                                     if let Some(shot)=shot&& let Some(root)=std::env::var_os("VOXEL_CAPTURE_DIR") {gpu.request_capture(std::path::PathBuf::from(root).join(shot));}
                                 }
-                                let eye = player.eye(world.voxel_scale);
-                                let forward = player.forward_dir();
+                                // The command view replaces the first-person camera for this frame.
+                                let command_camera = creative.command_view.as_ref().map(|v| egui_ui::command_view::camera(v, &player));
+                                let eye = command_camera.map_or_else(|| player.eye(world.voxel_scale), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
+                                let forward = command_camera.map_or_else(|| player.forward_dir(), |c| c.1);
+                                let camera_lens = if command_camera.is_some() { egui_ui::command_view::FOV_DEGREES } else { view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1) };
                                 frame_gameplay_trace.mark("gameplay-frame-tail");
                                 cpu_stats.gameplay_ms =
                                     gameplay_start.elapsed().as_secs_f32() * 1000.0;
@@ -6129,7 +7361,7 @@ fn main() -> Result<()> {
                                 let altitude_m = altitude::altitude_m(precise_eye_m, altitude::planet_world(world));
                                 let resident_radius = altitude::resident_radius_chunks(
                                     altitude::residency_altitude_m(world, &player, altitude_m),
-                                    render_distance_settings().view_distance_chunks,
+                                    altitude::realm_view_chunks(&world.sample_config(), render_distance_settings().view_distance_chunks),
                                 );
                                 let terrain_streaming = resident_radius > 0;
                                 world.set_visual_region_interest(&if terrain_streaming { chunk_cache.edit_proxy_source_coords() } else { chunk_cache.space_source_coords() });
@@ -6205,9 +7437,8 @@ fn main() -> Result<()> {
                                     if !orbit {
                                     let quality_eye=player.precise_eye(world.voxel_scale).as_vec3()*world.voxel_scale.meters();
                                     let wanted_quality=gpu.horizon_quality_columns(snapshot.cfg,quality_eye,player.forward_dir(),egui_ui.fov_degrees);
-                                    let previous_quality=chunk_cache.quality_columns();
                                     let quality_parent_valid=chunk_cache.quality_parent_validation_needed()
-                                        && gpu.horizon_quality_parent_valid(&snapshot,quality_eye,&previous_quality);
+                                        && gpu.horizon_quality_parent_valid(&snapshot,quality_eye,&chunk_cache.quality_columns());
                                     let quality_keys=chunk_cache.set_quality_columns(&snapshot,&wanted_quality,quality_parent_valid,chunk_streamer);
                                     if !quality_keys.is_empty(){chunk_streamer.push_pending(quality_keys,chunk_cache.center_chunk);}
                                     stream_quality_ms=streaming_start.elapsed().as_secs_f32()*1000.0;
@@ -6237,9 +7468,9 @@ fn main() -> Result<()> {
                                         world.revision(),
                                         8,
                                     );
-                                    if let Some(probe)=latency_probe.as_mut() {
-                                        probe.after_upload(|coord| chunk_cache.published_revision(coord));
-                                        if let Some(coord)=probe.stalled_chunk(){eprintln!("[player-mesh-wait] {}",chunk_streamer.stalled_edit_debug(&chunk_cache,coord));}
+                                    review_hooks.after_upload(&chunk_cache, chunk_streamer);
+                                    if let Some(review) = water_review.as_mut() {
+                                        review.observe_publication(&chunk_cache, world.revision());
                                     }
                                     cpu_stats.resident_upload_wall_ms =
                                         resident_upload_start.elapsed().as_secs_f32() * 1000.0;
@@ -6253,7 +7484,7 @@ fn main() -> Result<()> {
                                     ("stream.upload", cpu_stats.streaming_ms-stream_enqueue_ms)] {
                                     gameplay_trace::note(stage, f64::from(ms));
                                 }
-                                if cpu_stats.streaming_ms>20.0 && std::env::var_os("VOXEL_STREAM_TIMINGS").is_some() {
+                                if cpu_stats.streaming_ms>20.0 && crate::dev_switches::is_set("VOXEL_STREAM_TIMINGS") {
                                     eprintln!("[stream-stages] invalidate={:.2} proxies={:.2} expand={:.2} dirty={:.2} quality={:.2} enqueue={:.2} upload={:.2}",
                                         stream_invalidate_ms,stream_proxies_ms-stream_invalidate_ms,stream_expand_ms-stream_proxies_ms,
                                         stream_dirty_ms-stream_expand_ms,stream_quality_ms-stream_dirty_ms,stream_enqueue_ms-stream_quality_ms,
@@ -6283,13 +7514,13 @@ fn main() -> Result<()> {
                                 // converts this conventional infinite projection to
                                 // reverse-Z; terrain culling keeps its finite budget.
                                 let proj = glam::camera::rh::proj::directx::perspective_infinite(
-                                    view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(),
+                                    camera_lens.to_radians(),
                                     gpu.aspect_ratio(),
                                     0.05 * world_scale,
                                 );
                                 let globe_start = Instant::now();
                                 let globe_fov = view_zoom.lens(egui_ui.fov_degrees, 0.0).to_radians();
-                                gpu.update_globe(world, &day_night, precise_eye_m, forward, proj, gpu.focal_px(globe_fov));
+                                gpu.update_globe(world, &day_night, precise_eye_m, forward, player.up_dir(), proj, gpu.focal_px(globe_fov));
                                 cpu_stats.globe_ms = globe_start.elapsed().as_secs_f32() * 1000.0;
                                 cpu_stats.globe_upload_bytes = gpu.globe_stats().upload_bytes as f32;
                                 cpu_stats.globe_wanted = gpu.globe_stats().wanted as f32;
@@ -6298,7 +7529,7 @@ fn main() -> Result<()> {
                                 cpu_stats.orbital_cloud_pending = gpu.globe_stats().cloud_pending as f32;
                                 cpu_stats.orbital_cloud_resolution = gpu.globe_stats().cloud_resolution as f32;
                                 let cull_proj = glam::camera::rh::proj::directx::perspective(
-                                    view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(),
+                                    camera_lens.to_radians(),
                                     gpu.aspect_ratio(),
                                     0.05,
                                     far_plane_voxels,
@@ -6312,13 +7543,14 @@ fn main() -> Result<()> {
                                     held_torch_light(world, &player);
                                 let torch_start = Instant::now();
                                 let (mut nearby_torches, extinguished) =
-                                    collect_nearby_torches(world, &snapshot, &chunk_cache, player.pos, world_scale);
+                                    collect_nearby_torches(world, &snapshot, &chunk_cache, player.pos, world_scale, &mut torch_admission);
                                 gpu.upload_extinguished_torches(extinguished);
                                 append_fire_lights(world, player.pos, world_scale, &mut nearby_torches);
-                                world::hell_gate::built::append_lights(world, player.pos * world_scale, &mut nearby_torches);
+                                world::hell_gate::built::append_lights(world, player.pos * world_scale, &mut nearby_torches); world::adventure::hedrons::append_lights(world, player.pos * world_scale, &mut nearby_torches);
                                 for blast in world.adventure.blasts.iter().filter(|b| b.age<0.28).take(4) {
                                     if nearby_torches.len()>=MAX_TORCH_LIGHTS {nearby_torches.pop();}
-                                    nearby_torches.insert(0,TorchLight {
+                                    nearby_torches.insert(0,TorchLight { temperature_c: crate::fire_style::fallback_temperature(),
+                                        flame: false,
                                         position:blast.pos+blast.normal*0.3,
                                         radius:blast.radius*2.0+2.0,color:[1.0,0.64,0.25],
                                         strength:5.0*(1.0-blast.age/0.28).powi(2),
@@ -6331,7 +7563,8 @@ fn main() -> Result<()> {
                                     }
                                     nearby_torches.insert(
                                         0,
-                                        TorchLight {
+                                        TorchLight { temperature_c: crate::fire_style::fallback_temperature(),
+                                            flame: false,
                                             position: pos,
                                             radius,
                                             color,
@@ -6344,7 +7577,7 @@ fn main() -> Result<()> {
                                     if nearby_torches.len() >= MAX_TORCH_LIGHTS {
                                         nearby_torches.pop();
                                     }
-                                    nearby_torches.insert(0, TorchLight { position: pos, radius: 6.5, color, strength, moving: true });
+                                    nearby_torches.insert(0, TorchLight { temperature_c: crate::fire_style::fallback_temperature(), flame: false, position: pos, radius: 6.5, color, strength, moving: true });
                                 }
                                 cpu_stats.torch_ms =
                                     torch_start.elapsed().as_secs_f32() * 1000.0;
@@ -6358,7 +7591,7 @@ fn main() -> Result<()> {
 
                                 if matches!(mode, AppMode::Playing) && !creative.any_ui_open() && !spawning {
                                     egui_ui::map::perceive(world, &player, &chunk_cache, &nearby_torches, held_torch, day_night.lighting().daylight > 0.25,
-                                        view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(), gpu.aspect_ratio());
+                                        view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1).to_radians(), gpu.aspect_ratio());
                                 }
                                 nearby_torch_count = nearby_torches.len();
 
@@ -6370,7 +7603,8 @@ fn main() -> Result<()> {
                                         .unwrap_or(sky_time + presented_dt * sky_motion_rate);
                                 let abs_player_world_xz_m: DVec2 = (player.pos.xz() * world_scale).as_dvec2();
 
-                                if let Some(upload_manifest) = cloud_weather.advance(
+                                if gpu.needs_local_cloud_weather(player.pos.y * world_scale)
+                                    && let Some(upload_manifest) = cloud_weather.advance(
                                     gameplay_dt,
                                     abs_player_world_xz_m.as_vec2(),
                                     &day_night.cloud_controls(),
@@ -6384,34 +7618,48 @@ fn main() -> Result<()> {
                                 cpu_stats.weather_ms =
                                     weather_start.elapsed().as_secs_f32() * 1000.0;
                                 let uniform_start = Instant::now();
+                                let mut uniform_trace = gameplay_trace::Trace::new();
                                 let eye_m = (player.precise_eye(world.voxel_scale) * world_scale as f64).as_vec3();
                                 world::ambience::refresh(world, &player);
+                                uniform_trace.mark("uni.ambience-refresh");
                                 let environment = world.adventure.location.reading_at(world.sample_config(), eye_m);
                                 let cosmos_target = environment.map_or(0.0, |reading| reading.cosmos);
-                                cosmos_smooth += (cosmos_target - cosmos_smooth)
-                                    * (1.0 - (-gameplay_dt.max(0.0) * 3.5).exp());
-                                let planet_tick = planet::tick_of(&day_night);
+                                let astral_mood = world::portals::astral::chamber_mood(world, eye_m);
+                                uniform_trace.mark("uni.reading");
+                                if let Some(mood) = astral_mood {
+                                    cosmos_smooth = mood;
+                                } else {
+                                    cosmos_smooth += (cosmos_target - cosmos_smooth)
+                                        * (1.0 - (-gameplay_dt.max(0.0) * 3.5).exp());
+                                }
+                                let planet_tick = planet::drawn_tick(world, &player, planet::tick_of(&day_night));
                                 let planet_eye = player.precise_eye(world.voxel_scale) * world_scale as f64;
                                 // Weather over the player: sky dimming, wetness and rain share it.
                                 let local_clouds = world::synoptic::controls_at(day_night.cloud_controls(), Some(world.sample_config()), abs_player_world_xz_m, world::synoptic::days(&day_night), day_night.weather_seed());
-                                let mut scene_lighting = if world.world_type == WorldType::Planet {
-                                    day_night.lighting_under(planet::solar_time(planet_eye, planet_tick), local_clouds)
+                                let mut scene_lighting = if world.sample_config().is_planet() {
+                                    planet::lighting(&day_night, local_clouds, planet_eye, planet_tick)
                                 } else { day_night.lighting_under(day_night.time_of_day(), local_clouds) };
-                                if world.sample_config().is_planet() { planet::lighting(&mut scene_lighting, planet_eye, planet_tick); }
-                                if world.world_type == WorldType::Nether { world::portals::realm::lighting(&mut scene_lighting, world.sample_config().is_hell()); world::portals::realm::hell_weather(&mut scene_lighting, world.sample_config(), world.adventure.time, eye_m); }
+                                uniform_trace.mark("uni.sky");
+                                render::occlusion::set_open_realm(world.world_type == WorldType::Nether && world.sample_config().is_hell()); if world.world_type == WorldType::Nether { world::portals::realm::lighting(&mut scene_lighting, world.sample_config().is_hell()); world::portals::realm::hell_weather(&mut scene_lighting, world.sample_config(), world.adventure.time, eye_m); }
                                 if !world.sample_config().is_hell() && !scene_lighting.hell
                                     && let Some(reading) = environment {
                                     world::sky_air::apply_region(&mut scene_lighting, reading.regional_air[0], reading.regional_air[1]);
                                 }
                                 scene_lighting.mood[0] = if cosmos_smooth > 0.002 { cosmos_smooth } else { 0.0 };
                                 // Living air and the sky-event grade only exist above ground.
-                                let ground_m = environment.map_or(eye_m.y, |reading| reading.ground_m);
+                                let ground_m = environment.map_or_else(|| {
+                                    if astral_mood.is_none() { return eye_m.y; }
+                                    let column = (eye_m / world_scale).floor().as_ivec3();
+                                    world::terrain_height(&world.sample_config(), column.x, column.z) as f32 * world_scale
+                                }, |reading| reading.ground_m);
                                 let underground = eye_m.y < ground_m - 3.0;
+                                uniform_trace.mark("uni.ground");
                                 scene_lighting.cave_darkness = ((ground_m-eye_m.y-3.0)/9.0).clamp(0.0,1.0) * (1.0-cosmos_smooth);
                                 // The Lightless is closed rock: never any sky, wherever the column top is.
-                                if let Some(kind) = world.world_type.realm() { world::portals::realm::realm_lighting(kind, eye_m, world.seed, &mut scene_lighting); if !kind.has_sky() { scene_lighting.cave_darkness = 1.0; } }
+                                if let Some(kind) = world.world_type.realm() { world::portals::realm::realm_lighting(kind, eye_m, world.seed, world.generator_version, &mut scene_lighting); if !kind.has_sky() { scene_lighting.cave_darkness = 1.0; } }
                                 location_ambience.apply(world, &mut scene_lighting, player.underwater,
                                     local_clouds.cumulonimbus, day_night.sky_event(), gameplay_dt);
+                                uniform_trace.mark("uni.ambience-apply");
                                 if !underground && world.adventure.hell_ashfall_at(world, player.pos * world.voxel_scale.meters()) {
                                     scene_lighting.ambience[3] = 0.86;
                                     scene_lighting.biome_ambience[3] = 0.70;
@@ -6465,19 +7713,24 @@ fn main() -> Result<()> {
                                     held_torch,
                                     &nearby_torches,
                                     Some(&cloud_weather.field),
+                                    Some((world, &chunk_cache)),
                                     render_debug_view,
                                     atmosphere_mode,
                                 );
-                                gpu.upload_torch_blockage(&chunk_cache, eye, world_scale);
-                                let render_eye = player.precise_eye(world.voxel_scale) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3();
+                                gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
+                                uniform_trace.mark("uni.lighting-upload");
+                                let render_eye = command_camera.map_or_else(|| (player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());
+                                gpu.set_copper_reflection(world, render_eye, forward, player.up_dir(), world_scale);
                                 gpu.upload_camera(render_eye, world_scale, forward, proj, world.seed, world.generator_version, ((day_night.day_index() as f64 + day_night.time_of_day() as f64) * 480.0 * 120.0) as u64, backdrop_coverage);
-                                gpu.set_portals(&crate::manyfold::maze_portal::shown(world), world.portals.revision,
+                                gpu.set_portals(&crate::manyfold::maze_portal::shown(world, eye_m), world.portals.revision,
                                     world::portals::realm::gates(world, player.pos * world_scale));
+                                uniform_trace.mark("uni.camera-portals");
                                 cpu_stats.uniform_ms =
                                     uniform_start.elapsed().as_secs_f32() * 1000.0;
+                                uniform_end = Instant::now();
                             } else if render_world {
                                 let world = world.as_mut().unwrap();
 
@@ -6495,7 +7748,7 @@ fn main() -> Result<()> {
                                 let center_chunk = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
                                 let resident_radius = altitude::resident_radius_chunks(
                                     altitude::residency_altitude_m(world, &player, precise_eye_m.y),
-                                    render_distance_settings().view_distance_chunks,
+                                    altitude::realm_view_chunks(&world.sample_config(), render_distance_settings().view_distance_chunks),
                                 );
                                 let terrain_streaming = resident_radius > 0;
                                 world.set_visual_region_interest(&if terrain_streaming { chunk_cache.edit_proxy_source_coords() } else { chunk_cache.space_source_coords() });
@@ -6527,8 +7780,11 @@ fn main() -> Result<()> {
                                 cpu_stats.streaming_ms =
                                     streaming_start.elapsed().as_secs_f32() * 1000.0;
 
-                                let eye = player.eye(world.voxel_scale);
-                                let forward = player.forward_dir();
+                                // The command view replaces the first-person camera for this frame.
+                                let command_camera = creative.command_view.as_ref().map(|v| egui_ui::command_view::camera(v, &player));
+                                let eye = command_camera.map_or_else(|| player.eye(world.voxel_scale), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
+                                let forward = command_camera.map_or_else(|| player.forward_dir(), |c| c.1);
+                                let camera_lens = if command_camera.is_some() { egui_ui::command_view::FOV_DEGREES } else { view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1) };
                                 let snapshot_start = Instant::now();
                                 let snapshot = world.snapshot();
                                 cpu_stats.snapshot_ms =
@@ -6552,13 +7808,13 @@ fn main() -> Result<()> {
                                 cpu_stats.horizon_ms = horizon_start.elapsed().as_secs_f32() * 1000.0;
                                 let cull_view = glam::camera::rh::view::look_to_mat4(eye, forward, player.up_dir());
                                 let proj = glam::camera::rh::proj::directx::perspective_infinite(
-                                    view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(),
+                                    camera_lens.to_radians(),
                                     gpu.aspect_ratio(),
                                     0.05 * world_scale,
                                 );
                                 let globe_start = Instant::now();
                                 let globe_fov = view_zoom.lens(egui_ui.fov_degrees, 0.0).to_radians();
-                                gpu.update_globe(world, &day_night, precise_eye_m, forward, proj, gpu.focal_px(globe_fov));
+                                gpu.update_globe(world, &day_night, precise_eye_m, forward, player.up_dir(), proj, gpu.focal_px(globe_fov));
                                 cpu_stats.globe_ms = globe_start.elapsed().as_secs_f32() * 1000.0;
                                 cpu_stats.globe_upload_bytes = gpu.globe_stats().upload_bytes as f32;
                                 cpu_stats.globe_wanted = gpu.globe_stats().wanted as f32;
@@ -6567,7 +7823,7 @@ fn main() -> Result<()> {
                                 cpu_stats.orbital_cloud_pending = gpu.globe_stats().cloud_pending as f32;
                                 cpu_stats.orbital_cloud_resolution = gpu.globe_stats().cloud_resolution as f32;
                                 let cull_proj = glam::camera::rh::proj::directx::perspective(
-                                    view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(),
+                                    camera_lens.to_radians(),
                                     gpu.aspect_ratio(),
                                     0.05,
                                     far_plane_voxels,
@@ -6581,17 +7837,18 @@ fn main() -> Result<()> {
                                     held_torch_light(world, &player);
                                 let torch_start = Instant::now();
                                 let (mut nearby_torches, extinguished) =
-                                    collect_nearby_torches(world, &snapshot, &chunk_cache, player.pos, world_scale);
+                                    collect_nearby_torches(world, &snapshot, &chunk_cache, player.pos, world_scale, &mut torch_admission);
                                 gpu.upload_extinguished_torches(extinguished);
                                 append_fire_lights(world, player.pos, world_scale, &mut nearby_torches);
-                                world::hell_gate::built::append_lights(world, player.pos * world_scale, &mut nearby_torches);
+                                world::hell_gate::built::append_lights(world, player.pos * world_scale, &mut nearby_torches); world::adventure::hedrons::append_lights(world, player.pos * world_scale, &mut nearby_torches);
                                 for (pos, radius, color, strength) in world.adventure.spell_lights(player.eye(world.voxel_scale) * world_scale) {
                                     if nearby_torches.len() >= MAX_TORCH_LIGHTS {
                                         nearby_torches.pop();
                                     }
                                     nearby_torches.insert(
                                         0,
-                                        TorchLight {
+                                        TorchLight { temperature_c: crate::fire_style::fallback_temperature(),
+                                            flame: false,
                                             position: pos,
                                             radius,
                                             color,
@@ -6604,7 +7861,7 @@ fn main() -> Result<()> {
                                     if nearby_torches.len() >= MAX_TORCH_LIGHTS {
                                         nearby_torches.pop();
                                     }
-                                    nearby_torches.insert(0, TorchLight { position: pos, radius: 6.5, color, strength, moving: true });
+                                    nearby_torches.insert(0, TorchLight { temperature_c: crate::fire_style::fallback_temperature(), flame: false, position: pos, radius: 6.5, color, strength, moving: true });
                                 }
                                 cpu_stats.torch_ms =
                                     torch_start.elapsed().as_secs_f32() * 1000.0;
@@ -6618,12 +7875,13 @@ fn main() -> Result<()> {
 
                                 if matches!(mode, AppMode::Playing) && !creative.any_ui_open() && !spawning {
                                     egui_ui::map::perceive(world, &player, &chunk_cache, &nearby_torches, held_torch, day_night.lighting().daylight > 0.25,
-                                        view_zoom.lens(egui_ui.fov_degrees, player.movement.fov_kick_degrees()).to_radians(), gpu.aspect_ratio());
+                                        view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1).to_radians(), gpu.aspect_ratio());
                                 }
                                 nearby_torch_count = nearby_torches.len();
                                 let weather_start = Instant::now();
                                 let abs_player_world_xz_m: DVec2 = (player.pos.xz() * world_scale).as_dvec2();
-                                if let Some(upload_manifest) = cloud_weather.advance(
+                                if gpu.needs_local_cloud_weather(player.pos.y * world_scale)
+                                    && let Some(upload_manifest) = cloud_weather.advance(
                                     0.0,
                                     abs_player_world_xz_m.as_vec2(),
                                     &day_night.cloud_controls(),
@@ -6641,16 +7899,16 @@ fn main() -> Result<()> {
                                 let cosmos_target = world::cosmos_at(&world.sample_config(), eye_m);
                                 cosmos_smooth += (cosmos_target - cosmos_smooth)
                                     * (1.0 - (-gameplay_dt.max(0.0) * 3.5).exp());
-                                let planet_tick = planet::tick_of(&day_night);
+                                let planet_tick = planet::drawn_tick(world, &player, planet::tick_of(&day_night));
                                 let planet_eye = player.precise_eye(world.voxel_scale) * world_scale as f64;
                                 // Weather over the player: sky dimming, wetness and rain share it.
                                 let local_clouds = world::synoptic::controls_at(day_night.cloud_controls(), Some(world.sample_config()), abs_player_world_xz_m, world::synoptic::days(&day_night), day_night.weather_seed());
-                                let mut scene_lighting = if world.world_type == WorldType::Planet {
-                                    day_night.lighting_under(planet::solar_time(planet_eye, planet_tick), local_clouds)
+                                let mut scene_lighting = if world.sample_config().is_planet() {
+                                    planet::lighting(&day_night, local_clouds, planet_eye, planet_tick)
                                 } else { day_night.lighting_under(day_night.time_of_day(), local_clouds) };
-                                if world.sample_config().is_planet() { planet::lighting(&mut scene_lighting, planet_eye, planet_tick); }
-                                if world.world_type == WorldType::Nether { world::portals::realm::lighting(&mut scene_lighting, world.sample_config().is_hell()); world::portals::realm::hell_weather(&mut scene_lighting, world.sample_config(), world.adventure.time, eye_m); }
+                                render::occlusion::set_open_realm(world.world_type == WorldType::Nether && world.sample_config().is_hell()); if world.world_type == WorldType::Nether { world::portals::realm::lighting(&mut scene_lighting, world.sample_config().is_hell()); world::portals::realm::hell_weather(&mut scene_lighting, world.sample_config(), world.adventure.time, eye_m); }
                                 world::sky_air::apply_region_at(&mut scene_lighting, &world.sample_config(), eye_m);
+                                world::sky_air::apply_cloud_palette_at(&mut scene_lighting, &world.sample_config(), eye_m);
                                 scene_lighting.mood[0] = if cosmos_smooth > 0.002 { cosmos_smooth } else { 0.0 };
                                 // Living air and the sky-event grade only exist above ground.
                                 let ground_m = world.terrain_height_at(
@@ -6660,7 +7918,7 @@ fn main() -> Result<()> {
                                 let underground = eye_m.y < ground_m - 3.0;
                                 scene_lighting.cave_darkness = ((ground_m-eye_m.y-3.0)/9.0).clamp(0.0,1.0) * (1.0-cosmos_smooth);
                                 // The Lightless is closed rock: never any sky, wherever the column top is.
-                                if let Some(kind) = world.world_type.realm() { world::portals::realm::realm_lighting(kind, eye_m, world.seed, &mut scene_lighting); if !kind.has_sky() { scene_lighting.cave_darkness = 1.0; } }
+                                if let Some(kind) = world.world_type.realm() { world::portals::realm::realm_lighting(kind, eye_m, world.seed, world.generator_version, &mut scene_lighting); if !kind.has_sky() { scene_lighting.cave_darkness = 1.0; } }
                                 world::ambience::refresh(world, &player);
                                 location_ambience.apply(world, &mut scene_lighting, player.underwater,
                                     local_clouds.cumulonimbus, day_night.sky_event(), gameplay_dt);
@@ -6717,19 +7975,22 @@ fn main() -> Result<()> {
                                     held_torch,
                                     &nearby_torches,
                                     Some(&cloud_weather.field),
+                                    Some((world, &chunk_cache)),
                                     render_debug_view,
                                     atmosphere_mode,
                                 );
-                                gpu.upload_torch_blockage(&chunk_cache, eye, world_scale);
-                                let render_eye = player.precise_eye(world.voxel_scale) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3();
+                                gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
+                                let render_eye = command_camera.map_or_else(|| (player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());
+                                gpu.set_copper_reflection(world, render_eye, forward, player.up_dir(), world_scale);
                                 gpu.upload_camera(render_eye, world_scale, forward, proj, world.seed, world.generator_version, ((day_night.day_index() as f64 + day_night.time_of_day() as f64) * 480.0 * 120.0) as u64, backdrop_coverage);
-                                gpu.set_portals(&crate::manyfold::maze_portal::shown(world), world.portals.revision,
+                                gpu.set_portals(&crate::manyfold::maze_portal::shown(world, eye_m), world.portals.revision,
                                     world::portals::realm::gates(world, player.pos * world_scale));
                                 cpu_stats.uniform_ms =
                                     uniform_start.elapsed().as_secs_f32() * 1000.0;
+                                uniform_end = Instant::now();
                             } else {
                                 let uniform_start = Instant::now();
                                 gpu.upload_lighting(
@@ -6740,6 +8001,7 @@ fn main() -> Result<()> {
                                     None,
                                     &[],
                                     None,
+                                    None,
                                     render_debug_view,
                                     atmosphere_mode,
                                 );
@@ -6748,9 +8010,11 @@ fn main() -> Result<()> {
                                 gpu.upload_camera(glam::DVec3::ZERO, 1.0, Vec3::NEG_Z, Mat4::IDENTITY, 0, 0, 0, -1.0);
                                 cpu_stats.uniform_ms =
                                     uniform_start.elapsed().as_secs_f32() * 1000.0;
+                                uniform_end = Instant::now();
                             }
 
                             let render_start = Instant::now();
+                            cpu_stats.pre_render_ms = render_start.duration_since(uniform_end).as_secs_f32() * 1000.0;
                             let orbital_pixel_angle = 2.0 * (view_zoom.fov_degrees(egui_ui.fov_degrees).to_radians() * 0.5).tan()
                                 / window.inner_size().height.max(1) as f32;
                             // The day clock moves in whole simulation steps; stations cross
@@ -6759,6 +8023,33 @@ fn main() -> Result<()> {
                             // Automatic quality: step settings down when frames stay slow.
                             if let Some(text) = quality_notice_pending.take() {
                                 egui_ui.quality_notice = Some((text, 14.0));
+                            }
+                            if matches!(mode, AppMode::Playing) && egui_ui.quality_notice.is_none() && !player.seated && player.on_ground && !creative.any_ui_open() {
+                                if let Some(w) = world.as_ref() {
+                                    if world::interaction::seat_surface(w, &player).is_some() {
+                                        egui_ui.quality_notice = Some((format!("[{}] Sit", keybinds::hint(keybinds::Action::Interact)), 0.2));
+                                    }
+                                }
+                            }
+                            // Opt-in view governor: shed streamed view distance first, keep near detail.
+                            let view_chunk_m = world.as_ref().map(|w| world::CHUNK_SIZE as f32 * w.voxel_scale.meters());
+                            match view_chunk_m {
+                                Some(chunk_m) if render::view_governor::enabled() && !spawning && focused && matches!(mode, AppMode::Playing) => {
+                                    let mut view = render_distance_settings();
+                                    let floor = render::view_governor::floor_chunks(chunk_m);
+                                    if let Some(next) = view_governor.update(display_frame_dt * 1000.0, view.view_distance_chunks.max(0) as u32, floor) {
+                                        view.view_distance_chunks = next as i32;
+                                        set_render_distance_settings(view);
+                                    }
+                                }
+                                Some(_) if render::view_governor::enabled() => {}
+                                _ => {
+                                    let mut view = render_distance_settings();
+                                    if let Some(back) = view_governor.reset(view.view_distance_chunks.max(0) as u32) {
+                                        view.view_distance_chunks = back as i32;
+                                        set_render_distance_settings(view);
+                                    }
+                                }
                             }
                             if benchmark_config.enabled || spawning || world.is_none() || !focused {
                                 quality_governor.reset_trend();
@@ -6771,11 +8062,18 @@ fn main() -> Result<()> {
                                 let before = (view, render::horizon_range_m());
                                 // A step that changes nothing (already at that setting) is
                                 // skipped at once, so the player never waits for a no-op.
-                                while !step.apply(&mut view) {
+                                let mut applied = step.apply(&mut view);
+                                while !applied {
                                     match quality_governor.force_next() {
-                                        Some(next) => step = next,
+                                        Some(next) => {
+                                            step = next;
+                                            applied = step.apply(&mut view);
+                                        }
                                         None => break,
                                     }
+                                }
+                                if applied {
+                                    quality_governor.note_applied(step, before.0, before.1);
                                 }
                                 set_render_distance_settings(view);
                                 crate::quality::record_cut(
@@ -6783,6 +8081,17 @@ fn main() -> Result<()> {
                                     (before.1, render::horizon_range_m()),
                                 );
                                 egui_ui.quality_notice = Some((step.notice().to_string(), 8.0));
+                            } else if let Some(undo) = quality_governor.take_restore() {
+                                // Opt-in: frames stayed fast, so undo the newest step.
+                                let mut view = render_distance_settings();
+                                let before = (view, render::horizon_range_m());
+                                undo.undo(&mut view);
+                                set_render_distance_settings(view);
+                                crate::quality::record_cut(
+                                    (before.0, render_distance_settings()),
+                                    (before.1, render::horizon_range_m()),
+                                );
+                                egui_ui.quality_notice = Some((undo.step.restore_notice().to_string(), 8.0));
                             }
                             let mut sky_day = day_night;
                             // Orbits run at a fixed pace of their own whenever the day is not
@@ -6839,11 +8148,18 @@ fn main() -> Result<()> {
                                 sky_day.set_time_of_day(days.fract() as f32);
                             }
                             let mut scene_trace = gameplay_trace::Trace::new();
-                            let scene=world.as_ref().map(|w|mesh::models::build(w,&player,&sky_day,orbital_pixel_angle,&chunk_cache)).unwrap_or_default();
+                            let scene_started = Instant::now();
+                            let scene=world.as_ref().map(|w|mesh::models::build(w,&player,&sky_day,orbital_pixel_angle,&chunk_cache,simulation::fixed::drawn_alpha(simulation_clock.lead_seconds()))).unwrap_or_default();
                             scene_trace.mark("scene-models");
                             #[cfg(feature = "multiplayer")]
                             let scene={let mut scene=scene;if let (Some(session),Some(w))=(multiplayer.as_ref(),world.as_ref()){session.append_players(&mut scene,w.voxel_scale.meters());}scene};
+                            let scene_built = Instant::now();
                             gpu.upload_scene(&scene);
+                            review_hooks.note_scene(
+                                (scene_built - scene_started).as_secs_f32() * 1000.0,
+                                scene_built.elapsed().as_secs_f32() * 1000.0,
+                                scene.len(),
+                            );
                             mesh::models::recycle(scene);
                             scene_trace.mark("scene-upload");
                             let zone = world.as_ref().and_then(|w| {
@@ -6864,7 +8180,7 @@ fn main() -> Result<()> {
                             gpu.set_zone_grade(world::zones::grade(zone.as_ref()));
                             gpu.set_motion_boost(player.movement.boost());
                             gpu.set_camera_up(player.up_dir());
-                            gpu.set_camera_roll(player.movement.camera_roll());
+                            gpu.set_camera_roll(simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).0);
                             if let Some(w) = world.as_mut() {
                                 w.adventure.zone_fx = world::zones::effects(zone.as_ref());
                             }
@@ -6949,8 +8265,7 @@ fn main() -> Result<()> {
                             // without the world's render setup and postprocessing.
                             gameplay_trace::frame_stage("render");
                             let review_playable = !loader_visible && !spawning && matches!(mode, AppMode::Playing);
-                            if review_playable && let Some(path) = workshop_review.as_mut()
-                                .and_then(workshop_review::Review::prepare_playable_capture) {
+                            if review_playable && let Some(path) = review_hooks.prepare_playable_capture() {
                                 gpu.request_acceptance_capture(path);
                             }
                             let render_result = if loader_visible || matches!(mode, AppMode::WorldSelect) {
@@ -7013,10 +8328,13 @@ fn main() -> Result<()> {
                                 let presented_at = Instant::now();
                                 let previous = last_presented_at.replace(presented_at).unwrap_or(frame_start);
                                 cpu_stats.total_ms = presented_at.duration_since(previous).as_secs_f32() * 1000.0;
+                                cpu_stats.outside_redraw_ms = (cpu_stats.total_ms - redraw_ms).max(0.0);
                                 if !matches!(mode, AppMode::WorldSelect) {
                                     fps_counter.tick(cpu_stats.total_ms / 1000.0);
                                 }
                             }
+                            let post_present_started = Instant::now();
+                            if benchmark_config.enabled { present_gap.event_idle_ms += event_clock.take_idle_ms(); }
                             if let Some(state) = benchmark.as_mut()
                                 && let Some(timing) = state.route_timing.as_mut() {
                                     let pose_scale = world.as_ref().map_or(selected_voxel_scale, |w| w.voxel_scale);
@@ -7034,7 +8352,7 @@ fn main() -> Result<()> {
                             gameplay_trace::frame_stage("timing-done");
                             if !gpu.device_usable() {
                                 eprintln!("[renderer-fatal] GPU device lost; stopped before resource recreation/publication");
-                                quality::record_gpu_reset(gpu.adapter_summary(), render::device_loss_report().unwrap_or("device lost while rendering"), benchmark.is_none());
+                                quality::record_gpu_reset(gpu.adapter_summary(), render::device_loss_report().as_deref().unwrap_or("device lost while rendering"), benchmark.is_none());
                                 elwt.exit();return;
                             }
                             if render_result.is_err() && !matches!(render_result, Err(render::SurfaceFrameError::Timeout))
@@ -7043,14 +8361,18 @@ fn main() -> Result<()> {
                                 let _=gpu.device.poll(wgpu::PollType::Poll);
                                 elwt.exit();return;
                             }
-                            if render_result.is_ok() && let Some(probe)=latency_probe.as_mut() {
-                                probe.after_present();
-                                if probe.finished() {render::flush_review_captures();elwt.exit();return;}
+                            if render_result.is_ok() && review_hooks.after_present() {
+                                render::flush_review_captures();
+                                elwt.exit();
+                                return;
                             }
-                            let workshop_finished = workshop_review.as_mut()
-                                .is_some_and(|review| review.after_present(review_playable, render_result.is_ok()));
-                            if workshop_finished || !preparing_horizon && !spawning
-                                && industrial_review.as_ref().is_some_and(industrial_review::Review::done) {
+                            if review_hooks.after_present_reviews(
+                                review_playable,
+                                !preparing_horizon && !spawning,
+                                render_result.is_ok(),
+                                raw_frame_dt,
+                                cpu_stats,
+                            ) {
                                 let _ = gpu.device.poll(wgpu::PollType::Poll);
                                 render::flush_review_captures();
                                 elwt.exit();
@@ -7080,12 +8402,12 @@ fn main() -> Result<()> {
                                         // stalls with unbounded logging. Normal play is unaffected.
                                         if sample.cpu.total_ms > 50.0 && benchmark_hitch_reports < 24 {
                                             benchmark_hitch_reports += 1;
-                                            println!("[frame-hitch] seconds={elapsed:.2} total_ms={:.2} ui={:.2} gameplay={:.2} snapshot={:.2} stream={:.2} cull={:.2} torch={:.2} weather={:.2} uniforms={:.2} render={:.2} acquire={:.2} submit={:.2} shadow_draws={} terrain_draws={} horizon={:.2} resident_upload_wall_ms={:.2} globe={:.2} redraw={redraw_ms:.2} pre_ui={pre_ui_ms:.2}",
+                                            println!("[frame-hitch] seconds={elapsed:.2} total_ms={:.2} ui={:.2} gameplay={:.2} snapshot={:.2} stream={:.2} cull={:.2} torch={:.2} weather={:.2} uniforms={:.2} render={:.2} acquire={:.2} submit={:.2} shadow_draws={} terrain_draws={} horizon={:.2} resident_upload_wall_ms={:.2} globe={:.2} redraw={redraw_ms:.2} pre_ui={pre_ui_ms:.2} shared_hits={}",
                                                 sample.cpu.total_ms, sample.cpu.ui_ms, sample.cpu.gameplay_ms,
                                                 sample.cpu.snapshot_ms, sample.cpu.streaming_ms, sample.cpu.culling_ms,
                                                 sample.cpu.torch_ms, sample.cpu.weather_ms, sample.cpu.uniform_ms,
                                                 sample.cpu.render_ms, sample.render.surface_acquire_ms, sample.render.submit_ms,
-                                                sample.render.shadow_draw_calls, sample.render.terrain_draw_calls, sample.cpu.horizon_ms, sample.cpu.resident_upload_wall_ms, sample.cpu.globe_ms);
+                                                sample.render.shadow_draw_calls, sample.render.terrain_draw_calls, sample.cpu.horizon_ms, sample.cpu.resident_upload_wall_ms, sample.cpu.globe_ms, render::stream_shared_hits());
                                             println!("[render-hitch] seconds={elapsed:.2} upload={:.2} shadow={:.2} terrain={:.2} cloud={:.2} ui={:.2} overlay={:.2} present={:.2}",
                                                 sample.render.stream_upload_ms, sample.render.shadow_encode_ms,
                                                 sample.render.terrain_encode_ms, sample.render.cloud_encode_ms,
@@ -7095,6 +8417,13 @@ fn main() -> Result<()> {
                                         if second>review.last_profile_second {
                                             review.last_profile_second=second;
                                             let missing=chunk_cache.visible.iter().filter(|k|!chunk_cache.gpu_meshes.contains_key(&k.coord)).count();
+                                            static LAST_GPU_MESHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                                            let gpu_now = chunk_cache.gpu_meshes.len();
+                                            let gpu_prev = LAST_GPU_MESHES.swap(gpu_now, std::sync::atomic::Ordering::Relaxed);
+                                            // Report-only live mesh build percentiles (last 256 accepted chunks).
+                                            println!("[stream-profile] net_gpu_chunks_per_s={} frame_ms={:.1} mesh_ms_p50={:.2} mesh_ms_p95={:.2} mesh_ms_max={:.2} meshes_per_s={:.1}",
+                                                gpu_now as i64 - gpu_prev as i64, sample.cpu.total_ms, sample.chunk.mesh_ms_p50,
+                                                sample.chunk.mesh_ms_p95, sample.chunk.mesh_ms_max, sample.chunk.meshes_per_s);
                                             println!("[stream-profile] seconds={elapsed:.2} expanded={} visible={} missing={} pending={} generating={} meshing={} ready={} deferred={} cpu_mib={:.2} gpu_mib={:.2} mesh_mib={:.2} cpu_evictions={} gpu_evictions={} horizon={} physics={} gpu_limit_mib={} gpu_auto={}",
                                                 chunk_cache.fully_expanded,chunk_cache.visible.len(),missing,sample.chunk.pending_schedule,sample.chunk.generating,sample.chunk.meshing,
                                                 sample.chunk.ready_chunks+sample.chunk.ready_meshes,sample.chunk.budget_deferred,sample.chunk.cpu_resident_bytes as f64/1048576.0,sample.chunk.gpu_resident_bytes as f64/1048576.0,
@@ -7117,6 +8446,51 @@ fn main() -> Result<()> {
                                             }
                                         }
                                     }
+                                    // Always-on session log (saves/perf-session.log).
+                                    let census = session_frames.census_due().then(|| perf::session_log::Census {
+                                        visible: chunk_cache.visible.len(),
+                                        missing: chunk_cache.visible.iter().filter(|k| !chunk_cache.gpu_meshes.contains_key(&k.coord)).count(),
+                                    });
+                                    session_frames.settings(gpu.adapter_summary(), [gpu.size().width, gpu.size().height], || {
+                                        let p = &preferences.loaded;
+                                        let live = render_distance_settings();
+                                        format!("view_chunks={} live_view_chunks={} lod_start={} lod_levels={} horizon_m={} render_scale={} auto_quality={} clouds={} cloud_scale={} shadows={} indirect={} fxaa={} vsync={} ground_detail={:?} cpu_mib={} gpu_mib={} mesh_mib={} mesh_workers={mesh_workers}",
+                                            p.view, live.view_distance_chunks, p.lod, p.levels, p.horizon_m, p.render_scale, p.auto_quality,
+                                            p.clouds, p.cloud_scale, render::shadow::enabled(), p.indirect_lighting, p.fxaa, p.vsync,
+                                            p.ground_detail, p.cpu, p.gpu, p.mesh)
+                                    });
+                                    session_frames.frame(&sample, perf::session_log::FrameState {
+                                        in_world: world.is_some(),
+                                        loading: spawning,
+                                        spawn_ready: chunk_cache.spawn_ready,
+                                        horizon_ready: gpu.horizon_ready(),
+                                        paused: false,
+                                    }, census);
+                                    if perf_report_pending && perf_report.is_none() && chunk_cache.spawn_ready {
+                                        perf_report_pending = false;
+                                        let p = &preferences.loaded;
+                                        let live = render_distance_settings();
+                                        let threads = thread::available_parallelism().map_or(0, |n| n.get());
+                                        let ram = perf::session_log::system_memory_mib()
+                                            .map_or_else(|| "ram_total_mib=unknown ram_free_mib=unknown".to_string(),
+                                                |(total, free)| format!("ram_total_mib={total} ram_free_mib={free}"));
+                                        let header = format!(
+                                            "adapter=\"{}\" resolution={}x{} scene_scale_percent={} view_chunks={} live_view_chunks={} lod_start={} lod_levels={} horizon_m={} render_scale={} auto_quality={} clouds={} cloud_scale={} shadows={} indirect={} fxaa={} vsync={} ground_detail={:?} cpu_mib={} gpu_mib={} mesh_mib={} mesh_workers={mesh_workers} logical_threads={threads} {ram}",
+                                            gpu.adapter_summary(), gpu.size().width, gpu.size().height,
+                                            render::scene_scale_percent(), p.view, live.view_distance_chunks,
+                                            p.lod, p.levels, p.horizon_m, p.render_scale, p.auto_quality,
+                                            p.clouds, p.cloud_scale, render::shadow::enabled(), p.indirect_lighting,
+                                            p.fxaa, p.vsync, p.ground_detail, p.cpu, p.gpu, p.mesh,
+                                        );
+                                        perf_report = Some(perf::route::PerfReport::start(header));
+                                    }
+                                    if let Some(report) = perf_report.as_mut()
+                                        && report.push(&sample)
+                                        && let Some(report) = perf_report.take()
+                                    {
+                                        report.finish(crate::world::storage::save_directory().join("perf-report.txt"));
+                                    }
+                                    render::profile_zone::end_frame();
                                     perf_tracker.push(sample);
                                     let now = Instant::now();
                                     if now >= next_perf_snapshot {
@@ -7171,7 +8545,11 @@ fn main() -> Result<()> {
                                                 benchmark_state.measuring = true;
                                                 benchmark_state.phase_started_at = Instant::now();
                                                 benchmark_state.measured_samples.clear();
-                                                println!("[benchmark] warmup complete eye_voxels=({:.1}, {:.1}, {:.1}) yaw={:.2} pitch={:.2}", player.pos.x, player.pos.y, player.pos.z, player.yaw, player.pitch);
+                                                // Drop warm-up stage totals so the summary covers measured frames only.
+                                                let _ = gameplay_trace::take_stages();
+                                                if benchmark_profile_logs {
+                                                    println!("[benchmark] warmup complete eye_voxels=({:.1}, {:.1}, {:.1}) yaw={:.2} pitch={:.2}", player.pos.x, player.pos.y, player.pos.z, player.yaw, player.pitch);
+                                                }
                                                 world::adventure::arm_enemy_review();
                                             }
 
@@ -7190,15 +8568,17 @@ fn main() -> Result<()> {
                                             // `--benchmark-capture-frames`: one PNG every 5 s of measuring,
                                             // into VOXEL_CAPTURE_DIR (default target/benchmark-frames).
                                             if benchmark_state.config.capture_frames && !terrain_review::option("VOXEL_HORIZON_ROUTE") {
-                                                let shot = (benchmark_state.phase_started_at.elapsed().as_secs_f32() / benchmark_state.config.capture_interval) as usize;
+                                                let elapsed = benchmark_state.phase_started_at.elapsed().as_secs_f32();
+                                                let shot = (elapsed / benchmark_state.config.capture_interval) as usize;
                                                 player::viewmodel::clips::REVIEW_FRAME.store(shot as u32, std::sync::atomic::Ordering::Relaxed);
-                                                let root = std::env::var_os("VOXEL_CAPTURE_DIR")
-                                                    .map(std::path::PathBuf::from)
-                                                    .unwrap_or_else(|| "target/benchmark-frames".into());
-                                                let path = root.join(format!("bench-{shot:03}.png"));
-                                                if perf::capture_gate::needed(benchmark_state.last_periodic_capture, shot, || path.exists()) {
+                                                if elapsed < benchmark_state.config.duration_seconds
+                                                    && perf::capture_gate::needed(benchmark_state.last_periodic_capture, shot)
+                                                {
                                                     benchmark_state.last_periodic_capture = Some(shot);
-                                                    gpu.request_capture(path);
+                                                    let root = std::env::var_os("VOXEL_CAPTURE_DIR")
+                                                        .map(std::path::PathBuf::from)
+                                                        .unwrap_or_else(|| "target/benchmark-frames".into());
+                                                    gpu.request_capture(root.join(format!("bench-{shot:03}.png")));
                                                 }
                                             }
                                             if (if terrain_review::option("VOXEL_HORIZON_ROUTE") { benchmark_state.horizon_route_started_at.map_or(0.0,|t|t.elapsed().as_secs_f32()) } else { benchmark_state.phase_started_at.elapsed().as_secs_f32() })
@@ -7239,6 +8619,9 @@ fn main() -> Result<()> {
                                 Err(render::SurfaceFrameError::Other) => {
                                     egui_ui.end_frame_no_paint(window.as_ref());
                                 }
+                            }
+                            if benchmark_config.enabled {
+                                present_gap.post_present_ms += post_present_started.elapsed().as_secs_f32() * 1000.0;
                             }
                         }
 
@@ -7282,13 +8665,18 @@ fn main() -> Result<()> {
                         ui.library_status=library.status.clone();
                         if preferences_render_applied && local_saves && ca_window.is_none()
                             && let StartupState::Ready {gpu,..}=&startup {
-                            preferences.tick(preferences::Preferences::capture(ui,gpu.vsync(),gpu.fxaa_enabled,atmosphere_mode,selected_world,selected_voxel_scale,
-                                    windowed_size.0,windowed_size.1,window.as_ref().is_some_and(|w|w.fullscreen().is_some())),exit_pending);
+                            let mut captured = preferences::Preferences::capture(ui,gpu.vsync(),gpu.fxaa_enabled,atmosphere_mode,selected_world,selected_voxel_scale,
+                                    windowed_size.0,windowed_size.1,window.as_ref().is_some_and(|w|w.fullscreen().is_some()));
+                            // Photo mode hides the interface for the shot only; quitting inside it must not save a hidden HUD.
+                            if photo_freeze { captured.hud = true; }
+                            preferences.tick(captured,exit_pending);
                             }
                         ui.preferences_status=preferences.status.clone();
                     }
                 }
-                if !benchmark_config.enabled {
+                let crossing_portal = hell_gate.busy() || hall_gate.busy();
+                if !benchmark_config.enabled || (dev_panel.is_some()
+                    && (crossing_portal || dev_panel::engine::forge_review_active())) {
                     if exit_pending {
                         mode = AppMode::Paused;
                         input = Input::default();
@@ -7305,7 +8693,7 @@ fn main() -> Result<()> {
                             let center = chunk_coord_from_world_block(player.pos.floor().as_ivec3());
                             let radius = altitude::resident_radius_chunks(
                                 altitude::residency_altitude_m(w, &player, player.precise_pos.y * w.voxel_scale.meters() as f64),
-                                render_distance_settings().view_distance_chunks);
+                                altitude::realm_view_chunks(&w.sample_config(), render_distance_settings().view_distance_chunks));
                             w.stream_regions(center, radius);
                         }
                     // Review worlds are disposable and must not replace the
@@ -7315,10 +8703,15 @@ fn main() -> Result<()> {
                         if let Some(region) = fluid_sim.cpu_region.as_mut() { region.tool_slot = creative.selected_slot; }
                         session.tick(w, &player, &day_night, fluid_sim, &input);
                     }
-                    if !benchmark_config.enabled && local_saves && ca_window.is_none() && !hell_gate.saving_destination() && !hall_gate.saving_destination() {
+                    // Touching down on the moon, or climbing out of its realm, crosses without a gate.
+                    if local_saves && ca_window.is_none() && !hell_gate.busy() && !hall_gate.busy()
+                        && world.as_ref().is_some_and(|w| world::moon_gate::due(w, &player)) {
+                        hall_gate.request(&mut saves);
+                    }
+                    if local_saves && ca_window.is_none() && !hell_gate.saving_destination() && !hall_gate.saving_destination() {
                         saves.tick(world.as_mut(), &player, &day_night);
                     }
-                    if (hell_gate.busy() || hall_gate.busy()) && let Some(source) = world.as_mut() {
+                    if crossing_portal && let Some(source) = world.as_mut() {
                         let prepare = |_destination: &mut World, _host: &Player, _arrival: Vec3| -> anyhow::Result<()> {
                             #[cfg(feature = "multiplayer")]
                             if let Some(session) = multiplayer.as_ref() {
@@ -7377,6 +8770,7 @@ fn main() -> Result<()> {
                             Ok(None) => { saves.status = Some("Crossing…".into()); }
                             Err(error) => {
                                 let message = format!("Cannot cross: {error:#}");
+                                if dev_panel.is_some() { eprintln!("[portal] {message}"); }
                                 #[cfg(feature = "multiplayer")]
                                 { realm_plan = None; }
                                 source.expedition.say(&message);

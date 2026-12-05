@@ -1,0 +1,22 @@
+// Disk bytes per edited chunk and round-trip content hash equality.
+// Edits land in several chunks, then `MeasureSave` writes them to a scratch
+// region store under target/, reads them back with the production reader and
+// compares. Without --ca-cpu-region `EditAt`/`Water64` are refused, so the
+// writes use `Place` (the same world edit path). The byte ceiling is a loose
+// placeholder: pin it to the first measured run.
+Scenario(
+    name: "save_round_trip_hills74",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 1),
+        Place(offset: (0, 4, 0), block: "Stone"), Place(offset: (33, 24, 0), block: "Stone"),
+        Place(offset: (-9, 4, 0), block: "Stone"), Place(offset: (0, 24, 33), block: "Stone"),
+        Place(offset: (0, 4, -9), block: "Stone"), Place(offset: (-9, 4, -9), block: "Stone"),
+        Advance(ticks: 1),
+        MeasureSave(radius: 4),
+        Expect(Save(min_chunks: 4, max_bytes_per_chunk: 1048576, hash_equal: true)),
+    ],
+)

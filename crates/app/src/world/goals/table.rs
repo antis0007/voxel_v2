@@ -63,6 +63,10 @@ pub enum Event {
     DrillDelivered,
     FieldSmelted,
     FurnaceIngot,
+    /// A lift gate's sentries issued the player a Citizen ID.
+    CitizenRegistered,
+    /// A waterwheel generator spent intake water this step.
+    WaterwheelTurning,
 }
 
 impl Event {
@@ -107,6 +111,18 @@ pub struct Goal {
     pub optional: bool,
     #[serde(default)]
     pub recipe: Option<Item>,
+    /// Ids of goals that must be done before this one can complete.
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// Parallel objectives: when non-empty, all must hold along with `condition`.
+    #[serde(default)]
+    pub all: Vec<Condition>,
+    /// Items granted once when the goal completes (not when credited silently at world start).
+    #[serde(default)]
+    pub reward: Vec<(Item, u32)>,
+    /// Who offers the goal (display text); absent for the general track.
+    #[serde(default)]
+    pub giver: Option<String>,
 }
 
 impl Goal {

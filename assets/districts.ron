@@ -1,0 +1,3 @@
+[
+    (id: 1, center: (0, 0, 0), residents: 2000, jobs_per_100: 40, ration_per_resident_per_day: 1, stock_cap: 20000),
+]

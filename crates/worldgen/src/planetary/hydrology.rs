@@ -107,9 +107,10 @@ fn route_into(mesh: &Mesh, height: &[f64], runoff: &[f64], sea: f64, ocean: &[Ke
     }
     // A completely dry recipe still has a well-defined terminal depression.
     if ocean.is_empty() && !height.is_empty() {
-        let i = (0..height.len()).min_by(|&a, &b| height[a].total_cmp(&height[b]).then(a.cmp(&b))).unwrap();
-        seen[i] = true;
-        heap.push(Reverse(Key(height[i], i)));
+        if let Some(i) = (0..height.len()).min_by(|&a, &b| height[a].total_cmp(&height[b]).then(a.cmp(&b))) {
+            seen[i] = true;
+            heap.push(Reverse(Key(height[i], i)));
+        }
     }
     while let Some(Reverse(Key(level, i))) = heap.pop() {
         order.push(i);

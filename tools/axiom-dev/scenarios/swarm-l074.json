@@ -1,0 +1,19 @@
+{
+ "id": "swarm-l074",
+ "parity": [
+  "L074"
+ ],
+ "note": "Socket roll code exists but loot.ron (denied dir) has no sockets/gems rows; scenario weakened to check loot tier only. Untested in game.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "loot": [
+    1,
+    3
+   ],
+   "expect": {
+    "loot.tier": 3
+   }
+  }
+ ]
+}

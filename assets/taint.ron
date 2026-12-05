@@ -1,0 +1,24 @@
+// Spreading taint (world/taint.rs), ticked only while the magic system is on.
+//
+// Mana the player spends becomes flux. Each `flux_per_patch` of flux turns one surface `targets`
+// block within `radius` cells of the player into tainted soil. Every `interval` fixed steps each
+// tracked tainted cell spreads into a neighbouring surface `targets` block with chance
+// `spread_chance`. A `cleaner` block touching tainted soil is used up and the soil becomes
+// `repaired_into`. Up to `max_cells` tainted cells are tracked; `sample_columns` columns near the
+// player are searched each interval so taint keeps spreading after a reload.
+(
+    flux_per_patch: 40.0,
+    max_flux: 400.0,
+    radius: 12,
+    interval: 120,
+    spread_chance: 0.25,
+    max_cells: 256,
+    sample_columns: 6,
+    targets: [Grass, Dirt, SnowGrass],
+    cleaner: Ash,
+    repaired_into: Dirt,
+    blights: [Bush, Sapling, WheatCrop],
+    extra_cleaners: [Limestone],
+    flux_decay: 2.0,
+    flux_spread_bonus: 0.15,
+)

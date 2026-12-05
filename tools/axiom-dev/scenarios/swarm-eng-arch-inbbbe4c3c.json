@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-inbbbe4c3c",
+ "parity": [
+  "ENG-ARCH-INBBBE4C3C"
+ ],
+ "note": "Planet terrain probe with knickpoints_ab on one seed: checks the A/B applies and that contact bench samples are counted with knickpoints on.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "x": 0,
+   "z": 0,
+   "radius_m": 512,
+   "step_m": 8,
+   "knickpoints_ab": true,
+   "expect": {
+    "knickpoints_ab.applies": true,
+    "knickpoints_ab.on.contact_bench_samples": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

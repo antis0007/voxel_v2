@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in08f6caa7",
+ "parity": [
+  "ENG-ARCH-IN08F6CAA7"
+ ],
+ "note": "sim_thread_probe now reports the last divergence check (diverge_trace_compared, first_diverging_tick, diverging_section). Owner must measure first_diverging_tick=none on frame_steps_four_diverge.ron; ",
+ "steps": [
+  {
+   "op": "sim_thread_probe",
+   "expect": {
+    "diverge_trace_compared": false,
+    "diverging_section": "none"
+   }
+  }
+ ]
+}

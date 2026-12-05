@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-incf815e53",
+ "parity": [
+  "ENG-ARCH-INCF815E53"
+ ],
+ "note": "rapid_fire_clip_probe finds the rapid_fire recoil clip in viewmodel_clips.ron and reports it as looped with a positive duration and keys.",
+ "steps": [
+  {
+   "op": "rapid_fire_clip_probe",
+   "expect": {
+    "found": true,
+    "looped": true,
+    "duration": {
+     "gt": 0
+    },
+    "keys": {
+     "ge": 2
+    }
+   }
+  }
+ ]
+}

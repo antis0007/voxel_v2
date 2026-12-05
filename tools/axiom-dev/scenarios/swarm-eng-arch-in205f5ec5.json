@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in205f5ec5",
+ "parity": [
+  "ENG-ARCH-IN205F5EC5"
+ ],
+ "note": "World rule thermal_cold_air_shedding (bit 68, default off) drives existing cold-air shed pass via publish; probes restore exact mode. Owner: off/on 25C melt ticks, determinism, well 0 faces; NOT measu",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_cold_air_shed.world_rule": false,
+    "ice_melt_cold_air_shed.deterministic": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-meta-15",
+ "parity": [
+  "ENG-META-15"
+ ],
+ "note": "identity_probe: cert issued by authority verifies for the right key at tick 15, and is rejected when expired or presented with the wrong key.",
+ "steps": [
+  {
+   "op": "identity_probe",
+   "expect": {
+    "cert_ok": true,
+    "cert_expired_ok": false,
+    "cert_wrong_key_ok": false,
+    "account_id": "0505050505050505050505050505050505050505050505050505050505050505",
+    "verify_ok": true
+   }
+  }
+ ]
+}

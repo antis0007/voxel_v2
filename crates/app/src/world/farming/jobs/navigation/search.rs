@@ -201,7 +201,9 @@ impl Search {
         self.versions
             .entry(target.to_array())
             .or_insert_with(|| w.regions.source_version(target));
-        for &cell in query.cells.keys() {
+        let mut cells: Vec<IVec3> = query.cells.keys().copied().collect();
+        cells.sort_unstable_by_key(|c| c.to_array());
+        for cell in cells {
             let height = (1.8 / v).ceil() as i32;
             for at in (-1..=height)
                 .step_by(crate::world::CHUNK_SIZE as usize)

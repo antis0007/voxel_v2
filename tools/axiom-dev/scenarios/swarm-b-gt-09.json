@@ -1,0 +1,27 @@
+{
+ "id": "swarm-b-gt-09",
+ "parity": [
+  "B-GT-09"
+ ],
+ "note": "With the gate dormant, an Assembler must not report 'Needs clean air' (regression check of the dormant predicate).",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Assembler",
+   "set": {
+    "energy": 5000
+   },
+   "ticks": 60,
+   "expect": {
+    "end.status": {
+     "ne": "Needs clean air"
+    }
+   }
+  }
+ ]
+}

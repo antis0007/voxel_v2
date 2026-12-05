@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-p05",
+ "parity": [
+  "ENG-ARCH-P05"
+ ],
+ "note": "Headless shadow_stats replies with an empty ring (frames 0, no draws); underground skip itself is render-only and not observable headless.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "expect": {
+    "frames": 0,
+    "whole_draws": 0,
+    "staged_draws": 0,
+    "patched_draws": 0
+   }
+  }
+ ]
+}

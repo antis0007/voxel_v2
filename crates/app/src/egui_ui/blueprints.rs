@@ -38,7 +38,37 @@ fn header(ui: &mut egui::Ui, tool: &mut BlueprintTool, history: (usize, usize), 
     ui.horizontal(|ui| {
         ui.checkbox(&mut tool.paste_air, "Paste Air");
         ui.label(RichText::new(format!("Undo: {} · Redo: {}", history.0, history.1)).color(style::MUTED));
-        if ui.button("Done").clicked() {
+        if ui.add_enabled(tool.selection().is_some(), egui::Button::new("Clear Selection")).clicked() {
+            tool.clear_selection();
+        }
+        if ui.add_enabled(history.0 > 0, egui::Button::new("Undo")).clicked() { tool.history_request = Some(true); }
+        if ui.add_enabled(history.1 > 0, egui::Button::new("Redo")).clicked() { tool.history_request = Some(false); }
+        if ui.button("Set Corner").on_hover_text("Marks a selection corner at the aimed cell.").clicked() {
+            tool.press(crate::keybinds::Action::BlueprintCorner);
+        }
+        let has_sel = tool.selection().is_some();
+        if ui.add_enabled(has_sel, egui::Button::new("Copy")).on_hover_text("Copies the selected region.").clicked() {
+            tool.press(crate::keybinds::Action::BlueprintCopy);
+        }
+        if ui.add_enabled(has_sel, egui::Button::new("Cut")).on_hover_text("Cuts the selected region.").clicked() {
+            tool.press(crate::keybinds::Action::BlueprintCut);
+        }
+        let has_clip = tool.clipboard().is_some();
+        if ui.add_enabled(has_clip, egui::Button::new("Paste")).on_hover_text("Pastes at the aimed cell.").clicked() {
+            tool.press(crate::keybinds::Action::BlueprintPaste);
+        }
+        if ui.add_enabled(has_clip, egui::Button::new("Rotate")).on_hover_text("Preview a paste first.").clicked() {
+            tool.press(crate::keybinds::Action::BlueprintRotate);
+        }
+        if ui.add_enabled(has_clip, egui::Button::new("Rotate Left")).on_hover_text("Preview a paste first.").clicked() {
+            for _ in 0..3 {
+                tool.press(crate::keybinds::Action::BlueprintRotate);
+            }
+        }
+        if ui.add_enabled(has_clip, egui::Button::new("Mirror")).on_hover_text("Preview a paste first.").clicked() {
+            tool.press(crate::keybinds::Action::BlueprintMirror);
+        }
+        if ui.button(crate::text::tr("ui.common.done", "Done")).clicked() {
             *open = false;
         }
     });
@@ -112,7 +142,7 @@ fn rows(ui: &mut egui::Ui, shelf: &mut Shelf) -> Option<RowAction> {
                     if ui.small_button("Done").clicked() {
                         action = Some(RowAction::FinishRename(from.clone(), to.clone()));
                     }
-                    if ui.small_button("Back").clicked() {
+                    if ui.small_button(crate::text::tr("ui.common.back", "Back")).clicked() {
                         action = Some(RowAction::CancelRename);
                     }
                     return;
@@ -120,7 +150,7 @@ fn rows(ui: &mut egui::Ui, shelf: &mut Shelf) -> Option<RowAction> {
                 ui.label(RichText::new(&entry.name).color(style::PAPER));
                 let size = entry.size.map_or_else(|| "Unreadable".to_owned(), dims);
                 ui.label(RichText::new(size).color(style::MUTED).monospace());
-                if ui.small_button("Load").clicked() {
+                if ui.small_button(crate::text::tr("ui.common.load", "Load")).clicked() {
                     action = Some(RowAction::Load(entry.name.clone()));
                 }
                 if ui.small_button("Rename").clicked() {
@@ -160,10 +190,14 @@ pub fn draw(ctx: &egui::Context, open: &mut bool, tool: &mut BlueprintTool, hist
             match action {
                 Some(RowAction::Load(name)) => match library::load(&dir, &name) {
                     Ok(decoded) => {
+                        let id = library::listing(&dir)
+                            .ok()
+                            .and_then(|rows| rows.into_iter().find(|r| r.name == name))
+                            .map_or_else(String::new, |r| format!(" · Id {:08x}", r.hash as u32));
                         shelf.status = Some(if decoded.unknown > 0 {
-                            format!("Loaded: {name} · Unknown Cells: {}", decoded.unknown)
+                            format!("Loaded: {name}{id} · Unknown Cells: {}", decoded.unknown)
                         } else {
-                            format!("Loaded: {name}")
+                            format!("Loaded: {name}{id}")
                         });
                         tool.set_clipboard(decoded.blueprint);
                     }

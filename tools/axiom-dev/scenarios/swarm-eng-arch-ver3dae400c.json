@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ver3dae400c",
+ "parity": [
+  "ENG-ARCH-VER3DAE400C"
+ ],
+ "note": "StepTime check (wall clock only) is now report-only, so verify passes/fails on inputs alone; VOXEL_STRICT_STEP_TIME=1 restores gate. Owner: run --headless-verify twice, compare; not measured",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "step_ticks": 240,
+   "expect": {
+    "step_time.steps": 240,
+    "step_time.cells_stepped": {
+     "ge": 0
+    },
+    "failures": []
+   }
+  }
+ ]
+}

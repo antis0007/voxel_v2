@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in5c747a26",
+ "parity": [
+  "ENG-ARCH-IN5C747A26"
+ ],
+ "note": "Switching tiered far soil cadence off now moves deferred far events forward each second and catches them up, so the off-side A/B is clean; drains reported. Owner: measure env us drop; NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "tiered_far_env": true,
+   "expect": {
+    "tiered_far_env": true,
+    "tiered_far_env_drains": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "granular_quota",
+   "tiered_far_env": false,
+   "expect": {
+    "tiered_far_env": false,
+    "tiered_far_env_drains": {
+     "ge": 0
+    },
+    "tiered_far_env_schedule_ab.repeat_same": true
+   }
+  }
+ ]
+}

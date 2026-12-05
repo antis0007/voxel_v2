@@ -1,0 +1,2 @@
+// Finite orbital deposit per quarry; cells are drawn from the deposit, never created (C-S5).
+(deposit_cells: 512)

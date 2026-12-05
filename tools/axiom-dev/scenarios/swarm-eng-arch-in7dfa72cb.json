@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in7dfa72cb",
+ "parity": [
+  "ENG-ARCH-IN7DFA72CB"
+ ],
+ "note": "Startup op adds parallel_prewarm_active; renderer init warns when --parallel-prewarm lacks --prewarm-pipelines. Default off. Owner A/B of tier0 wall_ms/renderer_init_ms/prewarm_hits NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "parallel_prewarm": false,
+    "parallel_prewarm_active": false
+   }
+  }
+ ]
+}

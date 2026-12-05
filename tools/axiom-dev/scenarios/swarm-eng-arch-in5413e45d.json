@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in5413e45d",
+ "parity": [
+  "ENG-ARCH-IN5413E45D"
+ ],
+ "note": "planet_terrain_probe with seed (forces Planet cfg) and strike_incision_ab; checks reply has strike_incision_ab.applies field.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "x": 0,
+   "z": 0,
+   "radius_m": 512,
+   "step_m": 32,
+   "strike_incision_ab": true,
+   "expect": {
+    "strike_incision_ab.applies": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

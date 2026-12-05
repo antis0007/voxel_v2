@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs5119d09c",
+ "parity": [
+  "ENG-ARCH-OBS5119D09C"
+ ],
+ "note": "Read-only op boiler_probe{pos?} -> found,pos,enabled,status,mode,flow,burn,water,separator_water_mg,active,exhaust. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "boiler_probe",
+   "expect": {
+    "found": false
+   }
+  }
+ ]
+}

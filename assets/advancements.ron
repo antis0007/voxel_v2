@@ -13,6 +13,7 @@
         name: "1,000 Blocks Mined",
         parent: Some("mine_block"),
         trigger: Stat(Mined, 1000),
+        reward_xp: 20,
     ),
     (
         id: "place_block",

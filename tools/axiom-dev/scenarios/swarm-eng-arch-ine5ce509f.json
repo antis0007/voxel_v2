@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-ine5ce509f",
+ "parity": [
+  "ENG-ARCH-INE5CE509F"
+ ],
+ "note": "ground_mesh_probe over 32 boulders: faces>0, zero inward-wound triangles after the fix.",
+ "steps": [
+  {
+   "op": "ground_mesh_probe",
+   "shapes": 32,
+   "expect": {
+    "faces": {
+     "gt": 0
+    },
+    "inward": 0,
+    "outward": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

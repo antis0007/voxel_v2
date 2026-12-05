@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-net-04",
+ "parity": [
+  "ENG-NET-04"
+ ],
+ "note": "realm_probe reads the join-baseline pin from World::chunk_pin; checks water_levels_empty true and pinned_chunks equals 0 in headless (no chunks resident).",
+ "steps": [
+  {
+   "op": "realm_probe",
+   "expect": {
+    "water_levels_empty": true,
+    "pinned_chunks": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

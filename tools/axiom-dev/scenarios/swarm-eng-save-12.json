@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-save-12",
+ "parity": [
+  "ENG-SAVE-12"
+ ],
+ "note": "storage_state reports digest_trailer_len 36 (32 digest + SD32 magic) and strong_digest_enabled false by default (env unset).",
+ "steps": [
+  {
+   "op": "storage_state",
+   "expect": {
+    "digest_trailer_len": 36,
+    "strong_digest_enabled": false
+   }
+  }
+ ]
+}

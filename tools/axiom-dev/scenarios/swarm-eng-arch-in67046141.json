@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in67046141",
+ "parity": [
+  "ENG-ARCH-IN67046141"
+ ],
+ "note": "Toggles /gamerule wand_lineage_line on/off and checks command replies echo each state (hover card line not reachable by an op).",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule wand_lineage_line true",
+   "expect": {
+    "replies.0": "wand_lineage_line: true"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule wand_lineage_line",
+   "expect": {
+    "replies.0": "wand_lineage_line: true"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/gamerule wand_lineage_line false",
+   "expect": {
+    "replies.0": "wand_lineage_line: false"
+   }
+  }
+ ]
+}

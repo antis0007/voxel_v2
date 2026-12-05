@@ -1,0 +1,39 @@
+{
+ "id": "swarm-eng-rpg-01",
+ "parity": [
+  "ENG-RPG-01"
+ ],
+ "note": "bestiary op: legacy kinds 2,3,9 resolve from legacy_kinds.ron with row legacy, names and health",
+ "steps": [
+  {
+   "op": "bestiary",
+   "kind": 2,
+   "expect": {
+    "row": "legacy",
+    "name": "Arcane Wisp",
+    "health": 35,
+    "flying": true
+   }
+  },
+  {
+   "op": "bestiary",
+   "kind": 3,
+   "expect": {
+    "row": "legacy",
+    "name": "Burrow Beetle",
+    "health": 54,
+    "flying": false
+   }
+  },
+  {
+   "op": "bestiary",
+   "kind": 9,
+   "expect": {
+    "row": "legacy",
+    "name": "Gravelback Colossus",
+    "health": 210,
+    "tall": true
+   }
+  }
+ ]
+}

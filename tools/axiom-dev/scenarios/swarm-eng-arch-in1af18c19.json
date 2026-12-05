@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-in1af18c19",
+ "parity": [
+  "ENG-ARCH-IN1AF18C19"
+ ],
+ "note": "Scratch Planet probe (seed, generator 736) with rollover_faults_ab; checks the A/B reply exists, applies, and the off and on grids are reported.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "x": 0,
+   "z": 0,
+   "seed": 1,
+   "generator": 736,
+   "radius_m": 64,
+   "step_m": 4,
+   "rollover_faults_ab": true,
+   "expect": {
+    "scratch": true,
+    "generator": 736,
+    "rollover_faults_ab.applies": true
+   }
+  }
+ ]
+}

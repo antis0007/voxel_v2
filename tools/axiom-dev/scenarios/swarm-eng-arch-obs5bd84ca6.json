@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs5bd84ca6",
+ "parity": [
+  "ENG-ARCH-OBS5BD84CA6"
+ ],
+ "note": "viewmodel_probe {heat?} -> {heat,kick_m,rapid_fire_heat}; kick_m now rounded to 6 decimals so heat=1 gives exactly 0.004. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "viewmodel_probe",
+   "heat": 1,
+   "expect": {
+    "kick_m": 0.004,
+    "heat": 1
+   }
+  }
+ ]
+}

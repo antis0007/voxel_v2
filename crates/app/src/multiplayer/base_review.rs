@@ -40,8 +40,10 @@ pub(super) fn setup(w: &mut World, player: &mut Player) {
         w.set_many(&edits);
         for (x, kind) in [(0, Kind::Generator), (1, Kind::Cable), (2, Kind::Furnace),
             (3, Kind::Pipe), (4, Kind::Pipe), (5, Kind::Storage)] {
-            let n = factory::fixture_place(w, p + IVec3::new(x, 0, 4) * size, kind)
-                .expect("review machine");
+            let Some(n) = factory::fixture_place(w, p + IVec3::new(x, 0, 4) * size, kind) else {
+                eprintln!("[base-review] machine place failed kind={kind:?}");
+                continue;
+            };
             if kind == Kind::Generator { n.input[3] = 1024; }
             if kind == Kind::Furnace {
                 n.mode = 1; // Raw ore, rather than the default concentrate mode.

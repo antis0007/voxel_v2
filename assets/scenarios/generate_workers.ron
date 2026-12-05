@@ -1,0 +1,27 @@
+// Generation worker sweep: the 13x13x13 chunk cube (2197 chunks) at 1, 2
+// and 4 worker threads. Each worker step fails when its digest differs from
+// the previous worker step, so all three must equal the one-worker value.
+// The summary's generate entry reports wall-clock chunks_per_s and
+// scaling_milli (rate x 1000 / (workers x the one-worker rate)) for the last
+// step, plus a `sweep` list with workers/chunks_per_s/scaling_milli for every
+// worker step, and `cores` (logical cores of the measuring machine); each step also prints its digest to stderr. Pin the digest with
+// `expect_digest: Some(0x<digest>)` once the owner has recorded it (not yet
+// measured). The first step runs the original serial loop (workers 0); the
+// one-worker step fails if its digest differs, proving threads match it.
+Scenario(
+    name: "generate_workers",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 1),
+        MeasureGenerate(radius_chunks: 6, passes: 1),
+        MeasureGenerate(radius_chunks: 6, passes: 1, workers: 1),
+        MeasureGenerate(radius_chunks: 6, passes: 1, workers: 2),
+        MeasureGenerate(radius_chunks: 6, passes: 1, workers: 4),
+        // min_scaling_milli: Some(1) only proves the one-worker base rate reached the
+        // 4-worker step; raise it to the owner's measured floor on a 4-core machine.
+        Expect(Generate(min_chunks: 1, min_scaling_milli: Some(1))),
+    ],
+)

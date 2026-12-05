@@ -30,10 +30,14 @@ struct View {
     offset_s: f64,
     /// Freeze a preview at an absolute instant while the live world keeps moving.
     preview_tick: Option<u64>,
+    /// Show the escape-speed row on the body card.
+    show_escape: bool,
     fitted: bool,
     pan: egui::Vec2,
     search: String,
     plan: Option<(BodyId, BodyId, u64, Option<Transfer>)>,
+    /// Show the predicted 10 m drop time on the body card.
+    show_drop: bool,
 }
 
 static VIEW: Mutex<Option<View>> = Mutex::new(None);
@@ -47,8 +51,14 @@ pub fn review_frame(ctx: &egui::Context, creative: &mut CreativeState, world: &c
     let Some(start) = super::nav_console::REVIEW_STARTED.get() else { return };
     let stage = (start.elapsed().as_secs() / 12).min(5);
     if LAST.swap(stage, Ordering::Relaxed) == stage { return; }
-    let system = space_nav::system().unwrap();
-    let fix = space_nav::fix(world, player).unwrap();
+    let Some(system) = space_nav::system() else {
+        eprintln!("[navigation-review] stage=skip reason=no-system");
+        return;
+    };
+    let Some(fix) = space_nav::fix(world, player) else {
+        eprintln!("[navigation-review] stage=skip reason=no-fix");
+        return;
+    };
     match stage {
         0 => {
             creative.close_panels();
@@ -63,15 +73,33 @@ pub fn review_frame(ctx: &egui::Context, creative: &mut CreativeState, world: &c
         2 | 3 => {
             let mut guard = VIEW.lock().unwrap_or_else(|e| e.into_inner());
             let view = guard.get_or_insert_with(|| View::new(&fix));
-            let giant = system.id("giant").unwrap();
+            let Some(giant) = system.id("giant") else {
+                eprintln!("[navigation-review] stage=skip reason=no-giant");
+                return;
+            };
+            let Some(parent) = system.parent(giant) else {
+                eprintln!("[navigation-review] stage=skip reason=no-giant-parent");
+                return;
+            };
             view.selected = giant;
-            view.focus_on(system.parent(giant).unwrap());
+            view.focus_on(parent);
             space_nav::set_target(Some(giant));
-            let plan = view.plan(system, fix.reference, fix.tick).expect("giant transfer");
+            let Some(plan) = view.plan(system, fix.reference, fix.tick) else {
+                eprintln!("[navigation-review] stage=skip reason=no-giant-transfer");
+                return;
+            };
             if stage == 3 {
-                view.offset_s = plan.window_s.expect("giant window");
-                view.preview_tick = Some(fix.tick.saturating_add((view.offset_s * TICKS_PER_SECOND).round() as u64));
-                let preview = view.plan(system, fix.reference, view.preview_tick.unwrap()).unwrap();
+                let Some(window) = plan.window_s else {
+                    eprintln!("[navigation-review] stage=skip reason=no-giant-window");
+                    return;
+                };
+                view.offset_s = window;
+                let preview_tick = fix.tick.saturating_add((view.offset_s * TICKS_PER_SECOND).round() as u64);
+                view.preview_tick = Some(preview_tick);
+                let Some(preview) = view.plan(system, fix.reference, preview_tick) else {
+                    eprintln!("[navigation-review] stage=skip reason=no-preview-plan");
+                    return;
+                };
                 assert_eq!(preview.window_s, Some(0.0), "preview must hold the selected departure window");
             }
             eprintln!("[navigation-review] stage={} target=giant coast_s={} preview_s={}",
@@ -93,7 +121,7 @@ pub fn review_frame(ctx: &egui::Context, creative: &mut CreativeState, world: &c
 
 impl View {
     fn new(fix: &Fix) -> Self {
-        Self { focus: fix.reference, selected: fix.reference, zoom: 1.0e-6, yaw: 0.0, pitch: 0.7, offset_s: 0.0, preview_tick: None, fitted: false, pan: egui::Vec2::ZERO, search: String::new(), plan: None }
+        Self { focus: fix.reference, selected: fix.reference, zoom: 1.0e-6, yaw: 0.0, pitch: 0.7, offset_s: 0.0, preview_tick: None, show_escape: false, fitted: false, pan: egui::Vec2::ZERO, search: String::new(), plan: None, show_drop: false }
     }
 
     fn focus_on(&mut self, body: BodyId) {

@@ -1,0 +1,59 @@
+{
+ "id": "swarm-eng-arch-inf8764186",
+ "parity": [
+  "ENG-ARCH-INF8764186"
+ ],
+ "note": "capture_switch_ab: cancel phase drops queued A/B capture and restores switch; phase a clears stale b.png. Owner: windowed a/b_same(0 px)/b diff NOT measured",
+ "steps": [
+  {
+   "op": "capture_switch_ab",
+   "switch": "VOXEL_NEAR_CAP_OFF",
+   "phase": "a",
+   "settle_frames": 5,
+   "expect": {
+    "status": "queued",
+    "switch_on": false
+   }
+  },
+  {
+   "op": "capture_switch_ab",
+   "switch": "VOXEL_NEAR_CAP_OFF",
+   "phase": "status",
+   "expect": {
+    "queued": true,
+    "run_open": true,
+    "override": "off",
+    "b_written": false
+   }
+  },
+  {
+   "op": "capture_switch_ab",
+   "switch": "VOXEL_NEAR_CAP_OFF",
+   "phase": "cancel",
+   "expect": {
+    "dropped_capture": true,
+    "restored": true,
+    "restored_to": "none"
+   }
+  },
+  {
+   "op": "capture_switch_ab",
+   "switch": "VOXEL_NEAR_CAP_OFF",
+   "phase": "status",
+   "expect": {
+    "queued": false,
+    "run_open": false,
+    "override": "none"
+   }
+  },
+  {
+   "op": "capture_switch_ab",
+   "switch": "VOXEL_NEAR_CAP_OFF",
+   "phase": "cancel",
+   "expect": {
+    "dropped_capture": false,
+    "restored": false
+   }
+  }
+ ]
+}

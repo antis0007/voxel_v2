@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-ver5acff43e",
+ "parity": [
+  "ENG-ARCH-VER5ACFF43E"
+ ],
+ "note": "Switches the counted-debt rule on through cellular_debt and checks the reply reports it, then switches it off. It does not run the scenario file or the repo-root fallback.",
+ "steps": [
+  {
+   "op": "cellular_debt",
+   "counted_debt": true,
+   "expect": {
+    "counted_debt": true
+   }
+  },
+  {
+   "op": "cellular_debt",
+   "counted_debt": false,
+   "expect": {
+    "counted_debt": false
+   }
+  }
+ ]
+}

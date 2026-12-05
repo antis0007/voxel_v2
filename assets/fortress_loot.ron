@@ -1,0 +1,6 @@
+// Fortress blaze drop and End portal eye chain. Chances are per mille.
+(
+    blaze_rod_chance_permille: 500,
+    looting_bonus_permille: 100,
+    eyes_to_open_portal: 12,
+)

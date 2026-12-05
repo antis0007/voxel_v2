@@ -1,4 +1,5 @@
-//! The lobby discovers direct addresses. Native UDP carries the session.
+//! Native builds: the lobby discovers direct addresses and native UDP carries the session.
+//! Default builds: the lobby's TCP relay carries the session, so no native library is needed.
 use engine_net::{
     admin::AccessList,
     identity::PlayerKey,
@@ -93,9 +94,22 @@ pub fn listed_address() -> LinkResult<SocketAddr> {
     Ok(SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), port))
 }
 
-pub fn register_lobby(lobby: SocketAddr, world: &WorldIdentity, setup: &HostSetup) -> LinkResult<RendezvousHost> {
+/// A lobby registration: a direct-address listing in native builds, a relayed session otherwise.
+#[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
+pub type Listing = RendezvousHost;
+#[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
+pub type Listing = RelayHost;
+
+#[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
+pub fn register_lobby(lobby: SocketAddr, world: &WorldIdentity, setup: &HostSetup) -> LinkResult<Listing> {
     let info = host_info(world, setup);
     Ok(RendezvousHost::start(lobby, info, listed_address()?.port())?)
+}
+
+#[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
+pub fn register_lobby(lobby: SocketAddr, world: &WorldIdentity, setup: &HostSetup) -> LinkResult<Listing> {
+    let info = host_info(world, setup);
+    Ok(RelayHost::start(lobby, info, *world)?)
 }
 
 #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
@@ -120,7 +134,7 @@ pub fn offered_world(params: Joined, content: Digest) -> LinkResult<WorldIdentit
 }
 
 impl Host {
-    pub fn listed(world: WorldIdentity, setup: &HostSetup, listing: RendezvousHost) -> LinkResult<Self> {
+    pub fn listed(world: WorldIdentity, setup: &HostSetup, listing: Listing) -> LinkResult<Self> {
         #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
         {
             let mut socket = SteamHost::bind(listed_address()?, world)?;
@@ -129,8 +143,8 @@ impl Host {
         }
         #[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
         {
-            let _ = (world, setup, listing);
-            Err("Direct UDP needs a native multiplayer build".into())
+            let _ = (world, setup);
+            Ok(Self::Relay(listing))
         }
     }
 
@@ -195,6 +209,13 @@ impl Host {
     }
 
     pub fn poll(&mut self, now: Instant) -> LinkResult<Vec<(PlayerId, Vec<u8>)>> {
+        let mut packets = self.poll_inner(now)?;
+        if let Some(replayed) = super::record::replay_poll() { packets = replayed; }
+        super::record::record_poll(&packets);
+        Ok(packets)
+    }
+
+    fn poll_inner(&mut self, now: Instant) -> LinkResult<Vec<(PlayerId, Vec<u8>)>> {
         match self {
             Self::Relay(host) => Ok(host.poll(now)?),
             #[cfg(any(feature = "multiplayer-steam", feature = "multiplayer-sdr"))]
@@ -439,8 +460,11 @@ impl Client {
         }
         #[cfg(not(any(feature = "multiplayer-steam", feature = "multiplayer-sdr")))]
         {
-            let _ = (lobby, code, digest, now);
-            Err("Direct UDP needs a native multiplayer build".into())
+            // Version 0 accepts the host's generator; the lobby still refuses a different build.
+            let client = RelayClient::connect(lobby, code, 0, digest, now)?;
+            let joined = client.joined();
+            eprintln!("[multiplayer] joined through the lobby relay");
+            Ok((Self::Relay(client), joined))
         }
     }
 

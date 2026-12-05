@@ -14,8 +14,13 @@ pub(in crate::render) fn workers(cap: usize) -> usize {
         return 1;
     }
     std::thread::available_parallelism()
-        .map_or(1, |count| count.get())
+        .map_or(1, |count| crate::low_spec::background_budget(count.get()))
         .min(cap)
+        .max(1)
+        .min(
+            std::thread::available_parallelism()
+                .map_or(1, |count| count.get().saturating_sub(crate::low_spec::claimed_threads()).max(1)),
+        )
         .max(1)
 }
 
@@ -80,7 +85,10 @@ where
         worker()
     } else {
         std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..workers).map(|_| scope.spawn(worker)).collect();
+            let handles: Vec<_> = (0..workers).map(|_| scope.spawn(|| {
+                crate::low_spec::set_background_priority();
+                worker()
+            })).collect();
             // Join every worker, so none outlives an early failure.
             let mut all = Vec::with_capacity(block_count);
             for handle in handles {

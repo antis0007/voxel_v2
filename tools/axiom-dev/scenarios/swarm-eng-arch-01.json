@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-01",
+ "parity": [
+  "ENG-ARCH-01"
+ ],
+ "note": "crash_log op replies with uptime_s, frames, profile and context fields (uptime_s and frames >= 0).",
+ "steps": [
+  {
+   "op": "crash_log",
+   "expect": {
+    "uptime_s": {
+     "ge": 0
+    },
+    "frames": {
+     "ge": 0
+    },
+    "profile": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

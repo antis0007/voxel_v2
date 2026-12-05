@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-inb0eba855",
+ "parity": [
+  "ENG-ARCH-INB0EBA855"
+ ],
+ "note": "low_spec_probe reports near_shadows, 64 m/1024 config and live shadow range/map/enabled; header doc updated. Owner must measure shadow ms on vs off at 720p (<2 ms); NOT measured here",
+ "steps": [
+  {
+   "op": "low_spec_probe",
+   "expect": {
+    "near_shadows": false,
+    "near_shadow_range_m": 64,
+    "near_shadow_map_size": 1024,
+    "shadow_range_m": 0
+   }
+  }
+ ]
+}

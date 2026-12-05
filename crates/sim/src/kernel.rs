@@ -14,6 +14,8 @@ use engine_core::reaction::SimRules;
 use engine_core::{CHUNK_SIZE, floor_div};
 use glam::IVec3;
 
+mod straddle;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepStats {
     /// Dirty bricks at the start of the tick: the "active bricks" the overlay shows.
@@ -22,6 +24,14 @@ pub struct StepStats {
     pub changed_blocks: u32,
     /// Blocks skipped because their move needed a brick the full pool could not give.
     pub stalled_blocks: u32,
+    /// Blocks the rule skipped as uniform and non-reactive (in-brick blocks only).
+    pub skipped_blocks: u32,
+}
+
+/// Whether `step_block` would return at once without running the rule.
+fn is_uniform_skip(rules: &SimRules, cells: &[Cell; 8]) -> bool {
+    (!rules.reactive(Cell::EMPTY.material) && cells.iter().all(|c| *c == Cell::EMPTY))
+        || (!rules.reactive(cells[0].material) && cells.iter().all(|c| *c == cells[0]))
 }
 
 /// Voxel position of a block's cell `i` (`idx` order).
@@ -34,6 +44,11 @@ pub(crate) fn cell_pos(anchor: IVec3, i: usize) -> IVec3 {
 /// bricks above water and sand are mostly such blocks.
 fn step_block(rules: &SimRules, cells: &mut [Cell; 8], seed: u32, phase_counter: u32, anchor: IVec3) -> Outcome {
     if !rules.reactive(Cell::EMPTY.material) && cells.iter().all(|c| *c == Cell::EMPTY) {
+        return Outcome::default();
+    }
+    // Eight identical cells of a non-reactive material (stone, still air at one temperature) cannot
+    // change: nothing to swap, level or conduct between equal cells.
+    if !rules.reactive(cells[0].material) && cells.iter().all(|c| *c == cells[0]) {
         return Outcome::default();
     }
     block_rule(rules, cells, seed, phase_counter, anchor)
@@ -59,12 +74,17 @@ struct BrickGroup {
 }
 
 /// Run every block of a group on its brick's cells: (changed blocks, whether the brick must stay awake).
-fn run_group(cells: &mut [Cell], rules: &SimRules, seed: u32, phase_counter: u32, blocks: &[(IVec3, usize)]) -> (u32, bool) {
-    let (mut changed, mut awake) = (0, false);
+fn run_group(cells: &mut [Cell], rules: &SimRules, seed: u32, phase_counter: u32, blocks: &[(IVec3, usize)]) -> (u32, bool, u32) {
+    let (mut changed, mut awake, mut skipped) = (0, false, 0);
     for &(anchor, base) in blocks {
         let at = |i: usize| base + (i & 1) + 8 * ((i >> 1) & 1) + 64 * (i >> 2);
         let before: [Cell; 8] = std::array::from_fn(|i| cells[at(i)]);
         let mut after = before;
+        if is_uniform_skip(rules, &before) {
+            // step_block would return Outcome::default() (unchanged, not pending): skip the call.
+            skipped += 1;
+            continue;
+        }
         let outcome = step_block(rules, &mut after, seed, phase_counter, anchor);
         if outcome.changed {
             for i in 0..8 {
@@ -74,7 +94,7 @@ fn run_group(cells: &mut [Cell], rules: &SimRules, seed: u32, phase_counter: u32
         }
         awake |= outcome.changed || outcome.pending;
     }
-    (changed, awake)
+    (changed, awake, skipped)
 }
 
 /// Below this many blocks a phase runs on the calling thread; spawning workers costs more than it saves.
@@ -108,6 +128,13 @@ fn worker_count() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get()).min(limit)
 }
 
+/// `VOXEL_SIM_STRADDLE=serial` keeps face-crossing blocks on the calling thread whatever the worker
+/// count: the path before ENG-SIM-11, kept for A/B timing. Read once.
+fn straddle_is_serial() -> bool {
+    static SERIAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SERIAL.get_or_init(|| std::env::var("VOXEL_SIM_STRADDLE").is_ok_and(|v| v == "serial"))
+}
+
 /// Run the groups, in parallel when large, and fold their counts and wakes into the store. A group
 /// in an absent brick is all empty, and empty space never moves.
 fn run_groups(store: &mut BrickStore, rules: &SimRules, seed: u32, phase_counter: u32, groups: &[BrickGroup], stats: &mut StepStats) {
@@ -120,8 +147,9 @@ fn run_groups(store: &mut BrickStore, rules: &SimRules, seed: u32, phase_counter
         for group in groups {
             let slot = store.chunk_slots(group.chunk).map_or(NO_SLOT, |slots| slots[group.brick as usize]);
             if slot == NO_SLOT { continue; }
-            let (changed, awake) = run_group(store.brick_cells_mut(slot), rules, seed, phase_counter, &group.blocks);
+            let (changed, awake, skipped) = run_group(store.brick_cells_mut(slot), rules, seed, phase_counter, &group.blocks);
             stats.changed_blocks += changed;
+            stats.skipped_blocks += skipped;
             if awake {
                 store.wake(group.chunk, group.brick);
             }
@@ -138,18 +166,32 @@ fn run_groups(store: &mut BrickStore, rules: &SimRules, seed: u32, phase_counter
     scheduled.sort_unstable_by_key(|&(slot, _)| slot);
     // A phase schedules each brick at most once. In slot order, the slice iterator
     // can jump directly to each disjoint borrow without visiting unused slots.
-    let mut results = vec![(0u32, false); groups.len()];
+    let mut results = vec![(0u32, false, 0u32); groups.len()];
     {
         let mut bricks = store.slot_cells_mut();
         let mut next_slot = 0;
         let mut jobs = Vec::with_capacity(scheduled.len());
         for (slot, index) in scheduled {
-            let cells = bricks.nth(slot - next_slot).expect("scheduled brick slot must exist");
+            let Some(cells) = bricks.nth(slot - next_slot) else {
+                break;
+            };
             jobs.push((index, &mut cells[..]));
             next_slot = slot + 1;
         }
         let per = jobs.len().div_ceil(workers).max(1);
-        let parts: Vec<Vec<(usize, (u32, bool))>> = std::thread::scope(|scope| {
+        let parts: Vec<Vec<(usize, (u32, bool, u32))>> = if crate::kernel_pool::use_pool() {
+            let tasks: Vec<Box<dyn FnOnce() -> Vec<(usize, (u32, bool, u32))> + Send + '_>> = jobs
+                .chunks_mut(per)
+                .map(|part| {
+                    Box::new(move || {
+                        part.iter_mut()
+                            .map(|(g, cells)| (*g, run_group(cells, rules, seed, phase_counter, &groups[*g].blocks)))
+                            .collect::<Vec<_>>()
+                    }) as Box<dyn FnOnce() -> Vec<(usize, (u32, bool, u32))> + Send + '_>
+                })
+                .collect();
+            crate::kernel_pool::run(tasks).into_iter().map(Option::unwrap_or_default).collect()
+        } else { std::thread::scope(|scope| {
             let handles: Vec<_> = jobs
                 .chunks_mut(per)
                 .map(|part| {
@@ -160,14 +202,15 @@ fn run_groups(store: &mut BrickStore, rules: &SimRules, seed: u32, phase_counter
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
-        });
+            handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        }) };
         for (g, result) in parts.into_iter().flatten() {
             results[g] = result;
         }
     }
-    for (group, (changed, awake)) in groups.iter().zip(results) {
+    for (group, (changed, awake, skipped)) in groups.iter().zip(results) {
         stats.changed_blocks += changed;
+        stats.skipped_blocks += skipped;
         if awake {
             store.wake(group.chunk, group.brick);
         }
@@ -254,8 +297,8 @@ fn run_straddling(
     stats: &mut StepStats,
 ) {
     let spots = block_spots(anchor);
-    // Resolved once and reused for the read, the write and the wake; a reservation below refreshes them.
-    let mut slots = resolve_slots(store, cache, &spots);
+    // Resolved once and reused for the read, the write and the wake; a reservation refreshes them.
+    let slots = resolve_slots(store, cache, &spots);
     let before: [Cell; 8] = std::array::from_fn(|i| match slots[i] {
         NO_SLOT => Cell::EMPTY,
         slot => store.cell_in_slot(slot, spots[i].2),
@@ -263,13 +306,32 @@ fn run_straddling(
     let mut after = before;
     let outcome = step_block(rules, &mut after, seed, phase_counter, anchor);
     stats.blocks += 1;
-    let mut written = outcome.changed;
+    let diff = if outcome.changed { (0..8).fold(0, |m, i| m | u8::from(after[i] != before[i]) << i) } else { 0 };
+    commit_straddling(store, cache, &spots, slots, &after, diff, outcome.changed, outcome.pending, stats);
+}
+
+/// Store what the rule decided for one face-crossing block: reserve, write, wake. `slots` are the
+/// block's pool slots as they are now and bit `i` of `diff` marks a cell that changed. This is the
+/// only part of such a block that depends on the blocks before it (who gets the last free brick,
+/// which slot a new brick takes), so every path calls it on one thread in listing order.
+fn commit_straddling(
+    store: &mut BrickStore,
+    cache: &mut ChunkCache,
+    spots: &[(IVec3, u8, usize); 8],
+    mut slots: [u32; 8],
+    after: &[Cell; 8],
+    diff: u8,
+    changed: bool,
+    pending: bool,
+    stats: &mut StepStats,
+) {
+    let mut written = changed;
     if written {
         // Give every brick a changed cell lands in a slot first, so a full pool never leaves half a move.
         // The absent ones are counted against the free slots before any is taken, so a stall allocates nothing.
         let mut needed = [(IVec3::ZERO, 0); 8];
         let mut count = 0;
-        for i in (0..8).filter(|&i| after[i] != before[i]) {
+        for i in (0..8).filter(|&i| diff >> i & 1 != 0) {
             let (chunk, brick, _) = spots[i];
             if slots[i] == NO_SLOT && !needed[..count].contains(&(chunk, brick)) {
                 needed[count] = (chunk, brick);
@@ -286,19 +348,19 @@ fn run_straddling(
                 let e = cache.entry(store, chunk);
                 cache.entries[e].1 = store.slots_of(chunk);
             }
-            slots = resolve_slots(store, cache, &spots);
+            slots = resolve_slots(store, cache, spots);
         }
     }
     if written {
         stats.changed_blocks += 1;
-        for i in (0..8).filter(|&i| after[i] != before[i]) {
+        for i in (0..8).filter(|&i| diff >> i & 1 != 0) {
             store.set_cell_in_slot(slots[i], spots[i].2, after[i]);
         }
     }
     // A changed or pending block wakes every brick it spans (a stalled one is retried once the pool has room).
-    if outcome.changed || outcome.pending {
+    if changed || pending {
         let mut last: Option<(IVec3, usize)> = None;
-        for (spot, &slot) in spots.into_iter().zip(&slots) {
+        for (spot, &slot) in spots.iter().zip(&slots) {
             if slot != NO_SLOT {
                 let e = match last {
                     Some((chunk, e)) if chunk == spot.0 => e,
@@ -339,8 +401,13 @@ fn run_phase(
     // changes no result; straddling blocks keep their order, which decides who stalls on a full pool.
     run_groups(store, rules, seed, phase_counter, &groups, stats);
     let mut cache = ChunkCache::new();
-    for anchor in straddling {
-        run_straddling(store, &mut cache, rules, seed, phase_counter, anchor, stats);
+    let workers = if straddling.len() < PARALLEL_MIN_BLOCKS || straddle_is_serial() { 1 } else { worker_count() };
+    if workers == 1 {
+        for anchor in straddling {
+            run_straddling(store, &mut cache, rules, seed, phase_counter, anchor, stats);
+        }
+    } else {
+        straddle::run(store, &mut cache, rules, seed, phase_counter, &straddling, workers, stats);
     }
     cache.flush(store);
 }

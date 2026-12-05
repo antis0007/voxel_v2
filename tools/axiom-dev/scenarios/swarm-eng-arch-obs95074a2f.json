@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obs95074a2f",
+ "parity": [
+  "ENG-ARCH-OBS95074A2F"
+ ],
+ "note": "Added read-only megastructure_probe {slant_m?}: far_tier_switch, far_detail, vertices_emitted, kinds[name,altitude_m,bound_m,length_m,detail,prev_far_tier]. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "megastructure_probe",
+   "slant_m": 0,
+   "expect": {
+    "kinds.0.detail": "Full",
+    "hull_range_lengths": 60
+   }
+  },
+  {
+   "op": "megastructure_probe",
+   "slant_m": 10000000,
+   "expect": {
+    "kinds.0.detail": "Hull"
+   }
+  }
+ ]
+}

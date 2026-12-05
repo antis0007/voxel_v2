@@ -29,6 +29,9 @@ node tools/axiom-dev/planet-lab-cli.mjs --fast where
 | `stats` | One JSON object per generator | `--side`, `--spacing` |
 | `where` | Chart metres of spawn, the coastal bake and the nearest confluence | |
 | `find` | Nearest dry places matching cover and form, as chart metres | `--block Sand`, `--min-h`, `--max-h` (above sea), `--min-slope`, `--max-slope`, `--side`, `--spacing`, `--limit` |
+| `rivers` | River cross-section numbers: share of inland water with a dry neighbour more than 0.25 m below it (`leak_fraction`), water above the 80 m ring mean (`raised_fraction`), channel width and valley depth percentiles | `--side`, `--spacing` |
+| `section` | Ground along a line: `[offset, top, water, coarse solve, base top, base water, top after slope tiles]` per sample | `--yaw`, `--half`, `--step` |
+| `offsets` | How far dry land sits below the coarse solve (the depth a river must cut to stay below its banks) | `--side`, `--spacing` |
 | `probe` | Height, slope, gradient measured from heights and gradient the erosion tiles report | `--at`, `--step` |
 | `batch <file>` | One command per line, one solve for all | |
 | `review <A> [B]` | The standard evidence set, A/B when two generators are given | `--at`, `--name` |

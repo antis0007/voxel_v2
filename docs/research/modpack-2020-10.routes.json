@@ -1,0 +1,584 @@
+{
+  "archive": "2020-10 Modpack.zip",
+  "sha256": "a2d827cd60e87cf049526944bfe73fa2f7d853d49861d7bb812783ff20de9272",
+  "jars": [
+    {
+      "jar": "appliedenergistics2-rv6-stable-7.jar",
+      "features": [
+        "L051",
+        "L052",
+        "L053",
+        "L054",
+        "L055",
+        "B-AE2-01",
+        "B-AE2-02",
+        "B-AE2-03",
+        "B-AE2-04",
+        "B-AE2-05",
+        "B-AE2-06",
+        "B-AE2-07",
+        "B-AE2-08",
+        "B-AE2-09",
+        "B-AE2-10"
+      ],
+      "note": "Cells, buses, patterns, CPUs, channels, P2P, quantum links and spatial storage. L056's wording belongs to another system."
+    },
+    {
+      "jar": "Atomic-Science-1.12.2-3.2.0b3.jar",
+      "features": [
+        "L025",
+        "L037",
+        "L038",
+        "A08-01",
+        "A08-02",
+        "A08-03",
+        "A08-04",
+        "A08-05",
+        "A08-06",
+        "A08-07",
+        "A08-09",
+        "A08-10",
+        "MP20-05"
+      ],
+      "note": "Reactor cells and controllers, fuel/chemical processors, radiation gear, steam collection and accelerator components."
+    },
+    {
+      "jar": "Baubles-1.12-1.5.2.jar",
+      "features": [
+        "A14-019"
+      ],
+      "note": "Typed equipment slots and inventory integration."
+    },
+    {
+      "jar": "Botania+r1.10-363.jar",
+      "features": [
+        "B-BOT-01",
+        "B-BOT-02",
+        "B-BOT-03",
+        "B-BOT-04",
+        "B-BOT-05",
+        "B-BOT-06",
+        "B-BOT-07",
+        "B-BOT-08",
+        "B-BOT-09",
+        "B-BOT-10"
+      ],
+      "note": "Mana, flower roles, spreaders, runes, equipment, progression and guide assets."
+    },
+    {
+      "jar": "buildcraft-all-7.99.24.5.jar",
+      "features": [
+        "A12-08",
+        "A12-09",
+        "A12-10",
+        "A12-11",
+        "A12-12"
+      ],
+      "note": "Builders, transport, quarry, oil and refinery. Check which request-network behavior belongs to separate mods."
+    },
+    {
+      "jar": "CodeChickenLib-1.12.2-3.2.3.358-universal.jar",
+      "features": [],
+      "note": "Rendering, serialization, registration and integration library."
+    },
+    {
+      "jar": "CoFHCore-1.12.2-4.6.3.27-universal.jar",
+      "features": [
+        "A09-01",
+        "A09-04",
+        "A09-10"
+      ],
+      "note": "Shared upgrades, wrench and enchantment/configuration hooks. No separate CoFH engine."
+    },
+    {
+      "jar": "CoFHWorld-1.12.2-1.2.0.5-universal.jar",
+      "features": [
+        "MP20-26"
+      ],
+      "note": "Configured feature generation. The archive includes geode, layer, vein, plate, surface and sparse-cluster classes."
+    },
+    {
+      "jar": "conarm-1.12.2-1.2.5.4.jar",
+      "features": [
+        "A02-01",
+        "A02-04",
+        "A02-09",
+        "A02-10",
+        "A14-019"
+      ],
+      "note": "Armour core, plates and trim, armour stations, polishing and equipment modifiers."
+    },
+    {
+      "jar": "Cucumber-1.12.2-1.1.2.jar",
+      "features": [],
+      "note": "Integration/registration support."
+    },
+    {
+      "jar": "DarkUtils-1.12.2-1.8.230.jar",
+      "features": [
+        "A14-028",
+        "PK-08",
+        "PK-30",
+        "MP20-12",
+        "MP20-17",
+        "MP20-18",
+        "MP20-19"
+      ],
+      "note": "Filters, vector plates, grates, suppression, spoofed block controls, collection and charms. Utility effects route to existing fields and modifiers."
+    },
+    {
+      "jar": "EnderIO-1.12.2-5.2.61.jar",
+      "features": [
+        "A03-01",
+        "A03-02",
+        "A03-03",
+        "A03-04",
+        "A03-05",
+        "A03-06",
+        "A03-07",
+        "A03-08",
+        "MP20-13",
+        "L043",
+        "L044",
+        "L045",
+        "L046",
+        "L047"
+      ],
+      "note": "Conduits, ports, filters, machines, farming, storage/teleport and soul machinery. Machine recipe XML needs its own semantic tracing."
+    },
+    {
+      "jar": "energyconverters_1.12.2-1.3.7.30.jar",
+      "features": [
+        "MP20-01"
+      ],
+      "note": "Energy bridge plus distinct consumer and producer adapters. Mapping uses supported AXIOM domains."
+    },
+    {
+      "jar": "ExtremeReactors-1.12.2-0.4.5.67.jar",
+      "features": [
+        "L025",
+        "L036",
+        "A08-01",
+        "A08-02",
+        "A08-03",
+        "A08-04",
+        "MP20-04",
+        "MP20-05"
+      ],
+      "note": "Reactor geometry, fuel and control rods, coolant and status ports, turbine rotor and coil components."
+    },
+    {
+      "jar": "forestry_1.12.2-5.8.2.387.jar",
+      "features": [
+        "MP20-21",
+        "A11-01",
+        "A11-02",
+        "A11-03",
+        "A11-04",
+        "A11-05",
+        "A11-06",
+        "A11-07",
+        "A11-08",
+        "A11-09"
+      ],
+      "note": "Bee and tree genetics, apiaries, frames, wood, mail/trade, farms and biomass. Use the Forestry family notes for genetics."
+    },
+    {
+      "jar": "ForgeMultipart-1.12.2-2.6.2.83-universal.jar",
+      "features": [
+        "MP20-13"
+      ],
+      "note": "Contains multipart and microblock modules with occupancy, occlusion and saw-cut construction leads."
+    },
+    {
+      "jar": "furniture-6.3.1-1.12.2.jar",
+      "features": [
+        "A14-016",
+        "A14-017",
+        "A14-018",
+        "QOL-07",
+        "PK-22",
+        "MP20-15",
+        "MP20-16"
+      ],
+      "note": "Material families, seats, storage, kitchen appliances and interactive decor. Electronic decor and legacy variants remain reference leads."
+    },
+    {
+      "jar": "generators-0.9.20.12-mc1.12.2.jar",
+      "features": [
+        "A08-03",
+        "MP20-01",
+        "MP20-02",
+        "MP20-03",
+        "MP20-04"
+      ],
+      "note": "Modular fuel/steam turbines, heat exchange, syngas, monitors, control and output adapters."
+    },
+    {
+      "jar": "Guide-API-1.12-2.1.8-63.jar",
+      "features": [
+        "PK-21",
+        "MP20-28"
+      ],
+      "note": "Authored books and entries, linked to the existing discovery and manual owners."
+    },
+    {
+      "jar": "Hwyla-1.8.26-B41_1.12.2.jar",
+      "features": [
+        "PK-30",
+        "MP20-14"
+      ],
+      "note": "Waila identity and state overlay, block/entity providers and configurable checks."
+    },
+    {
+      "jar": "ICBM-classic-1.12.2-3.3.0b63.jar",
+      "features": [
+        "A06-01",
+        "A06-02",
+        "A06-03",
+        "A06-04",
+        "A06-05",
+        "A06-06",
+        "A06-08",
+        "A06-09",
+        "MP20-17"
+      ],
+      "note": "Fictional payload, launcher, radar, signal and reinforced/camouflaged block references. Track native effects via the existing game owners."
+    },
+    {
+      "jar": "ImmersiveEngineering-0.12-92.jar",
+      "features": [
+        "L034",
+        "B-IE-01",
+        "B-IE-02",
+        "B-IE-03",
+        "B-IE-04",
+        "B-IE-05",
+        "B-IE-06",
+        "B-IE-07",
+        "B-IE-08",
+        "B-IE-09",
+        "B-IE-10",
+        "MP20-28",
+        "L028",
+        "L031",
+        "L032",
+        "L033"
+      ],
+      "note": "Wire networks, machine processes, multiblocks, crops, construction and manual. Treat later addons as distinct provenance."
+    },
+    {
+      "jar": "industrialforegoing-1.12.2-1.12.13-237.jar",
+      "features": [
+        "A14-029",
+        "A14-030",
+        "A14-031",
+        "A14-032",
+        "A14-033",
+        "PK-08",
+        "MP20-11",
+        "MP20-20",
+        "MP20-21"
+      ],
+      "note": "Planting, harvesting, mobs and byproducts, drilling, bulk storage, fluid and ore processing, latex and compost."
+    },
+    {
+      "jar": "jei_1.12.2-4.15.0.291.jar",
+      "features": [
+        "L128",
+        "L129",
+        "L132",
+        "L133"
+      ],
+      "note": "Recipe and use views, searchable items and transfer integration."
+    },
+    {
+      "jar": "Mantle-1.12-1.3.3.55.jar",
+      "features": [],
+      "note": "Tinkers support code and UI integration."
+    },
+    {
+      "jar": "mcjtylib-1.12-3.5.4.jar",
+      "features": [],
+      "note": "RFTools integration library."
+    },
+    {
+      "jar": "MCMultiPart-2.5.3.jar",
+      "features": [
+        "MP20-13"
+      ],
+      "note": "Slot, part and multipart-container APIs. Micro-parts use the same AXIOM occupancy owner."
+    },
+    {
+      "jar": "Mekanism-1.12.2-9.8.3.390.jar",
+      "features": [
+        "A13-01",
+        "A13-02",
+        "A13-03",
+        "A13-04",
+        "A13-05",
+        "A13-06",
+        "A13-08",
+        "A13-09",
+        "A13-12"
+      ],
+      "note": "Ore tiers, chemicals, tubes, separators, induction power, miners, routing and Robit. A13-12's SPS needs another version."
+    },
+    {
+      "jar": "MekanismGenerators-1.12.2-9.8.3.390.jar",
+      "features": [
+        "A08-08",
+        "A13-06",
+        "A13-07",
+        "MP20-04"
+      ],
+      "note": "Solar, bio, gas, heat and wind generators, fusion and steam turbine. A13-07's fission half needs another version."
+    },
+    {
+      "jar": "MekanismTools-1.12.2-9.8.3.390.jar",
+      "features": [
+        "L068",
+        "A01-07"
+      ],
+      "note": "Tiered tools, gear and shields mapped to existing materials and tool attributes."
+    },
+    {
+      "jar": "NaturesCompass-1.12.2-1.8.5.jar",
+      "features": [
+        "PK-27"
+      ],
+      "note": "Biome selection/search. AXIOM's adoption is restricted to surveyed areas."
+    },
+    {
+      "jar": "obfuscate-0.2.6-1.12.2.jar",
+      "features": [],
+      "note": "Vehicle animation and entity integration support."
+    },
+    {
+      "jar": "omlib-1.12.2-3.1.4-249.jar",
+      "features": [],
+      "note": "Open Modular Turrets integration support."
+    },
+    {
+      "jar": "OpenComputers-MC1.12.2-1.7.5.192.jar",
+      "features": [
+        "L064",
+        "L065",
+        "L066",
+        "A15-03"
+      ],
+      "note": "Computer components, persistent runtime, robot, peripheral and controller integration. Native binaries and nested support remain inert."
+    },
+    {
+      "jar": "openmodularturrets-1.12.2-3.1.11-372.jar",
+      "features": [
+        "PK-16"
+      ],
+      "note": "Configurable fictional emplacement, filters, ammunition and upgrades."
+    },
+    {
+      "jar": "OptiFine_1.12.2_HD_U_F5.jar",
+      "features": [
+        "QOL-20"
+      ],
+      "note": "Renderer patch, option language and shader/configuration evidence. Adopt only measurable native graphics improvements."
+    },
+    {
+      "jar": "Patchouli-1.0-20.jar",
+      "features": [
+        "PK-21",
+        "MP20-28"
+      ],
+      "note": "Book templates, guides, formatting and unlock conditions."
+    },
+    {
+      "jar": "pneumaticcraft-repressurized-1.12.2-0.11.10-385.jar",
+      "features": [
+        "L048",
+        "L049",
+        "L050",
+        "MP20-22",
+        "MP20-23",
+        "MP20-24"
+      ],
+      "note": "Pressure tubes, air systems, chambers, lifts, assembly/PCB machinery, refining, drones and logistics."
+    },
+    {
+      "jar": "railcraft-12.0.0.jar",
+      "features": [
+        "L021",
+        "A10-05",
+        "PK-11",
+        "PK-15",
+        "MP20-06",
+        "MP20-07",
+        "MP20-08"
+      ],
+      "note": "Steam and electric locomotives, signals, tanks and carts, couplers, maintenance and bore. Loaded inventory and work limits use shared owners."
+    },
+    {
+      "jar": "RedstoneFlux-1.12-2.1.1.1-universal.jar",
+      "features": [
+        "L028",
+        "MP20-01"
+      ],
+      "note": "Power capability vocabulary and adapter boundary."
+    },
+    {
+      "jar": "rftools-1.12-7.73.jar",
+      "features": [
+        "A04-01",
+        "A04-02",
+        "A04-03",
+        "A04-04",
+        "A04-05",
+        "A04-06",
+        "A04-07",
+        "A04-09"
+      ],
+      "note": "Builders, storage/control, screens and environmental machines. The ZIP has no standalone RFTools Dimensions JAR."
+    },
+    {
+      "jar": "rftoolspower-1.12-1.2.0.jar",
+      "features": [
+        "A04-06",
+        "MP20-25"
+      ],
+      "note": "Tiered cores/cells and information screen."
+    },
+    {
+      "jar": "sonarcore-1.12.2-5.0.19-20.jar",
+      "features": [],
+      "note": "Machine/configuration support and reusable resources. No distinct pack feature assigned."
+    },
+    {
+      "jar": "TConstruct-1.12.2-2.13.0.179.jar",
+      "features": [
+        "L067",
+        "L068",
+        "L069",
+        "L070",
+        "L071",
+        "L072",
+        "L073",
+        "A02-01",
+        "A02-02",
+        "A02-03",
+        "A02-04",
+        "A02-05",
+        "A02-06",
+        "A02-07",
+        "A02-08",
+        "A02-09",
+        "A02-10"
+      ],
+      "note": "Parts, traits, modifiers, fluids, smeltery, casting and book material. Addon-only material specifics need separate attribution."
+    },
+    {
+      "jar": "ThermalDynamics-1.12.2-2.5.6.1-universal.jar",
+      "features": [
+        "A09-04",
+        "MP20-13"
+      ],
+      "note": "Ducts, servos, filters, retrievers and covers."
+    },
+    {
+      "jar": "ThermalExpansion-1.12.2-5.5.4.43-universal.jar",
+      "features": [
+        "A09-01",
+        "A09-02",
+        "A09-03",
+        "A09-05",
+        "A09-06",
+        "A09-07",
+        "A09-08",
+        "A09-09"
+      ],
+      "note": "Dynamos, cells, processors, cultivation, caches, portable tanks and augments."
+    },
+    {
+      "jar": "ThermalFoundation-1.12.2-2.6.3.27-universal.jar",
+      "features": [
+        "L028",
+        "L039",
+        "A09-09",
+        "A09-10"
+      ],
+      "note": "Shared metals, fluids, equipment and portable containers."
+    },
+    {
+      "jar": "ThermalInnovation-1.12.2-0.3.6.1-universal.jar",
+      "features": [
+        "A09-10",
+        "A12-06",
+        "PK-10",
+        "MP20-11",
+        "MP20-12"
+      ],
+      "note": "Powered drill, laser, saw, magnet and other utility tools. Effects and costs go through shared tool rules."
+    },
+    {
+      "jar": "vehicle-mod-0.41.1-1.12.2.jar",
+      "features": [
+        "MP20-09",
+        "MP20-10"
+      ],
+      "note": "Vehicle workstation, engine and wheel parts, fuel equipment, steerable bodies and drawbar attachments."
+    },
+    {
+      "jar": "WR-CBE-1.12.2-2.3.2.33-universal.jar",
+      "features": [
+        "PK-18",
+        "MP20-17",
+        "MP20-27"
+      ],
+      "note": "Wireless transmitters/receivers and probe, tracker, sniffer and channel-visibility tools."
+    },
+    {
+      "jar": "Xaeros_Minimap_20.25.1_Forge_1.12.jar",
+      "features": [
+        "A14-014"
+      ],
+      "note": "Navigation display, waypoints, minimap settings and covered state. World-map expansion needs separate provenance."
+    },
+    {
+      "jar": "zerocore-1.12.2-0.1.2.8.jar",
+      "features": [],
+      "note": "Extreme Reactors shared multiblock/validation library."
+    },
+    {
+      "jar": "Bookshelf-1.12.2-2.3.588.jar",
+      "features": [],
+      "note": "Common mod infrastructure."
+    },
+    {
+      "jar": "EnderCore-1.12.2-0.5.76.jar",
+      "features": [],
+      "note": "Ender IO inventory/UI/configuration support."
+    },
+    {
+      "jar": "bdlib-1.14.3.12-mc1.12.2.jar",
+      "features": [],
+      "note": "Advanced Generators shared components and integration support."
+    },
+    {
+      "jar": "tesla-core-lib-1.12.2-1.0.17.jar",
+      "features": [
+        "MP20-01"
+      ],
+      "note": "Integration layer for energy-capable machines. Route its power interface through the existing bridge."
+    },
+    {
+      "jar": "Forgelin-1.8.4.jar",
+      "features": [],
+      "note": "Kotlin runtime and loader support."
+    },
+    {
+      "jar": "Tesla-1.12.2-1.0.63.jar",
+      "features": [
+        "MP20-01"
+      ],
+      "note": "Tesla power interface used by the archive's adapter leads."
+    }
+  ]
+}

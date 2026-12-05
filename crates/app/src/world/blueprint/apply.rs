@@ -63,6 +63,60 @@ impl Job {
         Self::new(world, Source::Paste { blueprint, origin, skip_air, pass: 0, index: 0 }, total)
     }
 
+    /// Validates the whole footprint and commits a dry terrain paste in one batch.
+    pub fn commit_paste(&mut self, world: &mut World, sink: &mut Sink<'_>) -> Result<(), &'static str> {
+        const MAX_CHANGES: usize = 1024;
+        let Source::Paste { blueprint, origin, skip_air, .. } = &self.source else {
+            return Err("Blueprint Paste: Invalid Job");
+        };
+        let mut changes = Vec::new();
+        for (index, &new) in blueprint.cells().iter().enumerate() {
+            let local = blueprint.local(index);
+            let (Some(x), Some(y), Some(z)) = (
+                origin.x.checked_add(local.x),
+                origin.y.checked_add(local.y),
+                origin.z.checked_add(local.z),
+            ) else {
+                return Err("Blueprint Paste: Destination Out of Bounds");
+            };
+            let p = IVec3::new(x, y, z);
+            if !(sink.prepare)(world, p) || effects::admit(world, p).is_err() {
+                return Err("Blueprint Paste: Destination Unavailable");
+            }
+            if *skip_air && new == BlockId::Air {
+                continue;
+            }
+            let old = world.get(p);
+            if [old, new].into_iter().any(|block| {
+                !crate::world::edit_history::undoable(block)
+                    || block.chest_tier().is_some()
+                    || block.is_torch()
+                    || block.is_liquid()
+                    || block.is_seal()
+                    || matches!(block, BlockId::Bedrock | BlockId::TombStone | BlockId::Ice | BlockId::Steam)
+            }) {
+                return Err("Blueprint Paste: Unsupported Material");
+            }
+            if old == new {
+                continue;
+            }
+            if changes.len() == MAX_CHANGES {
+                return Err("Blueprint Paste: Too Many Changed Blocks");
+            }
+            changes.push(Change { p, old, new });
+        }
+        if !changes.is_empty() {
+            let edits: Vec<_> = changes.iter().map(|change| (change.p, change.new)).collect();
+            effects::dry_material_batch(world, &edits, sink.blocks, sink.chunks)
+                .map_err(|failure| match failure {
+                    effects::Failure::Deferred => "Blueprint Paste: Destination Busy",
+                    _ => "Blueprint Paste: Unsupported Destination or Material",
+                })?;
+        }
+        self.record = changes;
+        Ok(())
+    }
+
     /// Applies `ops` in order; each writes only where its `old` block remains.
     pub fn changes(world: &World, ops: Vec<Change>) -> Self {
         let total = ops.len();

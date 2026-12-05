@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in49b70caf",
+ "parity": [
+  "ENG-ARCH-IN49B70CAF"
+ ],
+ "note": "bodies op gets table:true listing star-table bodies without a Planet world (home first). Compile only; PLANET_RADIUS_M rename and moon/day report not done; gravity 9.81 not measured.",
+ "steps": [
+  {
+   "op": "bodies",
+   "table": true,
+   "expect": {
+    "bodies.0.id": "home",
+    "bodies.0.radius_m": 30558
+   }
+  }
+ ]
+}

@@ -137,8 +137,12 @@ pub fn run(
     let at = |tick: u64| base + Duration::from_millis(tick * 1000 / TICK_HZ);
     let world = WorldIdentity { seed: 1, generator: 1, cell_mm: 1000, content: [0; 32] };
     let mut host = HostSession::new(world);
-    let id = host.connect(at(0)).expect("connect");
-    host.receive(id, Packet::Hello(world), at(0)).expect("hello");
+    let Ok(id) = host.connect(at(0)) else {
+        return Report { ticks: config.ticks, ..Default::default() };
+    };
+    if host.receive(id, Packet::Hello(world), at(0)).is_err() {
+        return Report { ticks: config.ticks, ..Default::default() };
+    }
 
     let mut predictor: Predictor<i32> = Predictor::new(0);
     let mut truth = 0i32;
@@ -164,7 +168,7 @@ pub fn run(
         if intent_tick <= config.ticks {
             report.inputs_sent += 1;
         }
-        report.client_bytes += Packet::Input(input.clone()).encode().expect("encode").len() as u64;
+        report.client_bytes += Packet::Input(input.clone()).encode().map_or(0, |b| b.len() as u64);
         let due = (tick + config.link.up_ticks + jitter_offset(config.link, tick, 1)).max(last_up);
         last_up = due;
         to_host.push((due, Packet::Input(input)));
@@ -180,7 +184,9 @@ pub fn run(
             }
         }
 
-        let frame = host.advance().expect("advance");
+        let Ok(frame) = host.advance() else {
+            return report;
+        };
         let mut frame_tick = 0;
         if let Packet::Frame { tick: produced, players } = &frame {
             frame_tick = *produced;
@@ -196,7 +202,7 @@ pub fn run(
         }
         truth_by_tick.push((frame_tick, truth));
         report.frames += 1;
-        report.host_bytes += frame.encode().expect("encode").len() as u64;
+        report.host_bytes += frame.encode().map_or(0, |b| b.len() as u64);
         let due = (tick + config.link.down_ticks + jitter_offset(config.link, tick, 2)).max(last_down);
         last_down = due;
         to_client.push((due, tick, frame));

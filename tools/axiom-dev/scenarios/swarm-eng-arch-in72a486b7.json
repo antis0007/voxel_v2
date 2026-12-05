@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in72a486b7",
+ "parity": [
+  "ENG-ARCH-IN72A486B7"
+ ],
+ "note": "tune orbital_pass_frame_check 24 ticks at revision 1: same_chart true, slow.chart_ticks<=23, fast.refreshes>=slow refreshes bound not asserted",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 1,
+   "values": {
+    "orbital_pass_frame_check": 24
+   },
+   "expect": {
+    "applied": "live",
+    "same_chart": true,
+    "slow.chart_ticks": {
+     "le": 23
+    },
+    "fast.chart_ticks": {
+     "le": 23
+    }
+   }
+  }
+ ]
+}

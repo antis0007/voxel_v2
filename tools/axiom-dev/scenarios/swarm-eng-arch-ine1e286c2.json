@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-ine1e286c2",
+ "parity": [
+  "ENG-ARCH-INE1E286C2"
+ ],
+ "note": "water_probe per_tick_quota adds last_tick + peak_grouped_steps (must stay 1) under water_quota_per_tick. Compiles only; owner must A/B diverge tick off/on + FrameSteps(1) hash. NOT measured.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "water_quota_per_tick": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "water_quota_per_tick": true,
+    "per_tick_quota.peak_grouped_steps": {
+     "le": 1
+    }
+   }
+  }
+ ]
+}

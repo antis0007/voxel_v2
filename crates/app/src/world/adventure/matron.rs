@@ -276,7 +276,9 @@ pub(super) fn tick(
     e.lunge = direction;
     e.yaw = (-direction.x).atan2(-direction.z);
     e.aim = if kind == Action::Plant {
-        let target = bed.unwrap();
+        let Some(target) = bed else {
+            return (0.0, Vec3::ZERO);
+        };
         if e.pos.distance(target) > 1.8 {
             let before = e.pos;
             let direction =

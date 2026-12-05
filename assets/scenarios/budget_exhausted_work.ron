@@ -1,0 +1,23 @@
+// Budget exhaustion floor: a one-cell `SimBudget` cap with four placed water
+// cells must stop at least one cellular step on the cap, so the
+// `budget_exhausted_steps` counter is proved to be fed. Tick counts only.
+Scenario(
+    name: "budget_exhausted_work",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        SimBudget(cells: Some(1)),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 120),
+        Expect(WorkMin(min_cellular_steps: 1, min_cells_stepped: 4, min_exhausted_steps: 1)),
+        // Exact pins: water only, so no heat-active cell and no rigid body is stepped.
+        Expect(WorkIs(bodies_stepped: Some(0), thermal_cells: Some(0))),
+        Expect(Finite),
+    ],
+)

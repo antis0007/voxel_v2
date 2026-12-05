@@ -1,0 +1,44 @@
+{
+ "id": "swarm-eng-arch-obs2b1801e2",
+ "parity": [
+  "ENG-ARCH-OBS2B1801E2"
+ ],
+ "note": "op clips_probe req:{clip?,t?,moving_item_sway?} reply:{moving_item_sway,has_walk,has_sprint,walk,sprint,selected,live_pose,viewmodel_speed}. Compiles; NOT measured in headless run.",
+ "steps": [
+  {
+   "op": "clips_probe",
+   "expect": {
+    "moving_item_sway": false,
+    "has_walk": true,
+    "has_sprint": true,
+    "walk.looped": true,
+    "sprint.looped": true,
+    "walk.offset_len": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "clips_probe",
+   "clip": "walk",
+   "t": 0.3,
+   "moving_item_sway": true,
+   "expect": {
+    "moving_item_sway": true,
+    "selected.duration": {
+     "gt": 0
+    },
+    "selected.offset_len": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "clips_probe",
+   "moving_item_sway": false,
+   "expect": {
+    "moving_item_sway": false
+   }
+  }
+ ]
+}

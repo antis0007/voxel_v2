@@ -1,0 +1,36 @@
+{
+ "id": "swarm-eng-arch-in673ce44d",
+ "parity": [
+  "ENG-ARCH-IN673CE44D"
+ ],
+ "note": "Seeded restraining-bend push-up ridges (0-40 m) in tilted fold behind --tilted-restraining-pushups (default off, gates 736/737). planet_terrain_probe restraining_pushups_ab A/B. Not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "radius_m": 1536,
+   "step_m": 16,
+   "restraining_pushups_ab": true,
+   "expect": {
+    "restraining_pushups_ab.applies": true,
+    "restraining_pushups_ab.delta.identical": false
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 700,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 32,
+   "restraining_pushups_ab": true,
+   "expect": {
+    "restraining_pushups_ab.applies": false
+   }
+  }
+ ]
+}

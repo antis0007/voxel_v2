@@ -75,7 +75,8 @@ pub(super) fn advance(e: &mut Enemy, world: &World, dt: f32, sounds: &mut Vec<So
     motion.ready = true;
     let pair = |i: usize| usize::from(i == 1 || i == 2);
     let mut swinging = motion.feet.iter().position(|f| f.moving).map(pair);
-    for (i, foot) in motion.feet.iter_mut().enumerate() {
+    for i in 0..motion.feet.len() {
+        let foot = &mut motion.feet[i];
         let rest = e.pos + yaw * REST[i] * k;
         if reset {
             foot.at = support(world, rest).unwrap_or(rest);

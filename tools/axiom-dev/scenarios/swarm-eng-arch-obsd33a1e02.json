@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsd33a1e02",
+ "parity": [
+  "ENG-ARCH-OBSD33A1E02"
+ ],
+ "note": "rigid_probe now also replies max_speed (read-only). Compiles; not run; support_visits with AXIOM_STRUCTURAL_SHARED not measured.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "expect": {
+    "count": 0
+   }
+  }
+ ]
+}

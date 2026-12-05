@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in246be604",
+ "parity": [
+  "ENG-ARCH-IN246BE604"
+ ],
+ "note": "Streaming panel adds Catch-Up Rate row: chunks/ms, first-mesh ms, view distance. Compile only; owner must measure ms+chunks_per_ms+first_chunk_ms at VD32 after 512m jump x2, NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "streaming"
+   ],
+   "expect": {
+    "streaming.catch_up.chunks_per_ms": {
+     "ge": 0
+    },
+    "streaming.catch_up.first_chunk_ms": {
+     "ge": 0
+    },
+    "streaming.catch_up.runs": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

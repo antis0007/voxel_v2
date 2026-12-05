@@ -1,0 +1,29 @@
+// Force-field projector (owner system M22). A Transmission Tower set to `mode`
+// pays `cost_per_tick` stored energy each factory tick while enabled and holds
+// a spherical field of `radius` blocks. A projector that cannot pay is down
+// and blocks nothing. Runs only while the "forcefields" world system is on.
+// Nothing extra is saved: the field table is rebuilt every tick.
+//
+// passes: what crosses the field freely. Anything not listed is held inside.
+//         One of Player, Item, Liquid, Gas, Heat, Beam.
+//         A field that holds Item stops dropped stacks being collected (by
+//         walking or by the battery magnet) across its edge.
+//         A field that holds Player undoes a walking or flying step across
+//         its edge (free flight through blocks ignores it).
+// reflect_pct: reserved for the reflection module; not read yet.
+// gated: blocks whose acid reaction applies only inside a field that holds
+//        heat (and only while the system is on). Empty: no reaction is gated.
+// breach_gas_cells: a field that holds gas goes down for the tick (and does
+//        not pay) while more smoke or steam cells than this sit inside it.
+//        0 or absent: never breaches. Fields wider than 12 cells are not scanned.
+(
+    mode: 8,
+    radius: 6,
+    cost_per_tick: 30,
+    reflect_pct: 0,
+    fields: [
+        (name: "containment", passes: [Beam], shape: Sphere),
+    ],
+    gated: [],
+    breach_gas_cells: 96,
+)

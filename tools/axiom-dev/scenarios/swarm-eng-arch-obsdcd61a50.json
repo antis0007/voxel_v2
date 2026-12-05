@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obsdcd61a50",
+ "parity": [
+  "ENG-ARCH-OBSDCD61A50"
+ ],
+ "note": "Op cast_eval_probe {wand,slots,budget} -> truncated, actions, mana_cost, budget_default. Compiles; NOT run. Owner: check truncated true with small budget on a payload cast.",
+ "steps": [
+  {
+   "op": "cast_eval_probe",
+   "wand": 0,
+   "slots": [],
+   "budget": 0,
+   "expect": {
+    "truncated": false,
+    "actions": 0
+   }
+  }
+ ]
+}

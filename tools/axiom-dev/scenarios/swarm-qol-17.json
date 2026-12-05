@@ -1,0 +1,19 @@
+{
+ "id": "swarm-qol-17",
+ "parity": [
+  "QOL-17"
+ ],
+ "note": "Smoke check: inspect world+civilization replies after reset; torch placement itself isn't directly observable headless.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world",
+    "civilization"
+   ],
+   "expect": {
+    "world.resident_chunks": 0
+   }
+  }
+ ]
+}

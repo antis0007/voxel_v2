@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-inef8529a1",
+ "parity": [
+  "ENG-ARCH-INEF8529A1"
+ ],
+ "note": "No code change: a peer made the prepass default on (LeanPaths::DEFAULT), so engine true was right. Scenario fixed. Owner: low vs unset p50/p95 + GPU pass times; not measured.",
+ "steps": [
+  {
+   "op": "switches",
+   "expect": {
+    "lean.preset_low": false,
+    "lean.terrain_prepass": true,
+    "lean.cloud_lean_march": false,
+    "lean.terrain_lean": false,
+    "lean.horizon_merge": false,
+    "lean.cave_water_fast": true,
+    "lean.on_count": 2,
+    "lean.early_auto": false
+   }
+  }
+ ]
+}

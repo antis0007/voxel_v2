@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-ine0ee3ccf",
+ "parity": [
+  "ENG-ARCH-INE0EE3CCF"
+ ],
+ "note": "--report-trace-divergence adds sections_at_first_tick, entries_before_first, entries_from_first to [trace-divergence] line/JSON. Default off. Compiles; NOT measured",
+ "steps": [
+  {
+   "op": "sim_thread_probe",
+   "expect": {
+    "report_trace_divergence": false
+   }
+  }
+ ]
+}

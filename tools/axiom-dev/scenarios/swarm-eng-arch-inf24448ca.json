@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-inf24448ca",
+ "parity": [
+  "ENG-ARCH-INF24448CA"
+ ],
+ "note": "Read-only /freight-ledger command replies 'Freight ledger residual: N (balanced|MISMATCH)'. Owner must check it reads 0 during lift/lower/collect; NOT measured here.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.freight_ledger_residual": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in80d8028c",
+ "parity": [
+  "ENG-ARCH-IN80D8028C"
+ ],
+ "note": "water_probe adds ice_melt_warm_substrate_frozen: -2C stone with switch on must give no gain (no_gain, warmed steps 0, 9 ice left). Probe only; owner must measure, unmeasured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_warm_substrate_frozen.no_gain": true,
+    "ice_melt_warm_substrate_frozen.on_warmed_steps": 0,
+    "ice_melt_warm_substrate_frozen.on_ice_left": 9,
+    "ice_melt_warm_substrate.deterministic": true,
+    "ice_melt_warm_substrate.on_ice_left": {
+     "lt": 9
+    }
+   }
+  }
+ ]
+}

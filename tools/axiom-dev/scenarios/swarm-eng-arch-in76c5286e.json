@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in76c5286e",
+ "parity": [
+  "ENG-ARCH-IN76C5286E"
+ ],
+ "note": "water_probe with probe_ice_melt true: phase-priority quota melt all cells on, replay deterministic.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_phase_priority_quota.on_all_melted": true,
+    "ice_melt_phase_priority_quota.deterministic": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-net-17",
+ "parity": [
+  "ENG-NET-17"
+ ],
+ "note": "session_probe at tick 3: binary-search tick_packets matches unsorted scan, verify ok, tamper detected, 3 packets.",
+ "steps": [
+  {
+   "op": "session_probe",
+   "tick": 3,
+   "expect": {
+    "packet_count": 3,
+    "verify_ok": true,
+    "unsorted_matches": true,
+    "tamper_detected": true
+   }
+  }
+ ]
+}

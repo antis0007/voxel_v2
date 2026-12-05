@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in5193cbbc",
+ "parity": [
+  "ENG-ARCH-IN5193CBBC"
+ ],
+ "note": "Chisel cut status line adds 1-based position (Stone · Tiles 4/12) via chisel::status_text; probe adds status_text. Compile only; owner: 3 Stone cuts show 4/12, not measured",
+ "steps": [
+  {
+   "op": "chisel_probe",
+   "material": "Stone",
+   "uses": 3,
+   "expect": {
+    "stored_index": 3,
+    "used_shape_name": "Tiles",
+    "status_text": "Stone · Tiles 4/12",
+    "back_index": 2
+   }
+  },
+  {
+   "op": "chisel_probe",
+   "material": "Stone",
+   "uses": 0,
+   "expect": {
+    "status_text": "Stone · Plain 1/12"
+   }
+  }
+ ]
+}

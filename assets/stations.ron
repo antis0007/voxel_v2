@@ -57,6 +57,18 @@
         ),
     ],
     salvage: [
+        (item: Armor(Head, Copper), material: Resource(6), count: 2),
+        (item: Armor(Chest, Copper), material: Resource(6), count: 3),
+        (item: Armor(Legs, Copper), material: Resource(6), count: 2),
+        (item: Armor(Feet, Copper), material: Resource(6), count: 1),
+        (item: Armor(Head, Steel), material: Resource(15), count: 2),
+        (item: Armor(Chest, Steel), material: Resource(15), count: 3),
+        (item: Armor(Legs, Steel), material: Resource(15), count: 2),
+        (item: Armor(Feet, Steel), material: Resource(15), count: 1),
+        (item: Armor(Head, Lumen), material: Resource(4), count: 2),
+        (item: Armor(Chest, Lumen), material: Resource(4), count: 3),
+        (item: Armor(Legs, Lumen), material: Resource(4), count: 2),
+        (item: Armor(Feet, Lumen), material: Resource(4), count: 1),
         (
             item: Tool(1),
             material: Resource(14),
@@ -69,6 +81,26 @@
         ),
         (
             item: Weapon(2),
+            material: Resource(15),
+            count: 1,
+        ),
+        (
+            item: Tool(2),
+            material: Resource(5),
+            count: 2,
+        ),
+        (
+            item: Weapon(3),
+            material: Resource(5),
+            count: 1,
+        ),
+        (
+            item: Weapon(4),
+            material: Resource(5),
+            count: 1,
+        ),
+        (
+            item: Weapon(5),
             material: Resource(15),
             count: 1,
         ),
@@ -92,6 +124,11 @@
         (
             input: Block(Stone),
             output: Block(BrickStairs),
+            count: 1,
+        ),
+        (
+            input: Block(Stone),
+            output: Block(BrickFence),
             count: 1,
         ),
         (
@@ -127,6 +164,76 @@
         (
             input: Block(Cobblestone),
             output: Block(CobbleFence),
+            count: 1,
+        ),
+        (
+            input: Block(Planks),
+            output: Block(PlankSlab),
+            count: 2,
+        ),
+        (
+            input: Block(Planks),
+            output: Block(PlankStairs),
+            count: 1,
+        ),
+        (
+            input: Block(Planks),
+            output: Block(PlankFence),
+            count: 1,
+        ),
+        (
+            input: Block(Stone),
+            output: Block(CobbleSlab),
+            count: 2,
+        ),
+        (
+            input: Block(Stone),
+            output: Block(CobbleStairs),
+            count: 1,
+        ),
+        (
+            input: Block(Stone),
+            output: Block(CobbleFence),
+            count: 1,
+        ),
+        (
+            input: Block(Stone),
+            output: Block(DressedStone),
+            count: 1,
+        ),
+        (
+            input: Block(StoneBricks),
+            output: Block(DressedStone),
+            count: 1,
+        ),
+        (
+            input: Block(DressedStone),
+            output: Block(CarvedStone),
+            count: 1,
+        ),
+        (
+            input: Block(DressedStone),
+            output: Block(StoneBricks),
+            count: 1,
+        ),
+        (
+            input: Block(DressedStone),
+            output: Block(BrickSlab),
+            count: 2,
+        ),
+        (
+            input: Block(DressedStone),
+            output: Block(BrickStairs),
+            count: 1,
+        ),
+        (
+            input: Block(DressedStone),
+            output: Block(WhitePlaster),
+            count: 1,
+        ),
+        (
+            input: Block(DressedStone),
+            output: Block(LimePlaster),
             count: 1,
         ),
     ],

@@ -1,5 +1,7 @@
 {
-  "source_commit": "4773c6293da38ec4e0264852fec8137eef24ef60",
+  "source_commit": "bdae948e9d76e4800a4a187d2728effc53dd7ca9",
+  "includes_uncommitted_changes": true,
   "profile": "release-fast",
-  "executable_sha256": "5f374c609097643db8d13c501cfa08c64321f25ba529270f70bdf836c3f0b0de"
+  "executable_sha256": "6492ea20fa730708991649626c1ef714959c9a40f04b849fdb8b158fec687537",
+  "source_snapshot_sha256": "854437911471948c1c25822253f0eaaec45bc6f1cbfaf565aa80772020d501d9"
 }

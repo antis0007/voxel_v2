@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in03d2cf64",
+ "parity": [
+  "ENG-ARCH-IN03D2CF64"
+ ],
+ "note": "Foliage scratch reuse/fresh/drop/held counters in chunk_memory mesh_build_bytes.foliage_scratch. Owner must A/B --mesh-scratch-pool memory+build p95 on forest Planet; not measured.",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.scratch_pool": false,
+    "mesh_build_bytes.foliage_scratch.reuses": 0,
+    "mesh_build_bytes.foliage_scratch.held_bytes": 0
+   }
+  }
+ ]
+}

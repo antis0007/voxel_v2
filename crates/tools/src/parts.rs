@@ -56,6 +56,14 @@ pub struct SchemaPart {
     pub weights: StatWeights,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArmorSlot {
+    Head,
+    Chest,
+    Legs,
+    Feet,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolSchema {
     pub id: String,
@@ -65,6 +73,8 @@ pub struct ToolSchema {
     pub modifier_slots: u8,
     #[serde(default)]
     pub capabilities: crate::capabilities::Capabilities,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armor_slot: Option<ArmorSlot>,
 }
 
 /// XP curve and repair rate shared by every schema.
@@ -116,6 +126,12 @@ pub fn validate(file: &PartsFile) -> Vec<String> {
         }
         for error in schema.capabilities.validate() {
             errors.push(format!("schema {:?} capabilities: {error}", schema.id));
+        }
+        if schema.armor_slot.is_some() && !schema.parts.iter().any(|part| {
+            part.weights.mining_level && file.part_kind(part.kind.as_str())
+                .is_some_and(|kind| kind.role == PartRole::Reinforcement)
+        }) {
+            errors.push(format!("schema {:?} needs a working reinforcement plate for armor", schema.id));
         }
         let mut heads = 0;
         for part in &schema.parts {

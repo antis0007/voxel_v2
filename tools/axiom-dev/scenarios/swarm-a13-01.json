@@ -1,0 +1,32 @@
+{
+ "id": "swarm-a13-01",
+ "parity": [
+  "A13-01"
+ ],
+ "note": "Default-mode Washer now accepts crushed dust (9-11), so the re-wash recipes 4-6 (64->96 dust) can run. Check OK; untested in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Washer",
+   "set": {
+    "mode": 0,
+    "energy": 5000,
+    "water": 1000,
+    "input": {
+     "Copper dust": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Copper dust": {
+     "ge": 96
+    }
+   }
+  }
+ ]
+}

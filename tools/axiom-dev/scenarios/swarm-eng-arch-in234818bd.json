@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in234818bd",
+ "parity": [
+  "ENG-ARCH-IN234818BD"
+ ],
+ "note": "Added granular slope + cool gas skip off/on equivalence probes, reset fns, wired via water_probe probe_skips. Owner must measure skips/equal; NOT measured here, only cargo check.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_skips": true,
+   "reset_counters": true,
+   "expect": {
+    "granular_slope_probe.skips": {
+     "gt": 0
+    },
+    "granular_slope_probe.equal": true,
+    "granular_slope_probe.ticks": 12,
+    "cool_gas_probe.ticks": 8,
+    "cool_gas_probe.visited_on": 72,
+    "cool_gas_probe.visited_off": 72,
+    "cool_gas_skip": false
+   }
+  }
+ ]
+}

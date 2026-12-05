@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-rpg-12",
+ "parity": [
+  "ENG-RPG-12"
+ ],
+ "note": "resident_records: graph_nodes>0 proves dialogue RON with Cond::All parses; graph_enabled false (env switch unset), voices>0.",
+ "steps": [
+  {
+   "op": "resident_records",
+   "id": 3,
+   "expect": {
+    "graph_nodes": {
+     "gt": 0
+    },
+    "graph_enabled": false,
+    "voices": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

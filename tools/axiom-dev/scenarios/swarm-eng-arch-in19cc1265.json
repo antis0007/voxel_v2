@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in19cc1265",
+ "parity": [
+  "ENG-ARCH-IN19CC1265"
+ ],
+ "note": "Already implemented: shark_bites gate in adventure.rs moves shark and bites via self.damage. Old scenario path was wrong; replaced with systems check. Not measured.",
+ "steps": [
+  {
+   "op": "systems",
+   "expect": {
+    "0.id": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

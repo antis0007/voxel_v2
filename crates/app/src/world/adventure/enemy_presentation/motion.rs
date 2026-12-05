@@ -19,7 +19,7 @@ use std::f32::consts::{PI, TAU};
 
 const GRAVITY: f32 = 9.8;
 /// Displacement per tick above this is a teleport, respawn or replica snap.
-const SNAP_MPS: f32 = 45.0;
+pub(crate) const SNAP_MPS: f32 = 45.0;
 
 /// How a body carries itself. Derived from the species row, so new kinds get
 /// sensible motion without code; heavier bodies respond slower and lean less.
@@ -35,7 +35,7 @@ pub(crate) struct Rig {
     pub stiffness: f32,
     /// Turn follow-through spring frequency (rad/s).
     pub turn: f32,
-    /// Largest visual yaw lag behind the simulated facing, in radians.
+    /// Turn size above which the spring slows to avoid a violent catch-up.
     pub max_turn_lag: f32,
     /// Peak squash per m/s of landing speed.
     pub squash: f32,
@@ -141,9 +141,12 @@ impl BodyMotion {
         // Turn follow-through: the sim snaps facing, the body catches up.
         let turned = wrap(yaw - self.last_yaw);
         self.last_yaw = yaw;
-        self.lag = (self.lag - turned).clamp(-rig.max_turn_lag, rig.max_turn_lag);
+        // Preserve the displayed orientation when AI changes its facing.
+        // Clamping lag here exposed the remainder of a large turn in one tick.
+        self.lag = wrap(self.lag - turned);
         let (mut lag, mut rate) = (Vec3::X * self.lag, Vec3::X * self.lag_rate);
-        spring(&mut lag, &mut rate, Vec3::ZERO, rig.turn, dt);
+        let turn_rate = rig.turn * (rig.max_turn_lag / self.lag.abs().max(rig.max_turn_lag)).sqrt();
+        spring(&mut lag, &mut rate, Vec3::ZERO, turn_rate, dt);
         (self.lag, self.lag_rate) = (lag.x, rate.x);
 
         // Landing: vertical speed stops abruptly → squash, then recover.
@@ -159,12 +162,18 @@ impl BodyMotion {
         (self.squash, self.squash_rate) = (s.x.clamp(-0.1, 0.3), r.x);
     }
 
-    fn idle(&self) -> bool {
-        self.tilt.length_squared() < 1e-8 && self.lag.abs() < 1e-4 && self.squash.abs() < 1e-4
+    fn idle(&self, yaw: f32) -> bool {
+        self.tilt.length_squared() < 1e-8 && self.visual_lag(yaw).abs() < 1e-4 && self.squash.abs() < 1e-4
     }
 
-    fn rotation(&self, up: Vec3) -> Quat {
-        Quat::from_scaled_axis(self.tilt) * Quat::from_axis_angle(up, self.lag)
+    fn visual_lag(&self, yaw: f32) -> f32 {
+        // AI updates after this channel. Cancel that same-tick facing change
+        // in the rendered pose too, rather than exposing it for one frame.
+        if self.last.is_some() { wrap(self.lag - wrap(yaw - self.last_yaw)) } else { 0.0 }
+    }
+
+    fn rotation(&self, up: Vec3, yaw: f32) -> Quat {
+        Quat::from_scaled_axis(self.tilt) * Quat::from_axis_angle(up, self.visual_lag(yaw))
     }
 }
 
@@ -192,7 +201,7 @@ pub(crate) fn advance(e: &mut Enemy, dt: f32) {
 /// body and before any world-anchored overlay (floor marks, beams to targets,
 /// rooted stumps), so overlays keep their true positions.
 pub(crate) fn pose_body(e: &Enemy, m: &mut Model, mark: usize) {
-    if e.motion.idle() {
+    if e.motion.idle(e.yaw) {
         return;
     }
     let rig = Rig::of(e);
@@ -204,12 +213,12 @@ pub(crate) fn pose_body(e: &Enemy, m: &mut Model, mark: usize) {
         m.scale_since(mark, e.pos, Vec3::new(1.0 + s * 0.5, 1.0 - s, 1.0 + s * 0.5));
         m.rotate_since(mark, e.pos, to_y.inverse());
     }
-    m.rotate_since(mark, pivot(e, &rig), e.motion.rotation(up));
+    m.rotate_since(mark, pivot(e, &rig), e.motion.rotation(up, e.yaw));
 }
 
 /// Same transform for a single point, so emitters and muzzles match the body.
 pub(crate) fn pose_point(e: &Enemy, point: Vec3) -> Vec3 {
-    if e.motion.idle() {
+    if e.motion.idle(e.yaw) {
         return point;
     }
     let rig = Rig::of(e);
@@ -222,7 +231,7 @@ pub(crate) fn pose_point(e: &Enemy, point: Vec3) -> Vec3 {
         p = e.pos + to_y.inverse() * local;
     }
     let c = pivot(e, &rig);
-    c + e.motion.rotation(up) * (p - c)
+    c + e.motion.rotation(up, e.yaw) * (p - c)
 }
 
 /// Frame-rate independent exponential blend factor for time constant `tau`.

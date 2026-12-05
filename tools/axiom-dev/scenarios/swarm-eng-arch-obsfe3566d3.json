@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-obsfe3566d3",
+ "parity": [
+  "ENG-ARCH-OBSFE3566D3"
+ ],
+ "note": "Enable automation via systems set, then inspect civilization and check iota_probe iota_eq_same=1, iota_eq_diff=0.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "automation": true
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "civilization"
+   ],
+   "expect": {
+    "civilization.iota_probe.iota_eq_same": 1,
+    "civilization.iota_probe.iota_eq_diff": 0
+   }
+  }
+ ]
+}

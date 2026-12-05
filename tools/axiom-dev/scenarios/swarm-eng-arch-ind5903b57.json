@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-ind5903b57",
+ "parity": [
+  "ENG-ARCH-IND5903B57"
+ ],
+ "note": "--report-mesh-memory adds mesh_memory.rings: per-MeshRing before/after build bytes (pooled/unpooled live+slack), bytes_per_chunk. Default output same. Numbers NOT measured.",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.pooled_split.built": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

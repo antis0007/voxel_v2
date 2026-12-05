@@ -11,7 +11,7 @@ fn fixture() -> (World, PathBuf) {
 }
 fn blocks(block: BlockId) -> Arc<SourceBlocks> { Arc::from(vec![block; 1]) }
 pub(super) fn chunk(block: BlockId) -> Arc<ChunkData> {
-    Arc::new(ChunkData { blocks: Box::new([block; 32*32*32]), light: Box::new([0; 32*32*32]),
+    Arc::new(ChunkData { blocks: Box::new([block; 32*32*32]), light: Default::default(),
         torches: Default::default(), modified_bounds: None, structural_bounds: None })
 }
 fn feed(picker: &mut ReadOnlyPicker, world: &World, key: Key, generation: u64,

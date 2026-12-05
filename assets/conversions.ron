@@ -1,0 +1,7 @@
+// Fictional conversions: explicit consumable, yield and remainder. Closed cycles may never profit.
+[
+    (label: "Fictional: crystal to charge", consumable: "crystal", consumed: 1, product: "charge", yield_units: 4, remainder: 0),
+    (label: "Fictional: charge to crystal", consumable: "charge", consumed: 8, product: "crystal", yield_units: 1, remainder: 1),
+    (label: "Fictional: charge to exotic charge", consumable: "charge", consumed: 16, product: "exotic charge", yield_units: 1, remainder: 3),
+    (label: "Fictional: exotic charge to charge", consumable: "exotic charge", consumed: 1, product: "charge", yield_units: 12, remainder: 0),
+]

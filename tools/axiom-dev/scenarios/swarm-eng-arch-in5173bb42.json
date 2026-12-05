@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in5173bb42",
+ "parity": [
+  "ENG-ARCH-IN5173BB42"
+ ],
+ "note": "shader_check: edited mood_shared/world_shader still compose; unchecked_count 0. Doesn't measure the fbm 3->2 drop or the benchmark.",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "unchecked_count": 0
+   }
+  }
+ ]
+}

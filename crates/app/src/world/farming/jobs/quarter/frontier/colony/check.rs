@@ -113,10 +113,10 @@ pub(in super::super) fn run(root:&Path)->Result<()> {
     }
     active.sample(&w)?;
     let activity=active.report(&w);
-    let workers:Vec<_>=jobs::crew::saved_workers(&w).into_iter().map(|(id,feet)| {
-        let a=jobs::crew::view(&w.farming.jobs,id).expect("Saved worker has a view");
-        serde_json::json!({"id":id,"feet":feet.to_array(),"task":format!("{:?}",a.task),"status":a.status,
-            "cargo":a.carry,"path":a.path.iter().map(|p|p.to_array()).collect::<Vec<_>>()})
+    let workers:Vec<_>=jobs::crew::saved_workers(&w).into_iter().filter_map(|(id,feet)| {
+        let a=jobs::crew::view(&w.farming.jobs,id)?;
+        Some(serde_json::json!({"id":id,"feet":feet.to_array(),"task":format!("{:?}",a.task),"status":a.status,
+            "cargo":a.carry,"path":a.path.iter().map(|p|p.to_array()).collect::<Vec<_>>()}))
     }).collect();
     std::fs::write(root.join("workers.json"),serde_json::to_vec_pretty(&workers)?)?;
     diagnostics::write(root,&w)?;

@@ -2,6 +2,7 @@
 //! reflectance from the surface block and climate, and a nested grid cache.
 use engine_content::BlockId;
 use engine_core::cube_sphere::atlas;
+use engine_worldgen::planet_climate::Climate;
 use engine_worldgen::{WorldSampleConfig, planetary};
 use glam::{DVec3, Vec3};
 use std::sync::OnceLock;
@@ -17,6 +18,12 @@ pub struct Cell {
     pub albedo: Vec3,
     pub surface: BlockId,
     pub suspended: f32,
+    /// Shell climate at the cell, already lifted to the ground height.
+    pub climate: Climate,
+    /// Soil order index, name and sand/silt/clay; None on sea or without a table.
+    pub soil: Option<(usize, &'static str, [f32; 3])>,
+    /// Ground moisture 0..1 from the surface sampler.
+    pub moisture: f32,
 }
 
 impl Cell {
@@ -87,7 +94,13 @@ pub fn sample(cfg: &WorldSampleConfig, x: f64, z: f64, footprint: f32) -> Cell {
         None if g.top_m < SEA => SEA,
         None => f32::NAN,
     };
-    Cell { top: g.top_m, water, albedo, surface: column.surface, suspended: g.suspended }
+    let dir = atlas::to_body(DVec3::new(x, 0.0, z)).normalize();
+    let climate = planetary::climate_at(cfg, dir).lifted((g.top_m - SEA).max(0.0) as f64);
+    let soil = if g.top_m < SEA { None } else {
+        engine_worldgen::soil::soil_at(cfg, (x / vm).floor() as i32, (z / vm).floor() as i32)
+            .map(|s| (s.order, s.order_name, [s.sand, s.silt, s.clay]))
+    };
+    Cell { top: g.top_m, water, albedo, surface: column.surface, suspended: g.suspended, climate, soil, moisture: g.moisture }
 }
 
 /// Chart metres of a body direction, as the sampler wants them.

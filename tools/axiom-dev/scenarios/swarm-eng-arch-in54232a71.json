@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-in54232a71",
+ "parity": [
+  "ENG-ARCH-IN54232A71"
+ ],
+ "note": "shadow_stats reset now clears dirty-gate skip/edit/near-release counters and gate/view-64/beyond-64m A/B ms for clean same-session A/B. Owner must measure view-64 shadow ms; NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true,
+   "far_cascade_dirty_gate": true
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "far_cascade_dirty_gate.on": true,
+    "far_cascade_dirty_gate.skipped": 0,
+    "far_cascade_dirty_gate.edit_releases": 0,
+    "far_cascade_dirty_gate.ab_view_64.on.samples": 0,
+    "far_cascade_dirty_gate.ab_view_64.off.samples": 0,
+    "far_cascade_dirty_gate.beyond_64m_ab_view_64.on.samples": 0
+   }
+  },
+  {
+   "op": "shadow_stats",
+   "far_cascade_dirty_gate": false,
+   "expect": {
+    "far_cascade_dirty_gate.on": false
+   }
+  }
+ ]
+}

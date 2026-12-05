@@ -106,7 +106,8 @@ pub(super) fn controls(ui: &mut egui::Ui) {
                 ("A / D while turning in mid-air", "Air strafe for speed (Kinetic boots)"),
                 ("Shift", "Sneak / dive / descend in flight"),
                 ("Shift while sprinting", "Slide · Space during a slide to slide-jump"),
-                ("Ctrl", "Sprint"),
+                ("Hold Shift while landing", "Land straight into a slide"),
+                ("Ctrl / Double W", "Sprint · keeps running until you stop or let go of W"),
                 ("Caps Lock / Mouse back", "Dash, also in mid-air (Kinetic greaves)"),
                 (
                     "Left / Right mouse",

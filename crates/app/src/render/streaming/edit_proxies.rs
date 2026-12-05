@@ -226,8 +226,12 @@ impl ChunkCache {
         source_revision: u64,
         _parent_source_revision: Option<u64>,
     ) -> Vec<ChunkKey> {
-        // Minimum spec: no render-only cover for edits beyond the view radius.
-        if crate::low_spec::active() { return Vec::new(); }
+        // Thermal review exercises archived sources even when the renderer
+        // would retain distant edit cover. Normal play keeps that cover.
+        static SKIP_REVIEW_PROXIES: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var("VOXEL_REVIEW_SKIP_EDIT_PROXIES").as_deref() == Ok("1")
+        });
+        if crate::low_spec::active() || *SKIP_REVIEW_PROXIES { return Vec::new(); }
         self.edit_proxies.latest_source_revision=source_revision;
         let now = Instant::now();
         let span = 32.0 * snapshot.cfg.voxel_scale.meters();

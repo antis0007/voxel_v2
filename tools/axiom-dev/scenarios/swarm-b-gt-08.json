@@ -1,0 +1,26 @@
+{
+ "id": "swarm-b-gt-08",
+ "parity": [
+  "B-GT-08"
+ ],
+ "note": "Places an Assembler with mode 2 (Grouped Batch) via machine_test and checks the end state reports mode 2.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Assembler",
+   "set": {
+    "mode": 2,
+    "energy": 5000
+   },
+   "ticks": 10,
+   "expect": {
+    "end.mode": 2
+   }
+  }
+ ]
+}

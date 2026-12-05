@@ -35,6 +35,16 @@ Put each feature's semantic operations in a module shared by its panel and CLI. 
 Use stable IDs and typed ports for links; reject incompatible connections. Separate navigation/reference copying from content duplication. Duplicate authored content through the owning operation, assigning fresh IDs and preserving references intentionally. Reuse the shared context menu, graph canvas and inspector where their contracts fit. Keep draft preview, undo, revision-checked apply and rebuild/live activation explicit. Do not silently execute commands carried in copied context.
 
 
+## AI sources, limits and OpenCode
+
+`node tools/axiom-dev/limits-cli.mjs [--fresh] [--json] [--no-probe] [--watch [s]]`
+
+Every subscription and API key with what is left on it, read from the vendors (`provider-hub.mjs`): Claude plan windows, Antigravity pools, OpenRouter credit, NVIDIA key, OpenCode connections, swarm cap. The swarm dashboard draws the same reading in its Sources view (`GET /providers`), and OpenCode sessions get it as the `axiom_limits` tool and `/limits`. Readings up to 5 minutes old are reused; a stale Claude reading costs one haiku call of about 930 tokens unless `--no-probe`.
+
+`AxiomCode.cmd [setup | doctor | keys | sync | run ... | limits]` (`opencode-cli.mjs`) starts OpenCode 2.x for this repository. `setup` connects the Claude plan (OpenCode's Claude Agent provider runs Claude Code under its login) and restarts OpenCode's server with the NVIDIA and OpenRouter keys in its environment; they are resolved at run time and not stored. Configuration: `opencode.jsonc`, `.opencode/agents` (`sync` rewrites the ported ones from `.claude/agents`), `.opencode/commands`, `.opencode/plugins/axiom.ts` (tools, `.claude/rules` by touched path, `scripts/workflow.py` hooks). Skills are read from `.claude/skills` as they are. From Git Bash, an argument that starts with `/` is rewritten to a path unless `MSYS_NO_PATHCONV=1`; a headless `opencode run` waits forever on a piped stdin that stays open.
+
+Swarm lane: `swarm.mjs --provider opencode` or `--lanes claude,opencode`, model `--opencode-model provider/model` (default `nvidia/nvidia/nemotron-3-ultra-550b-a55b`). The sandbox is `.opencode/agents/swarm-builder.md` and `swarm-scout.md`. Try a model first with `node tools/axiom-dev/opencode-agent.mjs "question" [--model id] [--write]`.
+
 ## Second opinion from a Google model
 
 `node tools/axiom-dev/second-opinion-cli.mjs doctor [--live] | review [paths...] [--staged] | ask "question" [--file path:from-to] | usage`
@@ -45,6 +55,8 @@ Setup: `GEMINI_API_KEY` (models are resolved from the live list; pin with `AXIOM
 
 Swarm: `--cross-review` reviews each landed Fable-tier row, `--cross-review-all` every landed row. Findings are advisory and go to `<state>/reviews.md`.
 
+Swarm snapshots (`swarm-snapshot.mjs`): before every run that may write, on every lane, the swarm stores the whole worktree (tracked changes and untracked non-ignored files under 8 MiB) as `refs/axiom/snapshots/<row>-<worker>-<ms>`, through a private index in the git dir; the real index, HEAD, stash and worktree are never touched. After the run, a file it deleted or shrank by more than 40 % (over 2000 bytes) is restored from that snapshot, never from HEAD, unless its task says to delete or shrink it; the run fails with the reason, the event log and `<state>/damage.jsonl` record it, and the damaged state stays at `<ref>-post`. Refs beyond the newest 200 that are older than 48 h are pruned. Recover by hand: `node tools/axiom-dev/swarm-snapshot.mjs list [row]`, `diff <ref>`, `restore <ref> <path>` (snapshots the current tree first), or `git show <ref>:<path>`.
+
 ## Providers
 
 Claude is the writer. Google is the read-only second reviewer (above). Building on the Antigravity CLI (`agy`) is opt-in: with `swarm.mjs --google-build`, `--provider auto` switches builders, scouts, designs and proof passes to agy on the first Claude limit; without it a Claude limit pauses the swarm until the window's reset. Reasons: 45 agy builder runs landed 24 % at 542k tokens a run against 74 % at 76k for sonnet/low, and Antigravity's FAQ says headless mode is for direct scripting and CI, not for wrapping agy inside another coding agent on a consumer plan. The agy lane reads the quota before each run and closes a pool that is under its floor until the stated refresh.
@@ -52,6 +64,22 @@ Claude is the writer. Google is the read-only second reviewer (above). Building 
 Claude usage governor: every headless run reports the plan's 5-hour and 7-day windows (`rate_limit_event`: utilization and reset time). Past `--usage-soft` (0.85) of a window, or with the week spent more than 15 points ahead of the calendar, the lead stops inventing rows and ledger rows keep building. Past `--usage-hard` (0.96) no new run starts until that window's reset, so no run dies on the limit. `/state` shows the reading as `claudeUsage`.
 
 `--provider claude` stays on Claude; `--provider google` starts on agy; `--google-model` / `--google-model-cheap` pin the models (default `gemini-4-neon-medium` and `gemini-4-hydrogen-low`). The lane gives agy a `--settings` allow-list for the swarm check, read-only git and the read-only CLIs, and denies writes to `tools/`, `Cargo.toml`, `.cargo/`, `.claude/`, `scripts/`, `.git/` and `vendor/`. agy is subscription-billed, so those runs record tokens but cost $0. OpenAI (the Codex CLI) is switched off: `openaiEnabled()` in `parity-provider.mjs` gates it, "auto" means Claude only, and a mission pinned to `codex` fails with a message that says so. Set `AXIOM_OPENAI=on` for one process to turn it back on.
+
+## Biome identity bench
+
+`python -I scripts/identity_bench.py run [--seed N] [--conditions noon,golden,overcast] [--biomes "Desert,Meadow"]`
+
+No model. Surveys the Hills world for one pose per biome (first grass turf point, else nearest column), captures one
+still per biome and condition through the fixed-pose review flags with a copied exe, and measures each still: median
+ground and sky CIELAB colour, ground chroma, value spread and texture, and the hard picture rules from
+`look-measures.py`. Per condition it names each biome's nearest neighbour by ground colour distance (CIE76 delta E);
+pairs under `--threshold` (12) read as the same place at a glance. `sheet` draws the contact sheet the owner judges
+from. Stills are kept and a stopped run resumes; `--force` recaptures. A full run (21 biomes x 3 conditions) takes
+about an hour. `--pose vista` (default, 30 m up, above the canopy) or `ground` (6 m, trees can block it).
+State: `target/axiom-dev/identity/<seed>/` (`poses.json`, `shots/<biome>/<pose>-<condition>.png`,
+`measures-<pose>.json`, `sheet-<pose>.png`).
+Numbers say whether biomes differ and whether a rule broke, never whether a biome looks good. Design:
+`docs/superpowers/specs/2026-11-30-biome-identity-traversal-design.md` section 7.4.
 
 ## Perf calibration loop
 

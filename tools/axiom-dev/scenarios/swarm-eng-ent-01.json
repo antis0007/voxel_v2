@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-ent-01",
+ "parity": [
+  "ENG-ENT-01"
+ ],
+ "note": "Smoke: spawn a creature, step time so navigation route search (heap + 0.2m grid) runs, then confirm the enemy still exists. Routes and timing are not directly observable.",
+ "steps": [
+  {
+   "op": "clear_enemies"
+  },
+  {
+   "op": "spawn_enemy",
+   "kind": "Tusker",
+   "count": 2,
+   "expect": {
+    "spawned": {
+     "ge": 1
+    }
+   }
+  },
+  {
+   "op": "enemies",
+   "expect": {
+    "count": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

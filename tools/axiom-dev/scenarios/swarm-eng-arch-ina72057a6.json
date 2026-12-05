@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-ina72057a6",
+ "parity": [
+  "ENG-ARCH-INA72057A6"
+ ],
+ "note": "Cost split adds near_cap_ab: previous run's live near cap/ms/tris/draws vs this run, with drops, for VOXEL_NEAR_CAP_OFF A/B. Owner: view-64 N=36 on/off GPU ms/tris/seams; NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 4,
+   "expect": {
+    "started": true,
+    "near_cap_ab.baseline": false,
+    "near_cap_ab.cap_chunks": 0,
+    "handoff_radius_chunks": 0
+   }
+  }
+ ]
+}

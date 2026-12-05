@@ -1,17 +1,48 @@
 # Axiom Dev Panel
 
-Run from this checkout with Node.js 22 or newer.
+Double-click **Axiom Dev Panel** on the desktop (or press **Ctrl+Alt+A**).
+It opens a dedicated app window and reuses the running worker and window on subsequent launches.
+Closing the window leaves autonomous work running. Open the shortcut to return.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\Open-AxiomDev.ps1
-```
+Install or repair the shortcut with `tools/Install-AxiomDevShortcut.ps1 -Desktop`.
+The repo's `AxiomDev.vbs` is the same silent launcher. Node.js 22 or newer and
+Edge or Chrome are used from the existing installation; other browsers are a fallback.
 
-Shortcut: double-click `AxiomDev.cmd` in the repo root, or the **Axiom Dev Panel**
-desktop shortcut (Ctrl+Alt+A).
+The app uses **http://127.0.0.1:43170** and a persistent local session key supplied
+by the shortcut. One worker owns the exclusive server lease and port. An unrelated
+process occupying that port causes a startup failure, never a second random address.
+The supervisor restarts exited workers. Browser-only changes refresh within a few seconds;
+worker changes wait for active missions/builds/playtests to finish before restarting.
+The same window reconnects. Unsaved form input prevents automatic page reload.
+The bottom-right status shows connection and update state.
 
-Keep the launcher window open while editing or playtesting. It prints the local browser URL if the browser does not open. Use `-NoBrowser` to open the printed URL yourself. The server listens on a random loopback port and requires the session key in the printed URL. No packages, accounts, or AI services are required.
+Use `tools/Open-AxiomDev.ps1 -NoBrowser` to print the authenticated URL without opening a window.
 
 Unattended improvement, world system switches and the live-engine loop: [AUTOPILOT.md](AUTOPILOT.md).
+
+**AI Workbench → Automatic missions** adds persistent, editable plans and ordered
+step execution with fresh context, pause/resume, candidate review, optional
+automatic reversible saves, budgets and interrupted-run recovery. See
+[WORKFLOWS.md](WORKFLOWS.md) for the shared UI/CLI workflow and evidence limits.
+
+Agent ownership, prompt style and reasoning defaults: [AGENT_PROMPTS.md](AGENT_PROMPTS.md).
+
+### Shared backlog
+
+Open **Backlog** in the Dev Panel. Set **Acting as** to a stable name, then create tasks with acceptance criteria and optional source paths. Filter by status or owner to see work that needs a claim, help with a blocker, or review. Task details include the activity history and a copyable context handoff. **Open in AI** loads that context into the AI workbench with eligible source attachments.
+
+Owners can release a claim, report a blocker, or hand off a change with a commit, branch, PR, or saved bundle reference. A handoff releases the implementation claim and sends the task to Review. A reviewer can claim it, record a pass or fail with evidence, and mark it done after a pass. New handoffs and changes to acceptance criteria or scope clear the current verification result. The activity history retains earlier results. Anyone with the local panel session can steer the queue by assigning an owner, editing priorities, clearing blockers, or reopening work. Names identify activity within the trusted local session.
+
+Agents use the same running panel:
+
+```powershell
+node tools/axiom-dev/backlog-cli.mjs list
+node tools/axiom-dev/backlog-cli.mjs get TASK_ID
+'{"action":"claim","actor":"agent-1","id":"TASK_ID","revision":1}' | node tools/axiom-dev/backlog-cli.mjs update
+node tools/axiom-dev/backlog-cli.mjs help
+```
+
+Use the current revision from `get` for each update. Exit code 2 means the revision or task state conflicts with the command. Read the current task before retrying. Agents in separate worktrees can pass `--session` with the shared panel's absolute `target/axiom-dev/engine-session.json` path. The backlog persists in that checkout's `target/axiom-dev/backlog.json`. If a server was interrupted during a write and the backlog stays busy, stop all Dev Panel servers for that checkout before removing its abandoned `backlog.json.lock`.
 
 ## Find the authoritative catalog
 
@@ -103,7 +134,15 @@ Catalog changes use the same **Review & save**, backups, and file conflict check
 - **Graph → Advancements** connects the actual tree parent fields. Drag a parent's output onto a child's input, or drag a connected line to another parent's output. The inspector edits the name, target, and tree parent, and rejects parent cycles. A parent controls placement in the records tree. The trigger controls unlocking. Existing IDs and row positions stay fixed.
 - **Wiring → Action Blocks** lets you drag or click actions into a stack, reorder them, and preview the combined result. Place, remove, swap, or replace ingredients, rotate or flip a shaped recipe, and change its output. **Add to draft** makes one undoable edit. Use **Review & Save** to publish it. **Share with AI** imports or exports a command for the open recipe.
 - Drag node headers to arrange either canvas. **Reset Layout** restores the default arrangement. Node positions are session-local and separate from the recipe and advancement data.
-- **Reference Map** opens on Axiom’s systems. Select a node to follow its folders, files, records, and links. Drag the canvas to pan. Scroll to zoom or use **Fit**. The generated code and catalog links are navigation.
+- **Reference Map** opens on the whole-game graph: every catalog in `assets/`, every record in it and every Rust source file, with the references between them read from the data and the code. Circles are catalogs and source modules, dots are records, squares are source files.
+  - Click a node to see what it uses and what uses it, with its values. **Edit** opens its controls. Double-click or **T** traces its chain in columns.
+  - **Impact** (**I**) marks everything that depends on the node. **Path to…** (**P**) finds the chain to a second node.
+  - **Lens** recolours the map by area, node kind, link count or issues. Issues are broken links, duplicate ids, unused records and catalogs no source names.
+  - **Space** or Shift-click pins up to five nodes. **Ask agent** sends them with their links to the AI workbench. **Copy brief** copies the same context as Markdown.
+  - **Net** lens and **Multiplayer coverage** list every shared `World` field and whether the multiplayer sources send it to joining players. A field nothing sends appears under Issues as **Not in multiplayer**. Record a reviewed verdict in `net-coverage.json` as `{ "field": { "ok": true, "why": "..." } }`. From the checkout: `graph-cli.mjs net`.
+  - **/** finds any record, catalog or source file. **Files** in the toolbar browses folders and notes.
+  - The same graph answers from the checkout: `node tools/axiom-dev/graph-cli.mjs show "iron ingots"`, with `find`, `impact`, `path`, `issues`, `brief` and `stats`. Add `--json` for data.
+  - Links are inferred in `game-graph.mjs`, so a new catalog or field joins the graph without a code change. Restart the dev panel after updating the tool.
 - **Reference Map → System Boards → + New system board** gives any feature a control panel. Name it, then pin catalog settings, simple Rust constants, records, or project files. You can also right-click a node and choose **Pin to System Board**, or drag it onto a board node. Choose **Open controls** to search the pins, edit values directly, or open a record in its inspector. **Review board layout** saves the pins and notes as a Markdown file in `docs/axiom-notes`.
 - **Review system changes** shows the full drafts for up to five pinned files together. The bundle uses existing backups and revision checks, and appears in **Drafts → Candidate bundle history**. **Ask AI about this system** attaches the board and up to four pinned files to the AI workbench. Use the existing Playtest tools to try draft overrides where supported or rebuild for embedded changes.
 - Right-click a node to create a linked note, connect it to an existing note, or attach it to the AI workbench. Drop a source node onto a note node to add the link to the note draft. **New Tinted Food Variant** on a food node opens the variant creator with the source food and icon selected.
@@ -147,9 +186,9 @@ Bronze kiln quantities and its label now derive from the same molten batch recip
 
 ## AI workbench
 
-**Improvement Queue** runs up to three independent briefs in order. Open **Set Up Improvement Run**, select Engine, Optimization, or Art refinement, and choose an indexed source and a focused brief for each. The selected provider receives each task and the gathered source evidence. Engine and optimization tasks use Audit & Repair. Optimization results include a proposed workload and metric for measuring the change. Art tasks propose a small revision for visual approval.
+**Improvement Queue** runs independent briefs with up to two active Codex workers or one local worker. Open **Set Up Improvement Run**, select the Engine, Optimization, Art refinement, or Developer tools lanes, and choose a distinct indexed source and a focused brief for each. Each worker gets its lane's brief and gathered evidence. Engine, optimization, and developer tools use Audit & Repair. Optimization proposals include a workload and metric. Art proposals are ready for visual review.
 
-The queue runs on the local panel server, so it keeps working if you switch tabs or close the browser. A blocked task leaves the other lanes running. **Stop Queue** cancels the active pass and skips remaining tasks. The latest queue stays reviewable while the server is open. Use **Review Candidate** to inspect the result, **Stage Drafts** to work on it, and **Open Editor** to tune it. Sprite proposals show before and candidate previews ahead of staging. The queue does not publish changes, and native builds, performance measurements, and visual approval are separate evidence.
+The queue runs on the local panel server, so it keeps working if you switch tabs or close the browser. A blocked task leaves the other lanes running. **Stop Queue** cancels active workers and skips queued tasks. The latest queue stays reviewable while the server is open. Use **Review Candidate** to inspect the result, **Stage Drafts** to work on it, and **Open Editor** to tune it. Sprite proposals show before and candidate previews ahead of staging. The queue does not publish changes, and native builds, performance measurements, and visual approval are separate evidence.
 
 From the checkout, run `node tools/axiom-dev/wiring-cli.mjs help` for the command schema. Use `recipes`, `items`, `spells`, and `advancements` with an optional search term to find exact names and IDs. Use `recipe "Anvil"` to inspect its cells and output.
 
@@ -273,6 +312,20 @@ token. The request contains the entered brief and prior passes from this review.
 
 ## Evidence-driven improvement
 
-**AI > Propose Next Move** selects a bounded investigation from current sources and prior outcomes. **Run Bounded Loop** claims and investigates up to three moves, runs a registered check when available, and stops for candidate review. See [Evidence-driven improvement](EVIDENCE_LOOP.md) for the shared API, duplicate-work handling, provenance and verification limits.
+**AI > Propose Next Move** selects an investigation from current sources and prior outcomes. **Investigate & verify** can investigate up to three owners from one revision-checked evidence packet, runs a registered check when available, and stops for candidate review. See [Evidence-driven improvement](EVIDENCE_LOOP.md) for the shared API, duplicate-work handling, provenance and verification limits.
 
 **Catalog > + Food** and **Make food variant** now use the same revision-checked preview/apply commands as the [food workflow CLI](FOOD_WORKFLOW.md). New icons have independent slots, nutrition changes are explicit, and recipe withdrawal retains item identity.
+### Background worker on Windows
+
+From the repository root, use `pwsh -File tools/axiom-dev/Worker.ps1 Status`
+to list this checkout's registered servers. `ClearOld` closes verified idle
+older servers and removes dead session records. `Restart` shuts down an idle
+worker through its local control endpoint and starts one
+background replacement. If work is active, it reports the blocker. Queues,
+receipts and saved bundles stay on disk. `Start` launches the worker when
+none is running. Use `ClearOld -WatcherPid <PID>` for a known idle standalone
+parity watcher. Close active app previews through their original sessions.
+
+`Supervise` keeps one worker running and starts a replacement after it exits.
+The supervisor backs off between unsuccessful launches and preserves the
+durable queues. An intentional worker restart uses the same launch lock.

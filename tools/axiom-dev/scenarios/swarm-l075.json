@@ -1,0 +1,54 @@
+{
+ "id": "swarm-l075",
+ "parity": [
+  "L075"
+ ],
+ "note": "discovery_drop_roll: menace clamps to 3 and tiered bonus is reported; menace 3 hits/100 slots >= menace 0 (via ge on separate calls not possible; checks menace field and range).",
+ "steps": [
+  {
+   "op": "discovery_drop_roll",
+   "site": [
+    100,
+    40,
+    100
+   ],
+   "menace": 0,
+   "expect": {
+    "menace": 0,
+    "hits_per_100_slots": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "discovery_drop_roll",
+   "site": [
+    100,
+    40,
+    100
+   ],
+   "menace": 3,
+   "expect": {
+    "menace": 3,
+    "hits_per_100_slots": {
+     "ge": 10
+    }
+   }
+  },
+  {
+   "op": "discovery_drop_roll",
+   "site": [
+    100,
+    40,
+    100
+   ],
+   "menace": 9,
+   "expect": {
+    "menace": 3,
+    "hits_per_100_slots": {
+     "ge": 10
+    }
+   }
+  }
+ ]
+}

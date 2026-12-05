@@ -7,11 +7,25 @@ use std::f64::consts::{PI, TAU};
 pub const IRON_PER_CRATE: u32 = 8;
 pub const IRON_KG: f64 = 20.0;
 pub const LINE_NODES: usize = 17;
+pub(crate) struct LineReport {pub hook:Hook,pub nodes:usize,pub tip:Vec3,pub max_stretch_ratio:f64}
 const YOUNG_PA: f64 = 80.0e9;
 const FIBRE_KG_M3: f64 = 1600.0;
 const STRAIN_LIMIT: f64 = 0.025;
 const STOCK_LIMIT: u32 = 100_000;
 
+/// Read-only F3 copy of `State::ledger_residual`, refreshed at the start of each fixed tick.
+static LAST_RESIDUAL: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Ledger residual seen by the latest fixed tick (0 before any tick).
+pub fn last_ledger_residual()->i64 {LAST_RESIDUAL.load(std::sync::atomic::Ordering::Relaxed)}
+
+static ALL_HOOK_CARGO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_all_hook_cargo(on: bool) {ALL_HOOK_CARGO.store(on, std::sync::atomic::Ordering::Relaxed);}
+pub fn all_hook_cargo() -> bool {ALL_HOOK_CARGO.load(std::sync::atomic::Ordering::Relaxed)}
+/// Whether hooks of this size carry freight under the current switch (Talon only when off).
+pub(crate) fn has_cargo(size: Size)->bool {all_hook_cargo()||size==Size::Talon}
+pub(crate) fn hook_width_m(size: Size)->f64 {width(size)}
+pub(crate) fn hook_hub_mass_kg(size: Size)->f64 {hub_mass(size)}
 fn slot(size: Size)->usize {match size {Size::Courier=>0,Size::Talon=>1,Size::Ark=>2}}
 fn width(size: Size)->f64 {match size {Size::Courier=>2.0,Size::Talon=>8.0,Size::Ark=>30.0}}
 fn hub_mass(size: Size)->f64 {match size {Size::Courier=>4.0e6,Size::Talon=>4.0e7,Size::Ark=>4.0e8}}
@@ -147,6 +161,7 @@ impl State {
     }
     pub fn time_seconds(&self)->Option<f64> {self.initialized.then_some(self.epoch)}
     pub fn tick(&mut self,seed:u32,day:&DayNightCycle,dt:f32) {
+        LAST_RESIDUAL.store(self.ledger_residual(),std::sync::atomic::Ordering::Relaxed);
         if self.manual_clock {return;}
         if !self.initialized {self.advance(seed,day);}
         let calendar=skyhook::clock(day);
@@ -209,7 +224,7 @@ impl State {
             if let Some(s)=self.shipment {
                 if window[0]<s.cusp_s && window[1]>=s.cusp_s {
                     let handoff=skyhook::fixed(self.point(hooks[1],s.cusp_s,1.0),s.cusp_s);
-                    self.shipment.as_mut().unwrap().handoff=handoff;
+                    if let Some(sh)=self.shipment.as_mut(){sh.handoff=handoff;}
                 }
             }
         }
@@ -237,6 +252,21 @@ impl State {
     pub fn audit_error(&self)->f64 {
         let in_transit=self.shipment.map_or(0.0,|s|s.impulse*if s.up {s.applied} else {1.0-s.applied});
         self.bodies[1].delta_l+self.stock_momentum+in_transit-self.import_momentum
+    }
+    /// Integer readout of the ledger rule hook delta + orbital stock + in transit - imported.
+    /// Zero while the float error stays inside the same relative tolerance `decode` accepts;
+    /// otherwise the error rounded away from zero, so a breach never reads 0.
+    pub fn ledger_residual(&self)->i64 {
+        let err=self.audit_error();
+        if !err.is_finite() {return i64::MAX;}
+        let scale=self.stock_momentum+self.import_momentum+self.bodies[1].delta_l.abs()+1.0;
+        if err.abs()<=scale*1.0e-9 {return 0;}
+        (err.signum()*err.abs().ceil().max(1.0)).clamp(-9.0e18,9.0e18) as i64
+    }
+    /// The four ledger terms (hook delta, orbital stock, in transit, imported) for failure reports.
+    pub fn ledger_terms(&self)->[f64;4] {
+        let in_transit=self.shipment.map_or(0.0,|s|s.impulse*if s.up {s.applied} else {1.0-s.applied});
+        [self.bodies[1].delta_l,self.stock_momentum,in_transit,self.import_momentum]
     }
     pub fn can_lift(&self,seed:u32)->bool {
         self.shipment.is_none() && self.orbital_iron<=STOCK_LIMIT-IRON_PER_CRATE
@@ -291,9 +321,19 @@ impl State {
             skyhook::local(skyhook::fixed(hub+axis*(hook.tether_m*s+a)+side*l,t),viewer)
         })
     }
+    /// Read-only per-hook line readout: node count, tip, largest segment stretch / rest length.
+    pub(crate) fn line_report(&self,seed:u32,t:f64)->Vec<LineReport> {
+        skyhook::hooks(seed).iter().map(|&hook| {
+            let n=self.line(hook,t,Vec3::ZERO);
+            let rest=hook.tether_m/(LINE_NODES-1) as f64;
+            let max_stretch_ratio=n.windows(2).map(|p|(p[1]-p[0]).as_dvec3().length()/rest).fold(0.0,f64::max);
+            LineReport{hook,nodes:LINE_NODES,tip:n[LINE_NODES-1],max_stretch_ratio}
+        }).collect()
+    }
     pub fn tip_altitude(&self,hook:Hook,t:f64)->f32 {(self.point(hook,t,1.0).length()-PLANET_RADIUS_M) as f32}
     pub fn elevator_bow(&self)->Vec3 {Vec3::new(self.elevator[0].q as f32,0.0,self.elevator[1].q as f32)}
     pub fn cargo_axis(&self,contact:&skyhook::Contact,t:f64)->Vec3 {
+        if !all_hook_cargo() && contact.hook.size!=Size::Talon {return Vec3::Y;}
         let Some(s)=self.shipment else {return Vec3::Y;};
         let direction=(contact.hub-contact.tip).normalize();
         let blend=if s.up {ease((t-s.start(contact.hook))/(s.cusp_s-s.start(contact.hook))*5.0-4.0)}
@@ -303,7 +343,7 @@ impl State {
     // Terrain at the port is needed only during the actual ground handoff.
     // An empty manifest or a capsule on the tether must not trigger a survey.
     pub fn cargo(&self,contact:&skyhook::Contact,port:impl FnOnce()->Vec3,t:f64,viewer:Vec3)->Option<Vec3> {
-        if contact.hook.size!=Size::Talon {return None;}
+        if !all_hook_cargo() && contact.hook.size!=Size::Talon {return None;}
         let s=self.shipment?;let hook=contact.hook;
         if t<s.start(hook) || t>s.end(hook) {return None;}
         let along=|fraction:f64| {
@@ -386,5 +426,34 @@ impl State {
         let scale=state.stock_momentum+state.import_momentum+state.bodies[1].delta_l.abs()+1.0;
         anyhow::ensure!(state.audit_error().abs()<=scale*1.0e-9,"Orbital momentum ledger mismatch");
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+
+    #[test]
+    fn freight_ledger_residual_stays_zero_over_fixed_steps() {
+        let (seed,day)=(7u32,DayNightCycle::default());
+        let mut s=State {manual_clock:true,..State::default()};
+        s.advance(seed,&day);
+        let hook=skyhook::hooks(seed)[1];
+        let dt=hook.pass_period()/500.0;
+        let (mut lifts,mut lowers,mut now)=(0u32,0u32,s.epoch);
+        for step in 0..10_000u32 {
+            if s.shipment.is_none() {
+                if lifts==lowers && lifts<3 && s.queue(seed,&day,true) {lifts+=1;}
+                else if lowers<lifts && s.queue(seed,&day,false) {lowers+=1;}
+            }
+            now+=dt;
+            s.advance_to(seed,&day,now);
+            if s.shipment.is_none() && s.delivered_iron>=IRON_PER_CRATE*(lowers.max(1)) && lowers>0
+                && s.lowered_kg<(IRON_PER_CRATE as f64*IRON_KG) as u64*lowers as u64*2 {
+                s.credit_import(seed,&day,IRON_PER_CRATE as f64*IRON_KG);
+            }
+            assert_eq!(s.ledger_residual(),0,"step {step}");
+        }
+        assert!(lifts>0,"no lift was accepted");
     }
 }

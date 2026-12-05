@@ -3,16 +3,21 @@ use crate::{capabilities::MiningClass, parse_parts, MaterialId, ToolAssembly, PA
 #[test]
 fn shipped_capabilities_preserve_existing_gameplay_for_every_schema() {
     for schema in &PARTS.schemas {
-        let mining = schema.capabilities.mining.unwrap();
-        let expected = match schema.id.as_str() {
-            "axe" | "sword" | "dagger" | "broadsword" | "cleaver" | "scythe" => MiningClass::Cut,
-            "shovel" | "excavator" => MiningClass::Scoop,
-            _ => MiningClass::Dig,
-        };
-        assert_eq!(mining.class, expected, "{}", schema.id);
-        assert_eq!(mining.charged, matches!(schema.id.as_str(), "hammer" | "excavator"));
-        assert_eq!(mining.cuts_bamboo, matches!(schema.id.as_str(), "sword" | "broadsword"));
-        assert_eq!(mining.fells_trees, schema.id == "axe");
+        if schema.id == "plate_vest" {
+            assert_eq!(schema.armor_slot, Some(crate::parts::ArmorSlot::Chest));
+            assert!(schema.capabilities.mining.is_none());
+        } else {
+            let mining = schema.capabilities.mining.unwrap();
+            let expected = match schema.id.as_str() {
+                "axe" | "sword" | "dagger" | "broadsword" | "cleaver" | "scythe" => MiningClass::Cut,
+                "shovel" | "excavator" => MiningClass::Scoop,
+                _ => MiningClass::Dig,
+            };
+            assert_eq!(mining.class, expected, "{}", schema.id);
+            assert_eq!(mining.charged, matches!(schema.id.as_str(), "hammer" | "excavator"));
+            assert_eq!(mining.cuts_bamboo, matches!(schema.id.as_str(), "sword" | "broadsword"));
+            assert_eq!(mining.fells_trees, schema.id == "axe");
+        }
         assert_eq!(schema.capabilities.blocking, schema.id == "shield");
         let materials = vec![MaterialId::new("iron"); schema.parts.len()];
         let assembly = ToolAssembly::new(&schema.id, &materials).unwrap();

@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-in9732c3d6",
+ "parity": [
+  "ENG-ARCH-IN9732C3D6"
+ ],
+ "note": "tune shadow_wind_throttle=true (revision 1 after reset) then shadow_stats reports wind_throttle on, live_override true",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 1,
+   "values": {
+    "shadow_wind_throttle": true
+   },
+   "expect": {
+    "applied": "live",
+    "wind_throttle.on": true,
+    "wind_throttle.live_override": true
+   }
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "wind_throttle.on": true,
+    "wind_throttle.live_override": true,
+    "wind_throttle.wind_deferred": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

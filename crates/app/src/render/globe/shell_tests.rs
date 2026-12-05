@@ -5,9 +5,10 @@ use crate::world::{CloudWeatherField, synoptic, wind_offset};
 /// from the four texels `bake_shell` would write there.
 fn sample_shell(cfg: &ShellConfig, clock: WeatherClock, face: u8, ground: Vec2) -> f32 {
     let res = cfg.resolution;
-    let texel = 2.0 * HALF_M / f64::from(res);
-    let fx = (f64::from(ground.x) - f64::from(face) * PITCH_M + HALF_M) / texel - 0.5;
-    let fz = (f64::from(ground.y) + HALF_M) / texel - 0.5;
+    let extent = HALF_M * (1.0 + 2.0 * SHELL_MARGIN);
+    let texel = 2.0 * extent / f64::from(res);
+    let fx = (f64::from(ground.x) - f64::from(face) * PITCH_M + extent) / texel - 0.5;
+    let fz = (f64::from(ground.y) + extent) / texel - 0.5;
     let (i, j) = (fx.floor() as u32, fz.floor() as u32);
     let (tx, tz) = ((fx - fx.floor()) as f32, (fz - fz.floor()) as f32);
     let at = |i: u32, j: u32| f32::from(shell_texel(cfg, clock, face, i.min(res - 1), j.min(res - 1)));

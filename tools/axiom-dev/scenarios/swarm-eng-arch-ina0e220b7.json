@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ina0e220b7",
+ "parity": [
+  "ENG-ARCH-INA0E220B7"
+ ],
+ "note": "Reads water_probe thermal_cells_last_tick after reset with no active acid; expects 0 (off-phase acid no longer charges quota). Weak proof: no acid is placed.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "reset_counters": true,
+   "thermal_cell_quota": 512,
+   "ticks": 8,
+   "expect": {
+    "thermal_cells_last_tick": {
+     "le": 0
+    }
+   }
+  }
+ ]
+}

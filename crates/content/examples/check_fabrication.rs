@@ -27,7 +27,7 @@ fn run() -> Result<(String, usize), serde_json::Value> {
     if source == "--describe" {
         use engine_content::{fabrication as f, factory_resources as r};
         println!("{}", serde_json::json!({
-            "version": 1, "resources": r::NAMES, "resourceCount": r::RESOURCE_COUNT,
+            "version": 1, "resources": r::NAMES.as_slice(),"resourceCount": r::RESOURCE_COUNT,
             "capacity": f::CAPACITY, "maxPower": f::CONSUMER_BUFFER,
             "minRecipes": f::MIN_RECIPES, "maxInputs": f::MAX_INPUTS, "maxTicks": f::MAX_TICKS,
             "unitsPerItem": f::UNITS_PER_ITEM, "ticksPerSecond": f::TICKS_PER_SECOND,

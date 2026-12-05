@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in7e1a8fce",
+ "parity": [
+  "ENG-ARCH-IN7E1A8FCE"
+ ],
+ "note": "Added runtime set_cool_gas_skip toggle and cool_gas_skip field on water_probe (default off, env preserved). NOT measured here; owner to bench plume step cost on vs off.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "cool_gas_skip": false
+   }
+  },
+  {
+   "op": "water_probe",
+   "cool_gas_skip": true,
+   "expect": {
+    "cool_gas_skip": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "cool_gas_skip": false,
+   "expect": {
+    "cool_gas_skip": false
+   }
+  }
+ ]
+}

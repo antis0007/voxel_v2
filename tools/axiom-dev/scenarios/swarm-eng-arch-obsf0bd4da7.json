@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-obsf0bd4da7",
+ "parity": [
+  "ENG-ARCH-OBSF0BD4DA7"
+ ],
+ "note": "headless_proof gains shark_ticks/shark_start/shark_prey; reply shark_trial{picked,phases,telegraph_span,lunge_span,first_bite,misses}. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "shark_ticks": 600,
+   "shark_start": [
+    0,
+    0,
+    0
+   ],
+   "shark_prey": [
+    [
+     5,
+     0,
+     0
+    ]
+   ],
+   "expect": {
+    "shark_trial.picked": 0,
+    "shark_trial.misses": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

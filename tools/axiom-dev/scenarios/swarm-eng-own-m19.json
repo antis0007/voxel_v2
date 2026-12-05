@@ -1,0 +1,210 @@
+{
+ "id": "swarm-eng-own-m19",
+ "parity": [
+  "ENG-OWN-M19"
+ ],
+ "note": "M19: bin controller panel queues crafts while a job runs (queue_open, hidden when 8 wait). Compile only, NOT measured in game. Left: own Kind/art, saved queue.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "autocraft": true
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage",
+   "set": {
+    "mode": 5,
+    "autocraft": [
+     "template_core",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 100
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_menu.queue_open": true,
+    "autocraft_menu.job": "Template Core"
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 1,
+    "autocraft_menu.queue_open": true
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 2
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 3
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 4
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 5
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 6
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 7,
+    "autocraft_menu.queue_open": true
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "autocraft": [
+     "gear",
+     1
+    ],
+    "autocraft_stock": {
+     "iron_ingot": 2
+    }
+   },
+   "ticks": 1,
+   "expect": {
+    "autocraft_waiting": 8,
+    "autocraft_menu.queue_open": false
+   }
+  }
+ ]
+}

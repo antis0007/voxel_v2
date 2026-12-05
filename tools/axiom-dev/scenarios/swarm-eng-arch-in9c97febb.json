@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in9c97febb",
+ "parity": [
+  "ENG-ARCH-IN9C97FEBB"
+ ],
+ "note": "--pacer-far-voxel-view64-clamp (off by default): under view-64 GPU pressure caps far-voxel brick steps and outer radius to 65% (64 m floor kept); counts in far_voxel_stats. Not measured.",
+ "steps": [
+  {
+   "op": "far_voxel_stats",
+   "expect": {
+    "adaptive_budget.view64_clamp.enabled": false,
+    "adaptive_budget.view64_clamp.active": false,
+    "adaptive_budget.view64_clamp.active_frames": 0,
+    "adaptive_budget.view64_clamp.engages": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsa0528ed7",
+ "parity": [
+  "ENG-ARCH-OBSA0528ED7"
+ ],
+ "note": "brick_pool_stats {capacity?} also returns capacity_end. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "brick_pool_stats",
+   "expect": {
+    "capacity_end": 4,
+    "conserved": true
+   }
+  }
+ ]
+}

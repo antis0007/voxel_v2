@@ -1,0 +1,5 @@
+// Victory token gates: arena kind_name stays Dormant until tokens >= tokens_required.
+// Applies only when the boss_token_gate rule is on.
+[
+    (kind_name: "queen_arena", tokens_required: 3),
+]

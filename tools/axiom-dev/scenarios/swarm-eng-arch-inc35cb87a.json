@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-inc35cb87a",
+ "parity": [
+  "ENG-ARCH-INC35CB87A"
+ ],
+ "note": "Surface census adds bedrock_thickest (tallest exposed run per bedrock block) and bedrock_max_run. Owner: 64 m before/after census in a loaded world, NOT measured here.",
+ "steps": [
+  {
+   "op": "surface_capture_probe",
+   "radius_m": 8,
+   "generated": true,
+   "bedrock": [
+    "Stone"
+   ],
+   "expect": {
+    "columns": {
+     "gt": 0
+    },
+    "bedrock_max_run": {
+     "ge": 0
+    },
+    "radius_m": 8,
+    "generated": true
+   }
+  }
+ ]
+}

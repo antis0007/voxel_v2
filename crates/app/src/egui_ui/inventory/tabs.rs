@@ -1,11 +1,12 @@
-//! Labelled tabs across the top of the inventory window, in four groups
-//! (Craft, Magic, Factory, World). A tab appears when the player reaches the
+//! Icon tabs across the top of the inventory window, in four groups
+//! (Craft, Magic, Factory, World). Every tab has one size, so switching pages
+//! never moves the strip; names live in tooltips. A tab appears when the player reaches the
 //! system it opens; the page on screen and every page in creative stay listed.
 use super::{screen, unlocks::Unlocks};
 use crate::egui_ui::icons::{self, Icon};
 use crate::world::inventory::Item;
 use engine_content::BlockId;
-use egui::{Align2, FontId, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Vec2, pos2, vec2};
 
 enum Glyph {
     Item(Item),
@@ -14,6 +15,7 @@ enum Glyph {
     Orbit,
     Chart,
     Globe,
+    Projects,
 }
 
 const CRAFT: usize = 0;
@@ -23,7 +25,8 @@ const WORLD: usize = 3;
 const GROUPS: [&str; 4] = ["Craft", "Magic", "Factory", "World"];
 
 /// Group, page id, label, tooltip, icon. Order is the order on screen.
-const TABS: [(usize, u32, &str, &str, Glyph); 11] = [
+const TABS: [(usize, u32, &str, &str, Glyph); 12] = [
+    (CRAFT, PROJECTS, "Projects", "Projects", Glyph::Projects),
     (CRAFT, 2, "Inventory", "Inventory", Glyph::Item(Item::Block(BlockId::StorageCrate))),
     (CRAFT, 6, "Recipes", "Recipes · Uses · Recipe Tree", Glyph::Book),
     (CRAFT, 0, "Workbench", "Workbench", Glyph::Item(Item::Block(BlockId::Workbench))),
@@ -38,11 +41,11 @@ const TABS: [(usize, u32, &str, &str, Glyph); 11] = [
 ];
 
 const CATALOGUE: u32 = 4;
+pub(super) const PROJECTS: u32 = 9;
 const WAND: u32 = 1;
 /// Not a page: opens the map hub (region, planet, system) over the game.
 pub(super) const MAPS: u32 = 11;
-/// Tab height in GUI units: an 11-unit icon on its original pixel grid and a pixel of margin.
-/// Only the selected tab carries its label; the rest are icons with a tooltip.
+/// Tab edge in GUI units: an 8-unit icon and a unit of margin on each side.
 const HEIGHT: f32 = 10.0;
 /// Icon edge in GUI units.
 const ICON: f32 = 8.0;
@@ -65,18 +68,10 @@ pub(super) fn strip(ui: &mut egui::Ui, page: u32, unit: f32, catalogue: bool, un
         _ => 30.0,
     };
     let avail = (ui.available_width() - reserved).max(80.0 * unit);
-    let font = FontId::proportional((3.5 * unit).clamp(9.0, 13.0));
     let tab_h = HEIGHT * unit;
     let row_h = tab_h + unit;
-    // Icon-only tabs; the selected one widens to carry its label. A group
-    // that does not fit starts a new row.
-    let tab_w = |label: &str, selected: bool| {
-        if !selected {
-            return HEIGHT * unit;
-        }
-        let text = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), screen::LABEL).size().x;
-        text + (ICON + 4.0) * unit
-    };
+    // A group that does not fit starts a new row.
+    let tab_w = |_: &str, _: bool| tab_h;
     let mut placed: Vec<(f32, usize, f32, &Tab)> = Vec::new();
     let (mut x, mut row) = (0.0_f32, 0usize);
     for g in 0..GROUPS.len() {
@@ -97,17 +92,19 @@ pub(super) fn strip(ui: &mut egui::Ui, page: u32, unit: f32, catalogue: bool, un
         x += (GROUP_GAP - 1.0) * unit;
     }
     let rows = row + 1;
-    let (outer, _) = ui.allocate_exact_size(vec2(avail, rows as f32 * row_h - unit), Sense::hover());
+    // Only the width the tabs use, so the workshop links can follow on the same row.
+    let used = placed.iter().map(|(x, _, w, _)| x + w).fold(0.0_f32, f32::max);
+    let (outer, _) = ui.allocate_exact_size(vec2(used, rows as f32 * row_h - unit), Sense::hover());
     let at = |x: f32, row: usize| pos2(outer.left() + x, outer.top() + row as f32 * row_h);
     let mut picked = None;
     for (x, row, w, tab) in placed {
-        let (_, id, label, tip, glyph) = tab;
+        let (_, id, _, tip, glyph) = tab;
         let selected = page == *id;
         let rect = Rect::from_min_size(at(x, row) + vec2(0.0, 0.0), vec2(w, tab_h));
         let response = ui.interact(rect, egui::Id::new(("inventory_tab", *id)), Sense::click());
         let p = ui.painter();
         screen::tab(p, rect, unit, selected);
-        let icon_x = if selected { rect.left() + 1.0 * unit } else { rect.center().x - ICON * 0.5 * unit };
+        let icon_x = rect.center().x - ICON * 0.5 * unit;
         let icon = Rect::from_min_size(
             pos2(icon_x, rect.top() + 1.0 * unit),
             Vec2::splat(ICON * unit),
@@ -119,15 +116,12 @@ pub(super) fn strip(ui: &mut egui::Ui, page: u32, unit: f32, catalogue: bool, un
             Glyph::Orbit => screen::orbit_glyph(p, icon.min, icon.width() / 11.0),
             Glyph::Chart => screen::chart_glyph(p, icon.min, icon.width() / 11.0),
             Glyph::Globe => screen::globe_glyph(p, icon.min, icon.width() / 11.0),
+            Glyph::Projects => screen::projects_glyph(p, icon.min, icon.width() / 11.0),
         }
         if selected {
-            p.text(
-                pos2(icon.right() + 1.5 * unit, rect.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                font.clone(),
-                crate::egui_ui::grimoire::GOLD,
-            );
+            // A gold rule under the raised tab marks the open page.
+            let rule = Rect::from_min_max(pos2(rect.left() + unit, rect.bottom() - unit), pos2(rect.right() - unit, rect.bottom()));
+            p.rect_filled(rule, 0, crate::egui_ui::grimoire::GOLD);
         }
         if response.hovered() && !selected {
             screen::hover(p, rect, unit);

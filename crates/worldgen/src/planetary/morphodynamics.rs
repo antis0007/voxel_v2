@@ -206,9 +206,9 @@ impl Tile {
             4
         };
         let span = if mobile { (80.0 / dx) as usize } else { 5 };
-        let mid = (ny / 2 - span..=ny / 2 + span)
+        let mid = ((ny / 2).saturating_sub(span)..=(ny / 2 + span).min(ny - 1))
             .min_by(|&a, &b| initial[a * nx + inlet_x].total_cmp(&initial[b * nx + inlet_x]))
-            .unwrap();
+            .unwrap_or(ny / 2);
         let mut inlets: Vec<_> = (0..ny)
             .filter_map(|y| {
                 let lateral = y.abs_diff(mid) as f64 * dx;

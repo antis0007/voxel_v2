@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in408f9078",
+ "parity": [
+  "ENG-ARCH-IN408F9078"
+ ],
+ "note": "Materials reload reply/log now report thermal_slot_count and Ice heat before/after (melt_c,fusion_k,conductance). Default unchanged. Reload ms and ice melt-tick change NOT measured.",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "materials",
+   "expect": {
+    "name": "materials",
+    "thermal_slot_count": {
+     "gt": 0
+    },
+    "ice_heat_before.conductance": {
+     "gt": 0
+    },
+    "ice_heat_after.conductance": {
+     "gt": 0
+    },
+    "thermal_generation": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

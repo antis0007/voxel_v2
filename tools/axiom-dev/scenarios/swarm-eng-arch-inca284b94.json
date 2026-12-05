@@ -1,0 +1,39 @@
+{
+ "id": "swarm-eng-arch-inca284b94",
+ "parity": [
+  "ENG-ARCH-INCA284B94"
+ ],
+ "note": "planet_terrain_probe gains seed/generator: samples a temporary Planet config with no world loaded. Compiles only; owner must compare relief stats per seed before/after each gate",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "radius_m": 64,
+   "step_m": 4,
+   "expect": {
+    "scratch": true,
+    "samples": 961,
+    "radius_m": 64,
+    "step_m": 4,
+    "median_slope": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "radius_m": 10,
+   "step_m": 1,
+   "generator": 327,
+   "expect": {
+    "radius_m": 64,
+    "step_m": 2,
+    "generator": 327,
+    "samples": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

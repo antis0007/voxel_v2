@@ -2,7 +2,7 @@
 //! Native queries run outside the frame loop; the streamer reads atomics only.
 use std::sync::{
     Mutex,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 const MIB: usize = 1024 * 1024;
@@ -42,6 +42,8 @@ pub struct GpuResidencyStatus {
     pub detected: bool,
     pub sample_age_ms: Option<u64>,
     pub deferred: usize,
+    /// Terrain meshes resident on the GPU now, against `limit_mib`.
+    pub resident_mib: usize,
 }
 
 pub fn gpu_residency_limit_mib() -> usize {
@@ -53,6 +55,31 @@ pub(super) fn effective_mib() -> usize {
 pub(super) fn observe_residency(bytes: usize, deferred: usize) {
     RESIDENT.store(bytes, Ordering::Relaxed);
     DEFERRED.store(deferred, Ordering::Relaxed);
+}
+static MESH_SNAPSHOT_WANTED: AtomicBool = AtomicBool::new(false);
+/// (lod, mesh bytes) per resident chunk mesh, taken once per request by the streamer.
+static MESH_SNAPSHOT: Mutex<Option<Vec<(u8, usize)>>> = Mutex::new(None);
+/// Read-only memory op: returns the last per-mesh snapshot and asks the streamer for a fresh one.
+/// `None` until a streamer stats pass has run after the first request (no frames in headless runs).
+pub fn chunk_mesh_memory() -> Option<Vec<(u8, usize)>> {
+    MESH_SNAPSHOT_WANTED.store(true, Ordering::Relaxed);
+    MESH_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+/// True once after `chunk_mesh_memory` asked; the frame path pays nothing otherwise.
+pub(super) fn mesh_snapshot_wanted() -> bool {
+    MESH_SNAPSHOT_WANTED.swap(false, Ordering::Relaxed)
+}
+pub(super) fn store_mesh_snapshot(sizes: Vec<(u8, usize)>) {
+    *MESH_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(sizes);
+}
+/// (packed, budget bytes) per streamer-resident CPU source, taken in the same request-only pass.
+static SOURCE_SNAPSHOT: Mutex<Option<Vec<(bool, usize)>>> = Mutex::new(None);
+/// Last streamer source snapshot; `chunk_mesh_memory` requests the refresh for both.
+pub fn chunk_source_memory() -> Option<Vec<(bool, usize)>> {
+    SOURCE_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+pub(super) fn store_source_snapshot(sizes: Vec<(bool, usize)>) {
+    *SOURCE_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(sizes);
 }
 pub fn gpu_residency_status() -> GpuResidencyStatus {
     let memory = *MEMORY.lock().unwrap_or_else(|e| e.into_inner());
@@ -72,6 +99,7 @@ pub fn gpu_residency_status() -> GpuResidencyStatus {
         detected: memory.is_some(),
         sample_age_ms: memory.map(|m| m.sampled_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64),
         deferred: DEFERRED.load(Ordering::Relaxed),
+        resident_mib: RESIDENT.load(Ordering::Relaxed) / MIB,
     }
 }
 
@@ -87,7 +115,15 @@ fn target() -> usize {
             // Keep three quarters for other allocations; `cap` still applies
             // the live OS pressure limit, including non-terrain usage.
             let memory = *MEMORY.lock().unwrap_or_else(|e| e.into_inner());
-            let share = memory.map_or(512, |m| (m.budget / MIB / 4).clamp(256, 8192));
+            // A quarter of a 2-4 GiB card left terrain 450-900 MiB while an
+            // eight-chunk view needs about 1.1 GiB (0.85 MiB per resident
+            // mesh, measured on hills), so small cards give terrain three
+            // eighths; `cap` still leaves the reserve and other allocations.
+            let share = memory.map_or(512, |m| {
+                let budget = m.budget / MIB;
+                let share = if budget <= 6144 { budget * 3 / 8 } else { budget / 4 };
+                share.clamp(256, 8192)
+            });
             cap.min(share)
         }
     } else {
@@ -107,15 +143,39 @@ pub(super) fn set_limit_mib(requested: usize) {
     EFFECTIVE.store(target(), Ordering::Relaxed);
 }
 
+static INTEGRATED: AtomicBool = AtomicBool::new(false);
+static LOGGED_RULE: AtomicBool = AtomicBool::new(false);
+
+/// Returns (budget bytes, rule name). Integrated GPUs share system RAM, so the
+/// reported figure is capped at one eighth of installed RAM, at most 2 GiB.
+fn budget_source(
+    integrated: bool,
+    dedicated: usize,
+    budget: usize,
+    installed_mib: Option<usize>,
+) -> (usize, &'static str) {
+    let base = if dedicated > 0 { budget.min(dedicated) } else { budget };
+    if integrated && let Some(mib) = installed_mib.filter(|m| *m > 0) {
+        let cap = (mib / 8).min(2048) * MIB;
+        return (base.min(cap), "integrated-installed-ram-eighth");
+    }
+    (base, if dedicated > 0 { "min-dedicated" } else { "os-budget" })
+}
+
 fn publish(memory: Memory) {
     // CurrentUsage is this process's OS-accounted local memory, including Vulkan
     // heaps, render targets and staging. Add back our terrain only once, avoiding
     // both counting free VRAM as total VRAM and charging terrain against itself.
-    let budget = if memory.dedicated > 0 {
-        memory.budget.min(memory.dedicated)
-    } else {
-        memory.budget
-    };
+    let integrated = INTEGRATED.load(Ordering::Relaxed);
+    let (budget, rule) = budget_source(
+        integrated,
+        memory.dedicated,
+        memory.budget,
+        crate::low_spec::installed_ram_mib().map(|m| m as usize),
+    );
+    if integrated && !LOGGED_RULE.swap(true, Ordering::Relaxed) {
+        eprintln!("[gpu-budget] rule={rule} budget_mib={}", budget / MIB);
+    }
     let reserve = (budget / 5).max(512 * MIB);
     let non_terrain = memory
         .usage
@@ -131,8 +191,11 @@ fn publish(memory: Memory) {
     let desired = target();
     let old = effective_mib();
     // Shrink promptly under pressure; don't repeatedly wake all deferred work
-    // for small upward changes in driver accounting.
-    if first || desired < old || desired >= old.saturating_add(256) {
+    // for small upward changes in driver accounting. Scale the recovery step
+    // with the allowance: a fixed 256 MiB step stranded a 64/128 MiB adapter
+    // at emergency detail even after its entire normal budget became free.
+    let recovery_step = (old / 8).clamp(16, 128);
+    if first || desired < old || desired >= old.saturating_add(recovery_step) {
         EFFECTIVE.store(desired, Ordering::Relaxed);
         if first || old.abs_diff(desired) >= 256 {
             println!(
@@ -155,6 +218,11 @@ fn publish(memory: Memory) {
 
 pub(crate) fn configure_gpu_residency(adapter: &wgpu::Adapter) {
     let info = adapter.get_info();
+    INTEGRATED.store(
+        info.device_type == wgpu::DeviceType::IntegratedGpu,
+        Ordering::Relaxed,
+    );
+    LOGGED_RULE.store(false, Ordering::Relaxed);
     FALLBACK.store(
         match info.device_type {
             wgpu::DeviceType::DiscreteGpu => 384,

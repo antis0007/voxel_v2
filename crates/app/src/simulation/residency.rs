@@ -11,13 +11,55 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
 };
+/// Shared budget for a multi-step frame. With the `step_counted_residency` rule on, the
+/// wall deadline is dropped and the per-tick cell cap bounds work, so a grouped frame
+/// steps exactly like single steps. Rule off (default) keeps the wall-clock live budget.
+/// CLI flag `--deterministic-residency-clock` (read once at startup, default off). On, the
+/// residency schedule runs on fixed-step ticks only, as with the `step_counted_residency` rule.
+pub(crate) fn deterministic_residency_clock() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().any(|a| a == "--deterministic-residency-clock"))
+}
+/// Squared distance in metres from block `p` (cell centre) to the active simulation
+/// anchor, the centre of the player body box `body` in block units.
+pub(crate) fn anchor_distance_sq_m(p: IVec3, body: (glam::Vec3, glam::Vec3), voxel_m: f32) -> f32 {
+    let offset = p.as_vec3() + glam::Vec3::splat(0.5) - (body.0 + body.1) * 0.5;
+    offset.length_squared() * voxel_m * voxel_m
+}
+/// Residency scheduling is counted by fixed steps (rule or CLI flag), never by wall time.
+pub(crate) fn tick_clocked(world: &World) -> bool {
+    world.rules.step_counted_residency || deterministic_residency_clock()
+}
+pub(crate) fn frame_budget(world: &World) -> super::Budget {
+    if tick_clocked(world) {
+        return super::Budget::UNBOUNDED;
+    }
+    super::WorldSimulation::live_budget(world)
+}
+/// Undo/redo cells per fixed step under `step_counted_residency` (as multiplayer authority).
+const EDIT_UNITS_PER_STEP: engine_core::time::UnitBudget = engine_core::time::UnitBudget { quota: 512 };
+/// Counted undo/redo quota for `steps` fixed steps: the same on every machine, no clock.
+fn edit_units(steps: u32) -> engine_core::time::UnitBudget {
+    engine_core::time::UnitBudget { quota: EDIT_UNITS_PER_STEP.quota.saturating_mul(steps as usize) }
+}
+/// Budget and cell cap for one frame of undo/redo replay. Rule on: no wall deadline,
+/// `EDIT_UNITS_PER_STEP` per fixed step run this frame. Rule off (default): also counted,
+/// at least one step's quota per frame so replay still advances when no step ran (network).
+/// No wall-time input: the quota depends only on counted steps.
+pub(crate) fn edit_budget(world: &World, steps: u32) -> (super::Budget, usize) {
+    let steps = if tick_clocked(world) { steps } else { steps.max(1) };
+    (super::Budget::UNBOUNDED, edit_units(steps).quota)
+}
 const CAPACITY: usize = 8;
+// Source retry delay in fixed simulation ticks (125 ms each, about 2 s).
+const RETRY_TICKS: u64 = 16;
 // Let a dependency event cross the soft edit budget without allowing an
 // unbounded burst of newly resident chunks before writeback can run.
 const PRESSURE_CHUNKS_PER_POLL: usize = CAPACITY;
 const LIMIT: usize = 32 * 1024 * 1024;
+/// Byte cap of the residency source cache (read-only, for headless reports).
+pub(crate) const fn byte_limit() -> usize { LIMIT }
 // Worst decoded chunk, partial-water hash table, read buffer and generation scratch.
 const RESERVATION: usize = 4 * 1024 * 1024;
 struct Job {
@@ -48,7 +90,8 @@ pub(crate) struct Residency {
     tx: Option<mpsc::SyncSender<Job>>,
     rx: mpsc::Receiver<Done>,
     epoch: Arc<AtomicU64>,
-    retry: Instant,
+    retry: u64,
+    now_tick: u64,
     waiters: FastMap<IVec3, Vec<IVec3>>,
     ready: Vec<IVec3>,
     edited_bytes: usize,
@@ -68,7 +111,8 @@ impl Default for Residency {
             tx: None,
             rx,
             epoch: Arc::new(AtomicU64::new(0)),
-            retry: Instant::now(),
+            retry: 0,
+            now_tick: 0,
             error: None,
             edited_bytes: 0,
             edited_limit: 0,
@@ -97,13 +141,14 @@ impl Residency {
         let jobs = Arc::new(Mutex::new(jobs));
         let mut started = 0;
         // Keep the simulation pool small; it shares CPU with streaming/meshing.
-        for i in 0..std::thread::available_parallelism().map_or(1, |n| (n.get() / 6).clamp(1, 2)) {
+        for i in 0..std::thread::available_parallelism().map_or(1, |n| crate::low_spec::claim_background((n.get() / 6).clamp(1, 2), crate::low_spec::background_budget(n.get()))) {
             let jobs = jobs.clone();
             let completed = completed.clone();
             let epoch = self.epoch.clone();
             match std::thread::Builder::new()
                 .name(format!("simulation-source-{i}"))
                 .spawn(move || {
+                    crate::low_spec::set_background_priority();
                     loop {
                         let Ok(job) = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv() else {
                             break;
@@ -160,7 +205,7 @@ impl Residency {
             self.tx = Some(tx);
             self.rx = rx;
         } else {
-            self.retry = Instant::now() + Duration::from_secs(2);
+            self.retry = self.now_tick + RETRY_TICKS;
         }
     }
     /// No chunk generation is in flight.
@@ -175,27 +220,77 @@ impl Residency {
         self.edited_limit = crate::world::regions::edited_budget_mib() * 1024 * 1024;
         self.memory_pressure = false;
         self.pressure_chunks_left = PRESSURE_CHUNKS_PER_POLL;
-        if self.tx.is_none() && Instant::now() >= self.retry {
+        self.now_tick = world.activity.tick as u64;
+        if self.tx.is_none() && self.now_tick >= self.retry {
             self.start();
         }
-        let started = Instant::now();
+        if tick_clocked(world) {
+            self.poll_counted(world, activity);
+            return;
+        }
         for _ in 0..CAPACITY {
             match self.rx.try_recv() {
-                Ok(done) => {
+                Ok(done) => self.apply(world, done, activity),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.disconnected();
+                    break;
+                }
+            }
+        }
+    }
+    /// Step-counted drain: every job requested on an earlier step is waited for, then all
+    /// results apply in chunk order, so worker timing cannot change the world.
+    fn poll_counted(&mut self, world: &mut World, activity: bool) {
+        let mut got = Vec::with_capacity(CAPACITY);
+        // Counted bound: at most CAPACITY jobs are in flight and every accepted job replies
+        // (workers catch panics; a dead pool disconnects), so no wall-clock timeout is needed.
+        for _ in 0..CAPACITY * 2 {
+            let next = if got.len() < self.pending.len() {
+                self.rx.recv().map_err(|_| true)
+            } else {
+                self.rx
+                    .try_recv()
+                    .map_err(|e| matches!(e, mpsc::TryRecvError::Disconnected))
+            };
+            match next {
+                Ok(done) => got.push(done),
+                Err(false) => break,
+                Err(true) => {
+                    self.disconnected();
+                    break;
+                }
+            }
+        }
+        got.sort_by_key(|d| (d.coord.x, d.coord.y, d.coord.z, d.epoch));
+        for done in got {
+            self.apply(world, done, activity);
+        }
+    }
+    fn disconnected(&mut self) {
+        self.tx = None;
+        self.pending.clear();
+        self.waiters.clear();
+        self.retry = self.now_tick + RETRY_TICKS;
+        self.error = Some("Simulation source worker stopped; activity retained".into());
+    }
+    fn apply(&mut self, world: &mut World, done: Done, activity: bool) {
                     self.pending.remove(&done.coord);
                     let waiters = self.waiters.remove(&done.coord).unwrap_or_default();
                     if done.epoch != self.epoch.load(Ordering::Relaxed) {
-                        continue;
+                        return;
                     }
                     if world.chunks.contains_key(&done.coord)
                         || Self::version(world, done.coord) != done.version
                     {
                         self.ready.extend(waiters);
-                        continue;
+                        return;
                     }
                     match done.data {
                         Ok(data) => {
-                            let bytes = data.chunk.blocks.len() * 2
+                            let bytes = std::mem::size_of::<ChunkData>()
+                                + std::mem::size_of_val(&data.chunk.blocks[..])
+                                + data.chunk.light.allocated_bytes()
                                 + data.chunk.torches.capacity() * 32
                                 + data.water.capacity() * 32;
                             // Reservation is held through the result channel, not released at worker completion.
@@ -214,12 +309,20 @@ impl Residency {
                                 }
                                 self.bytes += bytes;
                                 if let Some(mut mask) = done.candidates {
-                                    for &(x, y, z) in world.sandbox.cells.keys() {
-                                        let p = IVec3::new(x, y, z);
-                                        if chunk_coord_from_world_block(p) == done.coord {
-                                            let i = ChunkData::local_index(x, y, z);
-                                            mask[i / 64] |= 1u64 << (i % 64);
-                                        }
+                                    let mut cells: Vec<(i32, i32, i32)> = world
+                                        .sandbox
+                                        .cells
+                                        .keys()
+                                        .copied()
+                                        .filter(|&(x, y, z)| {
+                                            chunk_coord_from_world_block(IVec3::new(x, y, z))
+                                                == done.coord
+                                        })
+                                        .collect();
+                                    cells.sort_unstable();
+                                    for (x, y, z) in cells {
+                                        let i = ChunkData::local_index(x, y, z);
+                                        mask[i / 64] |= 1u64 << (i % 64);
                                     }
                                     if activity { world.activity.restrict(done.coord, &mask); }
                                 }
@@ -228,29 +331,14 @@ impl Residency {
                             } else {
                                 self.error =
                                     Some("Decoded simulation source exceeds reservation".into());
-                                self.retry = Instant::now() + Duration::from_secs(2);
+                                self.retry = self.now_tick + RETRY_TICKS;
                             }
                         }
                         Err(e) => {
                             self.error = Some(e);
-                            self.retry = Instant::now() + Duration::from_secs(2);
+                            self.retry = self.now_tick + RETRY_TICKS;
                         }
                     }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.tx = None;
-                    self.pending.clear();
-                    self.waiters.clear();
-                    self.retry = Instant::now() + Duration::from_secs(2);
-                    self.error = Some("Simulation source worker stopped; activity retained".into());
-                    break;
-                }
-            }
-            if started.elapsed() >= Duration::from_micros(500) {
-                break;
-            }
-        }
     }
     pub fn request(&mut self, world: &World, c: IVec3) -> bool {
         if world.chunks.contains_key(&c) {
@@ -263,12 +351,13 @@ impl Residency {
                 entry.touched = self.clock;
                 return true;
             }
-            let old = self.entries.remove(&c).unwrap();
-            self.bytes -= old.bytes;
+            if let Some(old) = self.entries.remove(&c) {
+                self.bytes -= old.bytes;
+            }
         }
         if self.pending.contains_key(&c)
             || self.pending.len() >= CAPACITY
-            || Instant::now() < self.retry
+            || self.now_tick < self.retry
         {
             return false;
         }
@@ -277,12 +366,14 @@ impl Residency {
             let Some(victim) = self
                 .entries
                 .iter()
-                .min_by_key(|(_, e)| e.touched)
+                .min_by_key(|(c, e)| (e.touched, c.x, c.y, c.z))
                 .map(|(&c, _)| c)
             else {
                 return false;
             };
-            self.bytes -= self.entries.remove(&victim).unwrap().bytes;
+            if let Some(old) = self.entries.remove(&victim) {
+                self.bytes -= old.bytes;
+            }
         }
         if let Some(tx) = &self.tx {
             match tx.try_send(Job {
@@ -298,7 +389,7 @@ impl Residency {
                 Err(mpsc::TrySendError::Full(_)) => {}
                 Err(mpsc::TrySendError::Disconnected(_)) => {
                     self.tx = None;
-                    self.retry = Instant::now() + Duration::from_secs(2);
+                    self.retry = self.now_tick + RETRY_TICKS;
                 }
             }
         }
@@ -321,6 +412,12 @@ impl Residency {
             return false;
         }
         self.request(world, c)
+    }
+    /// Queue a cold passive read while leaving half the source slots for writers.
+    pub(crate) fn request_passive(&mut self, world: &World, c: IVec3) {
+        if self.pending.len() < CAPACITY / 2 {
+            self.request(world, c);
+        }
     }
     /// [`Self::request_for`] for fair-lane work: it may not take the last half of
     /// the slots, so sources near the player never queue behind distant backlog.
@@ -450,7 +547,9 @@ impl Residency {
             self.pressure_chunks_left -= missing.len();
         }
         for c in missing {
-            let entry = self.entries.remove(&c).unwrap();
+            let Some(entry) = self.entries.remove(&c) else {
+                continue;
+            };
             self.bytes -= entry.bytes;
             self.edited_bytes += entry.bytes;
             world.install_simulation_chunk(c, entry.data);
@@ -473,7 +572,7 @@ fn candidate_mask(data: &DiskChunk, c: IVec3, cfg: &WorldSampleConfig) -> Box<cr
     for (i, &b) in data.chunk.blocks.iter().enumerate() {
         if !matches!(
             b,
-            BlockId::Water | BlockId::Sand | BlockId::Gravel | BlockId::Ash | BlockId::RigidCore
+            BlockId::Water | BlockId::Sand | BlockId::Gravel | BlockId::Ash | BlockId::Fallout | BlockId::RigidCore
         ) && !super::thermal::active(b)
         {
             continue;

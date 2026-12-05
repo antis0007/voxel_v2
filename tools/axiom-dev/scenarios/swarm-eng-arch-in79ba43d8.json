@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in79ba43d8",
+ "parity": [
+  "ENG-ARCH-IN79BA43D8"
+ ],
+ "note": "planet_terrain_probe with thrust_window_ab on gate 737: reply has deepest_window_drop_m within 0..48 m.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "radius_m": 2048,
+   "step_m": 64,
+   "x": 0,
+   "z": 0,
+   "seed": 7,
+   "generator": 737,
+   "thrust_window_ab": true,
+   "expect": {
+    "thrust_window_ab.deepest_window_drop_m": {
+     "le": 48
+    },
+    "thrust_window_ab.windowed_evaluations": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

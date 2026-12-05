@@ -4,6 +4,8 @@
 // the app reads 0.08 flow as its authored wind speed.
 (
     flow_per_ms: 0.01,
+    // Shared belt latitudes (degrees): equatorial low, subtropical high, storm-track low.
+    belts: (equator_low_deg: 0.0, high_deg: 30.0, storm_low_deg: 60.0, sun_follow: 0.35),
     tropical: (
         slots: 2,
         period_days: 11.0,
@@ -28,7 +30,7 @@
         beta_deg_per_day: 1.0,
         trade_deg_per_day: 5.0,
         westerly_deg_per_day: 8.0,
-        recurve_lat_deg: 24.0,
+        recurve_below_ridge_deg: 6.0,
         category_ms: (33.0, 43.0, 50.0, 58.0, 70.0),
     ),
     tornado: (
@@ -56,7 +58,7 @@
         push_min_ms: 9.0,
         glide_max_ms: 40.0,
         tornado_lift_ms: 18.0,
-        rain_drift: 1.0,
+        rain_drift: 0.5,
         snow_drift: 0.45,
     ),
     // Synoptic cyclones of worlds without a planet sky.

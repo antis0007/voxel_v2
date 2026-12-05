@@ -3,8 +3,8 @@
 // hold point. `turn` is a rotation vector in radians about camera axes (right, up, back), applied
 // about the hold point before the item's own rest turn. `ease` shapes the motion into its key:
 // Out settles into the key, In accelerates into it, InOut eases both ends.
-// `impact` is when the strike lands. Melee and mining time their hits from it, so the drawn
-// contact and the hit agree. Strokes play 1 forehand, 2 backhand, 3 overhead finisher.
+// `impact` marks visual contact and drives melee hits and mining strike sounds.
+// Melee strokes play 1 forehand, 2 backhand, 3 overhead finisher.
 // `cargo test viewmodel_clips` checks the format and the timing rules.
 (
     idle: (duration: 3.2, looped: true, keys: [
@@ -12,42 +12,170 @@
         (t: 1.6, offset: (0.0, 0.003, 0.0), turn: (0.012, 0.0, -0.008)),
         (t: 3.2),
     ]),
+    // Looped carry sway while moving; only played when the moving_item_sway switch is on.
+    walk: Some((duration: 0.60, looped: true, keys: [
+        (t: 0.0),
+        (t: 0.30, offset: (0.006, -0.012, 0.0)),
+        (t: 0.60),
+    ])),
+    sprint: Some((duration: 0.42, looped: true, keys: [
+        (t: 0.0),
+        (t: 0.21, offset: (0.02, -0.03, 0.01), turn: (0.10, 0.0, -0.06)),
+        (t: 0.42),
+    ])),
+    // Optional wand sway while a cast is held (VOXEL_CAST_HOLD_CLIP=1); omit to keep the static hold.
+    cast_hold: Some((duration: 0.24, looped: true, keys: [
+        (t: 0.0),
+        (t: 0.06, offset: (0.0, 0.0, -0.012), turn: (0.05, 0.0, 0.0), ease: Out),
+        (t: 0.18, offset: (0.0, 0.002, -0.004), turn: (0.02, 0.0, 0.0), ease: InOut),
+        (t: 0.24, ease: InOut),
+    ])),
+    // Recoil kick for a short cast cycle (VOXEL_RAPID_FIRE_CLIP=1).
+    rapid_fire: Some((duration: 0.12, looped: true, keys: [
+        (t: 0.0),
+        (t: 0.03, offset: (0.0, 0.0, -0.015), turn: (0.07, 0.0, 0.0), ease: Out),
+        (t: 0.12, ease: InOut),
+    ])),
     // Raised from below the frame after the hand changes item.
     equip: (duration: 0.30, keys: [
         (t: 0.0, offset: (0.02, -0.30, -0.04), turn: (0.70, 0.0, 0.0)),
         (t: 0.30, ease: Out),
     ]),
-    // Slow wind-up, a 70 ms cut that is still accelerating at contact, then an eased recovery.
+    // Draw the blade to the right, cut forward and across, then bring it back low.
     forehand: (duration: 0.30, impact: Some(0.18), keys: [
         (t: 0.0),
-        (t: 0.11, offset: (0.06, 0.10, -0.04), turn: (0.420, 2.698, -0.562), ease: Out),
-        (t: 0.18, offset: (-0.24, 0.04, -0.04), turn: (-2.228, 1.244, -1.077), ease: In),
-        (t: 0.215, offset: (-0.36, -0.12, -0.02), turn: (2.522, -0.537, 1.789), ease: Out),
+        (t: 0.11, offset: (0.075, 0.08, -0.065), turn: (0.52, 0.16, -0.61), ease: Out),
+        (t: 0.18, offset: (-0.18, 0.035, 0.09), turn: (-0.24, 0.06, 1.04), ease: In),
+        (t: 0.215, offset: (-0.245, -0.075, 0.075), turn: (-0.41, 0.02, 1.10), ease: Out),
+        (t: 0.26, offset: (-0.105, -0.09, 0.015), turn: (-0.27, 0.0, 0.48), ease: InOut),
         (t: 0.30),
     ]),
-    // Rising cut: the off hand and torch sit low right, so the blade sweeps up and over them.
+    // Load across the body and rise over the off hand during the cut.
     backhand: (duration: 0.30, impact: Some(0.18), keys: [
         (t: 0.0),
-        (t: 0.11, offset: (-0.30, 0.02, -0.04), turn: (0.203, 1.153, 0.121), ease: Out),
-        (t: 0.18, offset: (-0.12, 0.14, -0.08), turn: (0.175, -0.078, -1.413), ease: In),
-        (t: 0.215, offset: (0.0, 0.20, -0.06), turn: (-0.016, -1.413, -0.152), ease: Out),
+        (t: 0.11, offset: (-0.205, 0.02, -0.035), turn: (0.55, 0.15, 0.38), ease: Out),
+        (t: 0.18, offset: (-0.085, 0.115, 0.09), turn: (0.13, -0.10, -1.43), ease: In),
+        (t: 0.215, offset: (0.035, 0.145, 0.07), turn: (0.16, -0.12, -1.48), ease: Out),
+        (t: 0.26, offset: (0.05, 0.075, 0.02), turn: (0.11, -0.06, -0.67), ease: InOut),
         (t: 0.30),
     ]),
-    // The hand stays right of centre and reaches forward, so the forearm is short on screen.
+    // Lift the hilt, then drive the blade down in a single forward arc.
     overhead: (duration: 0.46, impact: Some(0.26), keys: [
         (t: 0.0),
-        (t: 0.19, offset: (-0.05, 0.18, -0.04), turn: (0.587, 1.783, -0.359), ease: Out),
-        (t: 0.26, offset: (-0.01, -0.03, 0.13), turn: (-2.067, 0.178, -1.201), ease: In),
-        (t: 0.31, offset: (0.01, -0.12, 0.09), turn: (-2.437, 0.011, -1.355), ease: Out),
+        (t: 0.19, offset: (0.005, 0.18, -0.045), turn: (0.38, 0.05, -0.26), ease: Out),
+        (t: 0.26, offset: (-0.13, 0.005, 0.145), turn: (-1.30, -0.04, 0.45), ease: In),
+        (t: 0.31, offset: (-0.145, -0.085, 0.145), turn: (-1.40, -0.04, 0.50), ease: Out),
+        (t: 0.38, offset: (-0.035, -0.10, 0.065), turn: (-0.70, -0.02, 0.28), ease: InOut),
         (t: 0.46),
     ]),
-    // Mining stroke: cocked back, driven down about the camera's right axis. Break timing
-    // stretches the stroke so the last impact lands as the cell breaks.
-    chop: (duration: 0.30, impact: Some(0.135), keys: [
+    // A short straight, cross-body shove, and raised follow-up for small items and fists.
+    item_forehand: (duration: 0.30, impact: Some(0.18), keys: [
         (t: 0.0),
-        (t: 0.075, offset: (0.009, 0.019, -0.028), turn: (0.40, 0.0, -0.056), ease: Out),
-        (t: 0.135, offset: (-0.025, -0.055, 0.08), turn: (-1.10, 0.0, 0.16), ease: In),
+        (t: 0.095, offset: (0.025, 0.055, -0.135), turn: (-0.04, 0.04, 0.03)),
+        (t: 0.18, offset: (-0.185, 0.13, 0.125), turn: (-0.43, -0.12, 0.27)),
+        (t: 0.203, offset: (-0.192, 0.127, 0.146), turn: (-0.46, -0.12, 0.33)),
         (t: 0.30),
+    ]),
+    item_backhand: (duration: 0.30, impact: Some(0.18), keys: [
+        (t: 0.0),
+        (t: 0.108, offset: (-0.19, 0.018, -0.115), turn: (-0.14, 0.16, 0.40)),
+        (t: 0.18, offset: (-0.15, 0.15, 0.112), turn: (-0.31, 0.18, -0.12)),
+        (t: 0.213, offset: (-0.06, 0.15, 0.12), turn: (-0.28, 0.26, -0.31)),
+        (t: 0.30),
+    ]),
+    item_finisher: (duration: 0.46, impact: Some(0.26), keys: [
+        (t: 0.0),
+        (t: 0.164, offset: (0.025, 0.173, -0.112), turn: (0.22, 0.08, -0.13)),
+        (t: 0.26, offset: (-0.184, 0.135, 0.143), turn: (-0.67, -0.11, 0.18)),
+        (t: 0.314, offset: (-0.21, 0.05, 0.127), turn: (-0.72, -0.08, 0.29)),
+        (t: 0.46),
+    ]),
+    // Drive the head of a torch or hand tool ahead of the fist through contact.
+    haft_forehand: (duration: 0.30, impact: Some(0.18), keys: [
+        (t: 0.0),
+        (t: 0.097, offset: (0.067, 0.09, -0.09), turn: (0.15, -0.03, -0.28)),
+        (t: 0.18, offset: (-0.285, 0.087, 0.117), turn: (-0.69, -0.035, 0.53)),
+        (t: 0.216, offset: (-0.31, -0.038, 0.117), turn: (-0.86, -0.04, 0.60)),
+        (t: 0.30),
+    ]),
+    haft_backhand: (duration: 0.30, impact: Some(0.18), keys: [
+        (t: 0.0),
+        (t: 0.102, offset: (-0.195, -0.025, -0.093), turn: (0.05, 0.09, 0.42)),
+        (t: 0.18, offset: (-0.168, 0.115, 0.126), turn: (-0.71, 0.02, -0.07)),
+        (t: 0.22, offset: (-0.067, 0.142, 0.116), turn: (-0.68, 0.13, -0.30)),
+        (t: 0.30),
+    ]),
+    haft_finisher: (duration: 0.46, impact: Some(0.26), keys: [
+        (t: 0.0),
+        (t: 0.167, offset: (0.026, 0.177, -0.13), turn: (0.33, 0.05, -0.22)),
+        (t: 0.26, offset: (-0.19, 0.08, 0.152), turn: (-0.98, -0.10, 0.16)),
+        (t: 0.316, offset: (-0.205, -0.015, 0.119), turn: (-1.12, -0.08, 0.24)),
+        (t: 0.46),
+    ]),
+    // Empty hand. The fist chambers back and down, then drives straight at the crosshair,
+    // turning knuckles-up through contact, holds a beat and snaps back. The jab and cross
+    // land on combo steps; the finisher is a rising uppercut.
+    punch_jab: (duration: 0.30, impact: Some(0.18), keys: [
+        (t: 0.0),
+        (t: 0.11, offset: (0.03, -0.04, -0.09), turn: (0.12, -0.05, 0.10), ease: Out),
+        (t: 0.18, offset: (-0.20, 0.11, 0.30), turn: (-0.08, 0.22, -0.38), ease: In),
+        (t: 0.215, offset: (-0.205, 0.105, 0.29), turn: (-0.06, 0.20, -0.36), ease: Out),
+        (t: 0.30),
+    ]),
+    punch_cross: (duration: 0.30, impact: Some(0.18), keys: [
+        (t: 0.0),
+        (t: 0.11, offset: (0.07, -0.02, -0.11), turn: (0.06, -0.22, 0.18), ease: Out),
+        (t: 0.18, offset: (-0.27, 0.12, 0.25), turn: (-0.04, 0.46, -0.58), ease: In),
+        (t: 0.215, offset: (-0.28, 0.11, 0.24), turn: (-0.02, 0.44, -0.55), ease: Out),
+        (t: 0.30),
+    ]),
+    punch_hook: (duration: 0.46, impact: Some(0.26), keys: [
+        (t: 0.0),
+        (t: 0.19, offset: (0.05, -0.13, -0.10), turn: (0.32, 0.0, 0.12), ease: Out),
+        (t: 0.26, offset: (-0.19, 0.19, 0.26), turn: (-0.58, 0.15, -0.28), ease: In),
+        (t: 0.31, offset: (-0.20, 0.18, 0.255), turn: (-0.55, 0.14, -0.26), ease: Out),
+        (t: 0.46),
+    ]),
+    // The hammer head dips before the lift. The forehand chops diagonally from the right,
+    // the backhand drives across from the left, and the slam lifts high before dropping straight
+    // ahead. Each head carries past contact before recoiling and settling back into the grip.
+    heavy_forehand: (duration: 0.64, impact: Some(0.40), keys: [
+        (t: 0.0),
+        (t: 0.09, offset: (0.03, -0.04, 0.01), turn: (-0.17, 0.03, -0.09), ease: InOut),
+        (t: 0.30, offset: (0.09, 0.15, 0.01), turn: (0.83, 0.31, -0.54), ease: Out),
+        (t: 0.40, offset: (-0.18, -0.06, 0.19), turn: (-1.07, -0.18, 0.62), ease: In),
+        (t: 0.445, offset: (-0.25, -0.14, 0.16), turn: (-1.35, -0.29, 0.77), ease: Out),
+        (t: 0.53, offset: (-0.13, -0.09, 0.06), turn: (-0.65, -0.12, 0.41), ease: InOut),
+        (t: 0.64),
+    ]),
+    heavy_backhand: (duration: 0.64, impact: Some(0.40), keys: [
+        (t: 0.0),
+        (t: 0.10, offset: (-0.14, -0.05, 0.01), turn: (-0.15, -0.20, 0.21), ease: InOut),
+        (t: 0.30, offset: (-0.28, 0.09, 0.05), turn: (0.62, -0.51, 0.67), ease: Out),
+        (t: 0.40, offset: (-0.18, 0.01, 0.22), turn: (-1.05, 0.37, 0.09), ease: In),
+        (t: 0.45, offset: (0.02, -0.07, 0.17), turn: (-1.30, 0.54, -0.31), ease: Out),
+        (t: 0.54, offset: (0.07, -0.08, 0.05), turn: (-0.57, 0.29, -0.19), ease: InOut),
+        (t: 0.64),
+    ]),
+    heavy_slam: (duration: 0.98, impact: Some(0.60), keys: [
+        (t: 0.0),
+        (t: 0.13, offset: (-0.04, -0.06, 0.02), turn: (-0.20, 0.0, 0.10), ease: InOut),
+        (t: 0.39, offset: (-0.07, 0.17, 0.06), turn: (0.68, 0.05, 0.16), ease: InOut),
+        (t: 0.50, offset: (-0.10, 0.23, 0.08), turn: (1.03, 0.05, 0.20), ease: Out),
+        (t: 0.60, offset: (-0.20, -0.08, 0.27), turn: (-1.32, -0.10, 0.26), ease: In),
+        (t: 0.65, offset: (-0.20, -0.19, 0.23), turn: (-1.59, -0.10, 0.30), ease: Out),
+        (t: 0.74, offset: (-0.16, -0.10, 0.19), turn: (-1.18, -0.06, 0.24), ease: InOut),
+        (t: 0.85, offset: (-0.07, -0.12, 0.07), turn: (-0.62, -0.03, 0.12), ease: InOut),
+        (t: 0.98),
+    ]),
+    // Mining stroke: a short lift, a forward chop, then a low return to the grip.
+    chop: (duration: 0.36, impact: Some(0.155), keys: [
+        (t: 0.0),
+        (t: 0.085, offset: (0.014, 0.022, -0.032), turn: (0.25, -0.025, -0.07)),
+        (t: 0.155, offset: (-0.025, -0.038, 0.064), turn: (-0.64, 0.01, 0.12)),
+        (t: 0.195, offset: (-0.035, -0.061, 0.082), turn: (-0.81, 0.02, 0.15)),
+        (t: 0.265, offset: (-0.016, -0.035, 0.017), turn: (-0.30, 0.01, 0.06)),
+        (t: 0.36),
     ]),
     // Placing or using pokes the item forward and down.
     use: (duration: 0.30, keys: [

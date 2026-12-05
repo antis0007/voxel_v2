@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-indf9c5a7a",
+ "parity": [
+  "ENG-ARCH-INDF9C5A7A"
+ ],
+ "note": "Cull op with revision 0 sets discover_radius 8; checks the reply's discover.radius is 8 (the gate is applied and readable).",
+ "steps": [
+  {
+   "op": "cull",
+   "revision": 0,
+   "discover_radius": 8,
+   "expect": {
+    "discover.radius": 8
+   }
+  }
+ ]
+}

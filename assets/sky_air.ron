@@ -8,7 +8,7 @@
 // density: multiplier on Mie scattering and on SkyArt haze extinction.
 // height: multiplier on the Mie scale height (how high the aerosol reaches).
 // angstrom: Angstrom exponent. Scattering per channel is beta * (lambda /
-//   550 nm)^-angstrom at 680/550/440 nm. Fine smoke and sulfate (1.3-2.0)
+//   550 nm)^-angstrom at 610/545/450 nm. Fine smoke and sulfate (1.3-2.0)
 //   scatter blue out of the sun's path; coarse dust (~0) scatters all alike.
 // absorption: Mie absorption, 1/m, red/green/blue, added to the preset.
 //   Soot absorbs flat; mineral dust absorbs blue.
@@ -46,5 +46,13 @@
     regions: (
         desert: (density: 1.8, height: 1.5, angstrom: 0.3, absorption: (0.08e-6, 0.22e-6, 0.60e-6)),
         snow: (density: 0.55, height: 0.9, angstrom: 1.3, absorption: (0.0, 0.0, 0.0)),
+    ),
+    // Cloud tints by ground climate: `shade` multiplies the sky-lit occluded
+    // mass, `lit` the sunlit body. White leaves a cloud as the sky lights it.
+    clouds: (
+        desert: (shade: (1.12, 0.94, 0.74), lit: (1.06, 0.97, 0.86)),
+        tropic: (shade: (0.80, 0.88, 0.94), lit: (1.03, 1.00, 0.95)),
+        boreal: (shade: (0.84, 0.92, 1.10), lit: (0.95, 0.99, 1.06)),
+        wetland: (shade: (0.88, 0.94, 0.92), lit: (0.98, 1.00, 0.98)),
     ),
 )

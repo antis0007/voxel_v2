@@ -1,0 +1,43 @@
+{
+ "id": "swarm-b-bot-09",
+ "parity": [
+  "B-BOT-09"
+ ],
+ "note": "Runs the boss_encounter sequence with arena conditions false then true: step 0 is held with no progress, then advances.",
+ "steps": [
+  {
+   "op": "sequence",
+   "id": "boss_encounter",
+   "progress": 0,
+   "expect": {
+    "id": "boss_encounter",
+    "steps": 3,
+    "step_condition": "arena_lit",
+    "advanced": false,
+    "progress": 0
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "boss_encounter",
+   "progress": 0,
+   "arena_lit": true,
+   "expect": {
+    "advanced": true,
+    "progress": 1
+   }
+  },
+  {
+   "op": "sequence",
+   "id": "boss_encounter",
+   "progress": 2,
+   "boss_engaged": true,
+   "arena_lit": true,
+   "arena_sealed": true,
+   "expect": {
+    "step_action": "engage",
+    "advanced": true
+   }
+  }
+ ]
+}

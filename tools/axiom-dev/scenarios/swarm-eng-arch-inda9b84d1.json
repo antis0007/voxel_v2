@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-inda9b84d1",
+ "parity": [
+  "ENG-ARCH-INDA9B84D1"
+ ],
+ "note": "cast_eval_probe with empty slots under budget 0 and budget 1 must report truncated false and 0 actions (no false positives). It does not exercise a real cut.",
+ "steps": [
+  {
+   "op": "cast_eval_probe",
+   "wand": 0,
+   "slots": [],
+   "budget": 0,
+   "expect": {
+    "truncated": false,
+    "actions": 0
+   }
+  },
+  {
+   "op": "cast_eval_probe",
+   "wand": 0,
+   "slots": [],
+   "budget": 1,
+   "expect": {
+    "truncated": false,
+    "actions": 0
+   }
+  }
+ ]
+}

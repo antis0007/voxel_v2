@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in0779beb0",
+ "parity": [
+  "ENG-ARCH-IN0779BEB0"
+ ],
+ "note": "fine_jobs_probe adds matter section: solid/liquid patch totals before/after, plus a jobs-only run (no CA step) checking exact conservation. Compiles; NOT measured. Left: bounded-patch liquid check",
+ "steps": [
+  {
+   "op": "fine_jobs_probe",
+   "seed": 1,
+   "steps": 240,
+   "expect": {
+    "matter.seeded_nonzero": true,
+    "matter.jobs_only.solid_conserved": true,
+    "matter.jobs_only.liquid_conserved": true,
+    "matter.jobs_only.promoted": {
+     "gt": 0
+    },
+    "deterministic": true
+   }
+  }
+ ]
+}

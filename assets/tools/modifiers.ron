@@ -9,4 +9,7 @@
  (id:"moss", display_name:"Moss", resource:13, units:64, max_rank:1, min_level:0, effects:[(stat:"hit_heal",add:2.0,multiply:1.0)]),
  (id:"runed", display_name:"Runed", resource:17, units:128, max_rank:1, min_level:0, effects:[(stat:"hit_damage",add:4.0,multiply:1.0)]),
  (id:"spiked", display_name:"Spiked", resource:8, units:96, max_rank:3, min_level:0, effects:[(stat:"thorns",add:4.0,multiply:1.0),(stat:"attack",add:1.0,multiply:1.0)]),
+ (id:"lucky", display_name:"Lucky", resource:17, units:128, max_rank:3, min_level:1, effects:[(stat:"fortune",add:1.0,multiply:1.0)]),
+ (id:"looting", display_name:"Looting", resource:17, units:128, max_rank:3, min_level:1, effects:[(stat:"looting",add:1.0,multiply:1.0)]),
+ (id:"overcharged", display_name:"Overcharged", resource:17, units:256, max_rank:2, min_level:3, effects:[(stat:"attack",add:0.0,multiply:1.2),(stat:"mining_speed",add:0.0,multiply:1.15),(stat:"durability",add:0.0,multiply:0.8)]),
 ]

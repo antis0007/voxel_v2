@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-net-16",
+ "parity": [
+  "ENG-NET-16"
+ ],
+ "note": "fixed_pos_probe at [900000.3,-5.5,0] checks chunk split (28125,-1,0), local y 26.5, and rel_to_origin_chunk.y -5.5.",
+ "steps": [
+  {
+   "op": "fixed_pos_probe",
+   "pos": [
+    900000.3,
+    -5.5,
+    0
+   ],
+   "expect": {
+    "chunk": [
+     28125,
+     -1,
+     0
+    ],
+    "off.1": 1736704,
+    "off.2": 0,
+    "local.0": {
+     "ge": 0.29999
+    },
+    "local.1": 26.5,
+    "rel_to_origin_chunk.1": -5.5
+   }
+  }
+ ]
+}

@@ -6,10 +6,13 @@ use crate::fluid::VoxelScalePreset;
 pub use crate::material::BlockId;
 
 pub mod activity;
+pub mod claims;
+pub mod subworld;
 pub mod adventure;
 mod collision;
 mod ca;
 pub mod bed;
+pub mod field;
 pub mod spawn;
 pub mod block_data;
 pub mod chests;
@@ -24,17 +27,24 @@ pub mod environment;
 pub(crate) mod effects;
 pub mod factory;
 pub mod industry;
+pub mod taint;
 pub mod farming;
+pub mod city_trade;
 pub mod goals;
+pub mod guidebook;
 pub mod habitats;
 pub mod interaction;
 pub(crate) mod mirage;
 pub mod fittings;
 pub mod inventory;
+pub mod item_keys;
+#[allow(dead_code)]
+pub mod item_ledger;
 pub mod portals;
 pub mod hell_gate;
 pub mod hall_gate;
 pub mod lightless_gate;
+pub mod moon_gate;
 pub mod lightless_life;
 pub mod containers;
 pub mod dungeon_quest;
@@ -43,20 +53,26 @@ mod prospecting;
 pub mod smeltery;
 pub mod tool_workshop;
 pub(crate) mod pickups;
+pub(crate) mod entity_transport;
 pub mod mining;
+pub mod chisel;
 pub mod recipe_index;
 pub mod technology;
 pub mod mood;
 pub mod sky_air;
 pub mod ambience;
 pub mod orbital;
+pub mod body;
 pub mod progression;
+pub mod implants;
 pub mod stats;
 pub mod regions;
 #[cfg(feature = "multiplayer")]
 pub(crate) mod replica;
+pub mod conversion;
 pub mod rules;
 pub mod systems;
+pub mod bees;
 mod sample_cache;
 mod readonly_pick;
 pub(crate) use readonly_pick::{PickHit, ReadOnlyPicker, Readiness};
@@ -70,9 +86,10 @@ pub mod volcanism;
 pub(crate) mod water;
 pub(crate) mod water_tools;
 pub(crate) mod mill;
+pub(crate) mod portal_summon;
 pub(crate) use water::WaterSnapshot;
 mod weather;
-pub(crate) use weather::{WEATHER_SPIN_UP, WEATHER_UNITS_PER_DAY, cloud_shell_sample_raw, CycloneShot, cyclone_review, publish_fronts, updraft_at, weather_model_time, weather_params, wind_at};
+pub(crate) use weather::{ground_controls, local_rain, publish_local_rain, WEATHER_SPIN_UP, WEATHER_UNITS_PER_DAY, cloud_shell_sample_raw, CycloneShot, cyclone_review, publish_fronts, updraft_at, weather_model_time, weather_params, wind_at};
 pub(crate) use collision::{collides_ready_local, try_move_ready_local};
 pub use collision::{
     collides_world, collides_world_local, player_aabb, raycast_block, raycast_block_precise,
@@ -119,7 +136,43 @@ pub const NOCLIP_FLY_SPEED: f32 = 18.0;
 pub const NOCLIP_FLY_FAST_SPEED: f32 = 30.0;
 pub const FLY_ACCEL: f32 = 32.0;
 pub const DEFAULT_DAY_LENGTH_SECONDS: f32 = 480.0;
+
+pub(crate) fn default_day_length_seconds(world_type: WorldType) -> f32 {
+    if world_type == WorldType::Planet { 960.0 } else { DEFAULT_DAY_LENGTH_SECONDS }
+}
 pub const DEFAULT_START_TIME_OF_DAY: f32 = 0.23;
+
+const CONTEXT_REGISTRY_CAP: usize = 64;
+
+static CONTEXT_REGISTRY: std::sync::Mutex<Vec<(u32, Arc<engine_worldgen::WorldContext>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Per-seed generation-context cache, capped with oldest-first eviction.
+/// Returns (registry length, seed present afterwards).
+pub fn context_registry_touch(seed: Option<u32>) -> (usize, bool, usize) {
+    let Ok(mut reg) = CONTEXT_REGISTRY.lock() else { return (0, false, CONTEXT_REGISTRY_CAP) };
+    let mut present = false;
+    if let Some(seed) = seed {
+        if let Some(i) = reg.iter().position(|(s, _)| *s == seed) {
+            let entry = reg.remove(i);
+            reg.push(entry);
+        } else {
+            let cfg = WorldSampleConfig {
+                planet: None,
+                generator_version: CURRENT_GENERATOR_VERSION,
+                seed,
+                world_type: WorldType::Hills,
+                voxel_scale: VoxelScalePreset::OneMeter,
+            };
+            reg.push((seed, engine_worldgen::WorldContext::new(&cfg, true)));
+            while reg.len() > CONTEXT_REGISTRY_CAP {
+                reg.remove(0);
+            }
+        }
+        present = reg.iter().any(|(s, _)| *s == seed);
+    }
+    (reg.len(), present, CONTEXT_REGISTRY_CAP)
+}
 
 fn blocks_from_meters(voxel_scale: VoxelScalePreset, meters: f32) -> f32 {
     meters / voxel_scale.meters().max(1e-6)
@@ -162,6 +215,8 @@ pub fn hotbar_block(slot: usize) -> Option<BlockId> {
 pub struct LightingState {
     /// Selects Hell's atmospheric transport and restrained split-tone grade.
     pub hell: bool,
+    /// Lit on the spherical planet (`planet::lighting`); selects the air solved on its true radius.
+    pub planet: bool,
     pub sun_dir: Vec3,
     pub moon_dir: Vec3,
     pub sun_color: [f32; 3],
@@ -190,6 +245,8 @@ pub struct LightingState {
     /// Seasonal multipliers for the meadow and canopy material families.
     pub grass_tint: [f32; 3],
     pub foliage_tint: [f32; 3],
+    /// Autumn turnover and winter frost, driven by the same season as the grade.
+    pub foliage_season: [f32; 2],
     /// Living air: fireflies, pollen, diamond dust, embers. Each 0..1.
     pub ambience: [f32; 4],
     /// Today's aerosol regime plus regional air at the player.
@@ -200,12 +257,28 @@ pub struct LightingState {
     pub mana_ambience: [f32; 4],
     /// Local atmospheric colour multiplier and grade amount.
     pub location_mood: [f32; 4],
+    /// Biome cloud palette: [0] occluded-mass tint rgb + amount, [1] sunlit
+    /// tint rgb + amount. Amount 0 leaves the clouds as lit.
+    pub cloud_palette: [[f32; 4]; 2],
     /// Realm lighting overrides written by `portals::realm`; zero elsewhere.
     /// [0] on, cavern and grotto weights; [1] fill rgb; [2] air rgb, air range m;
     /// [3..9] three glow pools as [cx, cz, hx, hz], [surface y, strength,
     /// palette, round]; [9] shaft [cx, cz, radius, strength], [10] [bottom y,
     /// top y, -, -]; [11].x enables the Gloaming's tinted forest haze.
     pub realm: [[f32; 4]; 12],
+}
+
+/// Session-only hour pin held by the `saved_scene_capture` dev op while it captures; unset
+/// (the default) leaves `DayNightCycle::advance` unchanged. Bits of the day fraction, or MAX.
+static CLOCK_PIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+/// Pins (Some) or releases (None) the drawn day fraction for a capture.
+pub fn set_clock_pin(fraction: Option<f32>) {
+    let bits = fraction.filter(|f| f.is_finite()).map_or(u32::MAX, |f| f.rem_euclid(1.0).to_bits());
+    CLOCK_PIN.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn clock_pin() -> Option<f32> {
+    let bits = CLOCK_PIN.load(std::sync::atomic::Ordering::Relaxed);
+    (bits != u32::MAX).then(|| f32::from_bits(bits))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -278,6 +351,20 @@ pub enum WeatherPreset {
     WinterSky,    // High cirrus with low stratus, 55-70% coverage
 }
 
+impl WeatherPreset {
+    /// Preset for a launch-flag or dev-tool name, any letter case.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "clear" => Some(Self::Clear),
+            "partly" | "partlycloudy" | "partly_cloudy" => Some(Self::PartlyCloudy),
+            "overcast" => Some(Self::Overcast),
+            "storm" | "stormy" => Some(Self::Stormy),
+            "winter" | "winter_sky" | "wintersky" => Some(Self::WinterSky),
+            _ => None,
+        }
+    }
+}
+
 /// 0 while the sun is up, rising to 1 a few degrees after it sets, then back
 /// to 0 by astronomical night. Drives exposure adaptation only.
 fn afterglow_adaptation(sun_height: f32) -> f32 {
@@ -307,7 +394,18 @@ impl LightingState {
             angle.sin() * solar_tilt.cos(),
             solar_tilt.sin(),
         );
-        let moon_dir = -sun_dir;
+        Self::from_directions(time_of_day, day_index, weather_seed, cloud_controls, sun_dir, -sun_dir, false)
+    }
+
+    fn from_directions(
+        time_of_day: f32,
+        day_index: u32,
+        weather_seed: u32,
+        cloud_controls: CloudControls,
+        sun_dir: Vec3,
+        moon_dir: Vec3,
+        planet: bool,
+    ) -> Self {
         let sun_height = sun_dir.y;
         let moon_height = moon_dir.y;
 
@@ -390,7 +488,7 @@ impl LightingState {
         // lobes otherwise keep painting sunset colours far into the night.
         let twilight = ((twilight_core * 0.68 + horizon_glow * 0.62 + golden_hour * 0.42)
             * (1.0 - daylight * 0.46)
-            * smoothstep(-0.16, -0.055, sun_height)).clamp(0.0, 1.0);
+            * smoothstep(-0.26, -0.02, sun_height)).clamp(0.0, 1.0);
         let night = 1.0 - daylight;
 
         // Solar source stays nearly white. Atmospheric transmittance already
@@ -520,7 +618,9 @@ impl LightingState {
         // low sun; the former elevation ramp (2.1 + 7.9 * elevation) dimmed it
         // a second time and left sunset terrain lit almost only by the sky.
         // The source fades only while its disc crosses the planet horizon.
-        let disc_above_horizon = smoothstep(-0.035, 0.02, sun_height);
+        // Wide enough that terrain does not visibly switch off in a moment
+        // (refraction and the disc itself spread the edge over a few degrees).
+        let disc_above_horizon = smoothstep(-0.055, 0.045, sun_height);
         let mut sun_intensity = 10.0 * disc_above_horizon;
 
         let sun_occlusion = saturate(
@@ -531,6 +631,15 @@ impl LightingState {
                 + storminess * 0.22,
         );
         sun_intensity *= 1.0 - sun_occlusion * 0.65;
+        if planet {
+            // Keep the planetary light scale and ease the source through the
+            // same twilight as ambient light. The sky path handles extinction.
+            // 1.4 until 2026-11-30 left planet ground lit almost only by the sky:
+            // no sunlit/shade contrast and a murky picture. Same-exe A/B at
+            // 1.4 / 3 / 5 (seed 2738958700, pose 4850,4350): 3 gives warm lit
+            // faces against blue shade with nothing clipped; 5 overlit grass.
+            sun_intensity = 3.0 * daylight;
+        }
 
         let moon_base = night * smoothstep(-0.16, 0.26, moon_height) * 0.95;
         let moon_occlusion = saturate(
@@ -539,11 +648,14 @@ impl LightingState {
                 + high_cloudiness * 0.10
                 + overcast * 0.18,
         );
-        let moon_intensity = moon_base * (1.0 - moon_occlusion * 0.62);
+        let moon_intensity = if planet { 0.05 } else { moon_base * (1.0 - moon_occlusion * 0.62) };
 
-        let fog_scale = 1.0 + cloud_mass * (0.30 + overcast * 0.30 + haze * 0.12);
+        // Cloud cover thickens ground air, but overcast used to cut the fog
+        // range to ~750 m, so land a kilometre out was nearly opaque and every
+        // overcast valley read as one grey sheet.
+        let fog_scale = 1.0 + cloud_mass * (0.18 + overcast * 0.12 + haze * 0.12);
         let fog_start = (75.0 + daylight * 271.0) / fog_scale;
-        let fog_end = (320.0 + daylight * 842.0) / fog_scale.powf(0.86);
+        let fog_end = (320.0 + daylight * 842.0) / fog_scale.powf(0.6);
 
         let exposure =
             // The twilight lift was +0.22 while the low sun was dimmed twice and
@@ -558,7 +670,9 @@ impl LightingState {
         // cool silhouettes under the blue split tone instead of olive mud.
         let saturation = (0.84 + daylight * 0.16)
             * (1.0 - night * 0.70)
-            * (1.0 - overcast * 0.34 - storminess * 0.24 - stratus * 0.08);
+            // Overcast cut 34 % until 2026-11-29: an 18:37 overcast coast town read as grey mud
+            // (ground saturation 0.15 against 0.26 clear). Diffuse light keeps local colour.
+            * (1.0 - overcast * 0.20 - storminess * 0.24 - stratus * 0.08);
 
         let fog_height = WATER_LEVEL_METERS + 14.0 + haze * 9.0 + low_base_factor * 4.0;
         let fog_falloff = 0.036 + night * 0.010 + cloud_mass * 0.008 + haze * 0.006;
@@ -584,14 +698,17 @@ impl LightingState {
             fog_falloff,
             cave_darkness: 0.0,
             hell: false,
+            planet,
             mood: [0.0; 4],
             mood_tint: [1.0, 1.0, 1.0, 0.0],
             biome_ambience: [0.0; 4],
             mana_ambience: [0.0; 4],
             location_mood: [1.0, 1.0, 1.0, 0.0],
+            cloud_palette: [[1.0, 1.0, 1.0, 0.0]; 2],
             realm: [[0.0; 4]; 12],
             grass_tint: [1.0; 3],
             foliage_tint: [1.0; 3],
+            foliage_season: [0.0; 2],
             ambience: [0.0; 4],
             sky_air: sky_air::for_time(day_index, weather_seed, time_of_day),
         }
@@ -781,7 +898,10 @@ fn weather_profile_for_day(day_index: u32, weather_seed: u32) -> WeatherProfile 
         .wrapping_mul(0x9E37_79B9)
         .wrapping_add(weather_seed.rotate_left(11));
 
-    let roll = hash01(day_key ^ 0xA3C5_9AC3);
+    // Fixed-length seasons: summer skews clear, winter skews toward the later (cloudier) rows.
+    let season_bias = [0.0, -0.08, 0.02, 0.08]
+        [(day_index / mood::SEASON_DAYS as u32 % 4) as usize];
+    let roll = (hash01(day_key ^ 0xA3C5_9AC3) + season_bias).clamp(0.0, 0.999);
     let j0 = hash01(day_key ^ 0xB529_7A4D);
     let j1 = hash01(day_key ^ 0x68E3_1DA4);
     let j2 = hash01(day_key ^ 0x1B56_C4E9);
@@ -911,6 +1031,9 @@ pub struct DayNightCycle {
     /// Lightning flash and the last weather step; runtime only, never saved.
     #[serde(skip)]
     pub(crate) storm: crate::simulation::storms::Pulse,
+    /// The year at the viewer, set each fixed step from the climate; runtime only.
+    #[serde(skip)]
+    local_season: Option<crate::simulation::climate::LocalSeason>,
 }
 
 impl Default for DayNightCycle {
@@ -927,6 +1050,7 @@ impl Default for DayNightCycle {
                 weather_profile_for_day(0, weather_seed),
             )),
             storm: Default::default(),
+            local_season: None,
         }
     }
 }
@@ -945,6 +1069,7 @@ impl DayNightCycle {
                 weather_profile_for_day(0, weather_seed),
             )),
             storm: Default::default(),
+            local_season: None,
         }
     }
 
@@ -1158,6 +1283,10 @@ impl DayNightCycle {
     }
 
     pub fn advance(&mut self, dt: f32) {
+        if let Some(pinned) = clock_pin() {
+            self.time_of_day = pinned;
+            return;
+        }
         if dt <= 0.0 {
             return;
         }
@@ -1178,14 +1307,25 @@ impl DayNightCycle {
 
     /// `lighting_at` under `controls`, the weather over one place (`synoptic::controls_at`).
     pub fn lighting_under(&self, time_of_day: f32, controls: CloudControls) -> LightingState {
-        LightingState::from_time_and_day(
-            time_of_day,
-            self.day_index,
-            self.weather_seed,
-            controls,
-        )
-        .with_mood(self.weather_seed, self.day_index, time_of_day)
-        .with_flash(self.storm.flash())
+        self.lighting_for_sky(time_of_day, controls, None)
+    }
+
+    pub(crate) fn lighting_for_sky(&self, time_of_day: f32, controls: CloudControls, directions: Option<(Vec3, Vec3)>) -> LightingState {
+        let lighting = match directions {
+            Some((sun, moon)) => LightingState::from_directions(time_of_day, self.day_index, self.weather_seed, controls, sun, moon, true),
+            None => LightingState::from_time_and_day(time_of_day, self.day_index, self.weather_seed, controls),
+        };
+        lighting.with_mood(self.weather_seed, self.day_index, time_of_day, self.local_season).with_flash(self.storm.flash())
+    }
+
+    /// The year where the viewer stands (`Climate::season_at`); `None` keeps the plain calendar.
+    pub(crate) fn set_local_season(&mut self, local: Option<crate::simulation::climate::LocalSeason>) {
+        self.local_season = local;
+    }
+
+    /// Season name and day within it at the viewer: the south runs half a year apart.
+    pub fn season_label(&self) -> (&'static str, u32) {
+        mood::local_season_label(self.day_index, self.local_season)
     }
 
     /// Review hook: jump to a calendar day (season, sky event, weather bucket).
@@ -1207,7 +1347,7 @@ pub struct WorldSnapshot {
     pub regions: regions::RegionView,
     pub water_levels: Arc<water::WaterSnapshot>,
     pub cfg: WorldSampleConfig,
-    pub chunks: Arc<crate::fast_hash::FastMap<IVec3, Arc<ChunkData>>>,
+    pub chunks: resident::ShardedChunks,
 }
 
 impl WorldSnapshot {
@@ -1238,8 +1378,9 @@ impl WorldSnapshot {
     }
     pub fn get(&self, p: IVec3) -> BlockId {
         self.get_with_disk(p, |coord, index| {
+            // An unreadable record falls back to generated terrain, never to a solid block.
             self.regions.load(coord).ok().flatten()
-                .map_or(BlockId::Stone, |data| data.chunk.blocks[index])
+                .map_or_else(|| sample_block(&self.cfg, p), |data| data.chunk.blocks[index])
         })
     }
 
@@ -1253,7 +1394,7 @@ impl WorldSnapshot {
                 return chunk.blocks[index];
             }
             let Some(data) = self.regions.load(coord).ok().flatten() else {
-                return BlockId::Stone;
+                return sample_block(&self.cfg, p);
             };
             let block = data.chunk.blocks[index];
             disk.insert(coord, data.chunk);
@@ -1284,20 +1425,28 @@ pub fn suggested_spawn(cfg: &WorldSampleConfig) -> Option<Vec3> {
     if cfg.world_type.realm() == Some(engine_voxel::RealmKind::Gloaming) { return Some(engine_worldgen::gloaming::spawn(cfg)); }
     if cfg.world_type == WorldType::Manyfold { return Some(engine_worldgen::manyfold::spawn(cfg)); }
     if cfg.world_type == WorldType::Planet { return Some(crate::planet::spawn(cfg)); }
-    if cfg.generator_version >= 3 && cfg.world_type != WorldType::Superflat {
+    let modern_nether = cfg.hell_ecology();
+    if cfg.generator_version >= 3 && cfg.world_type != WorldType::Superflat && !modern_nether {
         // The generator reserves a dry 20 m clearing on connected inland terrain.
         let ground = sample_column(cfg, 0, 0).height;
         return Some(Vec3::new(0.5, ground as f32 + 1.0, 0.5));
     }
     let mut candidates = Vec::new();
-    let probe_stride = cfg.blocks_for_span(6.0);
-    for radius in 0_i32..24_i32 {
+    // The Nether's origin can be in a wide lava sea. Search dry land
+    // with the same footing and headroom checks as an ordinary spawn.
+    let probe_stride = cfg.blocks_for_span(if modern_nether { 12.0 } else { 6.0 });
+    let mut dry_fallback = None;
+    // Ocean-sized lava basins can surround every candidate in the local grid.
+    let local = (0_i32..24).map(|radius| (radius, probe_stride));
+    let distant = (5_i32..=40).filter(|_| modern_nether)
+        .map(|radius| (radius, cfg.blocks_for_span(64.0)));
+    for (radius, stride) in local.chain(distant) {
         for dz in -radius..=radius {
             for dx in -radius..=radius {
                 if radius > 0 && dx.abs() != radius && dz.abs() != radius {
                     continue;
                 }
-                candidates.push((dx * probe_stride, dz * probe_stride));
+                candidates.push((dx * stride, dz * stride));
             }
         }
         for (x, z) in candidates.drain(..) {
@@ -1324,16 +1473,22 @@ pub fn suggested_spawn(cfg: &WorldSampleConfig) -> Option<Vec3> {
                 })
             });
             if support && body_ok {
-                return Some(pos);
+                let scale = cfg.voxel_meters();
+                let cinder = modern_nether && engine_worldgen::nether::biome(cfg, pos.x * scale, pos.z * scale)
+                    == Some(engine_worldgen::nether::Biome::CinderRifts);
+                if !modern_nether || !cinder && spawn::nether_landing_heading(cfg, pos).is_some() {
+                    return Some(pos);
+                }
+                dry_fallback.get_or_insert(pos);
             }
         }
     }
 
-    None
+    dry_fallback
 }
 
 /// Generated trees whose crowns can shade `coord`'s columns. Only chunks
-/// holding turf or tree blocks ask: ground cover and canopy shade read it.
+/// holding forest floor or tree blocks ask: ground cover and canopy shade read it.
 fn tree_footprints(
     cfg: &WorldSampleConfig,
     coord: IVec3,
@@ -1343,8 +1498,9 @@ fn tree_footprints(
     const MARGIN_M: f32 = 24.0;
     let rainforest_understory = cfg.generator_version >= engine_voxel::RAINFOREST_UNDERSTORY_GENERATOR;
     if !blocks.iter().any(|&b| {
-        matches!(b, BlockId::Grass | BlockId::FungalSoil | BlockId::Leaves | BlockId::PineLeaves | BlockId::Log)
-            || (rainforest_understory && b == BlockId::GroveMoss)
+        matches!(b, BlockId::Grass | BlockId::SnowGrass | BlockId::Dirt | BlockId::Mud
+            | BlockId::Gravel | BlockId::GroveMoss | BlockId::FungalSoil
+            | BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::Log)
     }) {
         return Vec::new();
     }
@@ -1367,9 +1523,10 @@ fn tree_footprints(
                 z: t.base.z,
                 base_y: t.base.y,
                 reach: t.radius,
-                crown_low: t.base.y + t.height * 0.55,
+                crown_low: if t.canopy == TreeCanopy::Leafless { top } else { t.base.y + t.height * 0.55 },
                 top,
-                rainforest: rainforest_understory && t.canopy == TreeCanopy::Rainforest,
+                rainforest: rainforest_understory && matches!(t.canopy, TreeCanopy::Rainforest | TreeCanopy::Palm),
+                canopy: t.canopy,
             });
         }
     }
@@ -1386,6 +1543,7 @@ pub fn generate_padded(
     let mut chunk = crate::mesh::GeneratedChunk::new(coord, terrain.blocks);
     chunk.voxel_meters = cfg.voxel_meters();
     chunk.generator_version = cfg.generator_version;
+    chunk.material_config = Some(*cfg);
     if cfg.generator_version >= engine_voxel::SURFACE_FLORA_GENERATOR
         && matches!(cfg.world_type, WorldType::Hills | WorldType::Ridged | WorldType::Planet)
     {
@@ -1396,6 +1554,7 @@ pub fn generate_padded(
     chunk.bed_height = terrain.bed_height;
     chunk.bed_frac = terrain.bed_frac;
     chunk.sky_ceiling = terrain.sky_ceiling;
+    chunk.surface_frame = terrain.surface_frame;
     chunk.trees = tree_footprints(cfg, coord, &chunk.blocks);
     let quantum = engine_core::environment::cell_volume(cfg.voxel_scale) / 8;
     for (p, amount) in terrain.partial_water {
@@ -1408,6 +1567,27 @@ pub fn generate_padded(
 }
 
 mod resident;
+pub use resident::{ShardList, ShardedChunks};
+pub(crate) use resident::heap_bytes as edited_chunk_heap_bytes;
+
+/// Voxel data heap bytes over a ring of chunks (radius clamped to 8, three layers):
+/// `(chunks, bytes, edited_chunks, max_chunk_bytes)`. Read-only.
+pub(crate) fn ring_chunk_memory(world: &World, centre: glam::IVec3, radius: u8) -> (u64, u64, u64, u64) {
+    let r = i32::from(radius.min(8));
+    let (mut chunks, mut total, mut edited, mut max) = (0u64, 0u64, 0u64, 0u64);
+    for z in -r..=r { for x in -r..=r { for y in -1..=1 {
+        let c = centre + glam::IVec3::new(x, y, z);
+        let mut bytes = world.water_levels.chunk_heap_bytes(c) as u64;
+        if let Some(chunk) = world.chunks.get(&c) {
+            bytes += edited_chunk_heap_bytes(chunk) as u64;
+            edited += 1;
+        }
+        chunks += 1;
+        total += bytes;
+        max = max.max(bytes);
+    } } }
+    (chunks, total, edited, max)
+}
 mod river_water;
 #[cfg(test)]
 mod change_tests;
@@ -1422,10 +1602,25 @@ pub struct World {
     /// Cells committed since the last `publish_changes`, in write order with
     /// repeats. Every chunk writer appends here so no caller can skip meshing.
     changed_cells: Vec<IVec3>,
+    pub(crate) claims: claims::Claims,
     /// Exact, tick-labelled view used by isolated cellular sessions.
     pub(crate) ca_view: Option<Arc<crate::simulation::cpu_region::Snapshot>>,
     pub(crate) ca_reservations: HashSet<IVec3>,
+    /// Powders on the integer kernel, when the `kernel_powders` rule is on.
+    pub(crate) kernel_powders: crate::simulation::kernel_field::Field,
+    /// Cells emptied by committed terrain removals while `loose_blocks_fall` is on; the rigid
+    /// step checks their neighbours. Session-only: not saved, not sent.
+    pub(crate) loose_checks: Vec<IVec3>,
+    /// Field planes (ADR 0015). Idle until `/gamerule planes true`; session-only, never saved.
+    pub(crate) planes: engine_sim::PlaneManager,
+    pub(crate) water_stream: water_tools::Stream,
     pub habitats: habitats::State,
+    /// Opened dimension gates (W08). Changes only while system `dimensions` is on; flags are saved from version 86.
+    pub dimensions: engine_sim::DimensionState,
+    /// Roles granted in this world (X02); a lone player is the owner until `/access role` changes it. Saved from version 86.
+    pub access_roster: engine_net::security::Roster,
+    /// Checks made against logged access rules in this world (X02). Saved from version 90.
+    pub access_log: engine_net::security::AccessLog,
     /// Loaded from and saved to the `farming::sidecar::FILE` sidecar in `regions.root`.
     pub farming: farming::State,
     /// The Hush colony and the torches it knows; only the Lightless uses it.
@@ -1441,8 +1636,12 @@ pub struct World {
     pub stats: stats::State,
     pub chests: chests::State,
     pub goals: goals::State,
+    /// Player deals with walled cities; the city ledgers themselves are derived.
+    pub city_trade: city_trade::State,
     pub orbital: orbital::State,
     pub inventory: inventory::SurvivalInventory,
+    /// Hash-chained item ledger; off unless `enabled` is set.
+    pub item_ledger: item_ledger::Ledger,
     pub caches: Vec<containers::Cache>,
     pub sandbox: crate::simulation::sandbox::Sandbox,
     pub mining_fractures: mining::Fractures,
@@ -1453,7 +1652,12 @@ pub struct World {
     pub adventure: adventure::Adventure,
     pub undercrown: undercrown::State,
     pub factory: factory::Factory,
+    /// Force fields held this factory tick. Rebuilt every tick; not saved.
+    pub(crate) forcefields: Vec<factory::forcefield::Field>,
+    pub bodies: body::BodyWorld,
+    pub(crate) hedron_rooms: std::cell::RefCell<adventure::hedrons::Rooms>,
     pub industry: industry::State,
+    pub taint: taint::State,
     pub expedition: expedition::Expedition,
     /// Loaded from and saved to the `rules::FILE` sidecar in `regions.root`.
     pub rules: rules::Rules,
@@ -1471,10 +1675,29 @@ pub struct World {
     snapshot_revision: u64,
     snapshot_range: Option<(IVec3, i32)>,
     full_snapshot_cache: Option<(u64, WorldSnapshot)>,
+    /// Releases this seed's plan caches when the last world using it drops.
+    #[allow(dead_code)]
+    generation_context: Arc<engine_worldgen::WorldContext>,
     pub world_type: WorldType,
     pub voxel_scale: VoxelScalePreset,
     pub seed: u32,
     revision: u64,
+}
+
+/// Plane rules from `assets/planes.ron`; rows naming no known plane are skipped.
+fn plane_manager(seed: u32) -> engine_sim::PlaneManager {
+    let rows = engine_content::planes::table().map(|t| t.rows.as_slice()).unwrap_or(&[]);
+    let rules = rows.iter().filter_map(|r| {
+        Some(engine_sim::PlaneRule {
+            plane: engine_sim::Plane::from_name(&r.plane)?,
+            bytes_per_cell: r.bytes_per_cell,
+            diffuse_shift: r.diffuse_shift,
+            decay_per_100_ticks: r.decay_per_100_ticks,
+            budget_bytes: r.budget_bytes,
+            spread_period_ticks: r.spread_period_ticks,
+        })
+    });
+    engine_sim::PlaneManager::new(rules, u64::from(seed))
 }
 
 impl World {
@@ -1494,8 +1717,10 @@ impl World {
 
     pub(crate) fn default_generator(world_type: WorldType) -> u32 {
         match world_type {
+            WorldType::Manyfold => engine_worldgen::manyfold::belfry::VERSION,
+            WorldType::Realm(_) | WorldType::Hall | WorldType::Nether =>
+                engine_voxel::ROMANTIC_REALMS_GENERATOR,
             WorldType::Planet => engine_voxel::PLANET_GENERATOR_VERSION,
-            WorldType::Manyfold => engine_worldgen::manyfold::maze::TWISTED,
             WorldType::Hills | WorldType::Ridged => CURRENT_GENERATOR_VERSION,
             _ => engine_voxel::WATERSHED_LOD_GENERATOR,
         }
@@ -1503,6 +1728,8 @@ impl World {
 
     fn with_regions(world_type: WorldType, voxel_scale: VoxelScalePreset, seed: u32, regions: regions::RegionStream) -> Self {
         let generator_version = Self::default_generator(world_type);
+        // Session-only chisel shapes are keyed by cell alone: a new or loaded world starts plain.
+        chisel::forget_all();
         let region_view = regions.view.clone();
         let mut world = Self {
             #[cfg(feature="multiplayer")]
@@ -1512,9 +1739,17 @@ impl World {
             #[cfg(feature="multiplayer")]
             network_changes:Default::default(),
             changed_cells: Vec::new(),
+            claims: Default::default(),
             ca_view: None,
             ca_reservations: HashSet::new(),
+            kernel_powders: Default::default(),
+            loose_checks: Vec::new(),
+            planes: plane_manager(seed),
+            water_stream: water_tools::Stream::default(),
             habitats: habitats::State::default(),
+            dimensions: engine_sim::DimensionState::default(),
+            access_roster: engine_net::security::Roster::new(engine_net::security::Role::Owner),
+            access_log: engine_net::security::AccessLog::new(),
             farming: farming::State::default(),
             lightless: lightless_life::Life::default(),
             mill: None,
@@ -1524,8 +1759,10 @@ impl World {
             stats: stats::State::default(),
             chests: chests::State::default(),
             goals: goals::State::default(),
+            city_trade: city_trade::State::default(),
             orbital: orbital::State::default(),
             caches: Vec::new(),
+            item_ledger: item_ledger::Ledger::default(),
             inventory: {
                 let mut inv = inventory::SurvivalInventory::default();
                 inv.voxel_m = voxel_scale.meters();
@@ -1535,7 +1772,11 @@ impl World {
             rules: rules::Rules::default(),
             expedition: expedition::Expedition::default(),
             factory: factory::Factory::default(),
+            forcefields: Vec::new(),
+            bodies: body::BodyWorld::default(),
+            hedron_rooms: Default::default(),
             industry: industry::State::default(),
+            taint: taint::State::default(),
             adventure: adventure::Adventure::default(),
             undercrown: undercrown::State::default(),
             sandbox: Default::default(),
@@ -1562,11 +1803,12 @@ impl World {
                     world_type,
                     voxel_scale,
                 },
-                chunks: Arc::default(),
+                chunks: Default::default(),
             },
             snapshot_revision: u64::MAX,
             snapshot_range: None,
             full_snapshot_cache: None,
+            generation_context: engine_worldgen::WorldContext::new(&WorldSampleConfig { planet: None, generator_version, seed, world_type, voxel_scale }, true),
             world_type,
             voxel_scale,
             seed,
@@ -1617,7 +1859,7 @@ impl World {
         self.adventure.rations = self
             .inventory
             .count_item(Item::Food(FoodKind::FungalRation));
-        self.adventure.weapons = (1..=5u8).fold(0, |mask, tier| {
+        self.adventure.weapons = (1..=inventory::LAST_WEAPON).fold(0, |mask, tier| {
             mask | if self.inventory.count_item(Item::Weapon(tier)) > 0 {
                 1 << (tier - 1)
             } else {
@@ -1702,7 +1944,7 @@ impl World {
                 .remove_item(ration_item, current_rations - desired_rations);
         }
 
-        for tier in [1u8, 2u8, 3u8, 4u8, 5u8] {
+        for tier in 1..=inventory::LAST_WEAPON {
             let item = Item::Weapon(tier);
             let owns = (self.adventure.weapons & (1 << (tier - 1))) != 0;
             let count = self.inventory.count_item(item);
@@ -1748,7 +1990,14 @@ impl World {
         }
         self.adventure.hunger = (self.adventure.hunger + food.hunger_restore()).min(100.0);
         self.adventure.health = (self.adventure.health + food.health_restore()).min(max_hp);
+        if food.is_potion() {
+            self.adventure.thirst = (self.adventure.thirst + 40.0).min(100.0);
+        }
         self.progression.eat(food, self.adventure.hunger);
+        if let Some(vessel) = inventory::food::get(food).and_then(|row| row.returns) {
+            // The eaten slot is usually free; a full pack loses the vessel rather than the meal.
+            let _ = self.inventory.try_insert(inventory::ItemStack::new(vessel, 1));
+        }
         self.goals.note(goals::Event::Ate);
         progression::fill_absorption(self);
         self.inventory.eat_timer = 1.35;
@@ -1801,7 +2050,7 @@ impl World {
                     water_levels: Arc::new(self.water_levels.snapshot_all().with_precision(&self.environment.water_deficit)
                         .with_ca(self.ca_view.as_deref(), engine_core::environment::cell_volume(self.voxel_scale))),
                     cfg,
-                    chunks: Arc::new(self.chunks.clone()),
+                    chunks: self.chunks.shared(),
                 },
             ));
         }
@@ -1811,6 +2060,17 @@ impl World {
         cached.regions = self.regions.view.clone();
         cached.ca_view = self.ca_view.clone();
         cached.clone()
+    }
+
+    /// Chunk and region pins only: no water/CA copy, for packing chunks off-thread.
+    pub fn chunk_pin(&self) -> WorldSnapshot {
+        WorldSnapshot {
+            ca_view: None,
+            regions: self.regions.view.clone(),
+            water_levels: Arc::new(water::WaterSnapshot::default()),
+            cfg: self.sample_config(),
+            chunks: self.chunks.shared(),
+        }
     }
 
     pub fn get(&self, p: IVec3) -> BlockId {
@@ -1847,15 +2107,16 @@ impl World {
         }
         let chunk_coord = chunk_coord_from_world_block(p);
         if let Some(record) = self.regions.view.records.get(&chunk_coord) {
-            self.stored_samples.borrow_mut()
+            let stored = self.stored_samples.borrow_mut()
                 .read(chunk_coord, self.regions.instance_id, record.version,
                     || self.regions.view.load(chunk_coord).ok().flatten())
-                .map_or(BlockId::Stone, |c| {
-                    c.chunk.blocks[ChunkData::local_index(p.x, p.y, p.z)]
-                })
-        } else {
-            procedural(p)
+                .map(|c| c.chunk.blocks[ChunkData::local_index(p.x, p.y, p.z)]);
+            if let Some(block) = stored {
+                return block;
+            }
+            // An unreadable record falls back to generated terrain, never to a solid block.
         }
+        procedural(p)
     }
 
     pub fn set(&mut self, p: IVec3, id: BlockId) {
@@ -1935,6 +2196,7 @@ impl World {
         });
         if current != id {
             farming::jobs::activity::before_edit(self,p);
+            self.hedron_rooms.get_mut().edit(p, current, id, self.voxel_scale.meters());
             self.block_data.note_sediment_write(p, current, id);
             if let Some(mut chunk) = self.chunks.get_mut(&coord) {
                 let chunk = Arc::make_mut(&mut chunk);
@@ -2045,8 +2307,7 @@ impl World {
             self.environment.encode_water(from, source_ul - moved_ul);
             self.environment.encode_water(to, target_ul + moved_ul);
         }
-        self.wake_acting(from);
-        self.wake_acting(to);
+        self.wake_acting_pair(from, to);
         self.invalidate_snapshot_at(from_chunk);
         if to_chunk != from_chunk { self.invalidate_snapshot_at(to_chunk); }
         self.revision = self.revision.wrapping_add(1);
@@ -2089,11 +2350,30 @@ impl World {
         self.ripples.disturb(column, top, amount)
     }
 
+    /// Tell the ripple field where the player is (metric point) for near priority.
+    pub(crate) fn set_ripple_focus(&mut self, focus_m: Vec3) {
+        let v = focus_m / self.voxel_scale.meters();
+        let col = glam::IVec2::new(v.x.floor() as i32, v.z.floor() as i32);
+        self.ripples.set_focus(Some(col), self.rules.ripple_near_priority);
+    }
+
     /// Advance surface ripples by `dt` seconds against the live water.
     pub(crate) fn advance_ripples(&mut self, dt: f32) {
         // Take the field out so its closure can read the rest of the world.
         let mut ripples = std::mem::take(&mut self.ripples);
-        ripples.advance(dt, |column, hint| self.water_surface_top(column, hint));
+        let scale = self.voxel_scale.meters();
+        ripples.advance_shallow_water(dt, |column, hint| {
+            let top = self.water_surface_top(column, hint)?;
+            let surface = IVec3::new(column.x, top, column.y);
+            let mut depth = self.water_fill(surface);
+            // The local wave field covers splashes and wakes. Bound the bed
+            // walk to a few cells so a deep ocean column costs the same.
+            for offset in 1..=4 {
+                if self.get(surface - IVec3::Y * offset) != BlockId::Water { break; }
+                depth += 1.0;
+            }
+            Some(crate::fluid::ripples::Surface::from_depth(top, depth * scale, scale))
+        });
         self.ripples = ripples;
     }
 
@@ -2166,8 +2446,116 @@ impl World {
         }
     }
 
+    /// Wake the union of two transfer neighborhoods in the original order.
+    /// Overlap has already been classified and woken by the first sweep;
+    /// repeating it only adds chunk lookups and activity-mask writes.
+    fn wake_acting_pair(&mut self, from: IVec3, to: IVec3) {
+        self.wake_acting(from);
+        for d in std::iter::once(IVec3::ZERO).chain(activity::WAKE_NEIGHBORS) {
+            let q = to + d;
+            let relative = q - from;
+            if relative == IVec3::ZERO || activity::WAKE_NEIGHBORS.contains(&relative) {
+                continue;
+            }
+            if !self.chunks.contains_key(&chunk_coord_from_world_block(q))
+                || crate::simulation::acts(self, q)
+            {
+                self.activity.wake(q);
+            }
+        }
+    }
+
     pub fn set_many(&mut self, edits: &[(IVec3, BlockId)]) {
         self.set_many_with(edits, false, false, false, |_, _, _| {});
+        chisel::forget_edited(edits.iter().map(|(p, _)| p.to_array()));
+        if self.planes.enabled {
+            self.feed_aspect_plane(edits);
+        }
+    }
+
+    /// Rule `planes` only: the Moisture plane at `p` or the cell under it is at or above the
+    /// `wet_at` of its row in `assets/planes.ron`. False while the rule is off or no row sets it.
+    /// Reads only. Plane state is not saved, so this resets when the world reloads.
+    pub(crate) fn plane_wet(&self, p: IVec3) -> bool {
+        if !self.planes.enabled {
+            return false;
+        }
+        let wet_at = engine_content::planes::table()
+            .and_then(|t| t.rows.iter().find(|r| r.plane == "Moisture"))
+            .map_or(0, |r| r.wet_at);
+        let moisture = |q: IVec3| self.planes.sample_at(q.x, q.y, q.z, engine_sim::Plane::Moisture);
+        wet_at > 0 && moisture(p).max(moisture(p - IVec3::Y)) >= wet_at
+    }
+
+    /// Rule `planes` only: the Fertility plane at `p` or the cell under it is at or above the
+    /// `fertile_at` of its row in `assets/planes.ron`. False while the rule is off or no row
+    /// sets it. Reads only; plane state is not saved.
+    pub(crate) fn plane_fertile(&self, p: IVec3) -> bool {
+        if !self.planes.enabled {
+            return false;
+        }
+        let fertile_at = engine_content::planes::table()
+            .and_then(|t| t.rows.iter().find(|r| r.plane == "Fertility"))
+            .map_or(0, |r| r.fertile_at);
+        let fertility = |q: IVec3| self.planes.sample_at(q.x, q.y, q.z, engine_sim::Plane::Fertility);
+        fertile_at > 0 && fertility(p).max(fertility(p - IVec3::Y)) >= fertile_at
+    }
+
+    /// Rule `planes` only: a crop at `p` that gained `stages` growth stages takes the Fertility
+    /// row's `crop_draw` per stage from the cell under it, then from its own cell. Returns the
+    /// amount taken; 0 while the rule is off, no row sets it, or the plane is not held there.
+    /// Any other row with `crop_draw` (Moisture) is drawn the same way and not counted.
+    pub(crate) fn plane_crop_draw(&mut self, p: IVec3, stages: u8) -> u8 {
+        if !self.planes.enabled || stages == 0 {
+            return 0;
+        }
+        // Every row that sets `crop_draw` is drawn the same way (Moisture dries as the crop
+        // drinks); the return value stays the Fertility amount.
+        let rows = engine_content::planes::table().map(|t| t.rows.as_slice()).unwrap_or(&[]);
+        let mut fertility = 0;
+        for row in rows.iter().filter(|r| r.crop_draw > 0) {
+            let Some(plane) = engine_sim::Plane::from_name(&row.plane) else { continue };
+            let want = row.crop_draw.saturating_mul(stages);
+            let below = self.planes.draw(p.x, p.y - 1, p.z, plane, want);
+            let taken = below + self.planes.draw(p.x, p.y, p.z, plane, want - below);
+            if plane == engine_sim::Plane::Fertility {
+                fertility = taken;
+            }
+        }
+        fertility
+    }
+
+    /// Plane feeder (rule `planes` only): each edit that now holds its block adds the block's
+    /// authored aspect total from `assets/aspects.ron` to the Aspect plane at that cell.
+    /// A refused add (budget full) drops the amount.
+    fn feed_aspect_plane(&mut self, edits: &[(IVec3, BlockId)]) {
+        let aspects = engine_content::aspects::table();
+        // Rows of `assets/planes.ron` that list `sources`: a placed source block feeds that plane.
+        let sourced: Vec<(engine_sim::Plane, &[(String, u8)])> = engine_content::planes::table()
+            .map(|t| t.rows.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .filter(|r| !r.sources.is_empty())
+            .filter_map(|r| Some((engine_sim::Plane::from_name(&r.plane)?, r.sources.as_slice())))
+            .collect();
+        if aspects.is_none() && sourced.is_empty() {
+            return;
+        }
+        for &(p, id) in edits {
+            if self.get(p) != id {
+                continue;
+            }
+            let name = format!("{id:?}");
+            if let Some(table) = aspects {
+                let total: u32 = table.tags_of(&name).iter().map(|(_, n)| *n).sum();
+                let _ = self.planes.feed(p.x, p.y, p.z, engine_sim::Plane::Aspect, total.min(255) as u8);
+            }
+            for (plane, sources) in &sourced {
+                if let Some((_, amount)) = sources.iter().find(|(block, _)| *block == name) {
+                    let _ = self.planes.feed(p.x, p.y, p.z, *plane, *amount);
+                }
+            }
+        }
     }
 
     /// Reports only applied edits, in input order. This is an intentionally
@@ -2212,6 +2600,7 @@ impl World {
             let data = Arc::make_mut(&mut chunk);
             data.blocks[index] = id;
             data.note_modified(p, old, id);
+            self.hedron_rooms.get_mut().edit(p, old, id, self.voxel_scale.meters());
             if id.is_light_source() { data.torches.insert(p); } else { data.torches.remove(&p); }
             if block_light::affects(old, id) {
                 light = Some(light.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
@@ -2359,6 +2748,8 @@ impl World {
                 }
             }
             let metres = self.voxel_scale.meters();
+            farming::orchard_cell_edited(self, p, current);
+            farming::support_edited(self, p, current, id);
             if current == BlockId::ClaimStake {
                 self.farming.base.remove_stake(p);
             }
@@ -2410,6 +2801,7 @@ impl World {
             }
             changed = true;
             self.changed_cells.push(p);
+            self.hedron_rooms.get_mut().edit(p, current, id, self.voxel_scale.meters());
             committed(p, current, id);
             mill::edited(self, p, id);
             orbital::habitat::note_edit(&mut self.orbital.habitats, p, self.voxel_scale.meters());
@@ -2467,8 +2859,14 @@ impl World {
         self.revision
     }
 
+    /// Cells committed but not yet published to the mesh consumer (read-only diagnostic).
+    pub(crate) fn pending_changed_cells(&self) -> usize {
+        self.changed_cells.len()
+    }
+
     /// Moves committed cells into the mesh consumer's sets with their halo.
     pub fn publish_changes(&mut self, blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) {
+        self.kernel_powders.world_changed(&self.changed_cells);
         for p in self.changed_cells.drain(..) {
             blocks.insert(p);
             mark_chunk_and_neighbors_dirty(chunks, p);
@@ -2476,7 +2874,10 @@ impl World {
     }
 }
 
-pub fn mark_chunk_and_neighbors_dirty(dirty: &mut HashSet<IVec3>, block: IVec3) {
+pub fn mark_chunk_and_neighbors_dirty<S: std::hash::BuildHasher>(
+    dirty: &mut HashSet<IVec3, S>,
+    block: IVec3,
+) {
     let center = chunk_coord_from_world_block(block);
     let local = block.rem_euclid(IVec3::splat(CHUNK_SIZE));
     // Face culling and ambient occlusion read a complete one-voxel halo,

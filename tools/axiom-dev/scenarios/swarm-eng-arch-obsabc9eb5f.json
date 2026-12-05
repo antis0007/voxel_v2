@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-obsabc9eb5f",
+ "parity": [
+  "ENG-ARCH-OBSABC9EB5F"
+ ],
+ "note": "New read-only op biome_probe {seeds:[u64]} -> wreck_table_rows, biome_families, wrecks[{seed,id,owner,salvage_claim,mass,stacks}]. Covers A01-02 only. Compiles; NOT run.",
+ "steps": [
+  {
+   "op": "biome_probe",
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "expect": {
+    "wreck_table_rows": {
+     "gt": 0
+    },
+    "biome_families": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

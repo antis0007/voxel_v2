@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-grd3bec2bbf",
+ "parity": [
+  "ENG-ARCH-GRD3BEC2BBF"
+ ],
+ "note": "Turns on stepCountedResidency rule, steps ticks to exercise blocking poll_counted; checks no hang and tick advances.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/gamerule stepCountedResidency true"
+  },
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "same": true
+   }
+  }
+ ]
+}

@@ -13,6 +13,32 @@ pub const COST_TEXT: [&str; 6] = ["", "2 copper + 1 crystal", "4 copper + 2 iron
     "4 copper + 4 iron + 1 crystal", "8 iron + 6 copper + 2 steel",
     "4 steel + 2 ancient circuits + 2 crystals"];
 
+#[derive(serde::Deserialize, Default)]
+struct RadioSteps { enabled: bool, steps: Vec<RadioStep> }
+#[derive(serde::Deserialize)]
+struct RadioStep { level: u32, line: String }
+const RADIO_STEPS_RON: &str = include_str!("../../../../../assets/radio_steps.ron");
+static RADIO_STEPS: std::sync::LazyLock<RadioSteps> = std::sync::LazyLock::new(|| {
+    ron::from_str(RADIO_STEPS_RON).unwrap_or_else(|error| {
+        eprintln!("[radio] assets/radio_steps.ron: {error}");
+        RadioSteps::default()
+    })
+});
+
+/// What raises the radio level next, from `assets/radio_steps.ron`. `None` when the
+/// table is switched off, failed to load, has no row for `level` or the line is empty.
+/// `VOXEL_RADIO_STEPS=1` switches the table on without editing the asset; `0` forces it off.
+pub fn next_step(level: u32) -> Option<&'static str> {
+    let table = &*RADIO_STEPS;
+    if !steps_enabled(table.enabled) { return None; }
+    table.steps.iter().find(|s| s.level == level).map(|s| s.line.as_str()).filter(|l| !l.is_empty())
+}
+static RADIO_STEPS_ENV: std::sync::LazyLock<Option<bool>> = std::sync::LazyLock::new(|| {
+    match std::env::var("VOXEL_RADIO_STEPS").ok()?.trim() { "1" => Some(true), "0" => Some(false), _ => None }
+});
+/// Environment override first, then the table's own `enabled` flag (default off).
+fn steps_enabled(table_enabled: bool) -> bool { RADIO_STEPS_ENV.unwrap_or(table_enabled) }
+
 #[derive(Default)]
 pub struct State { pub level: u32, pub knowledge: u32, pub dish: Option<IVec3>, pub target: Option<IVec2> }
 #[derive(Clone, Copy)]
@@ -70,17 +96,19 @@ pub fn orbital_target(w:&World,day:&DayNightCycle)->Option<Vec3> {
     let r=&w.orbital.radio;
     if r.level<4 || r.knowledge&4==0 || r.target.is_some() {return None;}
     let viewer=(r.dish?.as_vec3()+Vec3::splat(0.5))*w.voxel_scale.meters();
-    super::megastructures::contacts(w.seed,day,viewer).into_iter()
+    super::megastructures::contacts(w.world_type==crate::world::WorldType::Planet,w.seed,day,viewer).into_iter()
         .find(|c|c.site.kind==super::megastructures::Kind::DeadRelay && c.elevation_deg>=15.0)
         .map(|c|c.site.position)
 }
 pub fn link(w: &World, day: &DayNightCycle, p: &Player, site: Site) -> Link {
     let r=&w.orbital.radio;
     if r.level==0 {return Link::default()}
-    let directional=r.level>=4 && r.target==Some(site.cell) && near(w,p) && intact(w) && open_sky(w);
+    let directional=r.level>=4 && r.target==Some(site.cell) && near(w,p) && intact(w) && open_sky(w) && r.dish.is_some();
     let level=if directional {r.level} else {r.level.min(3)};
-    let at=if directional {(r.dish.unwrap().as_vec3()+Vec3::splat(0.5))*w.voxel_scale.meters()}
-        else {p.pos*w.voxel_scale.meters()};
+    let at=match r.dish {
+        Some(d) if directional => (d.as_vec3()+Vec3::splat(0.5))*w.voxel_scale.meters(),
+        _ => p.pos*w.voxel_scale.meters(),
+    };
     let range=[0.0,1500.0,3000.0,6000.0,6000.0,6000.0][level as usize];
     let tx=[0.0,0.0,1500.0,3000.0,6000.0,6000.0][level as usize];
     let distance=Vec3::new(site.x-at.x,0.0,site.z-at.z).length();
@@ -97,7 +125,7 @@ fn prerequisite(r: &State) -> bool {
 pub fn view(w: &World, day: &DayNightCycle, p: &Player) -> View {
     let r=&w.orbital.radio;
     let local=near(w,p);
-    let links:Vec<_>=super::contacts(w.seed,day,&w.orbital,p.pos*w.voxel_scale.meters())
+    let links:Vec<_>=super::contacts(w.sample_config(),day,&w.orbital,p.pos*w.voxel_scale.meters())
         .iter().map(|c|(c.service.site.cell,link(w,day,p,c.service.site))).collect();
     View {level:r.level,knowledge:r.knowledge,
         status:if r.level==0 {"Build a receiver, then listen to the public service band."}
@@ -153,7 +181,7 @@ pub fn action(w: &mut World, day: &DayNightCycle, p: &Player, action: Action) ->
             if v.links.iter().any(|(_,l)|l.directional && l.transmit) {w.orbital.radio.knowledge|=4;}
             "Connected. Modulation learned. Aim a dish to learn tracking."
         }
-        Action::Aim(cell) if v.near_dish && intact(w) && super::site(w.seed,cell).is_some()
+        Action::Aim(cell) if v.near_dish && intact(w) && super::site_for(w.sample_config(),cell).is_some()
             && v.links.iter().any(|(c,_)| *c==cell) => {
             w.orbital.radio.target=Some(cell); "Dish aimed. Connect to calibrate tracking."
         }
@@ -174,7 +202,8 @@ pub fn action(w: &mut World, day: &DayNightCycle, p: &Player, action: Action) ->
             "Dish station built. Point it at a corridor and establish a directional handshake."
         }
         Action::RepairDish if v.can_repair => {
-            let a=w.orbital.radio.dish.unwrap(); w.set(a,B::Workbench);
+            let Some(a)=w.orbital.radio.dish else {w.expedition.say("No dish to repair.");return changed};
+            w.set(a,B::Workbench);
             if w.get(a)==B::Workbench {pay(w,&[(8,2)]);changed.push(a);}
             "Dish console restored; research and upgrades retained."
         }
@@ -183,11 +212,12 @@ pub fn action(w: &mut World, day: &DayNightCycle, p: &Player, action: Action) ->
     w.expedition.say(message); changed
 }
 pub fn request(w: &mut World,day: &DayNightCycle,p: &Player,cell:IVec2,channel:Channel) -> &'static str {
+    let cfg = w.sample_config();
     if matches!(channel,Channel::Radio) {
-        let Some(site)=super::site(w.seed,cell) else {return "No registered relay at that address."};
+        let Some(site)=super::site_for(cfg,cell) else {return "No registered relay at that address."};
         if !link(w,day,p,site).transmit {return "Radio uplink unavailable: improve equipment, approach the corridor, or use an aligned dish."}
     } else if w.adventure.wand==0 {return "A resonant return requires an attuned wand."}
-    w.orbital.request(w.seed,day,p.pos*w.voxel_scale.meters(),cell,channel)
+    w.orbital.request(cfg,day,p.pos*w.voxel_scale.meters(),cell,channel)
 }
 impl State {
     pub fn encode(&self,bytes:&mut Vec<u8>) {

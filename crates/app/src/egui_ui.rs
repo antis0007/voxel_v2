@@ -1,5 +1,6 @@
 use egui::{Align2, Color32, RichText};
 mod adventure;
+mod tooltip_schema;
 pub mod blueprints;
 pub mod block_page;
 pub mod storage_scan;
@@ -7,6 +8,7 @@ mod brew_view;
 mod station_page;
 mod slot_grid;
 pub mod trade_page;
+pub mod command_view;
 mod chip_art;
 mod chip_canvas;
 mod chip_editor;
@@ -41,11 +43,14 @@ mod planet_editor;
 pub mod world_loader;
 mod main_menu;
 mod menu_scene;
+pub(crate) use menu_scene::lazy_hits as menu_lazy_pipeline_hits;
+pub(crate) use menu_scene::lazy_report as menu_lazy_pipeline_report;
 mod schematics;
 mod online_browser;
 pub mod coop_panel;
 pub mod chat;
 pub(crate) mod menu_capture;
+pub(crate) mod image_golden;
 mod orbital;
 mod lift_panel;
 pub mod flight_hud;
@@ -60,6 +65,8 @@ mod mortality;
 pub(crate) mod magic_style;
 pub(crate) mod pixel_art;
 mod presentation;
+mod fertility_legend;
+mod crop_panel;
 pub(crate) mod progression_hud;
 pub(crate) mod records;
 pub mod goals_hud;
@@ -69,7 +76,7 @@ pub mod subtitles;
 mod production;
 mod magic_guide;
 mod recipe_book;
-pub(crate) use recipe_book::{open_magic_guide, publish_study};
+pub(crate) use recipe_book::{open_magic_guide, publish_guide, publish_study};
 
 /// Points the inventory's recipe browser at `item` (its uses when `uses`), as
 /// JEI's R and U do; the caller opens the inventory, which takes the request.
@@ -86,7 +93,7 @@ pub(crate) mod typography;
 pub(crate) mod themes;
 mod wand_atelier;
 mod wand_xmb;
-mod wands;
+pub(crate) mod wands;
 mod wand_icon;
 mod world_browser;
 mod world_rules;
@@ -103,6 +110,58 @@ use crate::player::{FlyMode, Player};
 use crate::render::{AtmosphereMode, RenderDebugView, RenderDistanceSettings};
 use crate::world::{BlockId, CloudControls, WorldType};
 
+/// Up to 16 `(fixed step, °C)` samples of one target cell, for the look-at trend.
+#[derive(Default)]
+pub struct TemperatureTrend {
+    cell: Option<IVec3>,
+    samples: std::collections::VecDeque<(u64, f32)>,
+}
+
+impl TemperatureTrend {
+    pub fn clear(&mut self) {
+        self.cell = None;
+        self.samples.clear();
+    }
+    /// One sample per fixed step; the ring resets when the cell changes.
+    pub fn push(&mut self, cell: IVec3, tick: u64, temp_c: f32) {
+        if self.cell != Some(cell) {
+            self.clear();
+            self.cell = Some(cell);
+        }
+        if self.samples.back().is_some_and(|s| s.0 >= tick) {
+            return;
+        }
+        if self.samples.len() == 16 {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((tick, temp_c));
+    }
+    /// Least-squares slope in °C/min; `None` under 8 samples.
+    pub fn slope_c_per_min(&self, step_s: f32) -> Option<f32> {
+        let n = self.samples.len();
+        if n < 8 {
+            return None;
+        }
+        let t0 = self.samples[0].0;
+        let nf = n as f64;
+        let (mut sx, mut sy, mut sxx, mut sxy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        for &(t, v) in &self.samples {
+            let x = (t - t0) as f64;
+            let y = f64::from(v);
+            sx += x;
+            sy += y;
+            sxx += x * x;
+            sxy += x * y;
+        }
+        let d = nf * sxx - sx * sx;
+        if d.abs() < 1e-9 {
+            return None;
+        }
+        let per_step = (nf * sxy - sx * sy) / d;
+        Some((per_step / f64::from(step_s) * 60.0) as f32)
+    }
+}
+
 /// The world border state line shows within this many metres of it.
 const BORDER_NOTICE_M: f32 = 16.0;
 
@@ -116,22 +175,14 @@ pub enum UiMode {
 
 pub enum UiAction {
     LocalChat(String),
-    Study(crate::world::progression::study::Lesson),
-    StudyMaterials(crate::world::progression::study::Lesson, bool),
+    Gameplay(crate::world_actions::Action),
     None,
-    RequestOrbital(glam::IVec2, crate::world::orbital::Channel),
-    OrbitalReceiver(crate::world::orbital::receiver::Action),
-    OrbitalRadio(crate::world::orbital::radio::Action),
     SystemMap,
-    Factory(crate::world::factory::Action),
     WorkshopMap(Option<(glam::IVec3, &'static str)>),
-    /// Chip designer and controller installation.
-    Chip(crate::world::factory::chips::Action),
     /// Creative catalogue grant: item and requested count.
     GiveItem(crate::world::inventory::Item, u32),
     SelectCreativeItem(crate::world::inventory::Item, u32, usize),
     SelectCreativeRow(Vec<crate::world::inventory::Item>),
-    DropInventory(usize),
     StartWorld {
         name: String,
         reference: bool,
@@ -171,6 +222,40 @@ pub enum UiAction {
     /// Open the world to friends, join, leave or close a session.
     Coop(coop_panel::Request),
     Quit,
+}
+
+impl UiAction {
+    pub fn factory(action: crate::world::factory::Action) -> Self {
+        Self::Gameplay(crate::world_actions::Action::Factory(action))
+    }
+
+    pub fn chip(action: crate::world::factory::chips::Action) -> Self {
+        Self::Gameplay(crate::world_actions::Action::Chip(action))
+    }
+
+    pub fn orbital_radio(action: crate::world::orbital::radio::Action) -> Self {
+        Self::Gameplay(crate::world_actions::Action::Radio(action))
+    }
+
+    pub fn orbital_receiver(action: crate::world::orbital::receiver::Action) -> Self {
+        Self::Gameplay(crate::world_actions::Action::Receiver(action))
+    }
+
+    pub fn request_orbital(cell: glam::IVec2, channel: crate::world::orbital::Channel) -> Self {
+        Self::Gameplay(crate::world_actions::Action::RequestOrbital(cell, channel))
+    }
+
+    pub fn study(lesson: crate::world::progression::study::Lesson) -> Self {
+        Self::Gameplay(crate::world_actions::Action::Study(lesson))
+    }
+
+    pub fn study_materials(lesson: crate::world::progression::study::Lesson, research: bool) -> Self {
+        Self::Gameplay(crate::world_actions::Action::StudyMaterials(lesson, research))
+    }
+
+    pub fn drop_inventory(slot: usize) -> Self {
+        Self::Gameplay(crate::world_actions::Action::DropInventory(slot))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1051,6 +1136,7 @@ fn tool_shortcut_label(tool: ToolKind) -> String {
         ToolKind::DestructorWand => Action::ToolDestructor,
         ToolKind::AreaTool => Action::ToolArea,
         ToolKind::ExplosiveWand => Action::ToolExplosive,
+        ToolKind::Grab => Action::ToolGrab,
     })
 }
 
@@ -1136,13 +1222,34 @@ fn tool_settings_ui(
             );
         }
         ToolKind::BuildersWand | ToolKind::DestructorWand => {
-            let cap_label = if matches!(creative_state.tool, ToolKind::BuildersWand) {
-                "Placement cap"
+            let builder = creative_state.tool == ToolKind::BuildersWand;
+            let cap_label = if builder {
+                use crate::creative::builder_wand::{MAX_LAYERS, Spread};
+                let wand = &mut creative_state.builder_wand;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Spread").on_hover_text(format!("[{}] · [Ctrl+Shift+Wheel]", tool_shortcut_label(ToolKind::BuildersWand)));
+                    for spread in Spread::ALL {
+                        let mode = ui.selectable_value(&mut wand.spread, spread, spread.label());
+                        match spread {
+                            Spread::Face => mode.on_hover_text("Connected Exposed Faces"),
+                            Spread::Row => mode.on_hover_text("Horizontal · X on Floors and Ceilings"),
+                            Spread::Column => mode.on_hover_text("Vertical · Z on Floors and Ceilings"),
+                        };
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Support");
+                    ui.selectable_value(&mut wand.match_material, true, "Same Block");
+                    ui.selectable_value(&mut wand.match_material, false, "Any Solid");
+                });
+                ui.add(egui::Slider::new(&mut wand.layers, 1..=MAX_LAYERS).text("Depth (Layers)"))
+                    .on_hover_text("[Alt+Shift+Wheel]");
+                "Face Cap"
             } else {
+                ui.small("Follows connected matching material on the aimed face.");
                 "Removal cap"
             };
-            ui.small("Follows connected matching material on the aimed face.");
-            ui.add(
+            let cap = ui.add(
                 egui::Slider::new(&mut creative_state.wand_max_blocks, 1..=512).text(format!(
                     "{cap_label} ({})",
                     if creative_state.size_in_metres {
@@ -1152,8 +1259,11 @@ fn tool_settings_ui(
                     }
                 )),
             );
+            if builder {
+                cap.on_hover_text(format!("[Alt+Wheel] · {} voxels per stroke max", crate::creative::builder_wand::MAX_CELLS));
+            }
             ui.horizontal(|ui| {
-                for cap in [1, 4, 8, 16, 64, 256] {
+                for cap in [1, 4, 16, 64, 256, 512] {
                     if ui
                         .selectable_label(creative_state.wand_max_blocks == cap, cap.to_string())
                         .clicked()
@@ -1196,6 +1306,13 @@ fn tool_settings_ui(
                 "Left click detonates. Nearby sand and gravel fall; water flows into the opening.",
             );
         }
+        ToolKind::Grab => {
+            ui.label("Hold distance");
+            ui.add(
+                egui::Slider::new(&mut creative_state.grab_distance_m, crate::creative::GRAB_NEAR_M..=crate::creative::GRAB_FAR_M)
+                    .text("Distance (m)"),
+            );
+        }
     }
 }
 
@@ -1223,7 +1340,7 @@ fn block_icon_texel(block: BlockId, color: Color32, top: bool, x: u32, y: u32) -
         {
             tint = shade_color(color, 0.58)
         }
-        BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush => {
+        BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::Bush => {
             tint = shade_color(
                 color,
                 match (x % 3, y % 3) {
@@ -1453,7 +1570,7 @@ fn draw_hotbar_slot_button(
             );
             inventory::draw_item_icon(painter, icon_rect, stack.item);
             if stack.count > 1 {
-                inventory::stack_count(painter, frame_rect, ui_ratio, stack.count);
+                inventory::item_stack_count(painter, frame_rect, ui_ratio, stack);
             }
             progression_hud::wear_bar(painter, frame_rect, if slot == 9 {
                 crate::world::inventory::SlotAddr::Offhand
@@ -1635,15 +1752,22 @@ pub struct EguiUi {
     pub target_block: Option<BlockId>,
     /// The factory assembly under the crosshair, for the look-at panel.
     pub target_machine: Option<crate::world::factory::Probe>,
+    pub target_wire: Option<crate::world::factory::transmission::Reading>,
+    pub target_wire_plan: Option<crate::world::factory::transmission::Summary>,
     pub target_cell_temp_c: Option<f32>,
+    /// Chiselled shape name of the looked-at cell (`chisel::look_shape`).
+    pub target_chisel_shape: Option<&'static str>,
     /// Climate temperature at the target, so the look-at panel shows only departures from it.
     pub target_ambient_c: Option<f32>,
+    pub temperature_trend: TemperatureTrend,
     /// Survival harvest facts for the target with the held tool.
     pub target_harvest: Option<look_at::Harvest>,
     pub target_volume_ul: Option<u64>,
     pub target_water: Option<crate::world::water_tools::Reading>,
     pub manyfold_hint: Option<&'static str>,
     pub target_environment: Option<crate::world::environment::inspect::Inspection>,
+    /// Crop or plantable ground under the crosshair (farming agronomy card).
+    pub target_crop: Option<crate::world::farming::agronomy::Reading>,
     pub environment_lag: u64,
     pub tool_feedback: tool_hud::Feedback,
     pub fov_degrees: f32,
@@ -1654,6 +1778,10 @@ pub struct EguiUi {
     /// Independent hotbar slot size multiplier.
     pub hotbar_scale: f32,
     pub offhand_right: bool,
+    /// Session switch: pad edges become egui key events in menus. Off by default.
+    pub pad_nav: bool,
+    pad_events: Vec<egui::Event>,
+    pad_held: Option<(crate::gamepad::NavKey, u32)>,
     pub persistence_status: Option<String>,
     /// A short message from automatic quality, with seconds left on screen.
     pub quality_notice: Option<(String, f32)>,
@@ -1762,13 +1890,18 @@ impl EguiUi {
             elevation_m: 0.0,
             target_block: None,
             target_machine: None,
+            target_wire: None,
+            target_wire_plan: None,
             target_cell_temp_c: None,
+            target_chisel_shape: None,
             target_ambient_c: None,
+            temperature_trend: TemperatureTrend::default(),
             target_harvest: None,
             target_volume_ul: None,
             target_water: None,
             manyfold_hint: None,
             target_environment: None,
+            target_crop: None,
             environment_lag: 0,
             tool_feedback: Default::default(),
             fov_degrees: 70.0,
@@ -1777,6 +1910,9 @@ impl EguiUi {
             ui_scale: crate::preferences::UI_SCALE_DEFAULT,
             hotbar_scale: crate::preferences::HOTBAR_SCALE_DEFAULT,
             offhand_right: false,
+            pad_nav: false,
+            pad_events: Vec::new(),
+            pad_held: None,
             persistence_status: None,
             quality_notice: None,
             sky_notice: None,
@@ -1813,6 +1949,36 @@ impl EguiUi {
         self.state.on_window_event(window, event).consumed
     }
 
+    /// Queue a pad navigation edge as an egui key event (drained next frame).
+    pub fn push_pad_nav(&mut self, k: crate::gamepad::NavKey, pressed: bool) {
+        use crate::gamepad::NavKey;
+        let (key, shift) = match k {
+            NavKey::Up => (egui::Key::ArrowUp, false),
+            NavKey::Down => (egui::Key::ArrowDown, false),
+            NavKey::Left => (egui::Key::ArrowLeft, false),
+            NavKey::Right => (egui::Key::ArrowRight, false),
+            NavKey::Activate => (egui::Key::Enter, false),
+            NavKey::Back => (egui::Key::Escape, false),
+            NavKey::TabNext => (egui::Key::Tab, false),
+            NavKey::TabPrev => (egui::Key::Tab, true),
+        };
+        let modifiers = egui::Modifiers { shift, ..Default::default() };
+        if matches!(k, NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right) {
+            if pressed {
+                self.pad_held = Some((k, 0));
+            } else if self.pad_held.is_some_and(|(h, _)| h == k) {
+                self.pad_held = None;
+            }
+        }
+        self.pad_events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+    }
+
     pub fn show_debug_overlay(&self) -> bool {
         self.show_debug_performance_panel
     }
@@ -1840,11 +2006,39 @@ impl EguiUi {
         });
         self.ctx.data_mut(|d| d.insert_temp(egui::Id::new("offhand_right"), self.offhand_right));
         let mut raw_input = self.state.take_egui_input(window);
-        if std::env::var_os("VOXEL_REVIEW_INPUT_ISOLATED").is_some() {
+        // Every frame: read the review switch once, not per frame.
+        static INPUT_ISOLATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *INPUT_ISOLATED.get_or_init(|| std::env::var_os("VOXEL_REVIEW_INPUT_ISOLATED").is_some()) {
             raw_input.events.clear();
             raw_input.events.push(egui::Event::PointerGone);
             raw_input.focused = true;
         }
+        if let Some((k, frames)) = self.pad_held.as_mut() {
+            *frames += 1;
+            // Frame-counted auto-repeat for held directions (no wall clock).
+            if *frames >= 30 && (*frames - 30) % 6 == 0 {
+                let key = match k {
+                    crate::gamepad::NavKey::Up => egui::Key::ArrowUp,
+                    crate::gamepad::NavKey::Down => egui::Key::ArrowDown,
+                    crate::gamepad::NavKey::Left => egui::Key::ArrowLeft,
+                    _ => egui::Key::ArrowRight,
+                };
+                self.pad_events.push(egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed: true,
+                    repeat: true,
+                    modifiers: egui::Modifiers::default(),
+                });
+            }
+        }
+        if !self.pad_nav {
+            // Switch turned off mid-hold: drop queued edges and the repeat.
+            self.pad_events.clear();
+            self.pad_held = None;
+        }
+        self.pad_events.truncate(64);
+        raw_input.events.append(&mut self.pad_events);
         if crate::torch_review::mode() == "drag" {
             crate::torch_review::drag_input(&self.ctx, &mut raw_input);
         }
@@ -1908,6 +2102,22 @@ impl EguiUi {
             .iter()
             .any(|sample| sample.weather.dirty_rects > 0 || sample.weather.cpu_upload_ms > 0.0);
 
+        if !history.is_empty() {
+            let mut gaps = [("", 0.0f32); 5];
+            for sample in history {
+                let v = debug_overlay::stages(&sample.cpu);
+                for (slot, i) in gaps.iter_mut().zip([11, 12, 13, 14, 15]) {
+                    slot.0 = v[i].0;
+                    slot.1 += v[i].1;
+                }
+            }
+            gaps.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let n = history.len() as f32;
+            ui.label(format!(
+                "Outside named stages: {} {:.1}  {} {:.1}  {} {:.1}",
+                gaps[0].0, gaps[0].1 / n, gaps[1].0, gaps[1].1 / n, gaps[2].0, gaps[2].1 / n
+            ));
+        }
         let frame_ms = perf_history_series(history, |sample| sample.cpu.total_ms);
         let render_call_ms = perf_history_series(history, |sample| sample.cpu.render_ms);
         let gpu_pass_ms = perf_history_series(history, |sample| sample.render.gpu_pass_total_ms);
@@ -2238,6 +2448,41 @@ impl EguiUi {
                             perf_table_header(ui);
                             perf_table_row(ui, "Total GPU Passes", format!("{:.2} ms", perf.render_avg.gpu_pass_total_ms), format!("{:.2} ms", perf.render_latest.gpu_pass_total_ms));
                             perf_table_row(ui, "Shadow", format!("{:.2} ms", perf.render_avg.gpu_shadow_ms), format!("{:.2} ms", perf.render_latest.gpu_shadow_ms));
+                            if crate::render::shadow::cascade_radius_cull() {
+                                let (chunks, batches) = crate::render::shadow::cascade_radius_culled_totals();
+                                perf_table_row(ui, "Shadow far skip", format!("{chunks} chunks"), format!("{batches} batches"));
+                            }
+                            // Live A/B of the opt-in far shadow skip (startup default stays off).
+                            let mut far_skip = crate::render::shadow::cascade_radius_cull();
+                            if ui.checkbox(&mut far_skip, "Skip far shadow chunks").changed() {
+                                crate::render::shadow::set_cascade_radius_cull(far_skip);
+                            }
+                            ui.label("");
+                            ui.label("");
+                            ui.end_row();
+                            // Live A/B of the far hidden-chunk shadow skip; height
+                            // ranges exist only when it was on at launch.
+                            let (hidden_flag, mut hidden_skip) = crate::render::shadow::far_subsurface_cull_state();
+                            if hidden_flag {
+                                if ui.checkbox(&mut hidden_skip, "Skip hidden far shadow chunks").changed() {
+                                    crate::render::shadow::set_far_subsurface_cull_live(Some(hidden_skip));
+                                }
+                                ui.label("");
+                                ui.label("");
+                                ui.end_row();
+                            }
+                            if crate::render::shadow::caster_distance_cap() {
+                                let (limit, skipped, deferred) = crate::render::shadow::caster_cap_totals();
+                                perf_table_row(ui, &format!("Shadow cap {limit} chunks"), format!("{skipped} chunks"), format!("{deferred} deferred"));
+                            }
+                            // Live A/B of the opt-in far caster cap (startup default stays off).
+                            let mut caster_cap = crate::render::shadow::caster_distance_cap();
+                            if ui.checkbox(&mut caster_cap, "Cap far shadow casters").changed() {
+                                crate::render::shadow::set_caster_distance_cap(caster_cap);
+                            }
+                            ui.label("");
+                            ui.label("");
+                            ui.end_row();
                             perf_table_row(ui, "Terrain", format!("{:.2} ms", perf.render_avg.gpu_terrain_ms), format!("{:.2} ms", perf.render_latest.gpu_terrain_ms));
                             perf_table_row(ui, "Cloud Raymarch", format!("{:.2} ms", perf.render_avg.gpu_cloud_raymarch_ms), format!("{:.2} ms", perf.render_latest.gpu_cloud_raymarch_ms));
                             perf_table_row(ui, "Cloud Temporal", format!("{:.2} ms", perf.render_avg.gpu_cloud_temporal_ms), format!("{:.2} ms", perf.render_latest.gpu_cloud_temporal_ms));
@@ -2322,6 +2567,24 @@ impl EguiUi {
                                 "GPU Meshes",
                                 format_compact_count(perf.counters_latest.visible_meshes),
                             );
+                            {
+                                use crate::world::orbital::megastructures as mg;
+                                let (rebuilt, builds) = mg::rebuild_totals();
+                                perf_value_row(
+                                    ui,
+                                    "Megastructure Rebuilds",
+                                    format!(
+                                        "{} now / {:.1} per 600 frames",
+                                        mg::rebuilds(),
+                                        mg::rebuilds_per_600(rebuilt, builds)
+                                    ),
+                                );
+                                perf_value_row(
+                                    ui,
+                                    "Megastructure Vertices",
+                                    format_compact_count(mg::vertices_emitted()),
+                                );
+                            }
                             perf_value_row(
                                 ui,
                                 "Draw Calls",
@@ -2410,6 +2673,69 @@ impl EguiUi {
                                 "Ready Meshes",
                                 format_compact_count(perf.chunk_latest.ready_meshes),
                             );
+                            perf_value_row(
+                                ui,
+                                "Mesh Time p50 / p95 / Max",
+                                format!(
+                                    "{:.2} / {:.2} / {:.2} ms",
+                                    perf.chunk_latest.mesh_ms_p50,
+                                    perf.chunk_latest.mesh_ms_p95,
+                                    perf.chunk_latest.mesh_ms_max
+                                ),
+                            );
+                            perf_value_row(
+                                ui,
+                                "Ground Cover Vertices",
+                                format!(
+                                    "{} ({})",
+                                    format_compact_count(
+                                        usize::try_from(crate::mesh::near_detail_vertices()).unwrap_or(usize::MAX)
+                                    ),
+                                    crate::mesh::ground_detail().label()
+                                ),
+                            );
+                            perf_value_row(
+                                ui,
+                                "Turf Relief Vertices",
+                                format!(
+                                    "{} ({})",
+                                    format_compact_count(
+                                        usize::try_from(crate::mesh::turf_relief_vertices()).unwrap_or(usize::MAX)
+                                    ),
+                                    if crate::mesh::turf_relief_on() { "On" } else { "Off" }
+                                ),
+                            );
+                            perf_value_row(
+                                ui,
+                                "Meshes Per Second",
+                                format!("{:.1}", perf.chunk_latest.meshes_per_s),
+                            );
+                            perf_value_row(
+                                ui,
+                                "Last Catch-Up",
+                                format!(
+                                    "{:.0} ms / {} chunks / {} frames ({})",
+                                    perf.chunk_latest.catch_up_ms,
+                                    format_compact_count(
+                                        usize::try_from(perf.chunk_latest.catch_up_chunks).unwrap_or(usize::MAX)
+                                    ),
+                                    perf.chunk_latest.catch_up_frames,
+                                    if perf.chunk_latest.catch_up_active { "Running" } else { "Done" }
+                                ),
+                            );
+                            {
+                                let c = crate::render::catch_up_snapshot();
+                                perf_value_row(
+                                    ui,
+                                    "Catch-Up Rate",
+                                    format!(
+                                        "{:.2} chunks/ms / first mesh {:.0} ms / view {}",
+                                        crate::render::chunks_per_ms(&c),
+                                        c.first_chunk_ms,
+                                        c.view_distance
+                                    ),
+                                );
+                            }
                             perf_value_row(
                                 ui,
                                 "Pending Schedule",
@@ -2575,12 +2901,22 @@ impl EguiUi {
             let content_rect = self.ctx.content_rect();
             let default_pos = egui::pos2(
                 (content_rect.right() - 472.0).max(content_rect.left() + 12.0),
-                content_rect.top() + launcher_y + 36.0,
+                (content_rect.top() + launcher_y + 36.0)
+                    .max(debug_overlay::right_bottom(&self.ctx).map_or(0.0, |bottom| bottom + 8.0)),
             );
             let default_height = (content_rect.height() * 0.72).clamp(360.0, 760.0);
 
-            egui::Window::new("Performance")
-                .id(egui::Id::new("debug_performance_panel"))
+            let panel_id = egui::Id::new("debug_performance_panel");
+            let mut window = egui::Window::new("Performance");
+            if let (Some(bottom), Some(last)) =
+                (debug_overlay::right_bottom(&self.ctx), self.ctx.memory(|m| m.area_rect(panel_id)))
+            {
+                if last.top() < bottom + 8.0 && last.right() > content_rect.right() - 300.0 {
+                    window = window.current_pos(egui::pos2(last.left(), bottom + 8.0));
+                }
+            }
+            window
+                .id(panel_id)
                 .default_pos(default_pos)
                 .default_size([460.0, default_height])
                 .min_size([360.0, 260.0])
@@ -2610,13 +2946,20 @@ impl EguiUi {
         perf: &PerfSnapshot,
         creative_state: &mut CreativeState,
         using_tool: Option<ToolUseAction>,
-        world: Option<&mut crate::world::World>,
+        mut world: Option<&mut crate::world::World>,
     ) -> UiAction {
         if matches!(mode, UiMode::Loading) {
             self.drag_source = None;
             self.drag_target_slot = None;
             return UiAction::None;
         }
+        // Slot numbers count placements at the selected hand build size, not world cells.
+        let place_cells = match (&world, creative_state.tool) {
+            (Some(w), ToolKind::Hand) => (creative_state.hand_side(w.voxel_scale) as u32).pow(3),
+            _ => 1,
+        };
+        inventory::set_place_cells(&self.ctx, place_cells);
+        crate::fire_style::draw(&self.ctx, world.as_deref_mut());
         held_art::sync_tools(&self.adventure.tool_bank);
         let mut action = UiAction::None;
         // Opt-in screenshots exercise the real screens without opening a save.
@@ -2686,6 +3029,16 @@ impl EguiUi {
                 self.quality_notice = None;
             }
             subtitles::draw(&self.ctx, frame_dt);
+            if render_state.debug_view == RenderDebugView::Fertility && self.show_hud {
+                let here = world.as_deref().and_then(|w| {
+                    crate::fertility::fertility_at(w, player.pos.floor().as_ivec3())
+                });
+                fertility_legend::draw(&self.ctx, here);
+                if let Some(w) = world.as_deref() {
+                    let summary = crate::world::farming::agronomy::summary(w, player.pos.floor().as_ivec3(), 16);
+                    crop_panel::draw_summary(&self.ctx, &summary);
+                }
+            }
             // Below the F3 readout when it is open, else flush with the corner.
             let minimap_top = if self.show_debug_performance_panel {
                 debug_overlay::right_bottom(&self.ctx).map_or(200.0, |bottom| bottom + 8.0)
@@ -2780,7 +3133,8 @@ impl EguiUi {
                         });
                     hud_layout::claim(&self.ctx, "world_border", shown.response.rect);
                 }
-                if self.ctx.input(|i| i.modifiers.alt)
+                if (creative_state.tool == ToolKind::BuildersWand
+                    || self.ctx.input(|i| i.modifiers.alt || (i.modifiers.ctrl && self.tool_feedback.surface_mode.is_some())))
                     && !creative_state.any_ui_open() && !self.show_debug_performance_panel
                     && (creative_state.tool != ToolKind::Hand || self.adventure.wand == 0) {
                     let top = hud_layout::place(&self.ctx, "tool_hud").offset.y;
@@ -2793,7 +3147,7 @@ impl EguiUi {
                         .filter(|_| self.adventure.boss.is_none())
                     {
                         let slot = hud_layout::place(&self.ctx, "enemy_focus");
-                        let shown = egui::Area::new(egui::Id::new("target_name"))
+                        let shown = egui::Area::new(egui::Id::new("enemy_focus"))
                             .anchor(slot.align, slot.offset)
                             .interactable(false)
                             .show(&self.ctx, |ui| {
@@ -2914,6 +3268,10 @@ impl EguiUi {
                                 });
                             });
                         hud_layout::claim(&self.ctx, "enemy_focus", shown.response.rect);
+                    } else if let Some(plan) = self.target_wire_plan {
+                        look_at::wire(&self.ctx, plan.grid, Some(plan));
+                    } else if let Some(wire) = self.target_wire {
+                        look_at::wire(&self.ctx, wire, None);
                     } else if let Some(block) =
                         self.target_block.filter(|block| *block != BlockId::Air)
                     {
@@ -2936,11 +3294,18 @@ impl EguiUi {
                                 }),
                                 environment: self.target_environment,
                                 distance_m: self.tool_feedback.distance_m,
+                                trend_c_per_min: crate::comfort::look_at_temperature_trend()
+                                    .then(|| self.temperature_trend.slope_c_per_min(1.0 / 120.0))
+                                    .flatten(),
                                 hint,
                                 machine: self
                                     .target_machine
                                     .as_ref()
                                     .filter(|m| m.node.kind.block() == block),
+                                // No discovery record exists yet; every target counts as known.
+                                known: true,
+                                chisel_shape: self.target_chisel_shape,
+                                crop: self.target_crop.as_ref(),
                             },
                         );
                     }
@@ -2991,6 +3356,7 @@ impl EguiUi {
                         !creative_state.locked(),
                     );
                     if creative_state.locked() { mortality::breath(&self.ctx, vitals, player.breath()); }
+                    if creative_state.locked() { mortality::depth(&self.ctx, vitals, &player.deep_water); }
                     if creative_state.locked() && self.adventure.discoveries & (1 << 8) != 0 {
                         mortality::levitation(&self.ctx, main_hotbar_rect, player.levitation_seconds);
                     }
@@ -3199,6 +3565,7 @@ impl EguiUi {
                                 stroke,
                             );
                             tool_hud::hit_marker(ui, center, self.adventure.melee_landed);
+                            tool_hud::movement_marks(ui, center, &player.movement);
                         });
                     tool_hud::draw_break_progress(&self.ctx, &self.tool_feedback);
                     // The Blender rig owns hands. Only creative tool geometry
@@ -3223,7 +3590,8 @@ impl EguiUi {
         if matches!(mode, UiMode::Playing) {
             mortality::mark_death(&self.ctx, self.adventure.death.is_some(), player.pos);
             if let Some(death) = &self.adventure.death {
-                let death_action = mortality::death_screen(&self.ctx, death, self.world_rules.keep_inventory, self.adventure.respawn_point.is_some());
+                let death_action = mortality::death_screen(&self.ctx, death, self.world_rules.keep_inventory, self.adventure.respawn_point.is_some(),
+                    self.world_rules.systems.enabled("death_grave"));
                 if !matches!(death_action, UiAction::None) { action = death_action; }
             }
         }
@@ -3255,7 +3623,7 @@ impl EguiUi {
 
         let study = recipe_book::take_study(&self.ctx);
         if matches!(action, UiAction::None) && let Some((lesson, materials, research)) = study {
-            action = if materials { UiAction::StudyMaterials(lesson, research) } else { UiAction::Study(lesson) };
+            action = if materials { UiAction::study_materials(lesson, research) } else { UiAction::study(lesson) };
         }
         action
     }

@@ -1,0 +1,4 @@
+[
+    (material: "Wood", stress_limit: 32, broken_into: "Sticks"),
+    (material: "Iron", stress_limit: 128, broken_into: "Iron ingots"),
+]

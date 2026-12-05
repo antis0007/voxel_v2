@@ -1,0 +1,53 @@
+{
+ "id": "swarm-a03-08",
+ "parity": [
+  "A03-08"
+ ],
+ "note": "Crusher screen mode: without steel media 8 Gold Concentrate per batch; with steel ingots media it doubles to 16 and consumes 4 steel.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "mode": 1,
+    "input": {
+     "Copper ore": 64
+    }
+   },
+   "ticks": 300,
+   "expect": {
+    "end.out.Copper dust": 128,
+    "end.out.Gold Concentrate": 8
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    4,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "mode": 1,
+    "input": {
+     "Copper ore": 64,
+     "Steel ingots": 4
+    }
+   },
+   "ticks": 300,
+   "expect": {
+    "end.out.Copper dust": 128,
+    "end.out.Gold Concentrate": 16,
+    "end.in.Steel ingots": 0
+   }
+  }
+ ]
+}

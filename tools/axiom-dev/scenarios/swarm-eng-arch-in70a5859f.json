@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in70a5859f",
+ "parity": [
+  "ENG-ARCH-IN70A5859F"
+ ],
+ "note": "Code unchanged: seed 12345 @0,0 is off-belt, where fold is 0, so A/B was identical. Scenario moves to tilted site 2738958700 @4850,4350 g737. Owner must measure riser/variety delta; NOT measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 2738958700,
+   "generator": 737,
+   "x": 4850,
+   "z": 4350,
+   "radius_m": 256,
+   "step_m": 8,
+   "fold_plunge_ab": true,
+   "expect": {
+    "fold_plunge_ab.applies": true,
+    "fold_plunge_ab.delta.identical": false
+   }
+  }
+ ]
+}

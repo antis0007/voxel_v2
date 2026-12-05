@@ -1,5 +1,5 @@
 //! Persistent survival inventory: item stacks with stack limits, 9-slot hotbar,
-//! 27-slot backpack, 4 equipment slots, 2×2 hand-crafting grid, and lossless transfers.
+//! Expandable backpack, 4 equipment slots, hand crafting, and lossless transfers.
 use super::{BlockId, expedition, factory};
 mod crafting;
 mod selected_crafting;
@@ -15,13 +15,22 @@ pub mod stacks;
 mod qol_tests;
 #[cfg(test)]
 mod recipe_selection_tests;
-pub use crafting::CraftBlocker;
+pub use crafting::{CraftBlocker, CraftOutput};
 pub use selected_crafting::MAX_SELECTED_BATCHES;
 #[cfg(feature = "multiplayer")]
 pub use selected_crafting::selected_recipe_key;
 
 pub const HOTBAR_SLOTS: usize = 9;
+/// Stable saved weapon IDs; new weapons append without renumbering existing gear.
+pub const INFERNO_BLADE: u8 = 6;
+pub const STORMGLASS_SABRE: u8 = 7;
+pub const VENOMTHORN: u8 = 8;
+pub const LAST_WEAPON: u8 = VENOMTHORN;
 pub const PACK_SLOTS: usize = 27;
+pub const PACK_ROW: usize = 9;
+pub const MAX_PACK_SLOTS: usize = PACK_SLOTS + 3 * PACK_ROW;
+pub const PACK_AUGMENT_COST: [(Item, u32); 2] = [(Item::Resource(4), 8), (Item::Resource(6), 4)];
+const _: () = assert!(MAX_PACK_SLOTS + HOTBAR_SLOTS <= u64::BITS as usize);
 pub const EQUIP_SLOTS: usize = 4;
 /// The crafting grid is 3 × 3. Away from a workbench only the top-left 2 × 2
 /// (slots 0, 1, 3, 4) is usable, as in Minecraft's inventory.
@@ -36,6 +45,9 @@ pub fn weapon_damage(tier: u32) -> f32 {
         3 => 38.0,
         4 => 28.0,
         5 => 44.0,
+        6 => 32.0,
+        7 => 27.0,
+        8 => 26.0,
         _ => 14.0,
     }
 }
@@ -47,6 +59,170 @@ pub enum EquipSlot {
     Chest = 1,
     Legs = 2,
     Feet = 3,
+}
+
+/// A slot in the equipment reference schema, in display order.
+pub struct EquipmentSlotDefinition {
+    id: String,
+    label: String,
+    rule: EquipmentSlotRule,
+}
+
+/// Eligibility is separate from storage and item creation.
+pub enum EquipmentSlotRule {
+    Armor(EquipSlot),
+    Accessory(Vec<Item>),
+}
+
+impl EquipmentSlotDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn rule(&self) -> &EquipmentSlotRule {
+        &self.rule
+    }
+
+    pub fn accepts(&self, item: Item) -> bool {
+        match &self.rule {
+            EquipmentSlotRule::Armor(slot) => item.equip_slot() == Some(*slot),
+            EquipmentSlotRule::Accessory(items) => items.contains(&item),
+        }
+    }
+}
+
+static EQUIPMENT_SLOT_SCHEMA: std::sync::OnceLock<Vec<EquipmentSlotDefinition>> =
+    std::sync::OnceLock::new();
+
+const BUILTIN_EQUIPMENT_SLOTS: [(&str, EquipSlot); EQUIP_SLOTS] = [
+    ("head", EquipSlot::Head),
+    ("chest", EquipSlot::Chest),
+    ("legs", EquipSlot::Legs),
+    ("feet", EquipSlot::Feet),
+];
+
+/// Configured slots in display order. IDs are independent of that order.
+/// Reading this schema does not touch any inventory.
+pub fn equipment_slot_schema() -> &'static [EquipmentSlotDefinition] {
+    EQUIPMENT_SLOT_SCHEMA.get_or_init(|| {
+        BUILTIN_EQUIPMENT_SLOTS
+            .into_iter()
+            .map(|(id, slot)| EquipmentSlotDefinition {
+                id: id.into(),
+                label: slot.label().into(),
+                rule: EquipmentSlotRule::Armor(slot),
+            })
+            // Without a datapack schema, each implant zone is one accessory slot.
+            .chain(super::implants::table().zones.iter().take(MAX_ACCESSORY_SLOTS).filter_map(
+                |(id, label)| {
+                    let items = super::implants::zone_items(id);
+                    (!items.is_empty()).then(|| EquipmentSlotDefinition {
+                        id: id.clone(),
+                        label: label.clone(),
+                        rule: EquipmentSlotRule::Accessory(items),
+                    })
+                },
+            ))
+            .collect()
+    })
+}
+
+/// The screen has room for this many accessory slots beside the figure.
+pub const MAX_ACCESSORY_SLOTS: usize = 2;
+
+/// Accessory definitions in display order; `SlotAddr::Equipment(EQUIP_SLOTS + k)` is the k-th.
+pub fn accessory_slots() -> impl Iterator<Item = &'static EquipmentSlotDefinition> {
+    equipment_slot_schema()
+        .iter()
+        .filter(|d| matches!(d.rule, EquipmentSlotRule::Accessory(_)))
+}
+
+pub fn accessory_slot(k: usize) -> Option<&'static EquipmentSlotDefinition> {
+    accessory_slots().nth(k)
+}
+
+static ARMOR_OVERRIDES: std::sync::RwLock<std::collections::BTreeMap<(u32, u32), f32>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// Rows are `(item_kind, item_payload, damage_reduction)`; reduction is 0.0..=0.9.
+/// Items without a row keep the built-in value.
+fn install_armor_values(source: &str) -> Result<usize, String> {
+    let rows: Vec<(u32, u32, f32)> = ron::from_str(source).map_err(|e| e.to_string())?;
+    let mut map = std::collections::BTreeMap::new();
+    for (kind, payload, value) in rows {
+        let item = Item::decode_u32(kind, payload).map_err(|e| e.to_string())?;
+        if item.encode_u32() != (kind, payload) || !(0.0..=0.9).contains(&value) {
+            return Err(format!("invalid armor row ({kind}, {payload}, {value})"));
+        }
+        if map.insert((kind, payload), value).is_some() {
+            return Err(format!("duplicate armor row ({kind}, {payload})"));
+        }
+    }
+    let n = map.len();
+    *ARMOR_OVERRIDES.write().map_err(|e| e.to_string())? = map;
+    Ok(n)
+}
+
+/// Each RON row is `(id, label, [(item_kind, item_payload), ...])`.
+/// Include each built-in ID once with an empty item list to keep its armor rule.
+/// Additional IDs are accessory slots and require an explicit item list.
+fn install_equipment_slot_schema(source: &str) -> Result<(), String> {
+    type Row = (String, String, Vec<(u32, u32)>);
+    let rows: Vec<Row> = ron::from_str(source).map_err(|err| err.to_string())?;
+    let mut ids = std::collections::HashSet::new();
+    let mut schema = Vec::with_capacity(rows.len());
+    for (id, label, items) in rows {
+        if id.is_empty()
+            || !id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            || !ids.insert(id.clone())
+            || label.trim().is_empty()
+        {
+            return Err(format!("invalid or duplicate equipment slot {id:?}"));
+        }
+        let rule = if let Some((_, slot)) = BUILTIN_EQUIPMENT_SLOTS
+            .into_iter()
+            .find(|(builtin, _)| *builtin == id.as_str())
+        {
+            if !items.is_empty() {
+                return Err(format!("{id}: built-in armor eligibility cannot be overridden"));
+            }
+            EquipmentSlotRule::Armor(slot)
+        } else {
+            if items.is_empty() {
+                return Err(format!("{id}: accessory eligibility is empty"));
+            }
+            let mut allowed = Vec::with_capacity(items.len());
+            for (kind, payload) in items {
+                let item = Item::decode_u32(kind, payload)
+                    .map_err(|err| format!("{id}: {err}"))?;
+                if item.encode_u32() != (kind, payload) {
+                    return Err(format!("{id}: noncanonical item ID ({kind}, {payload})"));
+                }
+                allowed.push(item);
+            }
+            EquipmentSlotRule::Accessory(allowed)
+        };
+        schema.push(EquipmentSlotDefinition { id, label, rule });
+    }
+    let accessories = schema
+        .iter()
+        .filter(|d| matches!(d.rule, EquipmentSlotRule::Accessory(_)))
+        .count();
+    if accessories > MAX_ACCESSORY_SLOTS {
+        return Err(format!("at most {MAX_ACCESSORY_SLOTS} accessory slots fit the screen"));
+    }
+    for (id, _) in BUILTIN_EQUIPMENT_SLOTS {
+        if !ids.contains(id) {
+            return Err(format!("missing built-in equipment slot {id}"));
+        }
+    }
+    EQUIPMENT_SLOT_SCHEMA
+        .set(schema)
+        .map_err(|_| "equipment slot schema already initialized".into())
 }
 
 impl EquipSlot {
@@ -97,6 +273,11 @@ pub enum ArmorTier {
     Survey = 10,
     /// Crystal lenses that show each rune in its element's colour.
     Runesight = 11,
+    Electrician = 12,
+    /// Boots whose soles grip metal faces; `assets/traversal.ron` holds the grip.
+    Magnetic = 13,
+    /// Sealed radiation gear; `assets/isotope_decay.ron` names it as the sealed set.
+    Hazmat = 14,
 }
 
 impl ArmorTier {
@@ -113,6 +294,9 @@ impl ArmorTier {
             9 => Some(Self::Glider),
             10 => Some(Self::Survey),
             11 => Some(Self::Runesight),
+            12 => Some(Self::Electrician),
+            13 => Some(Self::Magnetic),
+            14 => Some(Self::Hazmat),
             _ => None,
         }
     }
@@ -161,10 +345,23 @@ pub enum FoodKind {
     RiceBowl = 22,
     CocoaBiscuit = 23,
     Egg = 24,
+    FriedEgg = 25,
+    Omelet = 26,
+    PotatoSoup = 27,
+    ApplePie = 28,
+    TomatoSoup = 29,
+    CabbageSoup = 30,
+    OnionSoup = 31,
+    BerryJam = 32,
+    BerryPie = 33,
+    BerryToast = 34,
+    FishStew = 35,
+    MuttonStew = 36,
+    Coconut = 37,
 }
 
 impl FoodKind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 38] = [
         Self::FungalRation,
         Self::RoastedCap,
         Self::Trailcake,
@@ -190,6 +387,19 @@ impl FoodKind {
         Self::RiceBowl,
         Self::CocoaBiscuit,
         Self::Egg,
+        Self::FriedEgg,
+        Self::Omelet,
+        Self::PotatoSoup,
+        Self::ApplePie,
+        Self::TomatoSoup,
+        Self::CabbageSoup,
+        Self::OnionSoup,
+        Self::BerryJam,
+        Self::BerryPie,
+        Self::BerryToast,
+        Self::FishStew,
+        Self::MuttonStew,
+        Self::Coconut,
     ];
 
     /// Drunk for its effects; restores no hunger and ignores the well-fed check.
@@ -222,6 +432,16 @@ impl FoodKind {
     pub fn health_restore(self) -> f32 {
         food::get(self).map_or(0.0, |f| f.health)
     }
+}
+
+/// Self-sacrifice: converts health into altar essence units. Always leaves at
+/// least `floor` health; returns `(health_after, essence_gained)`.
+/// Conditions and backfire belong to the ritual owner and are not modelled.
+pub fn sacrifice_health(health: f32, cost: f32, yield_units: u32, floor: f32) -> (f32, u32) {
+    if !(cost > 0.0) || health - cost < floor {
+        return (health, 0);
+    }
+    (health - cost, yield_units)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -264,7 +484,7 @@ impl Item {
         if let Some(b) = engine_content::thin::canonical(block) { return Some(b); }
         if let Some(b) = engine_content::shaped::canonical(block) { return Some(b); }
         if block.is_torch() {
-            Some(BlockId::Torch)
+            Some(block.canonical_torch())
         } else {
             Some(block)
         }
@@ -283,13 +503,15 @@ impl Item {
         match self {
             Self::Assembled { schema, .. } => engine_tools::PARTS.schemas.get(schema as usize).map_or("Tool", |s| s.display_name.as_str()),
             Self::Part { kind, material } => super::tool_workshop::part_name(kind,material),
-            Self::Cast(255) => "Ingot Mold",
+            Self::Cast(255) => crate::text::tr("item.ingot_mold.name", "Ingot Mold"),
             Self::Cast(kind) => super::tool_workshop::mold_name(kind),
-            Self::Bucket(0) => "Bucket",
-            Self::Bucket(super::water_tools::LAVA_BUCKET) => "Lava Bucket",
-            Self::Bucket(super::water_tools::ACID_BUCKET) => "Sulfuric Acid Bucket",
-            Self::Bucket(super::water_tools::FUEL_CELL) => "Jetpack Fuel Cell",
-            Self::Bucket(_) => "Water Bucket",
+            Self::Bucket(0) => crate::text::tr("item.bucket.name", "Bucket"),
+            Self::Bucket(super::water_tools::LAVA_BUCKET) => crate::text::tr("item.lava_bucket.name", "Lava Bucket"),
+            Self::Bucket(super::water_tools::ACID_BUCKET) => crate::text::tr("item.acid_bucket.name", "Sulfuric Acid Bucket"),
+            Self::Bucket(super::water_tools::FUEL_CELL) => crate::text::tr("item.fuel_cell.name", "Jetpack Fuel Cell"),
+            Self::Bucket(a) if super::water_tools::is_soul_vial(a) => crate::text::tr("item.soul_vial.name", "Soul Vial"),
+            Self::Bucket(a) if super::water_tools::suit_air(a).is_some() => crate::text::tr("item.suit_tank.name", "Suit Oxygen Tank"),
+            Self::Bucket(_) => crate::text::tr("item.water_bucket.name", "Water Bucket"),
             Self::PowerKit(k) => k.kind.block().display_name(),
             Self::Block(block) => block.display_name(),
             Self::Resource(index) => expedition::NAMES
@@ -302,6 +524,9 @@ impl Item {
             Self::Weapon(3) => "Cinderbrand",
             Self::Weapon(4) => "Winterglass",
             Self::Weapon(5) => "Kinetic maul",
+            Self::Weapon(INFERNO_BLADE) => "Inferno Blade",
+            Self::Weapon(STORMGLASS_SABRE) => "Stormglass Sabre",
+            Self::Weapon(VENOMTHORN) => "Venomthorn",
             Self::Weapon(_) => "Blade",
             Self::Armor(EquipSlot::Head, ArmorTier::Copper) => "Copper helm",
             Self::Armor(EquipSlot::Chest, ArmorTier::Copper) => "Copper cuirass",
@@ -322,6 +547,12 @@ impl Item {
             Self::Armor(_, ArmorTier::Glider) => "Hang glider",
             Self::Armor(_, ArmorTier::Survey) => "Survey Goggles",
             Self::Armor(_, ArmorTier::Runesight) => "Rune Goggles",
+            Self::Armor(_, ArmorTier::Electrician) => "Electrician’s Goggles",
+            Self::Armor(_, ArmorTier::Magnetic) => "Magnetic boots",
+            Self::Armor(EquipSlot::Head, ArmorTier::Hazmat) => "Hazmat hood",
+            Self::Armor(EquipSlot::Chest, ArmorTier::Hazmat) => "Hazmat suit",
+            Self::Armor(EquipSlot::Legs, ArmorTier::Hazmat) => "Hazmat leggings",
+            Self::Armor(EquipSlot::Feet, ArmorTier::Hazmat) => "Hazmat boots",
             Self::Tool(1) => "Bronze bore",
             Self::Tool(2) => "Resonant bore",
             Self::Tool(6) => "Wooden pickaxe",
@@ -341,8 +572,15 @@ impl Item {
             Self::Tool(18) => "Gold pan",
             Self::Tool(19) => "Slime sling",
             Self::HOE => "Iron hoe",
+            Self::Tool(50) => "Revolver",
+            Self::Tool(51) => "Railgun",
+            Self::Tool(60) => "Computer Case · Tier 1",
+            Self::Tool(61) => "Computer Case · Tier 2",
+            Self::Tool(62) => "Processor Card",
+            Self::Tool(63) => "Photograph",
             Self::Tool(40) => "Clock",
             Self::Tool(41) => "Map",
+            Self::Tool(21) => "Chisel",
             Self::Tool(_) => "Resonant wand",
             Self::Wand { look, .. } if look & super::adventure::wand_items::GRIMOIRE_LOOK != 0 => "Grimoire",
             Self::Wand { look, .. } if look & 1 << 11 != 0 => "Crafted wand",
@@ -360,6 +598,7 @@ impl Item {
             Self::Part { .. } => "Tool Part",
             Self::Cast(_) => "Casting Mold",
             Self::Bucket(_) => "Fluid container",
+            Self::PowerKit(k) if k.is_tank() => "Machine",
             Self::PowerKit(_) => "Packed power assembly",
             Self::Block(b) if b.is_torch() => "Lighting block",
             Self::Block(b) if factory::Kind::from_block(b).is_some() => "Machine",
@@ -383,23 +622,37 @@ impl Item {
             Self::Tool(18) => "Panning tool",
             Self::Tool(19) => "Traversal tool",
             Self::HOE => "Farming tool",
+            Self::Tool(50 | 51) => "Projectile weapon",
             Self::Tool(40 | 41) => "Instrument",
             Self::Tool(6..=8) => "Pickaxe",
             Self::Tool(12..=14) => "Axe",
             Self::Tool(15..=17) => "Shovel",
+            Self::Tool(21) => "Building tool",
             Self::Tool(_) => "Arcane focus",
             Self::Wand { .. } => "Wand",
         }
     }
 
     pub fn equip_slot(self) -> Option<EquipSlot> {
+        use engine_tools::parts::ArmorSlot;
         match self {
             Self::Armor(slot, _) => Some(slot),
+            Self::Assembled { schema, .. } => match engine_tools::PARTS.schemas.get(usize::from(schema))?.armor_slot? {
+                ArmorSlot::Head => Some(EquipSlot::Head),
+                ArmorSlot::Chest => Some(EquipSlot::Chest),
+                ArmorSlot::Legs => Some(EquipSlot::Legs),
+                ArmorSlot::Feet => Some(EquipSlot::Feet),
+            },
             _ => None,
         }
     }
 
     pub fn armor_reduction(self) -> f32 {
+        if let Ok(guard) = ARMOR_OVERRIDES.read() {
+            if let Some(v) = guard.get(&self.encode_u32()) {
+                return *v;
+            }
+        }
         match self {
             Self::Armor(_, ArmorTier::Copper) => 0.08,
             Self::Armor(_, ArmorTier::Steel) => 0.14,
@@ -470,7 +723,7 @@ impl Item {
             }
             4 => {
                 ensure!(
-                    (1..=5).contains(&payload),
+                    (1..=u32::from(LAST_WEAPON)).contains(&payload),
                     "Invalid weapon tier in survival inventory"
                 );
                 Self::Weapon(payload as u8)
@@ -480,7 +733,7 @@ impl Item {
                     .ok_or_else(|| anyhow::anyhow!("Invalid armor slot in survival inventory"))?;
                 let tier = ArmorTier::from_u8((payload & 0xFF) as u8)
                     .ok_or_else(|| anyhow::anyhow!("Invalid armor tier in survival inventory"))?;
-                if matches!(tier, ArmorTier::Lumen | ArmorTier::Survey | ArmorTier::Runesight) {
+                if matches!(tier, ArmorTier::Lumen | ArmorTier::Survey | ArmorTier::Runesight | ArmorTier::Electrician) {
                     ensure!(slot == EquipSlot::Head, "Equipment requires the head slot");
                 }
                 if tier == ArmorTier::Kinetic {
@@ -494,6 +747,9 @@ impl Item {
                 }
                 if tier == ArmorTier::Slime {
                     ensure!(slot == EquipSlot::Feet, "Slime boots only fit feet slot");
+                }
+                if tier == ArmorTier::Magnetic {
+                    ensure!(slot == EquipSlot::Feet, "Magnetic boots only fit feet slot");
                 }
                 Self::Armor(slot, tier)
             }
@@ -541,6 +797,41 @@ pub enum SlotAddr {
     CraftGrid(usize),
     Offhand,
     Container(usize),
+}
+
+/// Who made and who owns an attached stack (mail, backpack contents).
+/// Ids are caller-assigned; 0 means unowned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Provenance {
+    pub origin: u32,
+    pub owner: u32,
+}
+
+/// A stack that keeps its provenance while in transit between containers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    pub stack: ItemStack,
+    pub provenance: Provenance,
+}
+
+impl Attachment {
+    /// Split off at most `room` items. Returns (delivered, remainder); the
+    /// remainder keeps provenance so the sender can take it back. Counts sum
+    /// to the original.
+    pub fn deliver(self, room: u32) -> (Option<Attachment>, Option<Attachment>) {
+        let moved = self.stack.count.min(room);
+        let part = |n: u32| (n > 0).then_some(Attachment { stack: ItemStack::new(self.stack.item, n), provenance: self.provenance });
+        (part(moved), part(self.stack.count - moved))
+    }
+}
+
+/// How well the player knows an item: picked up, read about, or shown in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
+pub enum Knowledge {
+    Found,
+    Read,
+    Demonstrated,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -617,6 +908,9 @@ struct RecipeRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ingredients: Vec<(Item, u32)>,
     description: String,
+    /// Other-pack names that resolve to this recipe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    aliases: Vec<String>,
 }
 
 impl From<RecipeRow> for CraftingRecipe {
@@ -655,6 +949,7 @@ impl From<&CraftingRecipe> for RecipeRow {
             key: recipe.key.to_vec(),
             ingredients: if recipe.shaped() { Vec::new() } else { recipe.ingredients.to_vec() },
             description: recipe.description.into(),
+            aliases: Vec::new(),
         }
     }
 }
@@ -665,6 +960,12 @@ struct RecipeTables {
     hand: Vec<CraftingRecipe>,
     bench: Vec<CraftingRecipe>,
     crystal_tech: Vec<CraftingRecipe>,
+    facility: Vec<CraftingRecipe>,
+    electrical: Vec<CraftingRecipe>,
+    /// Rows placed after every other recipe, so earlier recipe indices never move.
+    appended: Vec<CraftingRecipe>,
+    /// (lowercase alias, canonical recipe name); aliases shadowing a name are dropped.
+    aliases: Vec<(String, &'static str)>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -672,41 +973,275 @@ struct RecipeTableRows {
     hand: Vec<RecipeRow>,
     bench: Vec<RecipeRow>,
     crystal_tech: Vec<RecipeRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    facility: Vec<RecipeRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    electrical: Vec<RecipeRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    appended: Vec<RecipeRow>,
 }
 
 impl RecipeTables {
     #[cfg(test)]
     fn rows(&self) -> RecipeTableRows {
         let rows = |v: &[CraftingRecipe]| v.iter().map(RecipeRow::from).collect();
-        RecipeTableRows { hand: rows(&self.hand), bench: rows(&self.bench), crystal_tech: rows(&self.crystal_tech) }
+        RecipeTableRows { hand: rows(&self.hand), bench: rows(&self.bench), crystal_tech: rows(&self.crystal_tech), facility: rows(&self.facility), electrical: rows(&self.electrical), appended: rows(&self.appended) }
     }
 }
 
 const RECIPES_RON: &str = include_str!("../../../../assets/recipes.ron");
-static RECIPES: std::sync::LazyLock<RecipeTables> = std::sync::LazyLock::new(|| {
-    let rows: RecipeTableRows = match datapack::take_recipes() {
-        Some(rows) => rows,
-        None => ron::from_str(RECIPES_RON).unwrap_or_else(|error| panic!("assets/recipes.ron: {error}")),
+/// One recipe table generation: the parsed tables plus the combined list built from them on first use.
+struct LiveRecipes {
+    tables: RecipeTables,
+    all: std::sync::OnceLock<Vec<CraftingRecipe>>,
+}
+
+impl LiveRecipes {
+    fn all(&self) -> &[CraftingRecipe] {
+        self.all.get_or_init(|| build_all(&self.tables))
+    }
+}
+
+/// The live generation. Built once at first use; only a development reload swaps it.
+fn recipe_store() -> &'static std::sync::RwLock<&'static LiveRecipes> {
+    static STORE: std::sync::OnceLock<std::sync::RwLock<&'static LiveRecipes>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| {
+        let rows: RecipeTableRows = match datapack::take_recipes() {
+            Some(rows) => rows,
+            None => ron::from_str(RECIPES_RON).unwrap_or_else(|error| panic!("assets/recipes.ron: {error}")),
+        };
+        let live = LiveRecipes { tables: build_tables(rows), all: std::sync::OnceLock::new() };
+        std::sync::RwLock::new(Box::leak(Box::new(live)))
+    })
+}
+
+fn live_recipes() -> &'static LiveRecipes {
+    match recipe_store().read() {
+        Ok(guard) => *guard,
+        Err(poisoned) => *poisoned.into_inner(),
+    }
+}
+
+/// Reads the live recipe tables; keeps the old `RECIPES.field` call sites unchanged.
+struct LiveRecipeTables;
+impl std::ops::Deref for LiveRecipeTables {
+    type Target = RecipeTables;
+    fn deref(&self) -> &RecipeTables {
+        &live_recipes().tables
+    }
+}
+static RECIPES: LiveRecipeTables = LiveRecipeTables;
+
+/// Most development recipe swaps per launch; bounds the tables leaked by reloads.
+pub const RECIPE_RELOAD_CAP: u32 = 64;
+static RECIPE_RELOADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static RECIPE_UNCHANGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static RECIPE_LIVE_HASH: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
+    std::sync::LazyLock::new(|| std::sync::atomic::AtomicU64::new(recipe_text_hash(RECIPES_RON)));
+
+/// FNV-1a over the file bytes; only compares reload inputs, never saved.
+fn recipe_text_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Successful development recipe reloads since launch.
+pub fn recipe_reloads() -> u32 {
+    RECIPE_RELOADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Recipe reloads skipped because the file matched the live table.
+pub fn recipe_unchanged_reloads() -> u32 {
+    RECIPE_UNCHANGED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Development reload: parse and check `dir/recipes.ron` whole, then swap.
+/// `in_use` holds running assembler targets (recipe index + 1); a reload that removes
+/// or moves one of those recipes is refused by name. Any error keeps the current table.
+/// `Ok(false)` = unchanged text, no swap.
+pub fn reload_recipes_from(dir: &std::path::Path, in_use: &[u32]) -> Result<bool, String> {
+    let path = dir.join(datapack::RECIPES_FILE);
+    let size = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if size > 8 * 1024 * 1024 {
+        return Err(format!("{}: larger than 8 MiB", path.display()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let hash = recipe_text_hash(&text);
+    if hash == RECIPE_LIVE_HASH.load(std::sync::atomic::Ordering::Relaxed) {
+        RECIPE_UNCHANGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return Ok(false);
+    }
+    if recipe_reloads() >= RECIPE_RELOAD_CAP {
+        return Err(format!("reload limit of {RECIPE_RELOAD_CAP} reached; restart to reload again"));
+    }
+    // ron errors carry line:column; pattern keys are checked before any conversion.
+    let rows = datapack::parse_recipes(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let candidate = LiveRecipes { tables: build_tables(rows), all: std::sync::OnceLock::new() };
+    let old = live_recipes().all();
+    let new = candidate.all();
+    for &target in in_use {
+        let Some(name) = target.checked_sub(1).and_then(|i| old.get(i as usize)).map(|r| r.name) else { continue };
+        if new.get(target as usize - 1).is_some_and(|r| r.name == name) {
+            continue;
+        }
+        let verb = if new.iter().any(|r| r.name == name) { "moves" } else { "removes" };
+        return Err(format!("{}: {verb} recipe `{name}` used by a running assembler", path.display()));
+    }
+    let leaked: &'static LiveRecipes = Box::leak(Box::new(candidate));
+    match recipe_store().write() {
+        Ok(mut guard) => *guard = leaked,
+        Err(poisoned) => *poisoned.into_inner() = leaked,
+    }
+    RECIPE_LIVE_HASH.store(hash, std::sync::atomic::Ordering::Relaxed);
+    RECIPE_RELOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(true)
+}
+
+fn build_tables(rows: RecipeTableRows) -> RecipeTables {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut convert = |v: Vec<RecipeRow>| -> Vec<CraftingRecipe> {
+        for row in &v {
+            pairs.extend(row.aliases.iter().map(|a| (a.to_lowercase(), row.name.clone())));
+        }
+        v.into_iter().map(CraftingRecipe::from).collect()
     };
-    let convert = |v: Vec<RecipeRow>| v.into_iter().map(CraftingRecipe::from).collect();
-    RecipeTables { hand: convert(rows.hand), bench: convert(rows.bench), crystal_tech: convert(rows.crystal_tech) }
-});
+    let (hand, bench, crystal_tech, facility, electrical, appended) =
+        (convert(rows.hand), convert(rows.bench), convert(rows.crystal_tech), convert(rows.facility), convert(rows.electrical), convert(rows.appended));
+    let mut aliases: Vec<(String, &'static str)> = Vec::new();
+    for (alias, target) in pairs {
+        let mut every = hand.iter().chain(&bench).chain(&crystal_tech).chain(&facility).chain(&electrical).chain(&appended);
+        let taken = aliases.iter().any(|(a, _)| *a == alias) || every.clone().any(|r| r.name.to_lowercase() == alias);
+        if let (false, Some(r)) = (taken, every.find(|r| r.name == target)) {
+            aliases.push((alias, r.name));
+        }
+    }
+    RecipeTables { hand, bench, crystal_tech, facility, electrical, appended, aliases }
+}
+/// Resolve a recipe by canonical or alias name (case-insensitive).
+pub fn recipe_by_alias(name: &str) -> Option<&'static CraftingRecipe> {
+    let lower = name.to_lowercase();
+    let t = &*RECIPES;
+    let canonical = t.aliases.iter().find(|(a, _)| *a == lower).map(|(_, n)| *n);
+    t.hand.iter().chain(&t.bench).chain(&t.crystal_tech).chain(&t.facility).chain(&t.electrical).chain(&t.appended)
+        .find(|r| canonical.map_or(r.name.to_lowercase() == lower, |n| r.name == n))
+}
+/// Ingredients still short for one craft, given a stock lookup (e.g. summed over connected stores).
+pub fn missing_ingredients(recipe: &CraftingRecipe, stock: impl Fn(Item) -> u32) -> Vec<(Item, u32)> {
+    recipe
+        .ingredients
+        .iter()
+        .filter_map(|&(item, need)| {
+            let short = need.saturating_sub(stock(item));
+            (short > 0).then_some((item, short))
+        })
+        .collect()
+}
+/// Wireless terminal reach in blocks (squared compare, integer only).
+pub const WIRELESS_RANGE: i32 = 32;
+/// Ingredients short for one craft using only stores within wireless range of the player.
+/// `stores` yields (cell offset from player, stock lookup result per item via closure).
+pub fn missing_ingredients_wireless<S>(
+    recipe: &CraftingRecipe,
+    stores: &[(glam::IVec3, S)],
+    stock: impl Fn(&S, Item) -> u32,
+) -> Vec<(Item, u32)> {
+    let r2 = (WIRELESS_RANGE as i64) * (WIRELESS_RANGE as i64);
+    missing_ingredients(recipe, |item| {
+        stores
+            .iter()
+            .filter(|(d, _)| {
+                let (x, y, z) = (d.x as i64, d.y as i64, d.z as i64);
+                x * x + y * y + z * z <= r2
+            })
+            .fold(0u32, |a, (_, s)| a.saturating_add(stock(s, item)))
+    })
+}
+/// Encoded crafting pattern: a validated reference to a recipe by canonical name.
+/// Stored by name (not index) so recipe table reordering never breaks saved patterns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternTemplate(String);
+impl PatternTemplate {
+    /// Encode a pattern for a recipe name or alias; None when no such recipe exists.
+    pub fn encode(name: &str) -> Option<Self> {
+        recipe_by_alias(name)
+            .or_else(|| all_recipes().iter().find(|r| r.name.eq_ignore_ascii_case(name)))
+            .map(|r| Self(r.name.to_string()))
+    }
+    /// Re-validate on load: None when the recipe was removed from the tables.
+    pub fn decode(&self) -> Option<&'static CraftingRecipe> {
+        all_recipes().iter().find(|r| r.name == self.0)
+    }
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+    /// Text form for storage (`pattern:<name>`).
+    pub fn to_code(&self) -> String {
+        format!("pattern:{}", self.0)
+    }
+    /// Parse a stored code; None for bad prefix or a recipe that no longer exists.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::encode(code.strip_prefix("pattern:")?)
+    }
+    /// Parse newline-separated codes; invalid or removed recipes are dropped.
+    pub fn from_codes(text: &str) -> Vec<Self> {
+        text.lines().filter_map(|l| Self::from_code(l.trim())).collect()
+    }
+    /// Newline-separated codes for storage.
+    pub fn to_codes(list: &[Self]) -> String {
+        list.iter().map(Self::to_code).collect::<Vec<_>>().join("\n")
+    }
+    /// Plan `times` crafts: Ok(total inputs) when stock covers them, else Err(shortfall per item).
+    /// Pure; reserves nothing. Err(empty) when the recipe no longer exists.
+    pub fn plan(&self, times: u32, stock: impl Fn(Item) -> u32) -> Result<Vec<(Item, u32)>, Vec<(Item, u32)>> {
+        let Some(recipe) = self.decode() else { return Err(Vec::new()) };
+        let mut need: Vec<(Item, u32)> = Vec::new();
+        for &(item, n) in recipe.ingredients.iter() {
+            let total = n.saturating_mul(times);
+            match need.iter_mut().find(|(i, _)| *i == item) {
+                Some(e) => e.1 = e.1.saturating_add(total),
+                None => need.push((item, total)),
+            }
+        }
+        let short: Vec<(Item, u32)> = need
+            .iter()
+            .filter_map(|&(i, n)| {
+                let s = n.saturating_sub(stock(i));
+                (s > 0).then_some((i, s))
+            })
+            .collect();
+        if short.is_empty() { Ok(need) } else { Err(short) }
+    }
+    /// Reserve `times` crafts of inputs from `inv` atomically: Err(shortfall) leaves `inv` untouched.
+    pub fn reserve(&self, times: u32, inv: &mut SurvivalInventory) -> Result<Vec<(Item, u32)>, Vec<(Item, u32)>> {
+        let need = self.plan(times, |i| inv.count_item(i))?;
+        for &(item, n) in &need { inv.remove_item(item, n); }
+        Ok(need)
+    }
+    /// Assembler target value (1-based recipe index); None when the recipe no longer exists.
+    pub fn assembler_target(&self) -> Option<u32> {
+        let recipe = self.decode()?;
+        all_recipes().iter().position(|r| std::ptr::eq(r, recipe)).map(|i| i as u32 + 1)
+    }
+}
 pub fn hand_recipes() -> &'static [CraftingRecipe] {
     &RECIPES.hand
 }
 
 pub fn all_recipes() -> &'static [CraftingRecipe] {
-    static ALL: std::sync::LazyLock<Vec<CraftingRecipe>> = std::sync::LazyLock::new(|| {
-        let mut all: Vec<CraftingRecipe> = RECIPES.hand.clone();
-        all.extend_from_slice(&RECIPES.bench);
-        let machine_recipe = |kind: factory::Kind| {
+    live_recipes().all()
+}
+
+fn build_all(tables: &RecipeTables) -> Vec<CraftingRecipe> {
+    {
+        let mut all: Vec<CraftingRecipe> = tables.hand.clone();
+        all.extend_from_slice(&tables.bench);
+        let kit_recipe = |kind: factory::Kind, description: &'static str| {
             let cost = kind.recipe();
-            if kind.structural() || cost.iter().any(|&(_, n)| n % 64 != 0) {
+            if cost.iter().any(|&(_, n)| n % 64 != 0) {
                 return None;
             }
             let ingredients: Vec<(Item, u32)> = cost
                 .iter()
                 .map(|&(i, n)| (Item::Resource(i as u8), n / 64))
+                .chain(kind.components().iter().map(|&(part, count)| (Item::Block(part.block()), count)))
                 .collect();
             Some(CraftingRecipe {
                 name: kind.name(),
@@ -717,17 +1252,40 @@ pub fn all_recipes() -> &'static [CraftingRecipe] {
                 pattern: &[],
                 key: &[],
                 ingredients: Box::leak(ingredients.into_boxed_slice()),
-                description: "Machine assembly. Right-click to place on the metre grid.",
+                description,
             })
+        };
+        let machine_recipe = |kind: factory::Kind| {
+            (!kind.structural())
+                .then(|| kit_recipe(kind, "Machine assembly. Right-click to place on the metre grid."))
+                .flatten()
         };
         // Assembler saves refer to indices in this list.
         let (original, appended) = factory::Kind::ALL.split_at(factory::Kind::Quarry as usize);
         all.extend(original.iter().copied().filter_map(machine_recipe));
-        all.extend_from_slice(&RECIPES.crystal_tech);
+        all.extend_from_slice(&tables.crystal_tech);
+        let (quarry, appended) = appended.split_at(1);
+        all.extend(quarry.iter().copied().filter_map(machine_recipe));
+        all.extend_from_slice(&tables.facility);
+        let (towers, appended) = appended.split_at(
+            factory::Kind::ServiceTransformer as usize - factory::Kind::TransmissionTower as usize,
+        );
+        all.extend(towers.iter().copied().filter_map(machine_recipe));
+        all.extend_from_slice(&tables.electrical);
         all.extend(appended.iter().copied().filter_map(machine_recipe));
+        // Structural parts with no hand-written recipe (induction casing, cell, provider)
+        // get a derived kit. Kept last so existing recipe indices stay stable.
+        let explicit: Vec<Item> = all.iter().map(|r| r.output.item).collect();
+        all.extend(
+            factory::Kind::ALL
+                .into_iter()
+                .filter(|k| k.structural() && !explicit.contains(&Item::Block(k.block())))
+                .filter_map(|k| kit_recipe(k, "Structural part. Right-click to place on the metre grid.")),
+        );
+        // After the derived kits: every index above stays where saves expect it.
+        all.extend_from_slice(&tables.appended);
         all
-    });
-    &ALL
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -755,7 +1313,8 @@ pub struct SurvivalInventory {
     pub pickup_cooldown: f32,
     pub voxel_m: f32,
     pub hotbar: [Option<ItemStack>; HOTBAR_SLOTS],
-    pub pack: [Option<ItemStack>; PACK_SLOTS],
+    #[cfg_attr(feature = "multiplayer", serde(deserialize_with = "read_pack"))]
+    pub pack: Vec<Option<ItemStack>>,
     pub equipment: [Option<ItemStack>; EQUIP_SLOTS],
     pub craft_grid: [Option<ItemStack>; CRAFT_SLOTS],
     pub cursor: Option<ItemStack>,
@@ -763,20 +1322,68 @@ pub struct SurvivalInventory {
     /// Open world cache view; committed to World::caches after UI edits.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     pub container: Option<(usize, [Option<ItemStack>; super::containers::SLOTS])>,
-    #[cfg_attr(feature = "multiplayer", serde(deserialize_with = "factory::read_resources"))]
+    #[cfg_attr(feature = "multiplayer", serde(serialize_with = "factory::write_resources", deserialize_with = "factory::read_resources"))]
     pub resource_remainders: [u32; factory::RESOURCE_COUNT],
     pub pickup_notice: Option<PickupNotice>,
+    /// Loot journal: strongest knowledge level reached per item, in discovery order.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub journal: Vec<(Item, Knowledge)>,
     pub eat_timer: f32,
     pub starve_timer: f32,
     /// Items crafted since `stats::step` last drained it.
     #[cfg_attr(feature = "multiplayer", serde(skip))]
     pub crafted: u32,
+    /// Accessory slots in schema order; grows on first use, never creates items.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub accessories: Vec<Option<ItemStack>>,
+    /// Gear dropped on the last death. Haulers, magnets and merges never see
+    /// it; only this inventory's owner takes it back, by walking up to it.
+    /// It never decays. A later death spills it as ordinary loose drops.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub grave: Vec<DroppedStack>,
+    /// Which player holds this inventory for shared site chests: 0 is the
+    /// host, guests take a hash of their profile on joining. Never saved.
+    #[cfg_attr(feature = "multiplayer", serde(skip))]
+    pub loot_mark: u32,
 }
 
 impl Default for SurvivalInventory {
     fn default() -> Self {
         Self::new_starter()
     }
+}
+
+fn valid_pack_size(slots: usize) -> bool {
+    (PACK_SLOTS..=MAX_PACK_SLOTS).contains(&slots) && (slots - PACK_SLOTS).is_multiple_of(PACK_ROW)
+}
+
+#[cfg(feature = "multiplayer")]
+fn read_pack<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Option<ItemStack>>, D::Error> {
+    struct PackVisitor;
+    impl<'de> serde::de::Visitor<'de> for PackVisitor {
+        type Value = Vec<Option<ItemStack>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a base or augmented pack")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+            use serde::de::Error;
+            let mut pack = Vec::with_capacity(PACK_SLOTS);
+            while let Some(slot) = input.next_element()? {
+                if pack.len() == MAX_PACK_SLOTS {
+                    return Err(A::Error::custom("too many pack slots"));
+                }
+                pack.push(slot);
+            }
+            if !valid_pack_size(pack.len()) {
+                return Err(A::Error::custom("invalid pack size"));
+            }
+            Ok(pack)
+        }
+    }
+    // Older multiplayer saves wrote a fixed RON tuple. New saves write a sequence.
+    deserializer.deserialize_any(PackVisitor)
 }
 
 /// What a left-button release should do with the carried stack.
@@ -828,6 +1435,22 @@ pub fn pointer_release(
 }
 
 impl SurvivalInventory {
+    pub fn can_install_pack_augment(&self) -> bool {
+        self.pack.len() < MAX_PACK_SLOTS
+            && PACK_AUGMENT_COST.iter().all(|&(item, count)| self.count_item(item) >= count)
+    }
+
+    pub fn install_pack_augment(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.pack.len() < MAX_PACK_SLOTS, "Pack is fully expanded");
+        anyhow::ensure!(self.can_install_pack_augment(), "Missing Pack Augment materials");
+        for (item, count) in PACK_AUGMENT_COST {
+            let paid = self.remove_item(item, count);
+            debug_assert!(paid);
+        }
+        self.pack.resize(self.pack.len() + PACK_ROW, None);
+        Ok(())
+    }
+
     pub fn retrieve_nearby(&mut self, pos: glam::Vec3) -> bool {
         let Some(index) = self.dropped.iter().position(|d| d.pos.distance(pos) < 3.0) else {
             return false;
@@ -872,7 +1495,7 @@ impl SurvivalInventory {
             pickup_cooldown: 0.0,
             voxel_m: 1.0,
             hotbar: [None; HOTBAR_SLOTS],
-            pack: [None; PACK_SLOTS],
+            pack: vec![None; PACK_SLOTS],
             equipment: [None; EQUIP_SLOTS],
             craft_grid: [None; CRAFT_SLOTS],
             cursor: None,
@@ -880,9 +1503,13 @@ impl SurvivalInventory {
             container: None,
             resource_remainders: [0; factory::RESOURCE_COUNT],
             pickup_notice: None,
+            journal: Vec::new(),
             eat_timer: 0.0,
             starve_timer: 0.0,
             crafted: 0,
+            accessories: Vec::new(),
+            grave: Vec::new(),
+            loot_mark: 0,
         }
     }
 
@@ -911,6 +1538,7 @@ impl SurvivalInventory {
         if count == 0 {
             return;
         }
+        self.journal_note(item, Knowledge::Found);
         if let Some(existing) = &mut self.pickup_notice
             && !existing.overflow && existing.item == item && existing.seconds > 0.2 {
                 existing.count = existing.count.saturating_add(count);
@@ -923,6 +1551,18 @@ impl SurvivalInventory {
             seconds: 2.6,
             overflow: false,
         });
+    }
+
+    /// Raise an item's journal entry to at least `level`; never lowers it.
+    pub fn journal_note(&mut self, item: Item, level: Knowledge) {
+        match self.journal.iter_mut().find(|(i, _)| *i == item) {
+            Some((_, k)) => {
+                if level > *k {
+                    *k = level;
+                }
+            }
+            None => self.journal.push((item, level)),
+        }
     }
 
     pub fn notify_overflow(&mut self, item: Item) {
@@ -938,6 +1578,9 @@ impl SurvivalInventory {
         match addr {
             SlotAddr::Hotbar(i) => self.hotbar.get(i).copied().flatten(),
             SlotAddr::Pack(i) => self.pack.get(i).copied().flatten(),
+            SlotAddr::Equipment(i) if i >= EQUIP_SLOTS => {
+                self.accessories.get(i - EQUIP_SLOTS).copied().flatten()
+            }
             SlotAddr::Equipment(i) => self.equipment.get(i).copied().flatten(),
             SlotAddr::CraftGrid(i) => self.craft_grid.get(i).copied().flatten(),
             SlotAddr::Offhand => self.offhand,
@@ -949,6 +1592,14 @@ impl SurvivalInventory {
         match addr {
             SlotAddr::Hotbar(i) => self.hotbar.get_mut(i),
             SlotAddr::Pack(i) => self.pack.get_mut(i),
+            SlotAddr::Equipment(i) if i >= EQUIP_SLOTS => {
+                let k = i - EQUIP_SLOTS;
+                accessory_slot(k)?;
+                if self.accessories.len() <= k {
+                    self.accessories.resize(k + 1, None);
+                }
+                self.accessories.get_mut(k)
+            }
             SlotAddr::Equipment(i) => self.equipment.get_mut(i),
             SlotAddr::CraftGrid(i) => self.craft_grid.get_mut(i),
             SlotAddr::Offhand => Some(&mut self.offhand),
@@ -958,11 +1609,14 @@ impl SurvivalInventory {
 
     pub fn slot_accepts(&self, addr: SlotAddr, item: Item) -> bool {
         match addr {
+            SlotAddr::Equipment(index) if index >= EQUIP_SLOTS => {
+                accessory_slot(index - EQUIP_SLOTS).is_some_and(|d| d.accepts(item))
+            }
             SlotAddr::Equipment(index) => {
                 EquipSlot::from_index(index).is_some_and(|slot| item.equip_slot() == Some(slot))
             }
             SlotAddr::Hotbar(i) => i < HOTBAR_SLOTS,
-            SlotAddr::Pack(i) => i < PACK_SLOTS,
+            SlotAddr::Pack(i) => i < self.pack.len(),
             SlotAddr::CraftGrid(i) => i < CRAFT_SLOTS,
             SlotAddr::Offhand => true,
             SlotAddr::Container(i) => self.container.is_some() && i < super::containers::SLOTS,
@@ -1003,11 +1657,32 @@ impl SurvivalInventory {
             .is_some_and(|stack| stack.item == Item::Armor(EquipSlot::Head, ArmorTier::Runesight))
     }
 
+    pub fn electrician_goggles(&self) -> bool {
+        self.equipment[EquipSlot::Head as usize]
+            .is_some_and(|stack| stack.item == Item::Armor(EquipSlot::Head, ArmorTier::Electrician))
+    }
+
     pub fn armor_reduction(&self) -> f32 {
+        self.armor_reduction_with_assemblies(&[])
+    }
+
+    pub fn armor_reduction_with_assemblies(&self, bank: &[engine_tools::ToolAssembly]) -> f32 {
         self.equipment
             .iter()
-            .flatten()
-            .map(|stack| stack.item.armor_reduction())
+            .enumerate()
+            .filter_map(|(slot, stack)| stack.map(|stack| (slot, stack.item)))
+            .map(|(slot, item)| {
+                let Item::Assembled { id, schema } = item else {
+                    return item.armor_reduction();
+                };
+                let Some(assembly) = bank.get(usize::from(id)) else { return 0.0 };
+                if !self.slot_accepts(SlotAddr::Equipment(slot), item) || assembly.is_broken()
+                    || !engine_tools::PARTS.schemas.get(usize::from(schema)).is_some_and(|row| row.id == assembly.schema)
+                {
+                    return 0.0;
+                }
+                assembly.head_material().map_or(0.0, |plate| (0.02 + 0.02 * plate.props.hardness).clamp(0.02, 0.14))
+            })
             .sum::<f32>()
             .clamp(0.0, 0.65)
     }
@@ -1253,7 +1928,13 @@ impl SurvivalInventory {
     fn edit_slot(&mut self, addr: SlotAddr, split: bool) {
         let accepts = self.cursor.is_none_or(|s| self.slot_accepts(addr, s.item));
         if !accepts { return; }
+        // Accessory slots hold one item; a held stack places one.
+        let accessory = matches!(addr, SlotAddr::Equipment(i) if i >= EQUIP_SLOTS);
         let mut current = self.slot(addr);
+        if accessory && current.is_some() && self.cursor.map(|s| s.item) == current.map(|s| s.item) {
+            return;
+        }
+        let split = split || (accessory && self.cursor.is_some_and(|s| s.count > 1));
         if self.slot_mut(addr).is_none() { return; }
         self.edit_cursor_stack(&mut current, split);
         *self.slot_mut(addr).unwrap() = current;
@@ -1616,7 +2297,7 @@ impl SurvivalInventory {
             .filter(|(i, _)| !self.is_protected(SlotAddr::Pack(*i))).map(|(_, s)| *s).collect();
         sorting::sort_slots(&mut movable, |item| balance.limit(item, voxel_m));
         let mut sorted = movable.into_iter();
-        for i in 0..PACK_SLOTS {
+        for i in 0..self.pack.len() {
             if !self.is_protected(SlotAddr::Pack(i)) { self.pack[i] = sorted.next().flatten(); }
         }
     }
@@ -1626,7 +2307,7 @@ impl SurvivalInventory {
     pub fn quick_stack_to_hotbar(&mut self) {
         #[cfg(feature = "multiplayer")]
         let _net_record = crate::multiplayer::inventory::record(crate::multiplayer::inventory::Command::Stack);
-        for p_idx in 0..PACK_SLOTS {
+        for p_idx in 0..self.pack.len() {
             if self.is_protected(SlotAddr::Pack(p_idx)) { continue; }
             let Some(mut pack_st) = self.pack[p_idx] else {
                 continue;
@@ -1680,7 +2361,7 @@ impl SurvivalInventory {
                 }
             }
             SlotAddr::Pack(_) => {
-                for i in 0..PACK_SLOTS {
+                for i in 0..self.pack.len() {
                     if self.pack[i].is_some_and(|s| s.item == target_item) {
                         any_moved |= self.shift_click_slot(SlotAddr::Pack(i));
                     }
@@ -1860,12 +2541,18 @@ impl SurvivalInventory {
     /// Crafts 1 batch from `craft_grid` onto `self.cursor` (or into inventory if `shift_to_pack`).
     /// Never consumes ingredients unless the output is guaranteed to fit without loss.
     pub fn craft_from_grid(&mut self, shift_to_pack: bool, bench: bool) -> Option<ItemStack> {
+        self.craft_from_grid_with_output(CraftOutput::legacy(shift_to_pack), bench)
+    }
+
+    pub fn craft_from_grid_with_output(&mut self, target: CraftOutput, bench: bool) -> Option<ItemStack> {
         #[cfg(feature = "multiplayer")]
-        let _net_record = crate::multiplayer::inventory::record(crate::multiplayer::inventory::Command::Craft(shift_to_pack));
-        let batches_to_craft = self.grid_craft_batches(shift_to_pack, bench).ok()?;
+        let _net_record = crate::multiplayer::inventory::record(match target {
+            CraftOutput::Inventory => crate::multiplayer::inventory::Command::CraftOnceToInventory,
+            _ => crate::multiplayer::inventory::Command::Craft(target == CraftOutput::InventoryMax),
+        });
+        let batches_to_craft = self.grid_craft_batches_with_output(target, bench).ok()?;
         let (recipe, _) = self.matching_grid_recipe(bench)?;
         let out = recipe.output;
-        let max_stack = self.stack_limit(out.item);
         // A shaped craft takes one item from every occupied cell per batch.
         if recipe.shaped() {
             for slot in &mut self.craft_grid {
@@ -1902,18 +2589,11 @@ impl SurvivalInventory {
             count: out.count * batches_to_craft,
         };
         self.crafted = self.crafted.saturating_add(produced.count);
-        if shift_to_pack {
-            let mut rem = produced.count;
-            while rem > 0 {
-                let chunk = rem.min(max_stack);
-                let (ins, leftover) = self.try_insert_pack_first(ItemStack {
-                    item: out.item,
-                    count: chunk,
-                });
-                debug_assert_eq!(leftover, 0);
-                debug_assert_eq!(ins, chunk);
-                rem -= chunk;
-            }
+        self.journal_note(produced.item, Knowledge::Demonstrated);
+        if target != CraftOutput::Cursor {
+            let (inserted, leftover) = self.try_insert_pack_first(produced);
+            debug_assert_eq!(leftover, 0);
+            debug_assert_eq!(inserted, produced.count);
         } else {
             match &mut self.cursor {
                 None => self.cursor = Some(produced),
@@ -1992,7 +2672,7 @@ impl SurvivalInventory {
         for slot in self.hotbar {
             encode_slot(slot, &mut put);
         }
-        for slot in self.pack {
+        for &slot in &self.pack[..PACK_SLOTS] {
             encode_slot(slot, &mut put);
         }
         if version >= 42 { encode_slot(self.offhand, &mut put); }
@@ -2023,6 +2703,30 @@ impl SurvivalInventory {
             for &(item, count) in &self.minimums {
                 let (kind, payload) = item.encode_u32();
                 put(kind); put(payload); put(count);
+            }
+        }
+        if version >= super::storage::PACK_AUGMENT_VERSION {
+            let extra = &self.pack[PACK_SLOTS..];
+            put(extra.len() as u32);
+            for &slot in extra {
+                encode_slot(slot, &mut put);
+            }
+        }
+        if version >= super::storage::ACCESSORY_SLOT_VERSION {
+            // Keyed by slot ID so a reordered or edited schema keeps each item.
+            let filled: Vec<(&str, ItemStack)> = self
+                .accessories
+                .iter()
+                .enumerate()
+                .filter_map(|(k, s)| Some((accessory_slot(k)?.id(), (*s)?)))
+                .collect();
+            put(filled.len() as u32);
+            for (id, stack) in filled {
+                put(id.len() as u32);
+                for b in id.bytes() {
+                    put(u32::from(b));
+                }
+                encode_slot(Some(stack), &mut put);
             }
         }
     }
@@ -2110,6 +2814,38 @@ impl SurvivalInventory {
             for _ in 0..count {
                 let item = Item::decode_u32(read()?, read()?)?;
                 inv.minimums.push((item, read()?));
+            }
+        }
+        if version >= super::storage::PACK_AUGMENT_VERSION {
+            let size = PACK_SLOTS.checked_add(read()? as usize)
+                .ok_or_else(|| anyhow::anyhow!("Invalid pack size"))?;
+            ensure!(valid_pack_size(size), "Invalid pack size");
+            while inv.pack.len() < size {
+                inv.pack.push(decode_slot(read)?);
+            }
+        }
+        if version >= super::storage::ACCESSORY_SLOT_VERSION {
+            let count = read()?;
+            ensure!(count <= 256, "Too many accessory entries");
+            for _ in 0..count {
+                let len = read()?;
+                ensure!((1..=64).contains(&len), "Invalid accessory slot ID");
+                let mut id = String::with_capacity(len as usize);
+                for _ in 0..len {
+                    let b = u8::try_from(read()?).map_err(|_| anyhow::anyhow!("Invalid accessory slot ID"))?;
+                    id.push(char::from(b));
+                }
+                let stack = decode_slot(read)?.ok_or_else(|| anyhow::anyhow!("Empty accessory entry"))?;
+                // A slot removed from the schema returns its item as recoverable overflow.
+                let k = accessory_slots().position(|d| d.id() == id);
+                match k.filter(|&k| inv.slot_accepts(SlotAddr::Equipment(EQUIP_SLOTS + k), stack.item)) {
+                    Some(k) if inv.slot(SlotAddr::Equipment(EQUIP_SLOTS + k)).is_none() => {
+                        if let Some(slot) = inv.slot_mut(SlotAddr::Equipment(EQUIP_SLOTS + k)) {
+                            *slot = Some(stack);
+                        }
+                    }
+                    _ => inv.overflow.push(stack),
+                }
             }
         }
         Ok(inv)

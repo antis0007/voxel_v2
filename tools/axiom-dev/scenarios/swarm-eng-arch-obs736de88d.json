@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-obs736de88d",
+ "parity": [
+  "ENG-ARCH-OBS736DE88D"
+ ],
+ "note": "New read-only op rune_preview{text,wand?} replies ok,error,canonical,mana,upkeep,caster_mana,caster_upkeep,power_scale,tier,circle,missing,wand,needs_held_wand. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "rune_preview",
+   "text": "BOLT then FIRE",
+   "wand": 0,
+   "expect": {
+    "ok": true,
+    "needs_held_wand": false
+   }
+  },
+  {
+   "op": "rune_preview",
+   "text": "BOLT then FIRE",
+   "wand": 1,
+   "expect": {
+    "wand": 1,
+    "needs_held_wand": false
+   }
+  }
+ ]
+}

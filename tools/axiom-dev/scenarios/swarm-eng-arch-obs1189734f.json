@@ -1,0 +1,51 @@
+{
+ "id": "swarm-eng-arch-obs1189734f",
+ "parity": [
+  "ENG-ARCH-OBS1189734F"
+ ],
+ "note": "New read-only op rigid_probe{spawn:{cells,velocity}?} -> spawned,count,max_bodies,volume_bodies,structural_env_off,bodies[]. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "spawn": {
+    "cells": [
+     [
+      0,
+      60,
+      0
+     ]
+    ],
+    "velocity": [
+     0,
+     0,
+     0
+    ]
+   },
+   "expect": {
+    "spawned": true,
+    "count": 1
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "spawn": {
+    "cells": [
+     [
+      0,
+      60,
+      0
+     ]
+    ],
+    "velocity": [
+     0,
+     0,
+     0
+    ]
+   },
+   "expect": {
+    "spawned": false,
+    "count": 1
+   }
+  }
+ ]
+}

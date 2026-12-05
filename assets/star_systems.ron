@@ -5,18 +5,18 @@
 // body mass: a^3 = G (M + m) T^2 / (4 pi^2), G = 6.674_30e-11.
 //
 // Masses
-//   home   M = g R^2 / G for g = 9.81 m/s^2 at R = 20_371 m.
+//   home   M = g R^2 / G for g = 9.81 m/s^2 at R = 30_558 m (the atlas RADIUS_M in crates/core/src/cube_sphere/atlas.rs; keep equal).
 //   star   M = 4 pi^2 a^3 / (G T^2) for a = 1.5e8 m and the home period T = 11_520 s.
-//   moon   engine_space::design_moon defaults: home's mean density (1.72e6 kg/m^3) at R = 4_000 m,
-//          g = 1.93 m/s^2. A rocky 3e3 kg/m^3 moon would sit inside home's ~400 km fluid Roche limit.
+//   moon   density 1.72e6 kg/m^3 at R = 4_000 m, g = 1.93 m/s^2 (set when home was R = 20_371 m; home's mean
+//          density is now 1.15e6 kg/m^3). A rocky 3e3 kg/m^3 moon would sit inside home's fluid Roche limit.
 //   giant  M = g R^2 / G for g = 24.8 m/s^2 at R = 600_000 m.
 // Periods (home solar day = 480 s, sidereal day = 460.8 s)
 //   home   11_520 s. Solar day 480 s, sidereal 460.8 s (55_296 ticks); year 24 solar days. a = 1.5e8 m.
-//   moon   1_949.4 s, ~4.06 solar days; sidereal month. a = 73.4 km = 3.6 home radii = 0.45 of the
-//          home Hill radius at periapsis (163.0 km), inside the 0.5 prograde stability limit and
-//          outside the 49.7 km Roche limit. Sphere of influence 10.4 km = 2.6 moon radii.
+//   moon   1_949.4 s, ~4.06 solar days; sidereal month. a = 96.2 km = 3.1 home radii = 0.45 of the
+//          home Hill radius at periapsis (213.6 km), inside the 0.5 prograde stability limit and
+//          outside the 65.1 km Roche limit. Sphere of influence 9.9 km = 2.5 moon radii.
 //   giant  92_160 s = 8 home years. a = 6.0e8 m, 4 times the home orbit.
-// Apparent size from home: star 0.92 deg, moon 8.6 deg at zenith, giant 0.15 deg at closest approach.
+// Apparent size from home: star 0.92 deg, moon 7.0 deg at zenith, giant 0.15 deg at closest approach.
 SystemsFile(
     systems: [
         SystemDef(
@@ -34,8 +34,8 @@ SystemsFile(
                 BodyDef(
                     id: "home",
                     kind: Planet,
-                    mass_kg: 6.099_41e19,
-                    radius_m: 20_371.0,
+                    mass_kg: 1.372_53e20,
+                    radius_m: 30_558.0,
                     parent: Some("star"),
                     orbit: Some(OrbitDef(
                         period_s: 11_520.0,

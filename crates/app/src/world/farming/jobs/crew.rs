@@ -5,6 +5,12 @@ pub(crate) const CAPACITY: usize = 64;
 pub(super) const MAX_HELPERS: usize = CAPACITY - 1;
 const CONSTRUCTORS: u32 = 10;
 const CONSTRUCTOR_BASE: u32 = 0x6000_0000;
+const SPIRITS: u32 = 4;
+const SPIRIT_BASE: u32 = 0x6000_0100;
+
+pub(crate) fn is_spirit(id: u32) -> bool {
+    (SPIRIT_BASE..SPIRIT_BASE + SPIRITS).contains(&id)
+}
 
 pub(super) fn service_phase(index:usize)->u64 { (index as u64+1)*super::PULSE/CAPACITY as u64 }
 
@@ -159,20 +165,69 @@ pub(crate) fn count(world: &World) -> usize {
     usize::from(jobs.worker.is_some()) + jobs.helpers.len()
 }
 
+/// Read-only crew snapshot for the dev engine.
+pub(crate) fn probe(w: &World) -> serde_json::Value {
+    let j = &w.farming.jobs;
+    let members: Vec<u32> = ids(j).take(CAPACITY).collect();
+    let spirits = members.iter().filter(|&&i| is_spirit(i)).count();
+    let constructors = members.iter().filter(|&&i| is_constructor(i)).count();
+    let tasks = members.iter().filter(|&&i| view(j, i).is_some_and(|v| v.task.is_some())).count();
+    let planks = w.inventory.count_item(crate::world::inventory::Item::Block(crate::world::BlockId::Planks));
+    serde_json::json!({"enabled": enabled(w), "crew_size": count(w), "members": members.len(),
+        "spirits": spirits, "constructors": constructors, "with_task": tasks,
+        "cargo": cargo(j), "planks": planks, "magic": w.rules.systems.enabled("magic"),
+        "capacity": CAPACITY})
+}
+
 pub(crate) fn recruit(world: &mut World, player: Vec3) -> Result<usize, &'static str> {
     if !enabled(world) { return Err("Construction crew unavailable"); }
-    let pile = world.farming.jobs.stockpile.map(IVec3::from).ok_or("No Stockpile")?;
+    enlist_range(world, player, CONSTRUCTOR_BASE..CONSTRUCTOR_BASE + CONSTRUCTORS).map_err(|e| e.unwrap_or("No Constructor Slots"))
+}
+
+/// Summoned spirit workers: bodies raised at the stockpile that join the crew
+/// and take build orders like constructors. Needs the magic system.
+pub(crate) fn summon_spirits(world: &mut World, player: Vec3) -> Result<usize, &'static str> {
+    if !enabled(world) { return Err("Construction crew unavailable"); }
+    if !world.rules.systems.enabled("magic") { return Err("Magic is off in this world"); }
+    let reagent = crate::world::inventory::Item::Block(crate::world::BlockId::Planks);
+    if world.inventory.count_item(reagent) == 0 { return Err("Requires: 1 Planks"); }
+    let n = enlist_range(world, player, SPIRIT_BASE..SPIRIT_BASE + SPIRITS).map_err(|e| e.unwrap_or("No Spirit Slots"))?;
+    if n > 0 { world.inventory.remove_item(reagent, 1); }
+    // Each further spirit beyond the first also consumes one reagent if available.
+    for _ in 1..n { if world.inventory.count_item(reagent) > 0 { world.inventory.remove_item(reagent, 1); } }
+    Ok(n)
+}
+
+/// Dismiss all summoned spirits: release them from the crew, then remove their bodies.
+pub(crate) fn dismiss_spirits(world: &mut World) -> usize {
+    let mut n = 0;
+    for id in SPIRIT_BASE..SPIRIT_BASE + SPIRITS {
+        if assigned(world, id) {
+            super::assign(world, id);
+            if assigned(world, id) { continue; }
+        }
+        let before = world.adventure.enemies.len();
+        world.adventure.enemies.retain(|e| vehicle::villager_id(e) != Some(id));
+        world.travel.homes.remove(&id);
+        if world.adventure.enemies.len() != before { n += 1; }
+    }
+    n
+}
+
+/// `Err(None)` means no slot was free; `Err(Some(_))` names the stockpile problem.
+fn enlist_range(world: &mut World, player: Vec3, ids: std::ops::Range<u32>) -> Result<usize, Option<&'static str>> {
+    let pile = world.farming.jobs.stockpile.map(IVec3::from).ok_or(Some("No Stockpile"))?;
     if !known(world, pile).is_some_and(|block| block.chest_tier().is_some()) {
-        return Err("Stockpile Unavailable");
+        return Err(Some("Stockpile Unavailable"));
     }
     let v = world.voxel_scale.meters();
-    if metres(pile, v).distance_squared(player) > RANGE * RANGE { return Err("Stockpile Out of Range"); }
+    if metres(pile, v).distance_squared(player) > RANGE * RANGE { return Err(Some("Stockpile Out of Range")); }
     let spacing = (1.0 / v).ceil() as i32;
     let mut spots = (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z)))
         .filter(|&(x, z)| x * x + z * z <= 25).collect::<Vec<_>>();
     spots.sort_by_key(|&(x, z)| (x * x + z * z, x, z));
     let mut recruits = 0;
-    for id in CONSTRUCTOR_BASE..CONSTRUCTOR_BASE + CONSTRUCTORS {
+    for id in ids {
         if count(world) >= CAPACITY || assigned(world, id) { continue; }
         if vehicle::villager_actor(world, id).is_none() {
             if world.travel.homes.contains_key(&id) || world.travel.homes.len() >= 64 { continue; }
@@ -196,7 +251,7 @@ pub(crate) fn recruit(world: &mut World, player: Vec3) -> Result<usize, &'static
         }
         recruits += 1;
     }
-    if recruits == 0 { Err("No Constructor Slots") } else { Ok(recruits) }
+    if recruits == 0 { Err(None) } else { Ok(recruits) }
 }
 
 pub(super) fn member(j: &mut State, id: u32) -> Option<&mut Worker> {

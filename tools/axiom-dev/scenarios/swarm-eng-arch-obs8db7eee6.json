@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs8db7eee6",
+ "parity": [
+  "ENG-ARCH-OBS8DB7EEE6"
+ ],
+ "note": "powder_liquid_probe{} reply gains gravel_density, water_density. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "powder_liquid_probe",
+   "expect": {
+    "swappable_count": 0,
+    "gravel_density": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -18,6 +18,7 @@
 use engine_core::hash::{hash01, hash_u32};
 use engine_core::planet_frame::PlanetAxis;
 use engine_content::climate::{StormDials, storm_dials};
+use super::belts::Profile;
 use glam::DVec3;
 
 /// Model time units per day, matching the solver's 1/Omega time.
@@ -167,9 +168,9 @@ fn envelope(age: f64, rise: f64, fall: f64) -> f64 {
 }
 
 /// One slot's storm of `generation`, if it is alive at `t`.
-fn slot(seed: u32, axis: &PlanetAxis, kind: Kind, hemisphere: f64, k: u32, period: f64, t: f64) -> Option<Storm> {
+fn slot(seed: u32, axis: &PlanetAxis, belts: &Profile, kind: Kind, hemisphere: f64, k: u32, period: f64, t: f64) -> Option<Storm> {
     if kind == Kind::Tropical {
-        return tropical(seed, axis, hemisphere, k, t, storm_dials());
+        return tropical(seed, axis, belts, hemisphere, k, t, storm_dials());
     }
     let phase = f64::from(hash01(hash_u32(seed ^ 0x5707_0000 ^ (k * 2 + u32::from(hemisphere < 0.0)) ^ ((kind as u32) << 12))));
     let shifted = t / period + phase;
@@ -187,10 +188,12 @@ fn slot(seed: u32, axis: &PlanetAxis, kind: Kind, hemisphere: f64, k: u32, perio
         return None;
     }
     let lon0 = h(3) * DAY;
+    // Lows are born just poleward of the subtropical ridge, highs astride it.
+    let ridge = belts.poleward(belts.high_deg, hemisphere);
     let lat0 = match kind {
-        Kind::Frontal => (34.0 + 14.0 * h(4)).to_radians(),
+        Kind::Frontal => (ridge + 4.0 + 14.0 * h(4)).to_radians(),
         Kind::Tropical => return None,
-        Kind::High => (23.0 + 22.0 * h(4)).to_radians(),
+        Kind::High => (ridge - 7.0 + 22.0 * h(4)).to_radians(),
     };
     let track = |age: f64| -> (f64, f64) {
         let elapsed = age * life;
@@ -221,17 +224,17 @@ fn slot(seed: u32, axis: &PlanetAxis, kind: Kind, hemisphere: f64, k: u32, perio
 }
 
 /// Every storm alive at model time `t`.
-pub fn active(seed: u32, axis: &PlanetAxis, t: f64) -> Vec<Storm> {
+pub fn active(seed: u32, axis: &PlanetAxis, belts: &Profile, t: f64) -> Vec<Storm> {
     let mut out = Vec::new();
     for hemisphere in [1.0, -1.0] {
         for k in 0..FRONTAL_SLOTS {
-            out.extend(slot(seed, axis, Kind::Frontal, hemisphere, k, FRONTAL_PERIOD, t));
+            out.extend(slot(seed, axis, belts, Kind::Frontal, hemisphere, k, FRONTAL_PERIOD, t));
         }
         for k in 0..storm_dials().tropical.slots {
-            out.extend(slot(seed, axis, Kind::Tropical, hemisphere, k, 0.0, t));
+            out.extend(slot(seed, axis, belts, Kind::Tropical, hemisphere, k, 0.0, t));
         }
         for k in 0..HIGH_SLOTS {
-            out.extend(slot(seed, axis, Kind::High, hemisphere, k, HIGH_PERIOD, t));
+            out.extend(slot(seed, axis, belts, Kind::High, hemisphere, k, HIGH_PERIOD, t));
         }
     }
     out
@@ -257,10 +260,10 @@ struct TropicalTrack {
     intensity: f64,
 }
 
-fn tropical_track(seed: u32, axis: &PlanetAxis, hemisphere: f64, lat0: f64, lon0: f64, elapsed: f64, d: &StormDials) -> TropicalTrack {
+fn tropical_track(seed: u32, axis: &PlanetAxis, belts: &Profile, hemisphere: f64, lat0: f64, lon0: f64, elapsed: f64, d: &StormDials) -> TropicalTrack {
     let t = &d.tropical;
     let per_unit = |deg_per_day: f64| deg_per_day.to_radians() / DAY;
-    let recurve = t.recurve_lat_deg.to_radians();
+    let recurve = (belts.poleward(belts.high_deg, hemisphere) - t.recurve_below_ridge_deg).to_radians();
     let (mut lat, mut lon, mut intensity) = (lat0, lon0, t.initial_intensity);
     let dt = elapsed / f64::from(TRACK_STEPS);
     for _ in 0..TRACK_STEPS {
@@ -288,7 +291,7 @@ fn tropical_track(seed: u32, axis: &PlanetAxis, hemisphere: f64, lat0: f64, lon0
 }
 
 /// One tropical slot's cyclone, alive at `t`, if its genesis found warm open ocean.
-fn tropical(seed: u32, axis: &PlanetAxis, hemisphere: f64, k: u32, t: f64, d: &StormDials) -> Option<Storm> {
+fn tropical(seed: u32, axis: &PlanetAxis, belts: &Profile, hemisphere: f64, k: u32, t: f64, d: &StormDials) -> Option<Storm> {
     let td = &d.tropical;
     let period = td.period_days * DAY;
     let south = u32::from(hemisphere < 0.0);
@@ -316,9 +319,9 @@ fn tropical(seed: u32, axis: &PlanetAxis, hemisphere: f64, k: u32, t: f64, d: &S
         (sst_c(seed, axis, dir) >= td.sst_genesis_c && land(seed, dir) <= td.max_genesis_land).then_some((lat, lon))
     })?;
     let elapsed = age * life;
-    let now = tropical_track(seed, axis, hemisphere, lat0, lon0, elapsed, d);
+    let now = tropical_track(seed, axis, belts, hemisphere, lat0, lon0, elapsed, d);
     let step = 0.05;
-    let next = tropical_track(seed, axis, hemisphere, lat0, lon0, elapsed + step, d);
+    let next = tropical_track(seed, axis, belts, hemisphere, lat0, lon0, elapsed + step, d);
     let drift = (point(axis, next.lat * hemisphere, next.lon) - point(axis, now.lat * hemisphere, now.lon)) / step;
     // The visual envelope fades the storm out at the end of its slot, whatever the water.
     let fade = 1.0 - smooth01((age - 0.85) / 0.15);
@@ -430,12 +433,17 @@ mod tests {
 
     const AXIS: PlanetAxis = PlanetAxis::EARTHLIKE;
 
+    /// The shared belts with the sun over the equator.
+    fn belts() -> Profile {
+        Profile::at(&storm_dials().belts, 0.0)
+    }
+
     fn tropical_samples() -> Vec<(u32, f64, Storm)> {
         let mut out = Vec::new();
         for seed in 1..6u32 {
             for i in 0..40 {
                 let t = f64::from(i) * 0.9 * DAY;
-                out.extend(active(seed, &AXIS, t).into_iter().filter(|s| s.kind == Kind::Tropical).map(|s| (seed, t, s)));
+                out.extend(active(seed, &AXIS, &belts(), t).into_iter().filter(|s| s.kind == Kind::Tropical).map(|s| (seed, t, s)));
             }
         }
         out
@@ -444,8 +452,8 @@ mod tests {
     #[test]
     fn storms_are_deterministic() {
         for t in [0.0, 3.7 * DAY, 41.0 * DAY] {
-            let a = active(7, &AXIS, t);
-            let b = active(7, &AXIS, t);
+            let a = active(7, &AXIS, &belts(), t);
+            let b = active(7, &AXIS, &belts(), t);
             assert_eq!(a.len(), b.len());
             for (x, y) in a.iter().zip(&b) {
                 assert_eq!((x.centre, x.max_wind_ms, x.rmw, x.key), (y.centre, y.max_wind_ms, y.rmw, y.key));
@@ -482,8 +490,8 @@ mod tests {
         let d = storm_dials();
         for seed in 1..20u32 {
             let lat0 = 12f64.to_radians();
-            let start = tropical_track(seed, &AXIS, 1.0, lat0, 1.0, 0.0, d);
-            let late = tropical_track(seed, &AXIS, 1.0, lat0, 1.0, 6.0 * DAY, d);
+            let start = tropical_track(seed, &AXIS, &belts(), 1.0, lat0, 1.0, 0.0, d);
+            let late = tropical_track(seed, &AXIS, &belts(), 1.0, lat0, 1.0, 6.0 * DAY, d);
             assert!(late.lat > start.lat + 4f64.to_radians(), "seed {seed}: {} -> {}", start.lat, late.lat);
         }
         // Genesis honours the warm-water rule for every catalogued storm, both hemispheres.
@@ -499,7 +507,7 @@ mod tests {
         for seed in 1..4u32 {
             for i in 0..400 {
                 let t = f64::from(i) * 0.37 * DAY / 4.0;
-                let storms = active(seed, &AXIS, t);
+                let storms = active(seed, &AXIS, &belts(), t);
                 for tor in tornadoes(seed, &AXIS, &storms, t, d) {
                     let parent = storms.iter().find(|s| s.key == tor.parent).expect("parent storm");
                     assert_eq!(parent.kind, Kind::Frontal);

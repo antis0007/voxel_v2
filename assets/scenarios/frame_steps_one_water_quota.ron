@@ -1,0 +1,25 @@
+// One-step check for the default-off water_quota_per_tick world system: the same water
+// pour as frame_steps_one.ron with the switch on. At one step per frame each step already
+// settles unbounded, so the per-section trace must match the switch-off reference
+// (acceptance: unchanged world hash for FrameSteps(1)). Also the reference for
+// frame_steps_four_water_quota.ron.
+Scenario(
+    name: "frame_steps_one_water_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        WaterQuotaPerTick(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one.ron")),
+    ],
+)

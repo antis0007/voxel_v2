@@ -45,8 +45,8 @@ fn arrival_text(s: f64) -> String {
 pub(super) fn draw(ctx: &egui::Context, view: &View, action: &mut UiAction) {
     if view.on_deck && (view.pressure.is_some() || view.board.is_some()) {
         // Anchorage board: the station's own readings, not the cabin's.
-        let p = super::themes::current(ctx);
-        let dim = p.edge;
+        let dim = super::coop_panel::MUTED;
+        let (gap, readout) = (super::coop_panel::SPACE_GROUP, super::coop_panel::READOUT);
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
         egui::Area::new(egui::Id::new("habitat_pressure"))
             .anchor(Align2::LEFT_TOP, egui::vec2(16.0, 16.0))
@@ -54,16 +54,21 @@ pub(super) fn draw(ctx: &egui::Context, view: &View, action: &mut UiAction) {
             .interactable(false).show(ctx, |ui| {
                 super::presentation::hud_frame(ctx).show(ui, |ui| {
                     ui.set_min_width(230.0);
+                    if let Some(w) = view.wayfinding {
+                        ui.label(RichText::new(w.room).size(readout).color(super::coop_panel::BRIGHT));
+                        ui.label(RichText::new(format!("Lift {} {:.0} m", w.lift_arrow, w.lift_m)).monospace().color(dim));
+                        ui.separator();
+                    }
                     if let Some(b) = view.board {
                         ui.label(RichText::new(b.class).color(dim).small());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(altitude_text(b.altitude_m)).size(22.0).monospace());
-                            ui.add_space(12.0);
-                            ui.label(RichText::new(clock_text(b.time_of_day)).size(22.0).monospace());
+                            ui.label(RichText::new(altitude_text(b.altitude_m)).size(readout).monospace().color(super::coop_panel::BRIGHT));
+                            ui.add_space(gap);
+                            ui.label(RichText::new(clock_text(b.time_of_day)).size(readout).monospace().color(super::coop_panel::BRIGHT));
                         });
                         ui.separator();
                     }
-                    egui::Grid::new("anchorage_board").num_columns(2).spacing([18.0, 2.0]).show(ui, |ui| {
+                    egui::Grid::new("anchorage_board").num_columns(2).spacing([super::coop_panel::SPACE_COLUMN, super::coop_panel::SPACE_ROW]).show(ui, |ui| {
                         if let Some(b) = view.board {
                             ui.label(RichText::new(if b.next_is_sunrise { "Sunrise" } else { "Sunset" }).color(dim));
                             ui.label(RichText::new(arrival_text(b.next_light_s)).monospace());
@@ -155,7 +160,7 @@ pub(super) fn draw(ctx: &egui::Context, view: &View, action: &mut UiAction) {
                 let bar = egui::ProgressBar::new(t.progress as f32).desired_width(230.0).desired_height(4.0);
                 ui.add(bar);
                 if view.can_descend && t.phase == Phase::Docked && ui.button("Descend").clicked() {
-                    *action = UiAction::OrbitalReceiver(Action::Descend);
+                    *action = UiAction::orbital_receiver(Action::Descend);
                 }
             });
         });

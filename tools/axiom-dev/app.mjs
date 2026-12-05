@@ -2,6 +2,8 @@ import fabricationMetadata from "./fabrication-contract.mjs";
 import { parse, at, patch } from "./syntax.mjs";
 import { clearLinks } from "./links.mjs";
 import { el, button, panel, fieldsView, graphView, isRecordList } from "./inspector.mjs";
+import { mountSwarmPanel } from "./swarm-panel.mjs";
+import { mountEdit } from "./edit-view.mjs";
 import { mountPlaytest } from "./playtest.mjs";
 import { isSheet, readSheet, cells, rgba } from "./sprite-sheet.mjs";
 import { spriteView } from "./sprite-editor.mjs";
@@ -710,7 +712,7 @@ function assetView(doc) {
     : "This asset exceeds the 24 MiB replacement limit."), doc.version ? file : null, doc.version ? replace : null));
 }
 
-const tabOrder = ["catalog", "graph", "workspace", "agent", "playtest", "backlog", "swarm"];
+const tabOrder = ["edit", "catalog", "workspace", "agent", "playtest", "backlog", "graph", "swarm"];
 function selectTab(tab) {
   activeTab = tab;
   memory.set("tab", tab);
@@ -723,16 +725,20 @@ function selectTab(tab) {
   if (tab === "workspace" && current) render();
   if (tab === "backlog") backlog.refresh();
   if (tab === "swarm") mountSwarmFrame();
+  if (tab === "edit") mountEditView();
+}
+let editView;
+function mountEditView() {
+  if (editView) return editView.refresh();
+  editView = mountEdit($("edit"));
 }
 // The swarm supervisor runs as its own process; the panel proxies it at /swarm/ and passes its
 // session token in the fragment so the frame can authorise control requests.
+let swarmPanel;
 function mountSwarmFrame() {
   const host = $("swarm");
-  if (host.firstChild) return;
-  const frame = document.createElement("iframe");
-  frame.title = "Swarm supervisor";
-  frame.src = "/swarm/#" + location.hash.slice(1);
-  host.append(frame);
+  if (swarmPanel) return swarmPanel.refresh();
+  swarmPanel = mountSwarmPanel(host);
 }
 const activeGraph = () => graphMode === "wiring" ? wiring : graphMode === "advancement" ? advancementWiring : graphMode === "portal" ? portalLayout : graph;
 function showGraphMode(mode, target) {
@@ -844,6 +850,7 @@ $("workspace-tab").onclick = () => {
 $("playtest-tab").onclick = () => selectTab("playtest");
 $("backlog-tab").onclick = () => selectTab("backlog");
 $("swarm-tab").onclick = () => selectTab("swarm");
+$("edit-tab").onclick = () => selectTab("edit");
 $("agent-tab").onclick = () => selectTab("agent");
 $("drafts-tab").onclick = showDrafts;
 $("assist-file").onclick = () => {
@@ -1208,7 +1215,7 @@ registerCommands(() => [
 ]);
 
 // Restore the last tab and graph view from the previous visit.
-const savedTab = memory.get("tab", "catalog");
+const savedTab = memory.get("tab", "edit");
 const savedMode = memory.get("graph-mode", "wiring");
 if (savedTab === "graph" && graphModes[savedMode]) showGraphMode(savedMode);
 else if (savedTab === "workspace") $("workspace-tab").click();

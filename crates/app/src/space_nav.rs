@@ -99,7 +99,8 @@ pub fn fix(world: &crate::world::World, player: &crate::player::Player) -> Optio
         return None;
     }
     let eye_m = player.precise_eye(world.voxel_scale) * f64::from(world.voxel_scale.meters());
-    Fix::at(influence::system()?, world.orbital.planet_tick, eye_m)
+    // At the tick the sky is drawn with, so markers sit on their bodies.
+    Fix::at(influence::system()?, crate::planet::drawn_tick(world, player, world.orbital.planet_tick), eye_m)
 }
 
 /// Whether the player is high enough that the surface map shows nothing.

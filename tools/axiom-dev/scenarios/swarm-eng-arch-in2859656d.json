@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-in2859656d",
+ "parity": [
+  "ENG-ARCH-IN2859656D"
+ ],
+ "note": "chunk_memory far_coarse_lod_ab adds .lod2: LOD2 vs biased LOD3 tris/bytes A/B. Default off/unchanged. Owner must measure tris/bytes per chunk + terrain GPU ms @view64; NOT measured",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "far_coarse_lod_ab_radius": 1,
+   "expect": {
+    "far_coarse_lod_ab.lod2.base_lod": 2,
+    "far_coarse_lod_ab.lod2.biased_lod": 3,
+    "far_coarse_lod_ab.lod2.biased_not_larger": true,
+    "far_coarse_lod_ab.base_lod": 1
+   }
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-ina6bb8267",
+ "parity": [
+  "ENG-ARCH-INA6BB8267"
+ ],
+ "note": "water_probe with probe_skips:true runs the thermal quota probe; checks timer_restored true, and that the second pass and the near-priority check are equal.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_skips": true,
+   "expect": {
+    "thermal_quota_probe.timer_restored": true,
+    "thermal_quota_probe.equal": true,
+    "thermal_quota_probe.near_equal": true
+   }
+  }
+ ]
+}

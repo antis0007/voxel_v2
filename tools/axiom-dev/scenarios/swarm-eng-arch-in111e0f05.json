@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in111e0f05",
+ "parity": [
+  "ENG-ARCH-IN111E0F05"
+ ],
+ "note": "rigid_probe after reset reports fracture_quota block: no deferred fractures, no queued sites, drained true, peak checks within max_per_tick.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "reset_counters": true,
+   "expect": {
+    "fracture_quota.max_per_tick": {
+     "gt": 0
+    },
+    "fracture_quota.fracture_deferred_count": 0,
+    "fracture_quota.fracture_queued": 0,
+    "fracture_quota.drained": true
+   }
+  }
+ ]
+}

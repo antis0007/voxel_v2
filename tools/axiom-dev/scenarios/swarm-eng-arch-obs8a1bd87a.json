@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-obs8a1bd87a",
+ "parity": [
+  "ENG-ARCH-OBS8A1BD87A"
+ ],
+ "note": "cellular_debt{} reply gains water_cells_touched (stepped+settled). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "cellular_debt",
+   "expect": {
+    "water_cells_touched": {
+     "ge": 0
+    },
+    "cellular_debt_us": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

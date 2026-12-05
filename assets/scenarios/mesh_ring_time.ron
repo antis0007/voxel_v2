@@ -1,0 +1,21 @@
+// Per-chunk CPU mesh time on a radius-4 ring, fine (LOD 0) then coarse (LOD 1).
+// Reports ms_p50, ms_p95, ms_max and chunks_per_s; times are report-only and
+// never hashed. The p95 ceilings are loose placeholders: pin them to a measured run.
+Scenario(
+    name: "mesh_ring_time",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        MeshRing(radius: 4, coarse: false),
+        Expect(Mesh(max_bytes_per_chunk: 4294967295, max_triangles: 18446744073709551615, max_p95_ms: Some(10000.0))),
+        MeshRing(radius: 4, coarse: true),
+        Expect(Mesh(max_bytes_per_chunk: 4294967295, max_triangles: 18446744073709551615, max_p95_ms: Some(10000.0))),
+        // Same fine ring with the opt-in exact-fit slack shrink, then off again.
+        // Compare [mesh-ring-slack] slack_bytes and build_us_p50/p95 with the first ring.
+        MeshRing(radius: 4, coarse: false, shrink_slack: Some(true)),
+        Expect(Mesh(max_bytes_per_chunk: 4294967295, max_triangles: 18446744073709551615, max_p95_ms: Some(10000.0))),
+        MeshRing(radius: 4, coarse: false, shrink_slack: Some(false)),
+    ],
+)

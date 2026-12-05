@@ -1,0 +1,46 @@
+{
+ "id": "swarm-l037",
+ "parity": [
+  "L037"
+ ],
+ "note": "gear_state: hazmat suit gives 40% and hood 20% radiation protection; an unknown item gives 0%. With zero steps the dose is 0.",
+ "steps": [
+  {
+   "op": "gear_state",
+   "gear": "Hazmat suit",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 40,
+    "dose": 0
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Hazmat hood",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 20
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Hazmat boots",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 15
+   }
+  },
+  {
+   "op": "gear_state",
+   "gear": "Stick",
+   "rate": 10,
+   "steps": 0,
+   "expect": {
+    "rad_protect_pct": 0
+   }
+  }
+ ]
+}

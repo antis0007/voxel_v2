@@ -356,4 +356,23 @@
             crystalline: true,
         ),
     ),
+    (
+        id: "limestone",
+        display_name: "Limestone",
+        block: Some("Limestone"),
+        props: (
+            durability: 75.0,
+            mining_level: 1,
+            mining_speed: 3.0,
+            attack: 1.5,
+            handle_modifier: 0.45,
+            conductivity: 0.06,
+            flammability: 0.0,
+            density: 1.8,
+            hardness: 3.0,
+            magnetic: false,
+            living: false,
+            crystalline: false,
+        ),
+    ),
 ]

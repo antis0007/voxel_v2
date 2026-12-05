@@ -7,6 +7,8 @@ use engine_netcode::scoreboard::{self, Slot};
 use glam::{Mat4, Vec3, Vec4};
 use std::time::Duration;
 
+mod commands;
+
 /// Seconds a line stays on screen while the chat is closed.
 const SHOWN: f32 = 10.0;
 /// Lines visible while closed and while open.
@@ -95,7 +97,20 @@ pub fn draw(ctx: &egui::Context, chat: &mut ChatUi, social: &mut Social) -> bool
                             .show(ui, draw_lines);
                     } else { draw_lines(ui); }
                     if chat.open {
+                        let online = social.own.is_some();
+                        let id = ui.make_persistent_id("chat_input");
+                        let first = commands::suggestions(&chat.draft, online).into_iter().next();
+                        let tab_completion = if first.is_some() && ui.memory(|m| m.has_focus(id))
+                            && ui.input_mut(|i| {
+                                i.modifiers == egui::Modifiers::NONE && i.consume_key(egui::Modifiers::NONE, Key::Tab)
+                            })
+                        {
+                            first.map(|(value, _)| value)
+                        } else {
+                            None
+                        };
                         let edit = egui::TextEdit::singleline(&mut chat.draft)
+                            .id(id)
                             .hint_text("Message or /command · /help")
                             .char_limit(engine_net::protocol::MAX_TEXT_BYTES)
                             .desired_width(f32::INFINITY)
@@ -108,20 +123,39 @@ pub fn draw(ctx: &egui::Context, chat: &mut ChatUi, social: &mut Social) -> bool
                         let (enter, escape, up, down) = ui.input(|i| {
                             (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown))
                         });
-                        if chat.draft.starts_with('/') && !chat.draft.contains(char::is_whitespace) {
-                            let commands: &[&str] = if social.own.is_some() {
-                                &["/help", "/gamemode", "/time", "/tp", "/seed", "/save-all", "/list", "/me", "/msg"]
-                            } else {
-                                &["/help", "/gamemode", "/gamerule", "/give", "/time", "/tp", "/seed", "/save-all", "/list", "/me"]
-                            };
-                            let matches: Vec<_> = commands.iter().copied().filter(|s| s.starts_with(&chat.draft)).collect();
-                            if !matches.is_empty() {
-                                ui.label(RichText::new(matches.join("  ")).small().color(Color32::GRAY));
-                                if ui.input(|i| i.key_pressed(Key::Tab)) && matches.len() == 1 {
-                                    chat.draft = format!("{} ", matches[0]);
-                                    chat.focus = true;
-                                }
+                        let mut completion = tab_completion.filter(|_| !response.changed());
+                        let suggestions = commands::suggestions(&chat.draft, online);
+                        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter {
+                            tab: !suggestions.is_empty(),
+                            ..Default::default()
+                        }));
+                        if suggestions.is_empty() {
+                            let usage = commands::usage(&chat.draft, online);
+                            if !usage.is_empty() {
+                                ui.label(RichText::new(usage).small().weak());
                             }
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                for (index, (value, usage)) in suggestions.into_iter().enumerate() {
+                                    let option = value.split_whitespace().last().unwrap_or(&value);
+                                    let option = if index == 0 { format!("{option}  ·  Tab") } else { option.to_owned() };
+                                    let button = ui.small_button(option);
+                                    let button = if usage.is_empty() { button } else { button.on_hover_text(usage) };
+                                    if button.clicked() {
+                                        completion = Some(value);
+                                    }
+                                }
+                            });
+                        }
+                        if let Some(value) = completion.filter(|_| !enter && !escape && !up && !down) {
+                            chat.draft = format!("{value} ");
+                            chat.recall = None;
+                            if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
+                                let end = egui::text::CCursor::new(chat.draft.chars().count());
+                                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                                egui::TextEdit::store_state(ctx, id, state);
+                            }
+                            response.request_focus();
                         }
                         if up || down {
                             let len = chat.sent.len();
@@ -230,7 +264,7 @@ fn signal(ui: &mut egui::Ui, bars: u8) {
     let lit = match bars {
         0..=1 => Color32::from_rgb(230, 90, 80),
         2..=3 => Color32::from_rgb(235, 190, 80),
-        _ => Color32::from_rgb(110, 210, 120),
+        _ => crate::comfort::success_colour(Color32::from_rgb(110, 210, 120)),
     };
     for i in 0..5u8 {
         let x = rect.left() + f32::from(i) * 3.6;

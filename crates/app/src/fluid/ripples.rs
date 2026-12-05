@@ -3,14 +3,15 @@
 //! The volume field in `simulation` stays the only authority for mass and flow.
 //! This layer is a visual-physics companion: one height offset and one vertical
 //! velocity per open surface column, in voxel units (one column is one voxel),
-//! advanced by the discrete wave equation
+//! advanced by the linearized shallow-water wave equation. Each wet edge
+//! carries the mean gravity-wave speed squared for its two depths.
 //!
 //! ```text
-//! v += c² · (Σ neighbour h − 4 h) · dt,   v *= e^(−γ dt),   h += v · dt
+//! v += Σ c²_edge · (h_neighbour − h) · dt,   v *= e^(−γ dt),   h += v · dt
 //! ```
 //!
 //! Every column also remembers the Y of its surface cell. The caller answers
-//! "is there exposed water at this column, and at which Y?" with a local lookup,
+//! "is there exposed water at this column, at which Y, and how deep?" with a local lookup,
 //! so the solver never scans. Only energetic columns and their neighbours are
 //! visited, so cost follows the disturbed area rather than the size of the lake.
 //! A closed neighbour (wall, shore, roof, or a surface at a different Y) is
@@ -22,15 +23,33 @@
 
 use crate::fast_hash::{FastMap, FastSet};
 use glam::IVec2;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+// Shared across fields so switching worlds cannot reuse an old render key.
+// Zero is reserved for a newly created, empty field.
+static NEXT_RENDER_REVISION: AtomicU64 = AtomicU64::new(1);
 
 /// Hard bound on simultaneously energetic columns. Overflow drops new
 /// disturbances instead of growing without limit during a storm of splashes.
 pub const MAX_COLUMNS: usize = 16_384;
+const MIN_COLUMN_LIMIT: usize = 1_024;
+static COLUMN_LIMIT: AtomicUsize = AtomicUsize::new(MAX_COLUMNS);
+
+/// Current bound on energetic columns (the frame governor may lower it).
+pub fn column_limit() -> usize {
+    COLUMN_LIMIT.load(Ordering::Relaxed)
+}
+
+pub fn set_column_limit(n: usize) {
+    COLUMN_LIMIT.store(n.clamp(MIN_COLUMN_LIMIT, MAX_COLUMNS), Ordering::Relaxed);
+}
 /// Wave speed in columns (voxels) per second.
+#[cfg(test)]
 pub const WAVE_SPEED: f32 = 8.0;
+const MAX_WAVE_SPEED: f32 = 32.0;
 /// Exponential amplitude decay per second. Keeps a splash from ringing forever.
 pub const DAMPING: f32 = 1.6;
-/// Largest integration step. `WAVE_SPEED * MAX_SUBSTEP` stays well under 1/√2.
+/// Largest integration step. `MAX_WAVE_SPEED * MAX_SUBSTEP` stays under 1/√2.
 pub const MAX_SUBSTEP: f32 = 1.0 / 120.0;
 /// Upper bound on sub-steps per `advance` call, so a long hitch cannot stall a
 /// frame. Time beyond this is dropped, which only slows the ripples down.
@@ -61,7 +80,31 @@ impl Ripple {
 }
 
 /// Per-advance cache of "does this column have an open surface, and at which Y".
-type OpenMap = FastMap<IVec2, Option<i32>>;
+type OpenMap = FastMap<IVec2, Option<Surface>>;
+
+#[derive(Clone, Copy)]
+struct Stencil {
+    top: i32,
+    edge_speed_squared: [f32; 4],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Surface {
+    pub top: i32,
+    speed_squared: f32,
+}
+
+impl Surface {
+    pub fn from_depth(top: i32, depth_m: f32, voxel_m: f32) -> Self {
+        let speed_squared = (9.81 * depth_m / (voxel_m * voxel_m)).clamp(0.0, MAX_WAVE_SPEED * MAX_WAVE_SPEED);
+        Self { top, speed_squared }
+    }
+
+    #[cfg(test)]
+    fn uniform(top: i32) -> Self {
+        Self { top, speed_squared: WAVE_SPEED * WAVE_SPEED }
+    }
+}
 
 #[derive(Default)]
 pub struct RippleField {
@@ -70,19 +113,58 @@ pub struct RippleField {
     next: FastMap<IVec2, Ripple>,
     seen: FastSet<IVec2>,
     open: OpenMap,
+    // Geometry is immutable during an advance; cache reflective boundaries
+    // and depth coefficients once, rather than hashing five surfaces per step.
+    stencils: FastMap<IVec2, Option<Stencil>>,
     leftover: f32,
+    render_revision: u64,
+    focus: Option<IVec2>,
+    near_priority: bool,
 }
 
-// Read-side API: tests and the GPU height upload (`fill_tile`) use it; the
-// upload lands with the render slice.
-#[allow(dead_code)]
 impl RippleField {
+    /// With `near_priority`, a full field evicts its column farthest from `focus`
+    /// for a nearer new one instead of dropping the new one.
+    pub(crate) fn set_focus(&mut self, focus: Option<IVec2>, near_priority: bool) {
+        self.focus = focus;
+        self.near_priority = near_priority;
+    }
+
+    fn key(focus: IVec2, c: IVec2) -> (i64, i32, i32) {
+        let d = (c - focus).as_i64vec2();
+        (d.x * d.x + d.y * d.y, c.x, c.y)
+    }
+
+    /// Frees one slot when the new column is nearer than the farthest live one.
+    fn evict_for(&mut self, column: IVec2) -> bool {
+        let Some(focus) = self.focus.filter(|_| self.near_priority) else { return false };
+        let Some(far) = self.cells.keys().map(|&c| Self::key(focus, c)).max() else { return false };
+        if Self::key(focus, column).0 >= far.0 {
+            return false;
+        }
+        self.cells.remove(&IVec2::new(far.1, far.2));
+        true
+    }
+
+    /// Largest absolute ripple height; 0.0 when empty.
+    pub fn peak_height(&self) -> f32 {
+        self.cells.values().fold(0.0, |m, c| m.max(c.height.abs()))
+    }
+
     pub fn len(&self) -> usize {
         self.cells.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
+    }
+
+    pub(crate) fn render_revision(&self) -> u64 {
+        self.render_revision
+    }
+
+    fn mark_render_changed(&mut self) {
+        self.render_revision = NEXT_RENDER_REVISION.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn height(&self, column: IVec2) -> f32 {
@@ -94,6 +176,9 @@ impl RippleField {
     }
 
     pub fn clear(&mut self) {
+        if !self.cells.is_empty() {
+            self.mark_render_changed();
+        }
         self.cells.clear();
         self.leftover = 0.0;
     }
@@ -111,17 +196,23 @@ impl RippleField {
         for d in NEIGHBOURS {
             self.add_height(column + d, top, -amount * 0.25);
         }
+        self.mark_render_changed();
         accepted
     }
 
     fn add_height(&mut self, column: IVec2, top: i32, amount: f32) -> bool {
-        if !self.cells.contains_key(&column) && self.cells.len() >= MAX_COLUMNS {
-            return false;
+        if !self.cells.contains_key(&column) && self.cells.len() >= column_limit() {
+            if !self.evict_for(column) || self.cells.len() >= column_limit() {
+                return false;
+            }
         }
         let cell = self.cells.entry(column).or_insert(Ripple {
             top,
             ..Ripple::default()
         });
+        if cell.top != top {
+            *cell = Ripple { top, ..Ripple::default() };
+        }
         cell.height = (cell.height + amount).clamp(-MAX_HEIGHT, MAX_HEIGHT);
         true
     }
@@ -129,12 +220,18 @@ impl RippleField {
     /// Advance by `dt` seconds. `surface(column, hint)` returns the Y of the
     /// exposed water surface at `column` (searching near `hint`), or `None` if
     /// the column is not open surface.
+    #[cfg(test)]
     pub fn advance(&mut self, dt: f32, surface: impl Fn(IVec2, i32) -> Option<i32>) {
+        self.advance_shallow_water(dt, |column, hint| surface(column, hint).map(Surface::uniform));
+    }
+
+    pub(crate) fn advance_shallow_water(&mut self, dt: f32, surface: impl Fn(IVec2, i32) -> Option<Surface>) {
         if self.cells.is_empty() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
         self.leftover += dt;
         self.open.clear();
+        self.stencils.clear();
         let mut substeps = 0;
         while self.leftover >= MAX_SUBSTEP && substeps < MAX_SUBSTEPS_PER_CALL {
             self.leftover -= MAX_SUBSTEP;
@@ -144,17 +241,26 @@ impl RippleField {
         if substeps == MAX_SUBSTEPS_PER_CALL {
             self.leftover = 0.0;
         }
+        if substeps > 0 {
+            self.mark_render_changed();
+        }
         self.open.clear();
+        self.stencils.clear();
     }
 
-    fn substep(&mut self, dt: f32, damping: f32, surface: &impl Fn(IVec2, i32) -> Option<i32>) {
-        let c2 = WAVE_SPEED * WAVE_SPEED;
+    fn substep(&mut self, dt: f32, damping: f32, surface: &impl Fn(IVec2, i32) -> Option<Surface>) {
         let decay = (-damping * dt).exp();
+        // At high frame rates there may be only one step: do not pay for a
+        // cache that cannot be reused. Later steps reuse the first's entries.
+        let reuse_stencils = self.leftover >= MAX_SUBSTEP || !self.stencils.is_empty();
+        let near_focus = self.focus.filter(|_| self.near_priority);
+        let mut far_heap: Option<std::collections::BinaryHeap<(i64, i32, i32)>> = None;
         let Self {
             cells,
             next,
             seen,
             open,
+            stencils,
             ..
         } = self;
         next.clear();
@@ -164,26 +270,40 @@ impl RippleField {
                 if !seen.insert(column) {
                     continue;
                 }
-                let Some(top) = classify(open, cells, column, centre_cell.top, surface) else {
+                let mut build_stencil = || {
+                    let here = classify(open, cells, column, centre_cell.top, surface)?;
+                    let edge_speed_squared = NEIGHBOURS.map(|d| {
+                        classify(open, cells, column + d, here.top, surface)
+                            .filter(|sample| sample.top == here.top)
+                            .map_or(0.0, |neighbour| 0.5 * (here.speed_squared + neighbour.speed_squared))
+                    });
+                    Some(Stencil { top: here.top, edge_speed_squared })
+                };
+                let stencil = if reuse_stencils {
+                    *stencils.entry(column).or_insert_with(build_stencil)
+                } else {
+                    build_stencil()
+                };
+                let Some(stencil) = stencil else {
                     continue;
                 };
-                let old = cells.get(&column).copied().unwrap_or(Ripple {
+                let top = stencil.top;
+                let old = cells.get(&column).filter(|ripple| ripple.top == top).copied().unwrap_or(Ripple {
                     top,
                     ..Ripple::default()
                 });
                 let h = old.height;
-                let mut lap = 0.0;
-                for d in NEIGHBOURS {
+                let mut acceleration = 0.0;
+                for (d, edge_speed_squared) in NEIGHBOURS.into_iter().zip(stencil.edge_speed_squared) {
                     let q = column + d;
                     // A closed neighbour, or one whose surface sits at another
                     // height, mirrors the centre: a reflective wall.
-                    let hq = match classify(open, cells, q, top, surface) {
-                        Some(qtop) if qtop == top => cells.get(&q).map_or(0.0, |r| r.height),
-                        _ => h,
-                    };
-                    lap += hq - h;
+                    if edge_speed_squared > 0.0 {
+                        let hq = cells.get(&q).filter(|ripple| ripple.top == top).map_or(0.0, |r| r.height);
+                        acceleration += edge_speed_squared * (hq - h);
+                    }
                 }
-                let velocity = (old.velocity + c2 * lap * dt) * decay;
+                let velocity = (old.velocity + acceleration * dt) * decay;
                 let height = (h + velocity * dt).clamp(-MAX_HEIGHT, MAX_HEIGHT);
                 let updated = Ripple {
                     height,
@@ -191,7 +311,20 @@ impl RippleField {
                     top,
                 };
                 if !updated.is_quiet() {
-                    next.insert(column, updated);
+                    if next.len() < column_limit() {
+                        next.insert(column, updated);
+                    } else if let Some(f) = near_focus {
+                        // Full: keep the nearer column; ties broken by (x, y).
+                        // Heap built once on first overflow, so each later eviction is O(log n).
+                        let heap = far_heap.get_or_insert_with(|| next.keys().map(|&c| RippleField::key(f, c)).collect());
+                        let new_key = RippleField::key(f, column);
+                        if let Some(far) = heap.peek().copied().filter(|far| new_key.0 < far.0) {
+                            heap.pop();
+                            heap.push(new_key);
+                            next.remove(&IVec2::new(far.1, far.2));
+                            next.insert(column, updated);
+                        }
+                    }
                 }
             }
         }
@@ -215,9 +348,25 @@ impl RippleField {
         }
     }
 
+    /// Heights and surface-cell elevations for the renderer. The elevation
+    /// lets it reject a wave on a different story of the same column.
+    pub(crate) fn fill_render_tile(&self, origin: IVec2, size: usize, out: &mut [[f32; 2]]) -> bool {
+        out.fill([0.0; 2]);
+        let mut any = false;
+        for (&column, ripple) in &self.cells {
+            let local = column - origin;
+            if local.x >= 0 && local.y >= 0 && local.x < size as i32 && local.y < size as i32 {
+                out[local.y as usize * size + local.x as usize] = [ripple.height, ripple.top as f32];
+                any = true;
+            }
+        }
+        any
+    }
+
     /// Total of `v² + c²·|∇h|²` over open columns: a proxy for wave energy.
     /// Each edge is counted once, and edges to closed columns carry no term,
     /// matching the reflective walls the integrator uses.
+    #[cfg(test)]
     pub fn energy(&self, surface: impl Fn(IVec2, i32) -> Option<i32>) -> f64 {
         let c2 = (WAVE_SPEED * WAVE_SPEED) as f64;
         let mut e = 0.0;
@@ -250,8 +399,8 @@ fn classify(
     cells: &FastMap<IVec2, Ripple>,
     column: IVec2,
     hint: i32,
-    surface: &impl Fn(IVec2, i32) -> Option<i32>,
-) -> Option<i32> {
+    surface: &impl Fn(IVec2, i32) -> Option<Surface>,
+) -> Option<Surface> {
     *open.entry(column).or_insert_with(|| {
         let start = cells.get(&column).map_or(hint, |r| r.top);
         surface(column, start)
@@ -311,7 +460,7 @@ mod tests {
         // window of the same run agree.
         let mut trace = Vec::with_capacity(800);
         for _ in 0..800 {
-            f.substep(MAX_SUBSTEP, 0.0, &basin);
+            f.substep(MAX_SUBSTEP, 0.0, &|column, hint| basin(column, hint).map(Surface::uniform));
             trace.push(f.energy(basin));
         }
         let mean = |w: &[f64]| w.iter().sum::<f64>() / w.len() as f64;
@@ -451,7 +600,7 @@ mod bench {
         let mut column_steps = 0usize;
         for _ in 0..steps {
             column_steps += f.len();
-            f.substep(MAX_SUBSTEP, DAMPING, &surface);
+            f.substep(MAX_SUBSTEP, DAMPING, &|column, hint| surface(column, hint).map(Surface::uniform));
         }
         let ns = start.elapsed().as_nanos() as f64;
         println!(

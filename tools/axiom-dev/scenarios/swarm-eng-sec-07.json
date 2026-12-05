@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-sec-07",
+ "parity": [
+  "ENG-SEC-07"
+ ],
+ "note": "Poisons the region error mutex, then reports a message; asserts it no longer panics, error is stored and poisoned flag is true.",
+ "steps": [
+  {
+   "op": "region_errors",
+   "poison": true,
+   "report": "missing record",
+   "expect": {
+    "error": "missing record",
+    "poisoned": true
+   }
+  },
+  {
+   "op": "region_errors",
+   "report": "second",
+   "expect": {
+    "error": "second",
+    "poisoned": true
+   }
+  }
+ ]
+}

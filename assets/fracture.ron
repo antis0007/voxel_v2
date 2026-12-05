@@ -1,0 +1,6 @@
+// Irregular fracture tuning (gamerule irregularFracture). Seeds grow with impact energy.
+(max_seeds: 4, energy_per_seed: 40.0, min_fragment_voxels: 2,
+ // Fragments this small get an outward push (m/s) when irregularFracture is on.
+ debris_voxels: 3, debris_kick: 1.5,
+ // Most small shards alive at once; irregular breaks that would exceed it are refused.
+ debris_budget: 64)

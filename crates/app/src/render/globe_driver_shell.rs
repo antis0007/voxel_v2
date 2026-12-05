@@ -88,12 +88,18 @@ impl GlobeDriver {
         } else { self.shell_ready.clear(); 0 };
         let uploaded = self.shell_ready.iter().map(|b| globe.shell_upload_bytes(b)).sum();
         globe.set_shell_wind(crate::world::wind_offset(&view.clouds, view.sky_time_s).to_array());
-        globe.set_shell_flow(&view.clouds, view.sky_time_s);
+        let model_time = crate::world::WEATHER_SPIN_UP + crate::world::weather_model_time(view.weather_days);
+        globe.set_shell_flow(&view.clouds, view.sky_time_s, model_time as f32);
         globe.set_shell_obstacles(self.built_for.as_ref().and_then(super::super::globe::shell_obstacles::weights));
         for face in &self.shell_ready {
             self.shell_in_flight &= !(1 << face.face);
         }
-        globe.upload_shell(queue, self.shell_ready.drain(..));
+        let planet = self.planet_world();
+        let was_complete = globe.shell_complete();
+        globe.upload_shell(queue, self.shell_ready.drain(..), planet);
+        if planet && !was_complete && globe.shell_complete() {
+            self.last_shell = None;
+        }
         // Horizon-culling follows orbital travel, independently of weather bakes.
         let moved = self.last_light_eye.is_none_or(|old| old.distance(eye_body) > chart::RADIUS_M * 0.02);
         let lights_due = due(self.last_shell_lights, view.clock_s, LIGHTS_S)
@@ -110,11 +116,16 @@ impl GlobeDriver {
         }
         self.last_shell = Some(view.clock_s);
         if let Some(worker) = &self.shell_worker {
+            let bootstrap = self.planet_world() && !globe.shell_complete();
             let diameter = engine_core::lod::sphere_diameter_px(chart::RADIUS_M, eye_body.length(), f64::from(view.focal_px));
-            self.shell_bake_resolution = engine_core::lod::texture_resolution(diameter * 0.65, 64,
-                globe.shell_resolution(), self.shell_bake_resolution);
+            // Seed all six faces cheaply before spending the bake budget on
+            // finer visible faces. Rapid turns can then draw across any edge.
+            self.shell_bake_resolution = if bootstrap { 64 } else {
+                engine_core::lod::texture_resolution(diameter * 0.65, 64,
+                    globe.shell_resolution(), self.shell_bake_resolution)
+            };
             let cfg = ShellConfig { resolution: self.shell_bake_resolution, controls: view.clouds, weather_seed: view.weather_seed, days: view.weather_days };
-            for face in (0..6u8).filter(|f| face_in_front(*f, eye_body)) {
+            for face in (0..6u8).filter(|f| bootstrap || face_in_front(*f, eye_body)) {
                 // At most one outstanding bake per face, including upload waits.
                 if self.shell_in_flight & (1 << face) == 0 {
                     worker.request(cfg, view.sky_time_s, face);

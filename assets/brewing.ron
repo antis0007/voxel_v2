@@ -2,6 +2,8 @@
 // into `count` potions (inventory::FoodKind) after `seconds` of fixed steps.
 // Potion effects are the potion's row in foods.ron. `found` rows stock caches the first
 // time one opens: `found_chance` of caches hold one row picked by `weight`.
+// `fuel` (coal coke) burns into `fuel_brews` charges; each finished brew spends one.
+// Without `fuel`, or with the `brewing_fuel` system off, stands brew unfuelled.
 // `cargo test brewing_ron_round_trips` checks the format.
 (
     seconds: 20.0,
@@ -104,4 +106,6 @@
             count: 1,
         ),
     ],
+    fuel: Some(Resource(19)),
+    fuel_brews: 20,
 )

@@ -172,19 +172,31 @@ static STYLE: LazyLock<Mutex<WandStyle>> = LazyLock::new(|| {
     Mutex::new(style)
 });
 
+/// Lock the shared style. A poisoned lock (a panic mid-update elsewhere) only means
+/// a cosmetic value may be stale, so keep the recovered value and report it once.
+fn style_lock() -> std::sync::MutexGuard<'static, WandStyle> {
+    STYLE.lock().unwrap_or_else(|e| {
+        static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("[wand-style] style lock was poisoned; keeping the last value");
+        }
+        e.into_inner()
+    })
+}
+
 pub fn current() -> WandStyle {
-    *STYLE.lock().unwrap()
+    *style_lock()
 }
 
 /// Show a style without saving it, for review captures and previews.
 pub fn preview(style: WandStyle) {
-    *STYLE.lock().unwrap() = style.clamped();
+    *style_lock() = style.clamped();
 }
 
 /// Apply and persist. A failed write is reported but never fatal: it is cosmetics.
 pub fn set(style: WandStyle) {
     let style = style.clamped();
-    let mut slot = STYLE.lock().unwrap();
+    let mut slot = style_lock();
     if *slot == style {
         return;
     }

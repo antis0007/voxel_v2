@@ -63,48 +63,54 @@ pub(super) struct View {
 
 #[derive(Default)]
 pub(super) struct Selector {
-    cfg:Option<WorldSampleConfig>,last:Option<Instant>,held:Vec<Candidate>,wanted:Vec<(i32,i32)>,
+    cfg:Option<WorldSampleConfig>,last:Option<Instant>,held:Option<Candidate>,wanted:Vec<(i32,i32)>,
 }
 
 impl Selector {
     pub(super) fn choose(&mut self,cfg:WorldSampleConfig,candidates:&[Candidate],view:View,now:Instant)->Vec<(i32,i32)> {
-        if self.cfg!=Some(cfg){self.cfg=Some(cfg);self.held.clear();self.wanted.clear();self.last=None;}
+        if self.cfg!=Some(cfg){self.cfg=Some(cfg);self.held=None;self.wanted.clear();self.last=None;}
         if !view.eye.is_finite() || !view.forward.is_finite() || !view.focal.is_finite() || view.focal<=0.0 {
             return self.wanted.clone();
         }
         if self.last.is_some_and(|last|now.saturating_duration_since(last)<CHECK_INTERVAL){return self.wanted.clone();}
         self.last=Some(now);
-        let scale=cfg.voxel_meters();let forward=view.forward.try_normalize().unwrap_or(Vec3::NEG_Z);
-        let right=forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);let up=right.cross(forward);
-        let mut ranked=Vec::new();
-        for &c in candidates {
-            let delta=c.position-view.eye;let distance=delta.length().max(scale);
-            if distance<view.ordinary_lod0_m || scale*view.focal/distance<1.25 {continue;}
-            let radius=23.0*scale+c.feature_m*0.5;let depth=delta.dot(forward);
-            // Conservative plane/sphere tests also admit bounds crossing the
-            // camera plane. Requiring the whole bound in front misses cliffs.
-            if depth+radius<=0.05 {continue;}
-            let horizontal=view.viewport[0] as f32/(2.0*view.focal);
-            let vertical=view.viewport[1] as f32/(2.0*view.focal);
-            if delta.dot(right).abs()-depth*horizontal>radius*(1.0+horizontal*horizontal).sqrt()
-                || delta.dot(up).abs()-depth*vertical>radius*(1.0+vertical*vertical).sqrt() {continue;}
-            ranked.push((c,c.feature_m*view.focal/distance));
-        }
-        ranked.sort_unstable_by(|a,b|b.1.total_cmp(&a.1).then(a.0.column.cmp(&b.0.column)));
         // Retain one existing compact neighbourhood through turns and small
-        // movement. Coarsen only after the unit feature falls below0.7pixel.
-        self.held.retain(|c|scale*view.focal/(c.position-view.eye).length().max(scale)>=0.7);
-        if self.held.is_empty()&& let Some(&(c,_))=ranked.first(){self.held.push(c);}
-        self.held.truncate(1);
+        // movement. Coarsen only after the unit feature falls below 0.7 pixels.
+        let scale = cfg.voxel_meters();
+        if self.held.is_some_and(|c| scale * view.focal / (c.position - view.eye).length().max(scale) >= 0.7) {
+            return self.wanted.clone();
+        }
+        let forward = view.forward.try_normalize().unwrap_or(Vec3::NEG_Z);
+        let right = forward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        let up = right.cross(forward);
+        let horizontal = view.viewport[0] as f32 / (2.0 * view.focal);
+        let vertical = view.viewport[1] as f32 / (2.0 * view.focal);
+        let horizontal_extent = (1.0 + horizontal * horizontal).sqrt();
+        let vertical_extent = (1.0 + vertical * vertical).sqrt();
+        self.held = candidates.iter().filter_map(|&candidate| {
+            let delta = candidate.position - view.eye;
+            let distance = delta.length().max(scale);
+            if distance < view.ordinary_lod0_m || scale * view.focal / distance < 1.25 { return None; }
+            let radius = 23.0 * scale + candidate.feature_m * 0.5;
+            let depth = delta.dot(forward);
+            // Conservative plane/sphere tests also admit cliffs crossing the camera plane.
+            if depth + radius <= 0.05
+                || delta.dot(right).abs() - depth * horizontal > radius * horizontal_extent
+                || delta.dot(up).abs() - depth * vertical > radius * vertical_extent
+            {
+                return None;
+            }
+            Some((candidate, candidate.feature_m * view.focal / distance))
+        }).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.column.cmp(&a.0.column))).map(|(candidate, _)| candidate);
         let mut wanted=Vec::new();
-        for c in &self.held {
+        if let Some(c) = self.held {
             for dz in -1..=1 {for dx in -1..=1 {
                 if let (Some(x),Some(z))=(c.column.0.checked_add(dx),c.column.1.checked_add(dz)) {wanted.push((x,z));}
             }}
         }
         wanted.sort_unstable();wanted.dedup();wanted.truncate(LIMIT);
         if wanted!=self.wanted {
-            println!("[quality-columns] desired={} candidates={} limit={LIMIT} unit_pixels_new=1.25 unit_pixels_retire=0.7 held={:?} columns={wanted:?}",wanted.len(),candidates.len(),self.held.iter().map(|c|c.column).collect::<Vec<_>>());
+            println!("[quality-columns] desired={} candidates={} limit={LIMIT} unit_pixels_new=1.25 unit_pixels_retire=0.7 held={:?} columns={wanted:?}",wanted.len(),candidates.len(),self.held.map(|c| c.column));
         }
         self.wanted=wanted;self.wanted.clone()
     }

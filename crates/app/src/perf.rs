@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 pub mod route;
 pub(crate) mod profile_log;
 pub(crate) mod capture_gate;
+pub mod session_log;
 
 use crate::render::{
     ChunkStreamerStats, RenderDistanceSettings, RenderFrameStats, WeatherUploadStats,
@@ -34,6 +35,23 @@ pub struct CpuFrameStats {
     pub uniform_ms: f32,
     pub render_ms: f32,
     pub total_ms: f32,
+    /// Gap timers: frame start to UI start, UI end to sim start, last uniform
+    /// to render start, and present-to-present time outside the redraw.
+    pub input_ms: f32,
+    pub pre_sim_ms: f32,
+    pub pre_render_ms: f32,
+    pub outside_redraw_ms: f32,
+    pub simulation_work: SimulationWorkSample,
+}
+
+/// Work sampled from legacy cellular steps and the local frame scheduler.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SimulationWorkSample {
+    pub cellular_ticks_sampled: usize,
+    pub cellular_chunk_visits: usize,
+    pub cellular_updates: usize,
+    pub cellular_peak_tick_updates: usize,
+    pub fixed_steps_deferred_by_budget: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,6 +96,16 @@ pub struct PerfSnapshot {
     pub chunk_latest: ChunkStreamerStats,
     pub weather_latest: WeatherUploadStats,
     pub counters_latest: FrameCounters,
+    /// Frames pushed since the last `request_window_mark`; `None` before any mark.
+    pub frames_since_mark: Option<u64>,
+}
+
+/// Set by the workbench `perf` op with `mark`; the tracker clears its window
+/// on the next push so a live limit can be compared at two values in one session.
+static WINDOW_MARK_REQUEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn request_window_mark() {
+    WINDOW_MARK_REQUEST.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 impl Default for PerfSnapshot {
@@ -106,6 +134,7 @@ impl Default for PerfSnapshot {
             chunk_latest: ChunkStreamerStats::default(),
             weather_latest: WeatherUploadStats::default(),
             counters_latest: FrameCounters::default(),
+            frames_since_mark: None,
         }
     }
 }
@@ -113,6 +142,7 @@ impl Default for PerfSnapshot {
 pub struct PerfTracker {
     history: VecDeque<PerfSample>,
     max_history: usize,
+    frames_since_mark: Option<u64>,
 }
 
 impl Default for PerfTracker {
@@ -126,10 +156,18 @@ impl PerfTracker {
         Self {
             history: VecDeque::with_capacity(max_history.max(1)),
             max_history: max_history.max(1),
+            frames_since_mark: None,
         }
     }
 
     pub fn push(&mut self, sample: PerfSample) {
+        if WINDOW_MARK_REQUEST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.history.clear();
+            self.frames_since_mark = Some(0);
+        }
+        if let Some(frames) = self.frames_since_mark.as_mut() {
+            *frames = frames.saturating_add(1);
+        }
         if self.history.len() == self.max_history {
             self.history.pop_front();
         }
@@ -143,7 +181,9 @@ impl PerfTracker {
         render_settings: RenderDistanceSettings,
     ) -> PerfSnapshot {
         let samples: Vec<_> = self.history.iter().copied().collect();
-        snapshot_from_samples(&samples, adapter_summary, resolution, render_settings)
+        let mut snapshot = snapshot_from_samples(&samples, adapter_summary, resolution, render_settings);
+        snapshot.frames_since_mark = self.frames_since_mark;
+        snapshot
     }
 }
 
@@ -212,6 +252,7 @@ pub fn snapshot_from_samples(
         chunk_latest: latest.chunk,
         weather_latest: latest.weather,
         counters_latest: latest.counters,
+        frames_since_mark: None,
     }
 }
 
@@ -262,6 +303,11 @@ fn average_cpu(samples: &[PerfSample]) -> CpuFrameStats {
         uniform_ms: sum.uniform_ms / denom,
         render_ms: sum.render_ms / denom,
         total_ms: sum.total_ms / denom,
+        input_ms: 0.0,
+        pre_sim_ms: 0.0,
+        pre_render_ms: 0.0,
+        outside_redraw_ms: 0.0,
+        simulation_work: SimulationWorkSample::default(),
     }
 }
 
@@ -283,6 +329,12 @@ fn average_render(samples: &[PerfSample]) -> RenderFrameStats {
             acc.present_ms += sample.render.present_ms;
             acc.terrain_draw_calls += sample.render.terrain_draw_calls;
             acc.terrain_indices += sample.render.terrain_indices;
+            acc.terrain_indirect_runs += sample.render.terrain_indirect_runs;
+            acc.terrain_compacted |= sample.render.terrain_compacted;
+            acc.terrain_ring_sort |= sample.render.terrain_ring_sort;
+            acc.terrain_coarse_ring_chunks = acc.terrain_coarse_ring_chunks.max(sample.render.terrain_coarse_ring_chunks);
+            acc.terrain_far_governor_level = acc.terrain_far_governor_level.max(sample.render.terrain_far_governor_level);
+            acc.terrain_indirect_slots += sample.render.terrain_indirect_slots;
             acc.shadow_draw_calls += sample.render.shadow_draw_calls;
             acc.shadow_redraw |= sample.render.shadow_redraw;
             acc.cloud_raymarch_passes += sample.render.cloud_raymarch_passes;
@@ -339,6 +391,8 @@ fn average_render(samples: &[PerfSample]) -> RenderFrameStats {
         terrain_indices: (sum.terrain_indices as f32 / denom).round() as usize,
         shadow_draw_calls: (sum.shadow_draw_calls as f32 / denom).round() as usize,
         shadow_redraw: sum.shadow_redraw,
+        // Per-frame only: an average of redraw causes means nothing.
+        shadow_trace: Default::default(),
         cloud_raymarch_passes: (sum.cloud_raymarch_passes as f32 / denom).round() as usize,
         cloud_temporal_passes: (sum.cloud_temporal_passes as f32 / denom).round() as usize,
         outline_vertices: (sum.outline_vertices as f32 / denom).round() as usize,
@@ -370,5 +424,13 @@ fn average_render(samples: &[PerfSample]) -> RenderFrameStats {
         cloud_history_external_invalidations: (sum.cloud_history_external_invalidations as f32
             / denom)
             .round() as usize,
+        terrain_indirect_runs: (sum.terrain_indirect_runs as f32 / denom).round() as usize,
+        terrain_compacted: sum.terrain_compacted,
+        terrain_ring_sort: sum.terrain_ring_sort,
+        terrain_indirect_slots: (sum.terrain_indirect_slots as f32 / denom).round() as usize,
+        // Per-frame only: a held readback is not averaged.
+        terrain_cull_readback: None,
+        terrain_coarse_ring_chunks: sum.terrain_coarse_ring_chunks,
+        terrain_far_governor_level: sum.terrain_far_governor_level,
     }
 }

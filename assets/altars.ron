@@ -1,0 +1,14 @@
+// Altar tiers: cells are offsets from the altar block; piece names are matched by the caller.
+[
+    // rune_cost: runes consumed on upgrade; burst: modifier stacked via BurstMod::stack (placeholder values, unconfirmed).
+    (tier: 1, rune_cost: 1, burst: (damage_mul: 1.1), cells: [
+        (offset: (-1, -1, 0), piece: "rune"),
+        (offset: (1, -1, 0), piece: "rune"),
+    ]),
+    (tier: 2, rune_cost: 2, burst: (damage_mul: 1.1, speed_mul: 1.05), cells: [
+        (offset: (-1, -1, 0), piece: "rune"),
+        (offset: (1, -1, 0), piece: "rune"),
+        (offset: (0, -1, -1), piece: "rune"),
+        (offset: (0, -1, 1), piece: "rune"),
+    ]),
+]

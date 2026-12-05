@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-ina16cc37e",
+ "parity": [
+  "ENG-ARCH-INA16CC37E"
+ ],
+ "note": "--coarse-seam-scratch-reuse now reuses per-worker coarse terrain/foliage grids (cleared, capacity kept); output identical. Owner A/B view 64 bytes/chunk + frames.csv p95; NOT measured",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "pooled_split.coarse_seam_scratch_reuse": false,
+    "pooled_split.coarse_grid_scratch_builds": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

@@ -13,6 +13,25 @@ const FINE_BUDGET: usize = 32;
 const COARSE_BUDGET: usize = 16;
 /// Chunk downsamples for the coarse level per frame, nearest first.
 const COARSE_BUILDS: usize = 16;
+/// Coarse bake bricks and chunk downsamples per frame while the frame pacer
+/// reports sustained over-budget GPU frames (`--adaptive-coarse-sky-volume`).
+const COARSE_PRESSURE_BUDGET: usize = 4;
+
+/// `--adaptive-coarse-sky-volume` startup flag (default off), parsed once.
+fn adaptive_coarse_sky_volume() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().skip(1).any(|a| a == "--adaptive-coarse-sky-volume"))
+}
+
+/// Coarse (>64 m) bake bricks and downsamples for this frame; the fine level
+/// keeps `FINE_BUDGET`. Flag off: always the fixed `COARSE_BUDGET`/`COARSE_BUILDS`.
+fn coarse_limits() -> (usize, usize) {
+    if adaptive_coarse_sky_volume() && super::frame_pacer::over_budget() {
+        (COARSE_PRESSURE_BUDGET, COARSE_PRESSURE_BUDGET)
+    } else {
+        (COARSE_BUDGET, COARSE_BUILDS)
+    }
+}
 /// Every brick of the window can be cleared in one dispatch, plus a bake batch.
 const MAX_ENTRIES: usize = (PROBE_DIM / BRICK).pow(3) as usize + FINE_BUDGET;
 const PROBES_PER_BRICK: u32 = (BRICK * BRICK * BRICK) as u32;
@@ -25,8 +44,51 @@ pub struct SkyVolumeGpu {
     coarse_chunks: HashMap<IVec3, (u64, Coarse)>,
     /// Frames since start; an idle coarse window rechecks residency every 8th.
     frame: u32,
-    pub(super) pipeline: wgpu::ComputePipeline,
+    pub(super) pipeline: BakePipeline,
     pending: [Option<wgpu::CommandBuffer>; 2],
+}
+
+const BAKE_LABEL: &str = "sky volume bake";
+
+/// The bake pipeline: built at bootstrap, or on the first bake with the
+/// `--defer-pipelines` launch flag (prewarmed after frame 1 with `--prewarm-pipelines`).
+pub(super) struct BakePipeline {
+    cell: std::sync::OnceLock<wgpu::ComputePipeline>,
+    build: (wgpu::Device, wgpu::PipelineLayout, super::pipeline_cache::LazyShaderModule),
+}
+
+fn build_bake(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule) -> wgpu::ComputePipeline {
+    super::frame_pacer::time_pipeline(BAKE_LABEL, || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(BAKE_LABEL),
+        layout: Some(layout),
+        module,
+        entry_point: Some("bake"),
+        compilation_options: Default::default(),
+        cache: super::pipeline_cache::shared_cache(),
+    }))
+}
+
+impl BakePipeline {
+    fn new(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &super::pipeline_cache::LazyShaderModule) -> Self {
+        let cell = std::sync::OnceLock::new();
+        // `--lazy-sky-compute-pipelines`: skip the startup build; `get` builds on first bake.
+        if !super::pipeline_cache::lazy_sky_compute_pipelines() {
+            let (owned_device, owned_layout, owned_module) = (device.clone(), layout.clone(), module.clone());
+            // Tier 1: the bake needs streamed chunks, so frame 1 rarely dispatches it;
+            // an early bake falls back to the sync build in `get` (counted as a tier 1 miss).
+            super::pipeline_cache::eager_tier(&cell, BAKE_LABEL, super::pipeline_cache::TIER_DEFERRED, move || {
+                build_bake(&owned_device, &owned_layout, owned_module.get(&owned_device))
+            });
+        }
+        Self { cell, build: (device.clone(), layout.clone(), module.clone()) }
+    }
+
+    fn get(&self) -> &wgpu::ComputePipeline {
+        self.cell.get_or_init(|| {
+            let (device, layout, module) = &self.build;
+            super::pipeline_cache::timed(BAKE_LABEL, true, || build_bake(device, layout, module.get(device)))
+        })
+    }
 }
 
 /// One probe window: `scale` voxels per cell.
@@ -119,23 +181,21 @@ impl SkyVolumeGpu {
                 },
             ],
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sky volume bake"),
-            source: wgpu::ShaderSource::Wgsl(crate::shader_sources::SKY_VOLUME_BAKE_SHADER.into()),
-        });
+        // Compiles here unless --defer-shader-modules; then on first bake or prewarm.
+        // `--lazy-sky-compute-pipelines` also leaves the module for the first bake.
+        let module = if super::pipeline_cache::lazy_sky_compute_pipelines() {
+            super::pipeline_cache::LazyShaderModule::deferred(
+                "sky volume bake", crate::shader_sources::SKY_VOLUME_BAKE_SHADER)
+        } else {
+            super::pipeline_cache::LazyShaderModule::new(
+                device, "sky volume bake", crate::shader_sources::SKY_VOLUME_BAKE_SHADER)
+        };
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky volume bake"),
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("sky volume bake"),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some("bake"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let pipeline = BakePipeline::new(device, &pipeline_layout, &module);
         Self {
             fine: Level::new(device, &layout, 1, FINE_BUDGET),
             coarse: Level::new(device, &layout, COARSE_SCALE, COARSE_BUDGET),
@@ -163,13 +223,13 @@ impl SkyVolumeGpu {
         if self.pending.iter().any(Option::is_some) {
             queue.submit(self.take_pending().into_iter().flatten());
         }
-        let voxel_m = cache.cpu_chunks.values().next().map_or(1.0, |c| c.voxel_meters);
+        let voxel_m = cache.cpu_chunks.values().next().map_or(1.0, |c| c.voxel_meters());
         // The resident allocation joins the revision, so a chunk replaced at the
         // same revision (a world switch inside one frame) still reads as changed.
         let key = |coord: IVec3| {
             cache.cpu_chunks.get(&coord).map(|chunk| {
                 let identity = std::sync::Arc::as_ptr(chunk) as usize as u64;
-                (&***chunk, cache.published_revision(coord).unwrap_or(0).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ identity)
+                (&**chunk, cache.published_revision(coord).unwrap_or(0).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ identity)
             })
         };
         self.pending[0] = self.fine.encode_update(device, queue, &self.pipeline, eye, voxel_m, key);
@@ -181,11 +241,13 @@ impl SkyVolumeGpu {
         if !busy && !self.frame.is_multiple_of(8) {
             return;
         }
+        let (coarse_budget, coarse_builds) = coarse_limits();
+        self.coarse.budget = coarse_budget;
         if !self.coarse.wanted() {
             self.coarse_chunks.clear();
         } else {
             self.coarse.started = Some(std::time::Instant::now());
-            self.build_coarse(eye, key);
+            self.build_coarse(eye, key, coarse_builds);
         }
         let chunks = &self.coarse_chunks;
         self.pending[1] = self.coarse.encode_update(device, queue, &self.pipeline, eye, voxel_m, |c| chunks.get(&c).map(|(k, cells)| (cells, *k)));
@@ -198,7 +260,7 @@ impl SkyVolumeGpu {
     /// Downsamples new or changed chunks of the coarse window, nearest first and
     /// at most `COARSE_BUILDS` per frame. A chunk not yet built reads as air and
     /// its arrival rebakes the bricks around it, as for streaming.
-    fn build_coarse<'a>(&mut self, eye: Vec3, key: impl Fn(IVec3) -> Option<(&'a crate::mesh::GeneratedChunk, u64)>) {
+    fn build_coarse<'a>(&mut self, eye: Vec3, key: impl Fn(IVec3) -> Option<(&'a crate::render::ResidentChunk, u64)>, builds: usize) {
         let chunk_cells = CHUNK_SIZE / COARSE_SCALE;
         let origin = sky_volume::probe_origin(eye / COARSE_SCALE as f32) - IVec3::splat(REACH);
         let lo = origin.map(|v| engine_core::floor_div(v, chunk_cells));
@@ -219,8 +281,8 @@ impl SkyVolumeGpu {
             }
         }
         wanted.sort_by_key(|(c, ..)| ((*c - centre).length_squared(), c.to_array()));
-        for (coord, chunk, k) in wanted.into_iter().take(COARSE_BUILDS) {
-            self.coarse_chunks.insert(coord, (k, Coarse::build(chunk, COARSE_SCALE)));
+        for (coord, chunk, k) in wanted.into_iter().take(builds) {
+            self.coarse_chunks.insert(coord, (k, chunk.with_dense(|chunk| Coarse::build(chunk, COARSE_SCALE))));
         }
     }
 }
@@ -305,7 +367,7 @@ impl Level {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pipeline: &wgpu::ComputePipeline,
+        pipeline: &BakePipeline,
         eye: Vec3,
         voxel_m: f32,
         source: impl Fn(IVec3) -> Option<(&'a C, u64)>,
@@ -319,7 +381,7 @@ impl Level {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pipeline: &wgpu::ComputePipeline,
+        pipeline: &BakePipeline,
         eye: Vec3,
         voxel_m: f32,
         source: impl Fn(IVec3) -> Option<(&'a C, u64)>,
@@ -364,7 +426,7 @@ impl Level {
                     label: Some("sky volume bake"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(pipeline);
+                pass.set_pipeline(pipeline.get());
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.dispatch_workgroups(entries.len() as u32 * PROBES_PER_BRICK / WORKGROUP, 1, 1);
             }

@@ -55,9 +55,8 @@ pub(super) fn anchorage(mesh: &mut Model, at: Vec3, axis: Vec3, class: Class, ke
     let heading=(key>>8) as f32/16777216.0*std::f32::consts::TAU;
     let align=Quat::from_rotation_arc(Vec3::Y,axis)*Quat::from_rotation_y(heading);
     // The ring rotates about the keel bearing. No camera-relative pose.
-    let omega=(0.3_f64*9.81/class.upper_ring_radius_m() as f64).sqrt();
-    let spin=(crate::world::orbital::megastructures::seconds(day)*omega)
-        .rem_euclid(std::f64::consts::TAU) as f32;
+    let spin = crate::world::orbital::megastructures::rotation_angle(day,
+        crate::world::orbital::habitat::rim::TURNS_PER_DAY);
     let ring_rotation=align*Quat::from_rotation_y(spin);
     // A GPU-posed copy skips the surface pass `orbital::build` runs over the
     // vertices it appended, so it bakes the one its class receives there:

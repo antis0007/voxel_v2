@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-ren-cal014",
+ "parity": [
+  "ENG-REN-CAL014"
+ ],
+ "note": "Removed --far-terrain-trim switch, its trim branch and its trim/candidate counters; default draw path unchanged. Owner: re-measure hills-orbit p95/terrain tris (not measured). cal013 scenario reads re",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.lod_rings.far_trim": {
+     "absent": true
+    },
+    "culling.lod_rings.trim_candidate_share": {
+     "absent": true
+    },
+    "culling.lod_rings.finer_than_plan": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

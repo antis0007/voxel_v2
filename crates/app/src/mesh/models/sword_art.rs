@@ -4,6 +4,8 @@ use glam::{Mat4, Vec3};
 use std::sync::LazyLock;
 
 mod assembled;
+mod inferno;
+mod elemental;
 pub(crate) use assembled::{Parts, assembled_parts, draw_assembled};
 
 const W: usize = 24;
@@ -53,7 +55,11 @@ fn wear(x: usize, y: usize) -> f32 {
 
 fn shade(rgb: [u8; 3], k: f32) -> [u8; 3] { rgb.map(|c| (c as f32 * k).round().clamp(0.0, 255.0) as u8) }
 
-fn paint(tier: u8) -> Vec<Option<Cell>> { paint_design(&design(tier), tier == 5) }
+fn paint(tier: u8) -> Vec<Option<Cell>> {
+    if tier == crate::world::inventory::INFERNO_BLADE { inferno::icon_grid() }
+    else if matches!(tier, 7 | 8) { elemental::icon_grid(tier) }
+    else { paint_design(&design(tier), tier == 5) }
+}
 
 fn paint_design(d: &Design, maul: bool) -> Vec<Option<Cell>> {
     let p = &d.palette;
@@ -130,17 +136,25 @@ fn paint_maul(put: &mut impl FnMut(i32, usize, [u8; 3], f32, f32), p: &Palette) 
     for y in 58..61 { for dx in -3..3 { put(mid + dx, y, if dx < 0 { p.guard } else { p.guard_dark }, METAL, 0.016); } }
 }
 
-fn slot(tier: u8) -> usize { if (1..=5).contains(&tier) { tier as usize - 1 } else { 1 } }
+fn slot(tier: u8) -> usize { if (1..=crate::world::inventory::LAST_WEAPON).contains(&tier) { tier as usize - 1 } else { 1 } }
 
-static GRIDS: LazyLock<Vec<Vec<Option<Cell>>>> = LazyLock::new(|| (1..=5).map(paint).collect());
-static MESHES: LazyLock<Vec<Vec<Vertex3>>> = LazyLock::new(|| GRIDS.iter().map(|g| extrude(g)).collect());
+static GRIDS: LazyLock<Vec<Vec<Option<Cell>>>> = LazyLock::new(|| (1..=crate::world::inventory::LAST_WEAPON).map(paint).collect());
+static MESHES: LazyLock<Vec<Vec<Vertex3>>> = LazyLock::new(|| GRIDS.iter().enumerate().map(|(i, g)| {
+    if i + 1 == crate::world::inventory::INFERNO_BLADE as usize { inferno::mesh(&inferno::body()) }
+    else if matches!(i + 1, 7 | 8) { extrude(&elemental::body((i + 1) as u8)) }
+    else { extrude(g) }
+}).collect());
 
 fn extrude(grid: &[Option<Cell>]) -> Vec<Vertex3> {
-    let at = |x: i32, y: i32| if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H { grid[y as usize * W + x as usize] } else { None };
-    let point = |x: f32, y: f32, z: f32| Vec3::new((x - CENTRE) * PIX, (GRIP_ROW - y) * PIX, z);
+    extrude_grid(grid, W, H, PIX, GRIP_ROW)
+}
+
+fn extrude_grid(grid: &[Option<Cell>], w: usize, h: usize, pix: f32, grip: f32) -> Vec<Vertex3> {
+    let at = |x: i32, y: i32| if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h { grid[y as usize * w + x as usize] } else { None };
+    let point = |x: f32, y: f32, z: f32| Vec3::new((x - w as f32 * 0.5) * pix, (grip - y) * pix, z);
     let mut out = Vec::new();
-    for y in 0..H as i32 {
-        for x in 0..W as i32 {
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
             let Some(cell) = at(x, y) else { continue };
             // The world vertex shader decodes sRGB; do not decode it twice.
             let color = cell.rgb.map(|c| c as f32 / 255.0);
@@ -149,7 +163,8 @@ fn extrude(grid: &[Option<Cell>]) -> Vec<Vertex3> {
             let mut quad = |p: [Vec3; 4], n: Vec3| {
                 let order = if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) > 0.0 { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
                 for i in order {
-                    out.push(Vertex3 { pos: p[i].to_array(), normal: n.to_array(), color, surface: [0.48, 0.42, SURFACE_KIND, cell.finish], ao_strength: 1.0 });
+                    let kind = if cell.finish > 1.0 { 40.0 } else { SURFACE_KIND };
+                    out.push(Vertex3 { pos: p[i].to_array(), normal: n.to_array(), color, surface: [0.48, 0.42, kind, cell.finish], ao_strength: 1.0 });
                 }
             };
             for s in [-1.0, 1.0] {
@@ -172,7 +187,11 @@ fn extrude(grid: &[Option<Cell>]) -> Vec<Vertex3> {
 }
 
 /// Appends the tier's sword with its grip at the frame origin.
-pub(crate) fn draw(m: &mut Model, frame: Mat4, tier: u8) { append(m, frame, &MESHES[slot(tier)]); }
+pub(crate) fn draw(m: &mut Model, frame: Mat4, tier: u8, time: f32) {
+    append(m, frame, &MESHES[slot(tier)]);
+    if tier == crate::world::inventory::INFERNO_BLADE { inferno::draw_flames(m, frame, time); }
+    if matches!(tier, 7 | 8) { elemental::draw_effect(m, frame, tier, time); }
+}
 
 fn append(m: &mut Model, frame: Mat4, mesh: &[Vertex3]) {
     let transform = Mat4::from_scale(Vec3::splat(1.0 / m.scale)) * frame;
@@ -187,6 +206,7 @@ fn append(m: &mut Model, frame: Mat4, mesh: &[Vertex3]) {
 
 /// RGBA texels of the same painted grid, trimmed to its occupied rows.
 pub(crate) fn icon(tier: u8) -> ([usize; 2], Vec<u8>) {
+    if tier == crate::world::inventory::INFERNO_BLADE { return inferno::icon(); }
     let grid = &GRIDS[slot(tier)];
     let rows: Vec<usize> = (0..H).filter(|y| (0..W).any(|x| grid[y * W + x].is_some())).collect();
     let (top, bottom) = (rows[0], rows[rows.len() - 1]);

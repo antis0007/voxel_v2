@@ -147,7 +147,7 @@ pub(super) fn creeper_body(e: &Enemy, m: &mut Model, time: f32, _wind: f32, _hit
 }
 /// Thin bone limbs, a ribbed torso and a bow drawn while the shot winds up.
 pub(super) fn skeleton_body(e: &Enemy, m: &mut Model, _time: f32, wind: f32, hit: [f32; 3]) {
-    let bob = (e.phase * 2.0).sin().abs() * 0.03 * e.gait;
+    let bob = (super::enemy_presentation::gait_phase(e) * 2.0).sin().abs() * 0.03 * e.gait;
     for side in [-1.0, 1.0] {
         let offset = if side < 0.0 { 0.0 } else { std::f32::consts::PI };
         let (dz, lift) = super::enemy_presentation::walk(e, 0.22, 0.12, offset, 1.0 - wind);

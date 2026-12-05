@@ -1,0 +1,42 @@
+{
+ "id": "swarm-eng-net-13",
+ "parity": [
+  "ENG-NET-13"
+ ],
+ "note": "chunk_pace op: window is 8 for 1 peer, 4 for 8 peers, 1 for 32 peers (cap 32, max 8). The default rule stays at 1.",
+ "steps": [
+  {
+   "op": "chunk_pace",
+   "peers": 1,
+   "batches": 10,
+   "chunks": 8,
+   "nanos": 500000,
+   "expect": {
+    "window": 8,
+    "window_rule_default": 1
+   }
+  },
+  {
+   "op": "chunk_pace",
+   "peers": 8,
+   "batches": 10,
+   "chunks": 8,
+   "nanos": 500000,
+   "expect": {
+    "window": 4,
+    "window_rule_default": 1
+   }
+  },
+  {
+   "op": "chunk_pace",
+   "peers": 32,
+   "batches": 10,
+   "chunks": 8,
+   "nanos": 500000,
+   "expect": {
+    "window": 1,
+    "window_rule_default": 1
+   }
+  }
+ ]
+}

@@ -36,6 +36,22 @@ fn weather_bank_noise(p: vec2<f32>) -> f32 {
                    flow_hash_cell1(cell + vec2<i32>(1, 1), 4127), u.x), u.y);
 }
 
+// Curl of the bank noise used as a stream function: (dpsi/dy, -dpsi/dx).
+// Analytic derivative of the same quintic interpolation, one cell fetch.
+fn flow_curl(p: vec2<f32>) -> vec2<f32> {
+    let cell = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    let a = flow_hash_cell1(cell, 4127);
+    let b = flow_hash_cell1(cell + vec2<i32>(1, 0), 4127);
+    let c = flow_hash_cell1(cell + vec2<i32>(0, 1), 4127);
+    let d = flow_hash_cell1(cell + vec2<i32>(1, 1), 4127);
+    let dx = du.x * mix(b - a, d - c, u.y);
+    let dy = du.y * mix(c - a, d - b, u.x);
+    return vec2<f32>(dy, -dx);
+}
+
 // Cheap flow dynamics applied to the cloud texture coordinates. Weather cells
 // keep the plain advection offset (the CPU shell mirrors it); only the density
 // samplers see this warp, so it can bend shapes without moving coverage.
@@ -117,11 +133,22 @@ fn cloud_flow_drift_at(xz: vec2<f32>, h: f32, layer_id: i32, wind: vec2<f32>, ws
     // meanders on the high deck are broader and larger.
     let jet = layer_id == 2;
     let scale = select(2600.0, 7000.0, jet);
-    let phase = vec2<f32>(time * wspd * 0.0006, -time * wspd * 0.0004);
-    let gust = vec2<f32>(
-        weather_bank_noise(xz / scale + phase + vec2<f32>(5.1, 17.9)),
-        weather_bank_noise(xz / scale - phase + vec2<f32>(-23.4, 9.6))) - vec2<f32>(0.5);
-    warp += gust * select(select(150.0, 110.0, layer_id == 1), 520.0, jet);
+    // The stream function evolves even in a calm: cloud is never still. Wind
+    // adds to the rate, so a gale tears at a bank and a calm lets it billow.
+    let churn = time * (0.0010 + wspd * 0.0011);
+    let phase = vec2<f32>(churn, -churn * 0.67);
+    // Turbulent flow, not a wobble: the texture is carried along the curl of a
+    // slowly evolving stream function, so shapes shear into hooks, curls and
+    // drawn-out filaments and never compress (the field has no divergence).
+    // The small eddies are themselves carried by the large one, which is what
+    // rolls a bank's edge over instead of merely shifting it.
+    let big = select(4600.0, 9000.0, jet);
+    let eddy = select(1500.0, 2800.0, jet);
+    let reach = select(select(640.0, 520.0, layer_id == 1), 1500.0, jet);
+    let swirl = flow_curl(xz / big + phase + vec2<f32>(5.1, 17.9)) * reach;
+    let curl = flow_curl((xz + swirl) / eddy - phase * 2.3 + vec2<f32>(-23.4, 9.6))
+        * (reach * 0.55);
+    warp += swirl + curl;
     // Kelvin-Helmholtz billows ride the sheared top of the low deck.
     var lift = 0.0;
     if layer_id == 0 {

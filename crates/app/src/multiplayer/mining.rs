@@ -5,10 +5,7 @@ use super::*;
 pub struct Feedback {
     pub target: Option<(IVec3, BlockId)>,
     pub progress: Option<f32>,
-    /// Worked and needed seconds of the local break; paces the tool arc and dig sound.
-    pub timing: Option<(f32, f32)>,
     pub requires: Option<u8>,
-    pub working: bool,
 }
 
 impl Session {
@@ -44,7 +41,7 @@ impl Session {
             && world.adventure.swing() <= 0.0
             && !world.adventure.is_dead();
         let tool = world::mining::tool_for_world(world, held);
-        let mined = target.map(|(_, block)| world::mining::survival_break(block, tool));
+        let mined = target.map(|(_, block)| world::mining::survival_break_in(world, block, tool));
         let progress = if matches!(&self.role, Role::Client { .. }) {
             self.mining_feedback.tick(
                 target.filter(|_| working),
@@ -59,11 +56,9 @@ impl Session {
         Feedback {
             target,
             progress: progress.fraction().filter(|_| working),
-            timing: progress.timing().filter(|_| working),
             requires: mined
                 .filter(|rule| !rule.drops)
                 .map(|rule| rule.required_tier),
-            working,
         }
     }
 

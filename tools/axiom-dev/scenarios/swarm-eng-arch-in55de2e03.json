@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in55de2e03",
+ "parity": [
+  "ENG-ARCH-IN55DE2E03"
+ ],
+ "note": "frames.csv gets a shadow_adaptive_held column (bits of cascades the adaptive cap/refit delay held; 0 by default). Owner A/B view 64 p95/p99, shadow ms, held tail share: NOT measured",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "adaptive_cascades.on": false,
+    "adaptive_held_window.frames_held": 0
+   }
+  }
+ ]
+}

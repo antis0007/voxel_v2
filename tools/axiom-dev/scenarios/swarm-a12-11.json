@@ -1,0 +1,25 @@
+{
+ "id": "swarm-a12-11",
+ "parity": [
+  "A12-11"
+ ],
+ "note": "Places ExhaustDuct with mode 11 and checks the machine accepts it and reports mode 11 (steam present gate).",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "ExhaustDuct",
+   "set": {
+    "mode": 11
+   },
+   "ticks": 30,
+   "expect": {
+    "end.mode": 11
+   }
+  }
+ ]
+}

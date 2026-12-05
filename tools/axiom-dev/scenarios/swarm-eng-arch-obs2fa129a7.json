@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs2fa129a7",
+ "parity": [
+  "ENG-ARCH-OBS2FA129A7"
+ ],
+ "note": "chest_probe reply adds slowed, carried_tier. Compiles; not run or measured. Owner: sneak_use then check moves/slowed.",
+ "steps": [
+  {
+   "op": "chest_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "slowed": false,
+    "carry_active": false
+   }
+  }
+ ]
+}

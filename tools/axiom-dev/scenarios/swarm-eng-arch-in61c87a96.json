@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in61c87a96",
+ "parity": [
+  "ENG-ARCH-IN61C87A96"
+ ],
+ "note": "planet_terrain_probe adds face_bands (block runs down each riser face) + baseline/delta so gate 740 interbeds of adjacent rock are measurable. Owner: seed 74 740 vs 739; NOT measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "generator": 740,
+   "baseline": 739,
+   "radius_m": 256,
+   "step_m": 4,
+   "expect": {
+    "generator": 740,
+    "baseline.generator": 739,
+    "face_bands": {
+     "ge": 0
+    },
+    "delta.face_bands": {
+     "ge": 0
+    },
+    "delta.riser_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

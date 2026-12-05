@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-in34337481",
+ "parity": [
+  "ENG-ARCH-IN34337481"
+ ],
+ "note": "saved_scene_capture turns autosave off while a capture is held and restores it on result/release; replies show autosave_held/on. Repeat <=0.5% NOT measured",
+ "steps": [
+  {
+   "op": "saved_scene_capture",
+   "phase": "queue",
+   "save": "current",
+   "label": "swarm-autosave-hold",
+   "pose": [
+    0,
+    80,
+    0,
+    0,
+    0
+   ],
+   "hour": 12,
+   "cloud_cover": 0.5,
+   "settle_frames": 10,
+   "expect": {
+    "status": "queued",
+    "autosave_held": true,
+    "autosave_on": false,
+    "pinned": true
+   }
+  },
+  {
+   "op": "saved_scene_capture",
+   "phase": "release",
+   "expect": {
+    "restored": true,
+    "pinned": false,
+    "autosave_held": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-inb9286c89",
+ "parity": [
+  "ENG-ARCH-INB9286C89"
+ ],
+ "note": "--lazy-shadow-pipelines: shadow_stats adds first_use_built/first_use_total_ms (5 first-use builds) vs eager build_ms. Startup ms + p95 frames.csv NOT measured",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "shadow_pipelines.lazy": false,
+    "shadow_pipelines.first_use_built": 0
+   }
+  }
+ ]
+}

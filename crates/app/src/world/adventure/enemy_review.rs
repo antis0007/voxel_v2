@@ -10,9 +10,10 @@ static ARMED: AtomicBool = AtomicBool::new(false);
 mod furnishings;
 mod portals;
 mod storm;
+mod blades;
 
 pub fn arm() {
-    if mode() == "combat" && !ARMED.swap(true, Ordering::Relaxed) {
+    if (mode() == "combat" || blades::enabled()) && !ARMED.swap(true, Ordering::Relaxed) {
         println!("[enemy-review] actual AI armed at capture measurement start");
     }
 }
@@ -22,6 +23,7 @@ fn scenario() -> &'static str {
     SCENE.get_or_init(|| std::env::var("VOXEL_ENEMY_REVIEW_SCENE").unwrap_or_default())
 }
 pub fn automated() -> bool {
+    if blades::enabled() { return true; }
     if super::super::habitats::review::enabled() {return true;}
     matches!(mode(), "duel" | "dodge" | "progression")
 }
@@ -32,6 +34,21 @@ pub fn manual() -> bool {
 fn mode() -> &'static str {
     static MODE: OnceLock<String> = OnceLock::new();
     MODE.get_or_init(|| std::env::var("VOXEL_REVIEW_ENEMIES").unwrap_or_default())
+}
+
+/// The pose driver and model animation use one clock in a disposable lineup.
+pub(super) fn pose_time(live: f32) -> f32 {
+    match mode() {
+        "poses" => fixed_pose_time().unwrap_or(live),
+        "materials" => fixed_pose_time().unwrap_or(0.0),
+        _ => live,
+    }
+}
+
+fn fixed_pose_time() -> Option<f32> {
+    static FIXED: OnceLock<Option<f32>> = OnceLock::new();
+    *FIXED.get_or_init(|| std::env::var("VOXEL_ENEMY_REVIEW_POSE_TIME").ok()
+        .and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0))
 }
 /// `VOXEL_ENEMY_REVIEW_KINDS`: kind numbers or bestiary names separated by
 /// commas, so a species made in the dev panel lines up like an authored one.
@@ -69,9 +86,60 @@ pub fn install(world: &mut World, player: &mut Player) {
         println!("[enemy-review] survival damage enabled");
     }
     if scenario() == "industry" { return super::super::industry::review::install(world, player); }
+    if blades::enabled() { return blades::install(world,player); }
     if scenario() == "furnishings" { return furnishings::install(world, player); }
     if scenario() == "portals" { return portals::install(world, player); }
     if scenario() == "flora" { return super::super::farming::review::install(world, player); }
+    if scenario() == "marine" {
+        let kind = single().filter(|k| (900..=905).contains(k)).unwrap_or(900);
+        let KIND: u32 = kind;
+        if mode() != "manual" || single() != Some(KIND)
+            || std::env::var_os("VOXEL_ENEMY_REVIEW_SURVIVAL").is_none()
+        {
+            println!("[enemy-review] marine-reef-v1 rejected: requires manual mode, explicit kind 900 and survival opt-in");
+            return;
+        }
+        let Some(profile) = super::marine::profile(KIND) else { return; };
+        let scale = world.voxel_scale.meters();
+        let n = scale.recip().round() as i32;
+        let mut edits = Vec::new();
+        for x in -6..=6 {
+            for z in -8..=9 {
+                for y in 79..=87 {
+                    let wall = x == -6 || x == 6 || z == -8 || z == 9;
+                    let floor = if z >= 7 { 84 } else if z >= 5 { 82 } else { 79 };
+                    let block = if y <= floor || (wall && y <= 85) {
+                        BlockId::StoneBricks
+                    } else if y <= 84 {
+                        BlockId::Water
+                    } else {
+                        BlockId::Air
+                    };
+                    let base = (Vec3::new(x as f32, y as f32, z as f32) / scale)
+                        .floor().as_ivec3();
+                    for dx in 0..n {
+                        for dy in 0..n {
+                            for dz in 0..n {
+                                edits.push((base + IVec3::new(dx, dy, dz), block));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        world.set_many(&edits);
+        let pos = Vec3::new(0.5, 81.5, -2.5);
+        if !super::marine::supports(world, pos, profile) {
+            println!("[enemy-review] marine-reef-v1 rejected: {} lacks resident water support at {pos:?}", profile.name);
+            return;
+        }
+        let cell = (pos / scale).floor().as_ivec3();
+        world.adventure.enemies.clear();
+        world.adventure.enemies.push(Enemy::new(cell, 0, KIND, pos, 0));
+        camera(player, scale);
+        println!("[enemy-review] marine-reef-v1 admitted one {} ({KIND}) at {pos:?}; voxel={scale}m fill={} at {cell:?}; deep lane x=-5..5 z=-7..4 y=80..84; shallow edge z=5..6; dry landing z=7..8; survival; loadout untouched", profile.name, world.water_fill(cell));
+        return;
+    }
     if storm::enabled() { return storm::install(world); }
     let scale = world.voxel_scale.meters();
     let mut edits = Vec::new();
@@ -171,6 +239,7 @@ pub fn install(world: &mut World, player: &mut Player) {
     );
 }
 pub(super) fn after(world: &mut World, player: &mut Player) {
+    if blades::enabled() { return blades::after(world,player); }
     if storm::enabled() { return storm::after(world, player); }
     if scenario() == "wildlife" { super::wildlife::observe_review(world); }
     if super::super::habitats::review::enabled() {return super::super::habitats::review::observe(world,player);}
@@ -189,9 +258,8 @@ pub(super) fn after(world: &mut World, player: &mut Player) {
         return;
     }
     if mode() == "poses" || mode() == "materials" {
-        let fixed = std::env::var("VOXEL_ENEMY_REVIEW_POSE_TIME").ok()
-            .and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
-        let t = fixed.unwrap_or(if mode() == "materials" { 0.0 } else { world.adventure.time });
+        let fixed = fixed_pose_time();
+        let t = pose_time(world.adventure.time);
         let cycle = t % 4.0;
         for e in &mut world.adventure.enemies {
             e.pos = e.home;
@@ -270,6 +338,7 @@ pub(super) fn after(world: &mut World, player: &mut Player) {
     }
 }
 pub fn camera(player: &mut Player, scale: f32) -> bool {
+    if blades::enabled() { return blades::camera(player,scale); }
     if super::super::habitats::review::enabled() {return super::super::habitats::review::camera(player,scale);}
     if mode().is_empty() {
         return false;
@@ -301,6 +370,7 @@ pub fn camera(player: &mut Player, scale: f32) -> bool {
 
 /// Script ordinary input through update_player, preserving collision and movement physics.
 pub fn input(world: &World, player: &mut Player, input: &mut crate::player::Input) {
+    if blades::enabled() { return blades::input(world,player,input); }
     if super::super::habitats::review::enabled() {return super::super::habitats::review::input(world,player,input);}
     if !automated() {
         return;
@@ -395,7 +465,8 @@ fn observe(world: &mut World, player: &Player) {
             &mut || {
                 words
                     .next()
-                    .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+                    .and_then(|w| <[u8; 4]>::try_from(w).ok())
+                    .map(u32::from_le_bytes)
                     .ok_or_else(|| anyhow::anyhow!("truncated review save"))
             },
             true,

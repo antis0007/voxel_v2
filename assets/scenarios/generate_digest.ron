@@ -1,0 +1,17 @@
+// Terrain determinism guard for generation cost work: generates the 5x5x5
+// chunk cube (125 chunks) twice, fails if the passes differ, and prints
+// `digest=<hex>` beside the timing. Pin it by adding
+// `expect_digest: Some(0x<digest>)` to the MeasureGenerate step once the
+// owner has recorded the digest for generator version 52 (not yet measured).
+Scenario(
+    name: "generate_digest",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 1),
+        MeasureGenerate(radius_chunks: 2, passes: 2),
+        Expect(Generate(min_chunks: 125)),
+    ],
+)

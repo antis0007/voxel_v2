@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in30f8e5df",
+ "parity": [
+  "ENG-ARCH-IN30F8E5DF"
+ ],
+ "note": "MeshRing step takes shrink_slack and prints per-ring slack_bytes, slack_reclaimed_bytes, build p50/p95; mesh_ring_time adds shrink-on ring. Slack drop and p95 NOT measured.",
+ "steps": [
+  {
+   "op": "chunk_memory",
+   "shrink_slack": true,
+   "expect": {
+    "mesh_build_bytes.shrink_slack": true
+   }
+  },
+  {
+   "op": "chunk_memory",
+   "shrink_slack": false,
+   "expect": {
+    "mesh_build_bytes.shrink_slack": false
+   }
+  }
+ ]
+}

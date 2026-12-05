@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-in19dc7cd7",
+ "parity": [
+  "ENG-ARCH-IN19DC7CD7"
+ ],
+ "note": "tune orbital_pass_unit_budget on (same setter the saved pref applies) and expect budget_mode units; then off and expect not units",
+ "steps": [
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "orbital_pass_unit_budget": true
+   },
+   "expect": {
+    "applied": "live",
+    "budget_mode": "units"
+   }
+  },
+  {
+   "op": "tune",
+   "revision": 0,
+   "values": {
+    "orbital_pass_unit_budget": false
+   },
+   "expect": {
+    "budget_mode": {
+     "ne": "units"
+    }
+   }
+  }
+ ]
+}

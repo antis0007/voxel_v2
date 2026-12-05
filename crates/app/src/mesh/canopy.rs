@@ -1,7 +1,9 @@
 //! Ambient occlusion from generated tree crowns. Sky access ignores leaves (a
 //! leaf roof would read as a cave), so without this a crown's underside and
 //! the turf beneath it took full sky light and the tree sat pasted on the field.
-use super::{GeneratedChunk, TreeFootprint, Vertex3};
+use super::{GeneratedChunk, TreeFootprint};
+#[cfg(test)]
+use super::Vertex3;
 use glam::Vec3;
 
 /// Leaf path, in metres, that halves ambient light.
@@ -12,27 +14,78 @@ const FLOOR: f32 = 0.30;
 pub struct Canopy {
     trees: Vec<TreeFootprint>,
     scale: f32,
+    /// The tree list returns to worker scratch on drop.
+    pooled: bool,
+}
+
+thread_local! {
+    /// Per-worker tree list reused under `--mesh-scratch-pool`.
+    static TREE_SCRATCH: std::cell::Cell<Option<Vec<TreeFootprint>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Held tree scratch above this many bytes is released instead of kept.
+const TREE_SCRATCH_KEEP: usize = 64 * 1024;
+
+impl Drop for Canopy {
+    fn drop(&mut self) {
+        if !self.pooled {
+            return;
+        }
+        let mut trees = std::mem::take(&mut self.trees);
+        trees.clear();
+        if super::memory::note_foliage_scratch_kept(Self::bytes(&trees), TREE_SCRATCH_KEEP) {
+            TREE_SCRATCH.with(|s| s.set(Some(trees)));
+        }
+    }
 }
 
 impl Canopy {
     pub fn new(chunk: &GeneratedChunk) -> Self {
+        Self::new_with(chunk, super::memory::scratch_pool_enabled())
+    }
+
+    /// `--coarse-mesh-scratch`: coarse builds also reuse the worker tree list.
+    pub(super) fn new_coarse(chunk: &GeneratedChunk) -> Self {
+        let coarse = super::memory::coarse_mesh_scratch_enabled();
+        if coarse {
+            let held = TREE_SCRATCH.with(|s| {
+                let held = s.take();
+                let reused = held.is_some();
+                s.set(held);
+                reused
+            });
+            super::memory::note_coarse_canopy_scratch(held);
+        }
+        Self::new_with(chunk, coarse || super::memory::scratch_pool_enabled())
+    }
+
+    fn new_with(chunk: &GeneratedChunk, pooled: bool) -> Self {
         let s = chunk.voxel_meters;
         let lo = chunk.origin().as_vec3() * s;
         let hi = lo + Vec3::splat(super::PADDED_CHUNK_SIZE as f32 * s);
-        let trees = chunk
-            .trees
-            .iter()
-            .copied()
-            .filter(|t| {
-                t.x + t.reach >= lo.x
-                    && t.x - t.reach <= hi.x
-                    && t.z + t.reach >= lo.z
-                    && t.z - t.reach <= hi.z
-                    && t.top >= lo.y
-                    && t.base_y <= hi.y
-            })
-            .collect();
-        Self { trees, scale: s }
+        let near = chunk.trees.iter().copied().filter(|t| {
+            t.x + t.reach >= lo.x
+                && t.x - t.reach <= hi.x
+                && t.z + t.reach >= lo.z
+                && t.z - t.reach <= hi.z
+                && t.top >= lo.y
+                && t.base_y <= hi.y
+        });
+        let trees = if pooled {
+            // Same trees in the same order; only the buffer is reused.
+            let mut trees = TREE_SCRATCH.with(|s| s.take()).unwrap_or_default();
+            super::memory::note_foliage_scratch_taken(Self::bytes(&trees));
+            trees.clear();
+            trees.extend(near);
+            trees
+        } else {
+            near.collect()
+        };
+        Self { trees, scale: s, pooled }
+    }
+
+    fn bytes(trees: &Vec<TreeFootprint>) -> usize {
+        trees.capacity() * std::mem::size_of::<TreeFootprint>()
     }
 
     /// Ambient transmission at a voxel-space point, 1 in the open.
@@ -58,12 +111,18 @@ impl Canopy {
         FLOOR + (1.0 - FLOOR) * (-path * std::f32::consts::LN_2 / HALF_PATH_M).exp()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.trees.is_empty()
+    /// Preserve structural sky and crown transmission as separate channels
+    /// without growing the vertex layout. Decode before interpolation.
+    pub(crate) fn pack_sky(roof: f32, crown: f32) -> f32 {
+        if crown >= 0.999 {
+            return 4.0 + roof;
+        }
+        256.0 + (roof * 255.0).round() + 256.0 * (crown * 255.0).round()
     }
 
     /// Scale a vertex's encoded AO, leaving the flag encodings outside 0..=1
     /// (water rims, backdrop and orbital tags) untouched.
+    #[cfg(test)]
     pub fn apply(&self, vertex: &mut Vertex3) {
         let encoded = vertex.ao_strength;
         if !(0.0..=1.0).contains(&encoded) {
@@ -81,7 +140,7 @@ mod tests {
 
     fn canopy() -> Canopy {
         let mut chunk = GeneratedChunk::new(IVec3::ZERO, Vec::new());
-        chunk.trees = vec![TreeFootprint { x: 16.0, z: 16.0, base_y: 4.0, reach: 5.0, crown_low: 9.0, top: 17.0, rainforest: false }];
+        chunk.trees = vec![TreeFootprint { x: 16.0, z: 16.0, base_y: 4.0, reach: 5.0, crown_low: 9.0, top: 17.0, rainforest: false, canopy: engine_worldgen::TreeCanopy::Broadleaf }];
         Canopy::new(&chunk)
     }
 

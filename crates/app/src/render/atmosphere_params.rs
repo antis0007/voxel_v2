@@ -52,10 +52,6 @@ pub struct SkyArt {
     /// Apparent solar disc radius, degrees. The real sun is 0.27; larger reads
     /// better at game field of view. Range 0.2..1.2.
     pub solar_radius_deg: f32,
-    /// Narrow forward-scatter glare around the disc, as a fraction of disc
-    /// radiance at one radius out. The broad aureole comes from the LUT's
-    /// aerosol phase function, not from this. Range 0..0.5.
-    pub solar_glare: f32,
     /// How far the authored sky palette may replace the physical LUT chroma,
     /// 0 = physical only. Range 0..1.
     pub sky_grade: f32,
@@ -72,24 +68,33 @@ pub struct SkyArt {
     /// seam blend and the heavy-cover veil in the aerial-perspective table.
     /// 1 = legacy behaviour, 0 = the LUTs alone. Range 0..1.
     pub fog_seam: f32,
+    /// How far the sky's brightness follows the camera through twilight:
+    /// drawn radiance = solved radiance * (reference key / current key)^this.
+    /// 0 leaves the solve as is (blue hour is black against daytime exposure),
+    /// 1 keeps the dome at daytime brightness. A scalar gain; hue is untouched.
+    /// Range 0..1.
+    pub twilight_adaptation: f32,
 }
 
 impl SkyArt {
     pub const DEFAULT: Self = Self {
-        // About 50% of the view lost to haze at 12 km and 10% at 1.5 km along the
+        // About 44% of the view lost to haze at 12 km and 7% at 1.5 km along the
         // ground. Real clear air would show almost none of that at game distances,
         // which left ranges 10 km out as crisp as the middle distance. Above 1e-4 the
         // horizon turns into a flat grey wall.
-        haze_extinction: 6.0e-5,
+        haze_extinction: 4.8e-5,
         haze_scale_height: 1400.0,
         solar_radius_deg: 0.65,
-        solar_glare: 0.08,
-        sky_grade: 0.18,
+        // 0: the sky is the transport result. 0.18 restores the authored grade.
+        sky_grade: 0.0,
         sunset_saturation: 1.0,
-        cloud_contrast: 0.85,
+        // Above 1 the sun outweighs the sky fill, so lit crowns and shaded
+        // bases model the cloud; at 0.85 every cloud read as one flat beige.
+        cloud_contrast: 1.15,
         exposure_ev: 0.15,
         bloom_strength: 0.08,
         fog_seam: 1.0,
+        twilight_adaptation: 0.8,
     };
 
     /// `DEFAULT` with review overrides applied, read once: `VOXEL_FOG_SEAM`,
@@ -115,6 +120,9 @@ impl SkyArt {
             if let Some(v) = read("VOXEL_FOG_SEAM", 0.0, 1.0) {
                 art.fog_seam = v;
             }
+            if let Some(v) = read("VOXEL_TWILIGHT_ADAPT", 0.0, 1.0) {
+                art.twilight_adaptation = v;
+            }
             if let Some(v) = read("VOXEL_SKY_GRADE", 0.0, 1.0) {
                 art.sky_grade = v;
             }
@@ -131,13 +139,13 @@ impl SkyArt {
         })
     }
 
-    /// `Lighting::sky_art` in WGSL: [radius cos, glare, grade, saturation],
+    /// `Lighting::sky_art` in WGSL: [radius cos, unused, grade, saturation],
     /// [cloud contrast, exposure gain, fog seam, reserved].
     pub fn lighting_words(self) -> [[f32; 4]; 2] {
         [
             [
                 self.solar_radius_deg.to_radians().cos(),
-                self.solar_glare,
+                0.0,
                 self.sky_grade,
                 self.sunset_saturation,
             ],
@@ -164,6 +172,8 @@ impl Default for SkyArt {
 #[derive(Clone, Copy, Debug)]
 pub struct AtmosphereParameters {
     pub hell: bool,
+    /// Spherical planet world: transport uses the planet preset on its true radius.
+    pub planet: bool,
     pub sun_dir: Vec3,
     pub moon_dir: Vec3,
     pub sun_color: Vec3,
@@ -182,6 +192,7 @@ impl AtmosphereParameters {
     pub fn from_lighting(lighting: &LightingState, cloud_controls: &CloudControls) -> Self {
         Self {
             hell: lighting.hell,
+            planet: lighting.planet,
             sun_dir: lighting.sun_dir.normalize_or_zero(),
             moon_dir: lighting.moon_dir.normalize_or_zero(),
             sun_color: Vec3::from_array(lighting.sun_color),
@@ -201,7 +212,7 @@ impl AtmosphereParameters {
         const DIR_EPSILON: f32 = 0.0005;
         const SCALAR_EPSILON: f32 = 0.002;
 
-        self.hell == other.hell && vec3_distance(self.sun_dir, other.sun_dir) <= DIR_EPSILON
+        self.hell == other.hell && self.planet == other.planet && vec3_distance(self.sun_dir, other.sun_dir) <= DIR_EPSILON
             && vec3_distance(self.moon_dir, other.moon_dir) <= DIR_EPSILON
             && vec3_distance(self.sun_color, other.sun_color) <= COLOR_EPSILON
             && vec3_distance(self.moon_color, other.moon_color) <= COLOR_EPSILON

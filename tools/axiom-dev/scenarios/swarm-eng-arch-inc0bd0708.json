@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inc0bd0708",
+ "parity": [
+  "ENG-ARCH-INC0BD0708"
+ ],
+ "note": "planet_terrain_probe gains fault_throw_ab (off/on riser_fraction, exposed_bed_variety, digest, delta) via existing fault_throw_ab_probe. Seed-74 A/B NOT measured; owner must run it.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 74,
+   "x": 0,
+   "z": 0,
+   "radius_m": 64,
+   "step_m": 8,
+   "fault_throw_ab": true,
+   "expect": {
+    "fault_throw_ab.applies": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

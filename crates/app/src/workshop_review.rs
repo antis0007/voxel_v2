@@ -40,14 +40,14 @@ impl Review {
             done: false, reloaded: false, completion: Default::default() })
     }
     pub fn take_reloaded(&mut self) -> bool { std::mem::take(&mut self.reloaded) }
-    fn acceptance_path(&self) -> std::path::PathBuf {
-        std::path::PathBuf::from(std::env::var_os("VOXEL_CAPTURE_DIR").expect("review capture root"))
-            .join("stage-22-reloaded-world.png")
+    fn acceptance_path(&self) -> Option<std::path::PathBuf> {
+        std::env::var_os("VOXEL_CAPTURE_DIR")
+            .map(|r| std::path::PathBuf::from(r).join("stage-22-reloaded-world.png"))
     }
     pub fn prepare_playable_capture(&mut self) -> Option<std::path::PathBuf> {
         if self.done && self.checkpoint.reloaded && self.checkpoint.passed
             && self.completion.arm(std::time::Instant::now()) {
-            return Some(self.acceptance_path());
+            return self.acceptance_path();
         }
         None
     }
@@ -57,7 +57,8 @@ impl Review {
             eprintln!("[workshop-loop] FAIL post_reload_playable=false checkpoint_failed=true");
             return true;
         }
-        let saved = crate::render::acceptance_capture_result(&self.acceptance_path());
+        let saved = self.acceptance_path()
+            .and_then(|p| crate::render::acceptance_capture_result(&p));
         match self.completion.observe(std::time::Instant::now(), playable, rendered, saved) {
             completion::Outcome::Pending => false,
             completion::Outcome::Passed => {

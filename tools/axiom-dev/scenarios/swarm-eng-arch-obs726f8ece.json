@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-obs726f8ece",
+ "parity": [
+  "ENG-ARCH-OBS726F8ECE"
+ ],
+ "note": "New op industry_probe {kelvin,seed,draw,deposit}: reads soul stock, storage chemicals, tank gas/threshold, plasma_release_cells, heat_mw. Compiles; not run.",
+ "steps": [
+  {
+   "op": "industry_probe",
+   "kelvin": 2500,
+   "expect": {
+    "plasma_release_cells": 3,
+    "heat_mw": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "industry_probe",
+   "kelvin": 1000,
+   "expect": {
+    "plasma_release_cells": 0
+   }
+  }
+ ]
+}

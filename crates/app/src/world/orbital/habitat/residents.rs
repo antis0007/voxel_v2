@@ -32,6 +32,9 @@ pub(super) fn populate(h: &mut Habitat) {
     let Some(seed) = h.wing else { return };
     if h.populated || !h.ready || h.gas.is_empty() { return; }
     h.populated = true;
+    // Actors stand and path under a straight pull; round a ring deck they
+    // would drop to the low side, so the deck starts unstaffed.
+    if h.deck().is_some() { return; }
     let at = (h.origin + geometry::wing_origin()).as_vec3();
     for (k, m) in station::plan(seed).markers.iter().take(MAX).enumerate() {
         h.residents.push(Resident {

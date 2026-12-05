@@ -13,7 +13,7 @@ pub fn encode(state: &State, out: &mut Vec<u8>) {
 
 pub fn decode(read: &mut impl FnMut() -> Result<u32>) -> Result<State> {
     let len = read()? as usize;
-    ensure!(len <= 16 * 1024 * 1024, "Habitat state oversized");
+    ensure!(len <= 64 * 1024 * 1024, "Habitat state oversized");
     let mut bytes = Vec::with_capacity(len + 3);
     for _ in 0..len.div_ceil(4) { bytes.extend_from_slice(&read()?.to_le_bytes()); }
     bytes.truncate(len);
@@ -25,7 +25,7 @@ pub fn decode(read: &mut impl FnMut() -> Result<u32>) -> Result<State> {
 pub fn validate(state: &State) -> Result<()> {
     super::super::cargo::validate(state)?;
     ensure!(state.habitats.len() <= 16, "Too many habitats");
-    ensure!(ron::to_string(state)?.len() <= 16 * 1024 * 1024, "Habitat snapshot oversized");
+    ensure!(ron::to_string(state)?.len() <= 64 * 1024 * 1024, "Habitat snapshot oversized");
     let mut cells = BTreeSet::new();
     for h in &state.habitats {
         ensure!(cells.insert((h.cell.x, h.cell.y)), "Duplicate habitat");
@@ -36,6 +36,7 @@ pub fn validate(state: &State) -> Result<()> {
         ensure!((-1..=1).contains(&h.cycle), "Invalid airlock cycle");
         // Quarter metre is the largest supported construction cursor domain.
         ensure!(h.grid.valid(), "Invalid habitat grid");
+        ensure!(h.bore.is_none_or(|b| b.valid()), "Invalid habitat bore");
         ensure!(h.residents.len() <= residents::MAX && h.residents.iter().all(|r| r.pos.is_finite()
             && r.pos.abs().max_element() < 900_000.0 && r.health.is_none_or(|v| v.is_finite() && v > 0.0 && v < 1e6)),
             "Invalid habitat residents");

@@ -20,6 +20,7 @@ pub(super) static REVIEW: std::sync::LazyLock<Option<Item>> = std::sync::LazyLoc
         "torch" => Item::Block(BlockId::Torch),
         "food" => Item::Food(crate::world::inventory::FoodKind::RoastedCap),
         "sword" => Item::Weapon(2),
+        "inferno" => Item::Weapon(crate::world::inventory::INFERNO_BLADE),
         "pickaxe" => Item::Tool(8),
         "axe" => Item::Tool(14),
         "shovel" => Item::Tool(17),

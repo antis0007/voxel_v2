@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obsde1a7f54",
+ "parity": [
+  "ENG-ARCH-OBSDE1A7F54"
+ ],
+ "note": "comfort op now also returns camera_motion_scale, fov_effects_scale, flash_scale, success_rgb (palette remap of green). Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "comfort",
+   "expect": {
+    "safe_palette": false,
+    "camera_motion_percent": 100,
+    "success_rgb": {
+     "has": "x"
+    }
+   }
+  }
+ ]
+}

@@ -22,13 +22,15 @@ impl Adventure {
     /// A first visit stores exactly `PHYSICAL`; any defeat, clear, claim or
     /// quest bit makes the record carry player history.
     fn untouched_record(&self, id: IVec3, nearby: &[IVec3]) -> Option<IVec3> {
+        // One pass over enemies instead of one scan per record.
+        let occupied: std::collections::HashSet<IVec3> = self.enemies.iter().map(|e| e.site).collect();
         self.records
             .iter()
             .filter(|&(site, &mask)| {
                 mask == reliquaries::PHYSICAL
                     && *site != id
                     && !nearby.contains(site)
-                    && !self.enemies.iter().any(|e| e.site == *site)
+                    && !occupied.contains(site)
                     && !self.reliquaries.iter().any(|r| r.site == *site)
                     && !self.engines.contains_key(site)
                     && !self.tollkeepers.contains_key(site)

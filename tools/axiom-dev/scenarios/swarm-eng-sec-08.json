@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-sec-08",
+ "parity": [
+  "ENG-SEC-08"
+ ],
+ "note": "server_files op: save writes settings+access atomically; both files present, non-empty, no stray temp files, round trip equal.",
+ "steps": [
+  {
+   "op": "server_files",
+   "max_players": 5,
+   "pvp": false,
+   "expect": {
+    "saved_ok": true,
+    "settings_present": true,
+    "access_present": true,
+    "settings_bytes": {
+     "gt": 0
+    },
+    "access_bytes": {
+     "gt": 0
+    },
+    "stray_files": 0,
+    "round_trip_equal": true,
+    "max_players": 5,
+    "pvp": false,
+    "banned": true,
+    "warnings": 0
+   }
+  }
+ ]
+}

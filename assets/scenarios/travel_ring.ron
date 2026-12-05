@@ -1,0 +1,19 @@
+// Travel streaming measurement: ring-entry meshing per chunk crossing (radius 4, 8 crossings).
+// NOT measured yet: run `--headless=assets/scenarios/travel_ring.ron` and read the stderr [travel] line.
+Scenario(
+    name: "travel_ring",
+    world: Hills,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Teleport(to: (64.0, 48.0, 64.0)),
+        MeasureTravel(direction: (1, 1), crossings: 8, radius: 4, coarse: true, expect_entered: Some(136)),
+        MeasureTravel(direction: (1, 0), crossings: 8, radius: 4, expect_entered: Some(72)),
+        MeasureTravel(direction: (-1, 0), crossings: 8, radius: 4, expect_entered: Some(72)),
+        MeasureTravel(direction: (0, 1), crossings: 8, radius: 4, expect_entered: Some(72)),
+        MeasureTravel(direction: (0, -1), crossings: 8, radius: 4, expect_entered: Some(72)),
+        MeasureTravel(direction: (-1, -1), crossings: 8, radius: 4, expect_entered: Some(136)),
+        Expect(Finite),
+    ],
+)

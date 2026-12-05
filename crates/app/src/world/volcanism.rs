@@ -3,22 +3,35 @@
 //! Stateless: every event is a hash of the world seed, the vent and the game
 //! clock, so a reload or a peer replays the same schedule.
 use crate::world::{BlockId, DayNightCycle, World, WorldType, effects};
-use engine_core::{Budget, cube_sphere::{Projection, atlas}};
+use engine_core::cube_sphere::{Projection, atlas};
 use engine_worldgen::volcano::{self, Kind, Vent};
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Seconds between eruption chances for one vent.
-const ERUPTION_EPOCH_S: f64 = 900.0;
-const ERUPTION_S: f64 = 50.0;
+pub const ERUPTION_EPOCH_S: f64 = 900.0;
+pub const ERUPTION_S: f64 = 50.0;
+/// Erupting vents that spill lava per fixed step.
+pub const MAX_LAVA_VENTS: u32 = 4;
 /// Seconds between quake chances in one tectonic cell.
 const QUAKE_EPOCH_S: f64 = 140.0;
 const QUAKE_S: f64 = 5.0;
 /// Vents further than this neither erupt nor shake the camera.
-const REACH_M: f64 = 2_500.0;
+pub const REACH_M: f64 = 2_500.0;
 /// Lava cells a peak eruption adds per fixed step; ash cells every few steps.
-const LAVA_PER_STEP: u32 = 1;
+pub const LAVA_PER_STEP: u32 = 1;
+
+/// Read-only: (is_planet, vents in reach, active vents, erupting vents) at `eye_m` and game time `t`.
+pub fn probe(world: &World, eye_m: Vec3, t: f64) -> (bool, u32, u32, u32) {
+    if world.world_type != WorldType::Planet || world.generator_version < volcano::VERSION {
+        return (false, 0, 0, 0);
+    }
+    let vents = volcano::vents_near_for(&world.sample_config(), direction(eye_m), REACH_M);
+    let active = vents.iter().filter(|v| v.active).count() as u32;
+    let erupting = vents.iter().filter(|v| eruption(world.seed, v, t) > 0.0).count() as u32;
+    (true, vents.len() as u32, active, erupting)
+}
 
 /// Camera tremor in metres, published for the frame thread.
 static TREMOR_M: AtomicU32 = AtomicU32::new(0);
@@ -91,7 +104,7 @@ fn game_seconds(day: &DayNightCycle) -> f64 {
 
 /// One fixed step: erupting vents spill lava and ash, quakes set the camera tremor.
 pub fn tick(world: &mut World, eye_m: Vec3, day: &DayNightCycle,
-    blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>, budget: Budget) {
+    blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) {
     if world.world_type != WorldType::Planet || world.generator_version < volcano::VERSION || world.ca_view.is_some() {
         TREMOR_M.store(0, Ordering::Relaxed);
         return;
@@ -103,6 +116,10 @@ pub fn tick(world: &mut World, eye_m: Vec3, day: &DayNightCycle,
     let mut tremor = quake_with(seed, here, t, volcano::tectonics_for(&cfg, here)) * 0.12;
     // The vent lattice is coarse; a recheck every half second is plenty.
     let vents = if step.is_multiple_of(60) || tremor > 0.0 { volcano::vents_near_for(&cfg, here, REACH_M) } else { Vec::new() };
+    // Lava is bounded by counts (`MAX_LAVA_VENTS` per step, in vent_key order), never by wall time.
+    let mut vents = vents;
+    vents.sort_by_key(vent_key);
+    let mut erupting = 0u32;
     for v in &vents {
         let strength = eruption(seed, v, t);
         if strength <= 0.0 {
@@ -110,7 +127,8 @@ pub fn tick(world: &mut World, eye_m: Vec3, day: &DayNightCycle,
         }
         let distance = (v.dir - here).length() * atlas::RADIUS_M;
         tremor = tremor.max(strength * 0.08 * (-(distance / 900.0)).exp());
-        if !budget.has_time() {
+        erupting += 1;
+        if erupting > MAX_LAVA_VENTS {
             continue;
         }
         let body = atlas::from_body(v.dir * atlas::RADIUS_M);

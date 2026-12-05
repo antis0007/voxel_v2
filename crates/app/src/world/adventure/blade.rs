@@ -20,6 +20,10 @@ pub struct Blade {
     pub finisher_stagger: f32,
     /// An assembled tool in hand earns the armed reach bonus like a legacy blade.
     pub armed: bool,
+    /// A hammer head: the basic swing plays the slow heavy strokes instead of the sword combo.
+    pub heavy: bool,
+    /// The held assembly carries the Conductive trait: thunderstorms strike its holder in the open.
+    pub conductive: bool,
 }
 
 impl Default for Blade {
@@ -40,6 +44,8 @@ impl Blade {
             hit_heal: if mods & LEGACY_MOSS != 0 { 2.0 } else { 0.0 },
             finisher_stagger: if mods & 4 != 0 { 0.25 } else { 0.0 },
             armed: false,
+            heavy: false,
+            conductive: false,
         }
     }
 
@@ -49,23 +55,27 @@ impl Blade {
         let has = |effect| traits.iter().any(|t| t.effect == effect);
         let edge = if has(TraitEffect::Conductive) { Some(Element::Shock) } else if has(TraitEffect::LavaProof) { Some(Element::Fire) } else { None };
         Self {
-            damage: 1.0,
+            // Resonant: every part magnetic, a synergy trait worth a quarter more per hit.
+            damage: if has(TraitEffect::Resonant) { 1.25 } else { 1.0 },
             sweep: sweep(tool),
             speed: speed(tool),
             edge,
             color: None,
-            hit_damage: stat(tool, "hit_damage", 0.0) + jagged(tool, &traits),
+            hit_damage: stat(tool, "hit_damage", 0.0),
             hit_mana: stat(tool, "hit_mana", 0.0),
             hit_heal: stat(tool, "hit_heal", 0.0) + if mods & LEGACY_MOSS != 0 { 2.0 } else { 0.0 },
             finisher_stagger: stat(tool, "finisher_stagger", 0.0),
             armed: true,
+            heavy: tool.schema == "hammer",
+            conductive: has(TraitEffect::Conductive) && !has(TraitEffect::InsulatedGrip) && !tool.is_broken(),
         }
     }
 }
 
 /// Jagged (crystalline) heads cut deeper as they chip: up to 2 extra damage
 /// per stack when the tool is nearly broken, none when it is whole.
-fn jagged(tool: &ToolAssembly, traits: &[engine_tools::AppliedTrait]) -> f32 {
+pub(super) fn jagged(tool: &ToolAssembly) -> f32 {
+    let traits = tool.traits().unwrap_or_default();
     let stacks: f32 = traits.iter().filter(|t| t.effect == TraitEffect::Jagged).map(|t| f32::from(t.stacks)).sum();
     let full = tool.stats().map_or(0, |s| s.durability);
     if stacks == 0.0 || full == 0 {

@@ -48,6 +48,10 @@
             max: 250,
         ),
         (
+            item: Tool(21),
+            max: 250,
+        ),
+        (
             item: Weapon(1),
             max: 200,
         ),
@@ -108,4 +112,10 @@
             xp: 3,
         ),
     ],
+    // GAME_DESIGN §6.3: furthest capability band a single-discipline world reaches today.
+    // One of Survival, Workshop, Mechanized, Industrial, Combined, Planetary.
+    discipline_reach: (
+        science_only: "Industrial",
+        magic_only: "Workshop",
+    ),
 )

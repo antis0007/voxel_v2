@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in8f0596bd",
+ "parity": [
+  "ENG-ARCH-IN8F0596BD"
+ ],
+ "note": "Wand sim on an all-empty deck reports summary.sustainable true (mana_sustain returns None, so no Empties line).",
+ "steps": [
+  {
+   "op": "wand",
+   "build": {
+    "tier": 1,
+    "slots": [
+     8,
+     8,
+     8,
+     8
+    ]
+   },
+   "expect": {
+    "summary.sustainable": true,
+    "summary.mana_per_cycle": 0
+   }
+  }
+ ]
+}

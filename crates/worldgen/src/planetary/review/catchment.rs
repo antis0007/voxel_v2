@@ -271,7 +271,6 @@ pub fn playable_trails(cfg: &WorldSampleConfig) -> Option<[Vec<DVec2>; 2]> {
 
 impl PlayableRegion {
     pub(in crate::planetary) fn bake(cfg: &WorldSampleConfig, world: &World) -> Option<Self> {
-        let started = std::time::Instant::now();
         let mut candidates = candidate_sites(cfg, world);
         let site = choose_site(cfg, world, &mut candidates, LAYERED, 320.0, 1.0, 3.2)?;
         let material = if super::super::uses_mapped_canyon(cfg.generator_version) {
@@ -336,8 +335,8 @@ impl PlayableRegion {
             region.entry = region.trails.as_ref().and_then(|trails| trails.paths[0].first())
                 .map(|p| region.frame.chart(p.x, p.y)).or_else(|| region.find_entry());
         }
-        eprintln!("[worldgen] regional_erosion seed={} centre_x={:.2} centre_z={:.2} cell_m={} bake_ms={:.0}",
-            cfg.seed, centre.x, centre.y, grid.cell_m, started.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("[worldgen] regional_erosion seed={} centre_x={:.2} centre_z={:.2} cell_m={}",
+            cfg.seed, centre.x, centre.y, grid.cell_m);
         region.log_review_cameras();
         if material.upland_runoff {
             eprintln!("[worldgen] regional_frame origin={:?} across={:?} downstream={:?} upland_rock_m3={:.1} datum_shift_m={elevation_offset:.1}",
@@ -437,19 +436,19 @@ impl PlayableRegion {
         (margin > 0.0).then_some((p, margin))
     }
 
-    pub(in crate::planetary) fn rock_at(&self, dir: DVec3, elevation: f64) -> Option<BlockId> {
+    pub(in crate::planetary) fn rock_at(&self, seed: u32, generator: u32, dir: DVec3, elevation: f64) -> Option<BlockId> {
         let package = self.rock_package?;
         let (p, margin) = self.local(dir)?;
         // The bedrock contacts are mapped in the core, where the solved
         // surface has taken over completely from the parent planet.
-        (margin >= 420.0).then(|| package.block(p.x, elevation + self.elevation_offset, p.y))
+        (margin >= 420.0).then(|| package.block_for(seed, generator, p.x, elevation + self.elevation_offset, p.y))
     }
 
-    pub(in crate::planetary) fn outcrop(&self, dir: DVec3, elevation: f64) -> Option<BlockId> {
+    pub(in crate::planetary) fn outcrop(&self, seed: u32, generator: u32, dir: DVec3, elevation: f64) -> Option<BlockId> {
         let package = self.rock_package?;
         let (p, margin) = self.local(dir)?;
         (margin >= 420.0 && self.grid.bilinear(&self.soil, p.x, p.y) < 0.22)
-            .then(|| package.block(p.x, elevation + self.elevation_offset, p.y))
+            .then(|| package.block_for(seed, generator, p.x, elevation + self.elevation_offset, p.y))
     }
 
     pub(in crate::planetary) fn sample(&self, dir: DVec3) -> Option<RegionSurface> {
@@ -1524,7 +1523,12 @@ fn solve(
         }
         previous = Some(stage);
     }
-    let mut stage = previous.unwrap();
+    let mut stage = match previous {
+        Some(stage) => stage,
+        // Unreachable: the schedule is a non-empty constant. Build the
+        // coarsest stage rather than panic.
+        None => Stage::new(cfg, world, site, material, &landforms, 32.0, None, &mut budget),
+    };
     if finer {
         stage = Stage::new(
             cfg,
@@ -1544,7 +1548,6 @@ fn solve(
     let mut flow = stage.route();
     let mut valley_deposits = None;
     let trails = if material.exploration {
-        let started = std::time::Instant::now();
         explore::dissect(&mut stage, &flow, &mut budget);
         flow = stage.route();
         if material.valley_form {
@@ -1561,7 +1564,7 @@ fn solve(
             [DVec2::ZERO, DVec2::new(0.0, -192.0), DVec2::new(-160.0, -128.0), DVec2::new(160.0, -128.0)]
                 .into_iter().find_map(|offset| explore::Trails::survey(stage.grid, &terrain, centre + offset, &keepouts))
         });
-        eprintln!("[worldgen] connected_headwaters solve_ms={:.1} trails={}", started.elapsed().as_secs_f64() * 1000.0, trails.is_some());
+        eprintln!("[worldgen] connected_headwaters trails={}", trails.is_some());
         trails
     } else { None };
     let selected = outlet_mask(stage.grid, &flow);

@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-ind36fb91f",
+ "parity": [
+  "ENG-ARCH-IND36FB91F"
+ ],
+ "note": "inspect now accepts 'streaming' (allow-list + describe engine sections); its existing arm returns near_ms/near_frames/first_upload_ms. Compiles; NOT measured: near fill ms on hills seed 74.",
+ "steps": [
+  {
+   "op": "describe",
+   "system": "engine",
+   "expect": {
+    "sections": {
+     "has": "streaming"
+    }
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "streaming"
+   ],
+   "expect": {
+    "streaming.fill.near_frames": {
+     "ge": 0
+    },
+    "streaming.budget_mib": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

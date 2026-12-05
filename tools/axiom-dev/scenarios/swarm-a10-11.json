@@ -1,0 +1,54 @@
+{
+ "id": "swarm-a10-11",
+ "parity": [
+  "A10-11"
+ ],
+ "note": "Coke oven mode 2 distils 8 crude oil into heavy oil and sulfur; mode 3 cracks heavy oil with hydrogen into light oil.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "CokeOven",
+   "set": {
+    "mode": 2,
+    "energy": 5000,
+    "input": {
+     "Crude oil": 8
+    }
+   },
+   "ticks": 3000,
+   "expect": {
+    "end.out.Sulfur": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    4,
+    40,
+    0
+   ],
+   "kind": "CokeOven",
+   "set": {
+    "mode": 3,
+    "energy": 5000,
+    "input": {
+     "Heavy oil": 4,
+     "Hydrogen": 2
+    }
+   },
+   "ticks": 3000,
+   "expect": {
+    "end.out.Light oil": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

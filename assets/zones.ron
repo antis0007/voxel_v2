@@ -1,0 +1,1 @@
+(enabled: false, cell: 512, cols: 2, rows: 1, owners: [1, 2], parent: None, ticket_ttl_steps: 1200, zones: [(id: 1, addr: "127.0.0.1:7001"), (id: 2, addr: "127.0.0.1:7002")])

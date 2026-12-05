@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obscfe06a59",
+ "parity": [
+  "ENG-ARCH-OBSCFE06A59"
+ ],
+ "note": "Added read-only op golden_probe {} -> {generator,current_default,pin_rows,pinned_versions}; reads golden_digests.ron pins. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "golden_probe",
+   "expect": {
+    "pin_rows": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

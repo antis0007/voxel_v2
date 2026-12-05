@@ -32,11 +32,12 @@ pub(super) fn evolve(
     let mut previous: Option<Stage> = None;
     let margin = 512.0;
     let extent = span + 2.0 * margin;
-    for (spacing, years, passes, history_years) in [
+    const STAGES: [(f64, f64, u32, f64); 3] = [
         (32.0, 180.0, 36, 486_000.0),
         (16.0, 73.5, 48, 324_000.0),
         (8.0, 32.0, 48, 270_000.0),
-    ] {
+    ];
+    for (index, (spacing, years, passes, history_years)) in STAGES.into_iter().enumerate() {
         let grid = Grid {
             n: (extent / spacing) as usize,
             cell_m: spacing,
@@ -58,9 +59,22 @@ pub(super) fn evolve(
             stage.advance(package, years, history_years / f64::from(passes), fraction, pass as usize, upland_runoff);
         }
         stage.sediment[4] = stage.soil_volume();
+        if index + 1 == STAGES.len() {
+            return stage.finish();
+        }
         previous = Some(stage);
     }
-    previous.unwrap().finish()
+    // Unreachable in practice (STAGES is non-empty); empty landscape instead of a panic.
+    Landscape {
+        grid: Grid { n: 0, cell_m: 1.0, min_m: [-margin; 2] },
+        surface: Vec::new(),
+        cover: Vec::new(),
+        water: [0.0; 3],
+        sediment: [0.0; 5],
+        wind: [0.0; 3],
+        upland_rock_m3: 0.0,
+        process_m3: [0.0; 3],
+    }
 }
 
 struct Stage {

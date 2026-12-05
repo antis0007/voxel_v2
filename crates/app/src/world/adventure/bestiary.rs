@@ -39,6 +39,9 @@ pub struct Species {
     /// Calm until hurt; never selected for hostile night spawns.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub neutral: bool,
+    /// Optional marine behaviour family (rule `marine_families`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<super::claw_family::Family>,
     pub health: f32,
     /// Physical body height in metres; `free()` reserves this volume.
     pub body_height: f32,
@@ -63,6 +66,9 @@ pub struct Species {
     /// Food that readies a grazer to breed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub food: Option<Item>,
+    /// Replaces raw meat drops when killed while burning (rule `kill_method_yields`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooked: Option<Item>,
     /// Stacks left on death; counts roll per identity between `min` and `max`.
     #[serde(default, skip_serializing_if = "no_drops", deserialize_with = "leak_drops")]
     pub drops: &'static [Drop],
@@ -75,6 +81,92 @@ pub struct Species {
     /// Damage of one generic melee hit; kinds without it keep their coded value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub melee: Option<f32>,
+    /// Multiplier on every hit taken (below 1 resists); absent is neutral.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resist: Option<f32>,
+    /// Extra multipliers per damage kind [fire, frost, shock, toxic]; absent is neutral.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_resist: Option<[f32; 4]>,
+    /// Left only when a dagger lands the killing blow; crafts this mob's seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk: Option<Drop>,
+    /// Counts as a boss: boss bar and phase music follow its health fraction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub boss: bool,
+    /// Optional weighted pool rolled once per death in addition to `drops`.
+    #[serde(default, skip_serializing_if = "no_pool", deserialize_with = "leak_pool")]
+    pub pool: &'static [DropTable],
+}
+
+/// One weighted pool entry: a flat drop, or a nested pool rolled by weight.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum DropTable {
+    Flat { weight: u32, drop: Drop },
+    Pool { weight: u32, entries: Vec<DropTable> },
+    /// A shared pool from `assets/loot_pools.ron`, looked up by name.
+    Named { weight: u32, name: String },
+}
+
+impl DropTable {
+    fn weight(&self) -> u32 {
+        match self {
+            DropTable::Flat { weight, .. } | DropTable::Pool { weight, .. } | DropTable::Named { weight, .. } => *weight,
+        }
+    }
+}
+
+/// `(name, entries)` shared pools from `assets/loot_pools.ron`; empty by default.
+static NAMED_POOLS: std::sync::LazyLock<Vec<(String, Vec<DropTable>)>> = std::sync::LazyLock::new(|| {
+    ron::from_str(include_str!("../../../../../assets/loot_pools.ron")).unwrap_or_else(|error| {
+        eprintln!("assets/loot_pools.ron: {error}");
+        Vec::new()
+    })
+});
+
+fn no_pool(d: &&'static [DropTable]) -> bool {
+    d.is_empty()
+}
+
+fn leak_pool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static [DropTable], D::Error> {
+    <Vec<DropTable> as serde::Deserialize>::deserialize(d).map(|v| &*Box::leak(v.into_boxed_slice()))
+}
+
+/// Walks `entries` by weight with a positional hash; depth is bounded.
+pub fn roll_table(entries: &[DropTable], seed: u32, salt: u32) -> Option<(Item, u32)> {
+    let mut entries = entries;
+    let mut h = engine_core::hash::hash_u32(seed ^ salt.wrapping_mul(0x9e37_79b9) ^ 0x1656_67b1);
+    for _ in 0..8 {
+        let total: u32 = entries.iter().map(|e| e.weight()).fold(0, u32::saturating_add);
+        if total == 0 { return None; }
+        let mut pick = h % total;
+        h = engine_core::hash::hash_u32(h ^ 0x27d4_eb2f);
+        let chosen = entries.iter().find(|e| {
+            let w = e.weight();
+            if pick < w { true } else { pick -= w; false }
+        })?;
+        match chosen {
+            DropTable::Flat { drop, .. } => {
+                let count = drop.min + h % (drop.max.saturating_sub(drop.min) + 1);
+                return (count > 0).then_some((drop.item, count));
+            }
+            DropTable::Pool { entries: inner, .. } => entries = inner,
+            DropTable::Named { name, .. } => {
+                match NAMED_POOLS.iter().find(|(n, _)| n == name) {
+                    Some((_, inner)) => entries = inner,
+                    None => return None,
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Rolls the dagger-only chunk of a killed `kind`; `None` without a row or on a zero roll.
+pub fn dagger_chunk(kind: u32, seed: u32, slot: u32) -> Option<(Item, u32)> {
+    let chunk = species(kind)?.chunk?;
+    let h = engine_core::hash::hash_u32(seed ^ slot.wrapping_mul(0x85eb_ca6b) ^ 0xc2b2_ae35);
+    let count = chunk.min + h % (chunk.max.saturating_sub(chunk.min) + 1);
+    (count > 0).then_some((chunk.item, count))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -118,7 +210,7 @@ pub fn row_problems(kind: u32, s: &Species) -> Vec<String> {
     if !(0.0..=s.body_height).contains(&s.center_height) { bad("center height outside the body"); }
     let timing = [s.speed, s.attack_range, s.windup, s.cooldown];
     if timing.iter().any(|v| !(v.is_finite() && *v >= 0.0)) { bad("speed, range and timing must be 0 or more"); }
-    for d in s.drops.iter().chain(s.shear.iter()).chain(s.lays.iter()) {
+    for d in s.drops.iter().chain(s.shear.iter()).chain(s.lays.iter()).chain(s.chunk.iter()) {
         if d.min > d.max || d.max > 64 { bad("a yield needs min <= max <= 64"); }
     }
     match s.melee {
@@ -151,6 +243,43 @@ const SPECIES_RON: &str = include_str!("../../../../../assets/bestiary.ron");
 pub static SPECIES: std::sync::LazyLock<Vec<(u32, Species)>> = std::sync::LazyLock::new(|| {
     ron::from_str(SPECIES_RON).unwrap_or_else(|error| panic!("assets/bestiary.ron: {error}"))
 });
+
+/// Stats for kinds that predate `bestiary.ron`, from `assets/legacy_kinds.ron`.
+#[derive(serde::Deserialize)]
+pub struct LegacyKind {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub health: Option<f32>,
+    pub tall: bool,
+    pub flying: bool,
+    pub brawler: bool,
+    pub body_height: f32,
+    pub body_half_width: f32,
+}
+static LEGACY: std::sync::LazyLock<Vec<(u32, LegacyKind)>> = std::sync::LazyLock::new(|| {
+    ron::from_str(include_str!("../../../../../assets/legacy_kinds.ron")).unwrap_or_else(|error| {
+        eprintln!("assets/legacy_kinds.ron: {error}");
+        Vec::new()
+    })
+});
+pub fn legacy(kind: u32) -> Option<&'static LegacyKind> {
+    LEGACY.iter().find(|(k, _)| *k == kind).map(|(_, s)| s)
+}
+
+const CHEST_RON: &str = include_str!("../../../../../assets/chest_loot.ron");
+/// `(city cache index, pool)` rows from `assets/chest_loot.ron`; empty by default.
+static CHEST_POOLS: std::sync::LazyLock<Vec<(u32, Vec<DropTable>)>> = std::sync::LazyLock::new(|| {
+    ron::from_str(CHEST_RON).unwrap_or_else(|error| {
+        eprintln!("assets/chest_loot.ron: {error}");
+        Vec::new()
+    })
+});
+
+/// Extra weighted stack for a city cache of `index`, rolled by positional hash.
+pub fn chest_roll(index: u32, seed: u32, salt: u32) -> Option<(Item, u32)> {
+    let (_, pool) = CHEST_POOLS.iter().find(|(k, _)| *k == index)?;
+    roll_table(pool, seed, salt)
+}
 
 fn leak<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
     <String as serde::Deserialize>::deserialize(d).map(|s| &*Box::leak(s.into_boxed_str()))
@@ -210,7 +339,7 @@ fn security_robot(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
 }
 
 fn matron(e: &Enemy, m: &mut Model, wind: f32, hit: [f32;3]) {
-    let sway = (e.phase * 2.0).sin() * 0.04 * e.gait;
+    let sway = (super::enemy_presentation::gait_phase(e) * 2.0).sin() * 0.04 * e.gait;
     m.material_box(local(e,0.0,0.8,0.0), Vec3::new(1.5,1.4,1.3), Quat::from_rotation_z(sway), [0.3,0.4,0.2], 70.0, 0.0);
     m.material_box(local(e,0.0,1.65-wind*0.2,0.0), Vec3::new(1.1,0.7,0.9), Quat::IDENTITY, hit, 70.0, 0.0);
     for side in [-1.0,1.0] {
@@ -237,7 +366,7 @@ fn limb(m: &mut Model, hip: Vec3, knee: Vec3, foot: Vec3, thickness: f32, color:
 }
 
 fn skitterer(e: &Enemy, m: &mut Model, time: f32, wind: f32, hit: [f32; 3]) {
-    let bob = (e.phase * 7.0).sin().abs() * 0.035 * e.gait;
+    let bob = (super::enemy_presentation::gait_phase(e) * 7.0).sin().abs() * 0.035 * e.gait;
     let crouch = wind * 0.10;
     let shell = [0.30, 0.34, 0.22];
     let belly = [0.15, 0.19, 0.13];
@@ -376,7 +505,8 @@ fn moth(e: &Enemy, m: &mut Model, time: f32, wind: f32, hit: [f32; 3]) {
         );
     }
     // Four wings. The tell folds them back before the dive; otherwise they beat.
-    let beat = (time * 13.0 + e.phase * 2.0).sin();
+    // Blended travel phase keeps the beat on the drawn body's timeline.
+    let beat = (time * 13.0 + super::enemy_presentation::gait_phase(e) * 2.0).sin();
     for side in [-1.0_f32, 1.0] {
         for layer in 0..2 {
             let fold = 1.0 - wind * 0.85;
@@ -461,10 +591,12 @@ fn lamprey(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
     let body = [0.20, 0.32, 0.34];
     let dark = [0.10, 0.17, 0.20];
     let coil = wind * 0.22;
+    // Travel wave follows the blended drawn phase so it stays fixed in the world between steps.
+    let phase = super::enemy_presentation::gait_phase(e);
     for i in 0..7 {
         let t = i as f32 / 6.0;
         let z = -0.24 + t * 1.05;
-        let wave = (time * 3.1 + e.phase * 5.0 - t * 2.6).sin() * (0.06 + t * 0.16);
+        let wave = (time * 3.1 + phase * 5.0 - t * 2.6).sin() * (0.06 + t * 0.16);
         let y = 0.25 + (1.0 - t) * 0.08 + (time * 1.8 + t * 2.2).cos() * 0.035;
         m.material_box(local(e, wave, y + coil * t * 0.25, z), Vec3::new(0.15 - t * 0.07, 0.15 - t * 0.06, 0.18), Quat::from_rotation_y(wave * 1.4), if i % 2 == 0 { body } else { dark }, 70.0, 0.0);
         for side in [-1.0_f32, 1.0] {
@@ -481,7 +613,7 @@ fn lamprey(e: &Enemy, m: &mut Model, time: f32, wind: f32) {
             );
         }
     }
-    let head_wave = (time * 3.1 + e.phase * 5.0).sin() * 0.07;
+    let head_wave = (time * 3.1 + phase * 5.0).sin() * 0.07;
     m.material_box(local(e, head_wave, 0.30, -0.36), Vec3::new(0.22, 0.20, 0.22), Quat::IDENTITY, body, 70.0, 0.0);
     m.orb(
         local(e, head_wave, 0.31, -0.48),
@@ -634,25 +766,21 @@ mod tests {
 mod species_table {
     use super::*;
 
-    /// Serialising the loaded table reproduces the file (minus its comment
-    /// header), so the file is the single source of truth.
-    fn assert_round_trip<T: serde::Serialize>(rows: &T, file: &str) {
-        let text = ron::ser::to_string_pretty(rows, ron::ser::PrettyConfig::new()).unwrap().replace('\r', "");
-        let file = file.replace('\r', "");
-        let body = match file.find("\n[\n") {
-            Some(i) => &file[i + 1..],
-            None => file.as_str(),
-        };
-        let (a, b) = (text.trim_end(), body.trim_end());
-        if a != b {
-            let i = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-            let lo = i.saturating_sub(60);
-            panic!(
-                "table file differs from the loaded rows at byte {i}; rerun the ignored dump test to rewrite it.\n table: {:?}\n  file: {:?}",
-                &a[lo..(i + 60).min(a.len())],
-                &b[lo..(i + 60).min(b.len())]
-            );
-        }
+    /// Comments and equivalent RON spelling do not alter ordered authored rows.
+    fn assert_round_trip(rows: &[(u32, Species)], file: &'static str) {
+        let authored: Vec<(u32, Species)> = ron::from_str(file).expect("authored species parse");
+        let problems: Vec<_> = authored.iter().flat_map(|(kind, row)| row_problems(*kind, row)).collect();
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert_eq!(rows, authored.as_slice(), "loaded rows preserve every authored field and ID");
+        // Species borrows static authored strings. Retain one serialized fixture
+        // for this test process, even if the helper is called again.
+        static SERIALIZED: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        let text = *SERIALIZED.get_or_init(|| {
+            Box::leak(ron::ser::to_string_pretty(rows, ron::ser::PrettyConfig::new())
+                .unwrap().into_boxed_str())
+        });
+        let decoded: Vec<(u32, Species)> = ron::from_str(text).expect("serialized species parse");
+        assert_eq!(decoded, authored, "roundtrip preserves row order, identity and all fields");
     }
 
     #[test]

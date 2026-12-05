@@ -50,6 +50,8 @@ fn refresh_dependencies(deps: &mut Vec<Dependency>, s: &WorldSnapshot, q: IVec3)
         }
     }
 }
+/// Exact-source observations kept before invalidation fails closed.
+const OBSERVATION_LIMIT: usize = 4096;
 #[derive(Default)]
 pub(super) struct Observations {
     cfg: Option<WorldSampleConfig>,
@@ -59,7 +61,7 @@ pub(super) struct Observations {
     tracked: HashSet<IVec3>,
     changed_water: HashSet<IVec3>,
     water: Option<Arc<crate::world::WaterSnapshot>>,
-    chunks: Option<Weak<crate::fast_hash::FastMap<IVec3, Arc<ChunkData>>>>,
+    chunks: Option<Weak<crate::world::ShardList>>,
     records: Option<crate::world::regions::RegionStorageIdentity>,
     allocations: Option<Arc<VoxelAllocations>>,
     charged: usize,
@@ -90,18 +92,49 @@ impl Observations {
         let chunks_changed = self
             .chunks
             .as_ref()
-            .is_none_or(|old| old.as_ptr() != Arc::as_ptr(&s.chunks));
+            .is_none_or(|old| old.as_ptr() != Arc::as_ptr(s.chunks.identity()));
         let records_changed = self
             .records
             .as_ref()
             .is_none_or(|old| !s.regions.records.matches_storage_identity(old));
         if chunks_changed {
-            self.chunks = Some(Arc::downgrade(&s.chunks));
+            self.chunks = Some(Arc::downgrade(s.chunks.identity()));
         }
         if records_changed {
             self.records = Some(s.regions.records.storage_identity());
         }
         self.changed_water.clear();
+        // Streaming asks three times a frame (policy, enqueue, upload) with one
+        // snapshot. Nothing observed can differ on the repeats, so only a
+        // coordinate that gained interest since the last ask needs a first capture.
+        // Walking every observation again cost a pass over the tracked set each time.
+        if !root_changed && !cfg_changed && !chunks_changed && !records_changed && !self.blocked
+            && self.root.is_some() && self.cfg.is_some()
+            && self.water.as_ref().is_some_and(|old| Arc::ptr_eq(old, &s.water_levels))
+        {
+            self.sources.retain(|q, _| cache.source_interested(q));
+            let mut fresh = HashSet::new();
+            for q in &cache.edit_proxies.coords {
+                for y in -1..=1 {
+                    for z in -1..=1 {
+                        for x in -1..=1 {
+                            let target = *q + IVec3::new(x, y, z);
+                            if !self.sources.contains_key(&target) && cache.source_interested(&target) {
+                                fresh.insert(target);
+                            }
+                        }
+                    }
+                }
+            }
+            let total = self.sources.len() + fresh.len();
+            // The general path below owns the limit and the first allocation charge.
+            if total <= OBSERVATION_LIMIT && (self.allocations.is_some() || total == 0) {
+                for &q in &fresh {
+                    refresh_dependencies(self.sources.entry(q).or_default(), s, q);
+                }
+                return fresh;
+            }
+        }
         if let Some(old) = self
             .water
             .as_ref()
@@ -139,10 +172,15 @@ impl Observations {
         // Conservative fixed reservation includes HashMap slack, weak record
         // stamps, vectors and bounded temporary sets. It is charged to the same
         // source allocation ledger as worker-held voxels, not invisible memory.
-        const LIMIT: usize = 4096;
+        const LIMIT: usize = OBSERVATION_LIMIT;
         const RESERVATION: usize = 16 * 1024 * 1024;
         let was_blocked = self.blocked;
         self.blocked = self.tracked.len() > LIMIT;
+        if self.blocked != was_blocked {
+            // Blocked returns every tracked source as changed each frame: say so once.
+            crate::perf::session_log::event("stream-observations",
+                &format!("blocked={} tracked={} limit={LIMIT}", self.blocked, self.tracked.len()));
+        }
         if self.allocations.is_none() && !self.tracked.is_empty() && !self.blocked {
             if cache.cpu_bytes().saturating_add(RESERVATION) > residency::limits().0 {
                 self.blocked = true;
@@ -271,7 +309,7 @@ mod writeback_tests {
         assert!(!dependency.matches(&edited, true, false));
         assert!(!dependency.matches(&edited, true, true));
         let mut evicted = snapshot.clone();
-        Arc::make_mut(&mut evicted.chunks).remove(&IVec3::ZERO);
+        evicted.chunks.remove(&IVec3::ZERO);
         assert!(!dependency.matches(&evicted, true, true));
     }
 

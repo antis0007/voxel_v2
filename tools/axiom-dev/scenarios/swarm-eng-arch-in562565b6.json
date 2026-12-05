@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in562565b6",
+ "parity": [
+  "ENG-ARCH-IN562565B6"
+ ],
+ "note": "--cellular-outer-quota: outer deferrals no longer use the scheduler's per-step cell allowance, so far backlog can't starve <=64m water; granular_quota outer_budget_refunds. 4-core cost NOT measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "cellular_outer_quota": true,
+   "expect": {
+    "cellular_outer_quota.outer_budget_refunds": {
+     "ge": 0
+    },
+    "cellular_outer_quota.check.outer_peak_tick": {
+     "le": 256
+    }
+   }
+  },
+  {
+   "op": "granular_quota",
+   "cellular_outer_quota": false
+  }
+ ]
+}

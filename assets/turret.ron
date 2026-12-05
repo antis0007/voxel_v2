@@ -1,0 +1,5 @@
+(
+    range: 16,
+    ammo_per_shot: 1,
+    cooldown_ticks: 20,
+)

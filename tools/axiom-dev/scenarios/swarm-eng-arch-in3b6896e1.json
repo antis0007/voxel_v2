@@ -1,0 +1,50 @@
+{
+ "id": "swarm-eng-arch-in3b6896e1",
+ "parity": [
+  "ENG-ARCH-IN3B6896E1"
+ ],
+ "note": "Restored VOXEL_THERMAL_IDLE_STAGGER env switch, added below_phase_change guard in thermal::step, and wired probe_thermal_stagger/reset on water_probe. MeasureStep p50_ms/cells_per_ms NOT measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "reset_counters": true,
+   "probe_thermal_stagger": true,
+   "expect": {
+    "thermal_idle_stagger": false,
+    "thermal_idle_stagger_skips": 0,
+    "thermal_idle_stagger_pref_roundtrip": true,
+    "thermal_stagger.thermal_idle_stagger": false,
+    "thermal_stagger.ticks": 4,
+    "thermal_stagger.settled_skips": 0,
+    "thermal_stagger.hot_skips": 0,
+    "thermal_stagger.fire_skips": 0,
+    "thermal_stagger.phase_skips": 0
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_idle_stagger": true,
+   "reset_counters": true,
+   "probe_thermal_stagger": true,
+   "expect": {
+    "thermal_idle_stagger": true,
+    "thermal_idle_stagger_skips": 3,
+    "thermal_stagger.thermal_idle_stagger": true,
+    "thermal_stagger.ticks": 4,
+    "thermal_stagger.settled_skips": 3,
+    "thermal_stagger.hot_skips": 0,
+    "thermal_stagger.fire_skips": 0,
+    "thermal_stagger.phase_skips": 0
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_idle_stagger": false,
+   "reset_counters": true,
+   "expect": {
+    "thermal_idle_stagger": false,
+    "thermal_idle_stagger_skips": 0
+   }
+  }
+ ]
+}

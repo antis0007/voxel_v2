@@ -1,6 +1,21 @@
 use super::{TreeForm, TreeProfile, WorldSampleConfig, landscape::Biome};
 use crate::{BlockId, hash2, smoothstep, value_noise2};
 
+#[derive(Clone, Copy)]
+pub(super) enum PalmHabit {
+    Royal,
+    Feather,
+    Fan,
+}
+
+pub(super) fn palm_habit(cfg: &WorldSampleConfig, tree: &TreeProfile) -> PalmHabit {
+    match hash2(tree.cell_x, tree.cell_z, cfg.seed.wrapping_add(330_017)) {
+        roll if roll < 0.32 => PalmHabit::Royal,
+        roll if roll < 0.71 => PalmHabit::Feather,
+        _ => PalmHabit::Fan,
+    }
+}
+
 pub(crate) fn active(cfg: &WorldSampleConfig) -> bool {
     cfg.generator_version >= engine_voxel::RAINFOREST_GENERATOR
 }
@@ -76,6 +91,10 @@ pub(crate) fn opening(cfg: &WorldSampleConfig, x: f32, z: f32) -> f32 {
     smoothstep(0.54, 0.76, value_noise2(x / 47.0, z / 47.0, cfg.seed.wrapping_add(166_031)))
 }
 
+pub(super) fn natural_branching(cfg: &WorldSampleConfig) -> bool {
+    cfg.generator_version == engine_voxel::RAINFOREST_BRANCHING_GENERATOR
+}
+
 pub(super) fn profile(cfg: &WorldSampleConfig, tree: &mut TreeProfile, site: &super::landscape::Landscape, age: f32, individual: f32) {
     let x = cfg.world_x(tree.anchor_x);
     let z = cfg.world_z(tree.anchor_z);
@@ -106,11 +125,30 @@ pub(super) fn profile(cfg: &WorldSampleConfig, tree: &mut TreeProfile, site: &su
     } else {
         TreeForm::Rainforest
     };
-    let (height, radius, crown, fork) = if form == TreeForm::RainforestPalm {
-        (8.5 + age * 10.0, 3.5 + age * 2.7, 2.0 + age * 1.5, 1.0)
+    // Keep the original species lottery so thinning emergents does not move palms.
+    let natural = natural_branching(cfg);
+    let emergent = emergent && (!natural || individual > 0.98 - 0.065 * old_growth + 0.10 * opening);
+    let (mut height, mut radius, mut crown, fork) = if form == TreeForm::RainforestPalm {
+        if cfg.generator_version >= engine_voxel::PALM_SPECIES_GENERATOR {
+            match palm_habit(cfg, tree) {
+                PalmHabit::Royal => (20.0 + age * 15.0, 4.0 + age * 2.5, 2.8 + age * 1.8, 1.0),
+                PalmHabit::Feather => (15.0 + age * 11.0, 5.2 + age * 2.7, 3.0 + age * 1.7, 1.0),
+                PalmHabit::Fan => (12.0 + age * 10.5, 3.2 + age * 1.6, 2.6 + age * 1.1, 1.0),
+            }
+        } else {
+            (8.5 + age * 10.0, 3.5 + age * 2.7, 2.0 + age * 1.5, 1.0)
+        }
     } else if form == TreeForm::RainforestFig {
         let spread = if super::habitats::active(cfg) { 1.8 + 1.6 * opening } else { 0.0 };
-        (9.0 + age * 9.0, 5.0 + age * 3.0 + spread, 3.5 + age * 2.0, 0.44)
+        if cfg.generator_version >= engine_voxel::PALM_SPECIES_GENERATOR {
+            if hash2(tree.cell_x, tree.cell_z, cfg.seed.wrapping_add(330_029)) < 0.48 {
+                (15.0 + age * 13.0, 5.5 + age * 2.5 + spread, 5.0 + age * 3.0, 0.58)
+            } else {
+                (11.0 + age * 10.0, 6.5 + age * 3.5 + spread, 4.0 + age * 2.0, 0.37)
+            }
+        } else {
+            (9.0 + age * 9.0, 5.0 + age * 3.0 + spread, 3.5 + age * 2.0, 0.44)
+        }
     } else if amazonian(cfg) {
         // The rarest emergents cluster in intact old growth. The wider ceiba
         // stays below the angelim and spreads a flat roof above the canopy.
@@ -132,6 +170,13 @@ pub(super) fn profile(cfg: &WorldSampleConfig, tree: &mut TreeProfile, site: &su
             (_, _, false) => (13.0 + age * 10.0, 5.8 + age * 2.7, 4.0 + age * 2.5, 0.60),
         }
     };
+    if natural && !emergent && form != TreeForm::RainforestPalm
+        && (form == TreeForm::RainforestFig || !recruit)
+    {
+        height *= 0.84;
+        radius *= 0.88;
+        crown *= 0.90;
+    }
     tree.form = form;
     tree.conifer = false;
     tree.trunk_h = cfg.blocks_for_span(height);

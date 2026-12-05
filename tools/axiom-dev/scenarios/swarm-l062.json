@@ -1,0 +1,25 @@
+{
+ "id": "swarm-l062",
+ "parity": [
+  "L062"
+ ],
+ "note": "turtle_probe with Diamond axe reports Felling step_cost 2; Diamond pickaxe reports Mining step_cost 3.",
+ "steps": [
+  {
+   "op": "turtle_probe",
+   "tool": "Diamond axe",
+   "expect": {
+    "behaviour": "Felling",
+    "step_cost": 2
+   }
+  },
+  {
+   "op": "turtle_probe",
+   "tool": "Diamond pickaxe",
+   "expect": {
+    "behaviour": "Mining",
+    "step_cost": 3
+   }
+  }
+ ]
+}

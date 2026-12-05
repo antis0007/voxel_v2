@@ -1,0 +1,39 @@
+{
+ "id": "swarm-eng-arch-in458f2344",
+ "parity": [
+  "ENG-ARCH-IN458F2344"
+ ],
+ "note": "terrain_cost_split op gains prepass_cutoff toggle + prepass_cutoff_chunks live range (0=28, clamp 4..64). Default off. NOT measured: view-64 prepass/terrain ms on vs off per range",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "prepass_cutoff": true,
+   "prepass_cutoff_chunks": 20,
+   "expect": {
+    "prepass_cutoff.enabled": true,
+    "prepass_cutoff.range_chunks": 20,
+    "prepass_cutoff.range_live": 20,
+    "prepass_cutoff.max_dist_chunks": 20
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "prepass_cutoff_chunks": 100,
+   "expect": {
+    "prepass_cutoff.range_chunks": 64,
+    "prepass_cutoff.max_dist_chunks": 64
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "prepass_cutoff": false,
+   "prepass_cutoff_chunks": 0,
+   "expect": {
+    "prepass_cutoff.enabled": false,
+    "prepass_cutoff.max_dist_chunks": 0,
+    "prepass_cutoff.range_chunks": 28,
+    "prepass_cutoff.range_live": 0
+   }
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 //! Stationed residents intercept nearby threats and return to their posts.
 use super::*;
 
-const DEFENSE_RADIUS: f32 = 10.0;
+const DEFENSE_RADIUS: f32 = crate::world::travel::GUARD_RADIUS_M;
 const REACH: f32 = 2.0;
 pub(super) const STRIKE_INTERVAL: f32 = 0.85;
 type GuardGoals = [Option<(usize, Vec3)>; crate::world::travel::MAX_GUARDS];

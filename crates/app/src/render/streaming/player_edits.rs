@@ -6,6 +6,9 @@ pub(super) const QUEUE_CAPACITY: usize = 8;
 const TTL: Duration = Duration::from_secs(3);
 /// Longest a ready edited mesh waits for the other chunks of the same edit.
 const GROUP_HOLD: Duration = Duration::from_millis(120);
+// A large stroke can make dozens of chunks ready together. Keep the upload
+// budget for those strokes; only small edits get atomic publication.
+const MAX_ATOMIC_EDIT_CHUNKS: usize = QUEUE_CAPACITY;
 
 pub(super) struct Mark {
     revision: u64,
@@ -13,6 +16,10 @@ pub(super) struct Mark {
     /// First note of this mark; `at` refreshes on every later edit.
     since: Instant,
     in_flight: bool,
+    /// First successful hand-off to the urgent mesh queue (telemetry only).
+    t_dispatch: Option<Instant>,
+    /// Times the urgent queue was full while this edit waited (telemetry only).
+    full_hits: u16,
 }
 
 impl ChunkStreamer {
@@ -31,12 +38,15 @@ impl ChunkStreamer {
         for coord in coords {
             if self.player_edits.len() >= MAX_MARKS && !self.player_edits.contains_key(&coord)
                 && let Some(old)=self.player_edits.iter().min_by_key(|(_,mark)|mark.at).map(|(&coord,_)|coord) {
-                self.player_edits.remove(&old);
+                if self.player_edits.remove(&old).is_some() {
+                    super::inspect_stats::note_edits_dropped(1);
+                }
             }
             if let Some(mark)=self.player_edits.get_mut(&coord) {
                 mark.revision=mark.revision.max(revision);mark.at=now;
+                super::inspect_stats::note_edit_superseded();
             } else {
-                self.player_edits.insert(coord, Mark { revision, at: now, since: now, in_flight: false });
+                self.player_edits.insert(coord, Mark { revision, at: now, since: now, in_flight: false, t_dispatch: None, full_hits: 0 });
             }
         }
     }
@@ -66,7 +76,36 @@ impl ChunkStreamer {
 
     pub(super) fn player_edit_published(&mut self, coord: IVec3, revision: u64) {
         if self.player_edits.get(&coord).is_some_and(|mark| revision >= mark.revision) {
-            self.player_edits.remove(&coord);
+            if let Some(mark) = self.player_edits.remove(&coord) {
+                let waited = mark.since.elapsed();
+                super::inspect_stats::note_edit_visible(u64::try_from(waited.as_micros()).unwrap_or(u64::MAX));
+                super::inspect_stats::note_edit_lane_hits(mark.full_hits);
+                if let Some(sent) = mark.t_dispatch {
+                    let queued = sent.saturating_duration_since(mark.since).as_micros();
+                    super::inspect_stats::note_edit_queue_wait(u64::try_from(queued).unwrap_or(u64::MAX));
+                }
+                let total = waited.as_millis();
+                if std::env::var_os("AXIOM_EDIT_LATENCY_LOG").is_some() {
+                    use std::sync::Mutex;
+                    static RING: Mutex<Vec<u128>> = Mutex::new(Vec::new());
+                    if let Ok(mut ring) = RING.lock() {
+                        if ring.len() >= 64 { ring.remove(0); }
+                        ring.push(total);
+                        if total > 100 {
+                            let mut sorted = ring.clone();
+                            sorted.sort_unstable();
+                            let last = sorted.len().saturating_sub(1);
+                            let at = |i: usize| sorted.get(i.min(last)).copied().unwrap_or(0);
+                            let (p95, p50, max) = (at(sorted.len() * 95 / 100), at(sorted.len() / 2), at(last));
+                            println!("[edit-latency] p95_ms_last{}={p95} p50_ms={p50} max_ms={max}", sorted.len());
+                        }
+                    }
+                }
+                if total > 100 && std::env::var_os("AXIOM_EDIT_LATENCY_LOG").is_some() {
+                    let to_dispatch = mark.t_dispatch.map(|t| t.duration_since(mark.since).as_millis());
+                    println!("[edit-latency] coord={coord:?} total_ms={total} to_dispatch_ms={to_dispatch:?} full_hits={}", mark.full_hits);
+                }
+            }
         }
     }
 
@@ -76,7 +115,7 @@ impl ChunkStreamer {
         }
         let Some(source) = cache.cpu_chunks.get(&coord) else { return false };
         let key = ChunkKey { coord, lod: cache.desired_lod(coord) };
-        let revision = self.dirty_revisions.get(&coord).copied().unwrap_or(0);
+        let revision = self.latest_mesh_edit(coord).unwrap_or(0);
         self.requested.insert(key);
         self.requested_coords.insert(coord);
         self.ready_chunks.push_front(ChunkJob { key, revision, source: source.clone() });
@@ -88,7 +127,11 @@ impl ChunkStreamer {
         let now = Instant::now();
         // A busy edited world can need longer than the ordinary expiry to
         // obtain a source. Keep relevant edits urgent until publication.
+        let before = self.player_edits.len();
         self.player_edits.retain(|coord,mark| cache.source_interested(coord) || now.duration_since(mark.at)<TTL);
+        super::inspect_stats::note_edits_dropped(before.saturating_sub(self.player_edits.len()));
+        let oldest = self.player_edits.values().map(|m| now.saturating_duration_since(m.since)).max().unwrap_or_default();
+        super::inspect_stats::note_edits_pending(self.player_edits.len(), u64::try_from(oldest.as_micros()).unwrap_or(u64::MAX));
         if self.player_edits.is_empty() {
             return 0;
         }
@@ -121,15 +164,21 @@ impl ChunkStreamer {
             };
             match self.urgent_job_tx.try_send(next) {
                 Ok(()) => {
-                    job.source.water_motion.seal();
+                    job.source.meta_without_blocks().water_motion.seal();
                     self.next_mesh_job_id = self.next_mesh_job_id.wrapping_add(1);
                     if let Some((_, older)) = self.meshing.insert(job.key, (job_id, cancelled)) {
                         older.store(true, Ordering::Relaxed);
                     }
                     self.player_edit_dispatched(job.key.coord,job.revision);
+                    if let Some(mark) = self.player_edits.get_mut(&job.key.coord) {
+                        mark.t_dispatch.get_or_insert(now);
+                    }
                     sent += 1;
                 }
                 Err(_) => {
+                    if let Some(mark) = self.player_edits.get_mut(&job.key.coord) {
+                        mark.full_hits = mark.full_hits.saturating_add(1);
+                    }
                     self.ready_chunks.push_front(job);
                     break;
                 }
@@ -153,7 +202,7 @@ pub(super) struct EditGroups {
     pub superseded: HashSet<IVec3>,
 }
 
-fn edit_groups(marks: &HashMap<IVec3, Mark>, cache: &ChunkCache, ready: &HashMap<IVec3, u64>) -> EditGroups {
+fn edit_groups<S: std::hash::BuildHasher>(marks: &HashMap<IVec3, Mark, S>, cache: &ChunkCache, ready: &HashMap<IVec3, u64>) -> EditGroups {
     let mut groups: HashMap<u64, (bool, bool, Vec<IVec3>)> = HashMap::new();
     let mut out = EditGroups::default();
     for (&coord, mark) in marks {
@@ -172,6 +221,9 @@ fn edit_groups(marks: &HashMap<IVec3, Mark>, cache: &ChunkCache, ready: &HashMap
         group.2.push(coord);
     }
     for (complete, young, coords) in groups.into_values() {
+        if coords.len() > MAX_ATOMIC_EDIT_CHUNKS {
+            continue;
+        }
         if complete {
             out.release.extend(coords);
         } else if young {
@@ -214,7 +266,7 @@ mod source_tests {
         cache.visible = vec![ChunkKey { coord: a, lod: 0 }, ChunkKey { coord: b, lod: 0 }];
         cache.rebuild_visible_sets();
         let now = Instant::now();
-        let mark = |since| Mark { revision: 7, at: now, since, in_flight: true };
+        let mark = |since| Mark { revision: 7, at: now, since, in_flight: true, t_dispatch: None, full_hits: 0 };
         let mut marks = HashMap::from([(a, mark(now)), (b, mark(now))]);
         let g = edit_groups(&marks, &cache, &HashMap::from([(a, 7)]));
         assert_eq!((g.held, g.release.len()), (HashSet::from([a, b]), 0));
@@ -234,7 +286,7 @@ mod source_tests {
         cache.visible = vec![ChunkKey { coord: a, lod: 0 }, ChunkKey { coord: b, lod: 0 }];
         cache.rebuild_visible_sets();
         let now = Instant::now();
-        let mark = |revision| Mark { revision, at: now, since: now, in_flight: true };
+        let mark = |revision| Mark { revision, at: now, since: now, in_flight: true, t_dispatch: None, full_hits: 0 };
         // One edit at revision 7 marked both chunks; `a` still carries the
         // previous edit's mesh (revision 5) while `b` waits for its own.
         let marks = HashMap::from([(a, mark(7)), (b, mark(7))]);

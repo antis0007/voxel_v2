@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inb7e9a969",
+ "parity": [
+  "ENG-ARCH-INB7E9A969"
+ ],
+ "note": "sim_thread_probe reply exposes frame_steps (0 when no threaded headless run finished) alongside sim_thread_enabled.",
+ "steps": [
+  {
+   "op": "sim_thread_probe",
+   "expect": {
+    "frame_steps": {
+     "ge": 0
+    },
+    "sim_thread_enabled": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

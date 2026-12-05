@@ -29,6 +29,8 @@ fn render(kind: usize, variant: usize) -> Vec<f32> {
         29 => 0.36,
         30 => 0.62,
         31 => 0.38,
+        32 => 0.26,
+        33 => 1.6,
         _ => 0.55,
     };
     let mut seed = 0x7f4a7c15u32
@@ -108,6 +110,8 @@ fn render(kind: usize, variant: usize) -> Vec<f32> {
             30 => 290.0 + 40.0 * (std::f32::consts::PI * u).sin() - 30.0 * u,
             // Boing: a rubbery rise with a decaying wobble, like a stretched gel snapping back.
             31 => (140.0 + 260.0 * (1.0 - (-t * 9.0).exp())) * (1.0 + 0.09 * (t * 38.0).sin() * (-t * 6.0).exp()),
+            32 => 1900.0 - 700.0 * u,
+            33 => 38.0 + 74.0 * u * u,
             _ => 2200.0 - 1700.0 * u,
         };
         phase += std::f32::consts::TAU * pitch / RATE as f32;
@@ -259,6 +263,19 @@ fn render(kind: usize, variant: usize) -> Vec<f32> {
                 low * 1.2 * (-t * 30.0).exp()
                     + high * 0.10 * (-t * 55.0).exp()
                     + (tone * 0.55 + (phase * 2.0).sin() * 0.12) * (-t * 7.0).exp()
+            }
+            32 => {
+                // Hard on/off gating about every millisecond is what reads as
+                // electricity; a soft envelope would turn it into hiss.
+                let gate = if ((t * 1100.0) as u32).wrapping_mul(2_654_435_761).wrapping_add(variant as u32 * 977) >> 30 != 0 { 1.0 } else { 0.0 };
+                high * 1.1 * gate * (-t * 11.0).exp() + metal * 0.22 * (-t * 32.0).exp() + low * 0.5 * (-t * 60.0).exp()
+            }
+            33 => {
+                let gate = if ((t * 900.0) as u32).wrapping_mul(2_246_822_519).wrapping_add(variant as u32 * 131) >> 30 != 0 { 1.0 } else { 0.0 };
+                let swell = (std::f32::consts::PI * u.powf(0.7)).sin();
+                (tone * 0.75 + (phase * 2.0).sin() * 0.2) * swell
+                    + (phase * 9.0).sin() * 0.05 * u
+                    + high * 0.55 * gate * u * u
             }
             _ => low * 0.8 + tone * 0.3,
         };

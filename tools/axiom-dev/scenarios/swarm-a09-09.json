@@ -1,0 +1,42 @@
+{
+ "id": "swarm-a09-09",
+ "parity": [
+  "A09-09"
+ ],
+ "note": "Place a Tank with 500 water, then portable_probe checks it is packable, is_tank, and round-trips encode/decode.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Tank"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "water": 500
+  },
+  {
+   "op": "portable_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "found": true,
+    "packable": true,
+    "is_tank": true,
+    "roundtrip": true,
+    "kind": "Tank"
+   }
+  }
+ ]
+}

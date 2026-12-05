@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-inacba05c7",
+ "parity": [
+  "ENG-ARCH-INACBA05C7"
+ ],
+ "note": "Saved world system exposed_air_film (bit 35, default off) enables the exposed-face ice film; water_probe adds exposed_air_film_rule. Owner: measure melt-tick drop + one-face identity, NOT measured",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "exposed_air_film_rule": false,
+    "exposed_air_film": false
+   }
+  }
+ ]
+}

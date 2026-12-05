@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-indedd2cac",
+ "parity": [
+  "ENG-ARCH-INDEDD2CAC"
+ ],
+ "note": "chunk_memory far_foliage_split: capped vs full bytes/chunk, build us/chunk, mesh counts; only with the cap flag on. Owner must A/B view-64; NOT measured here.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "chunk_memory",
+   "expect": {
+    "mesh_build_bytes.far_foliage_threshold_m": 0,
+    "mesh_build_bytes.far_foliage_split.capped_meshes": 0,
+    "mesh_build_bytes.far_foliage_split.full_meshes": 0
+   }
+  }
+ ]
+}

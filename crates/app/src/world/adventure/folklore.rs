@@ -1,5 +1,5 @@
 //! Original folklore bodies and combat identities. Kinds are append-only.
-use super::{Enemy, enemy_presentation::{walk, travel, strike}};
+use super::{Enemy, enemy_presentation::{walk, travel, strike, two_bone}};
 use crate::mesh::models::Model;
 use glam::{Quat, Vec3};
 
@@ -36,19 +36,23 @@ const HORN: [f32;3] = [0.72,0.62,0.41];
 const IRON: [f32;3] = [0.25,0.29,0.30];
 const DARK: [f32;3] = [0.12,0.11,0.10];
 
-/// Digitigrade legs have knees and backward hocks; feet remain flat in stance.
+/// Two-bone legs with fixed-length links: the knee bends forward and the foot
+/// follows the stride, so thighs and shins never stretch or shear mid-gait.
 fn legs(e: &Enemy, m: &mut Model, hip_y: f32, width: f32, color: [f32;3], goat: bool, brace: f32) {
+    let reach = if goat {0.28} else {0.23};
     for side in [-1.0_f32,1.0] {
         let offset = if side < 0.0 {0.0} else {std::f32::consts::PI};
-        let (distance,lift) = walk(e, if goat {0.28} else {0.23},0.14,offset,1.0-brace);
+        let (distance,lift) = walk(e, reach,0.14,offset,1.0-brace);
         let stride = travel(e, distance);
         let hip=p(e,side*width,hip_y-brace*0.09,0.0);
-        let knee=p(e,side*(width+0.025),hip_y*0.57+lift*0.35,-0.11)+stride*0.45;
-        let hock=p(e,side*(width+0.035),0.24+lift*0.6,if goat {0.16} else {0.0})+stride*0.75;
-        let foot=p(e,side*(width+0.04),0.08+lift,-0.045)+stride;
+        let rest_hip=p(e,side*width,hip_y,0.0);
+        let rest_foot=p(e,side*(width+0.04),0.08,-0.045);
+        // Rest-pose length plus slack for the full stride, so the foot is not clamped at reach.
+        let link=rest_hip.distance(rest_foot)*0.5+0.035;
+        let foot_target=p(e,side*(width+0.04),0.08+lift,-0.045)+stride;
+        let (knee,foot)=two_bone(hip,foot_target,link,1.0);
         beam(m,hip,knee,0.09,color,70.0);
-        beam(m,knee,hock,0.065,color,70.0);
-        beam(m,hock,foot,0.05,DARK,70.0);
+        beam(m,knee,foot,0.065,color,70.0);
         block(m,foot,Vec3::new(0.20,0.16,0.28),if goat {DARK} else {IRON},if goat {70.0} else {59.0});
         if goat {
             block(m,foot+Vec3::new(0.0,0.03,-0.14),Vec3::new(0.025,0.10,0.025),HORN,70.0);

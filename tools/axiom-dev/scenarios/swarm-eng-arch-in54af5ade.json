@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in54af5ade",
+ "parity": [
+  "ENG-ARCH-IN54AF5ADE"
+ ],
+ "note": "planet_terrain_probe with explicit seed (Planet cfg) and bed_thickness_ab; checks the reply carries a bed_thickness_ab object with an applies flag",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "radius_m": 512,
+   "step_m": 32,
+   "bed_thickness_ab": true,
+   "expect": {
+    "bed_thickness_ab.applies": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

@@ -264,6 +264,30 @@ impl State {
     }
 }
 
+impl Adventure {
+    /// Dev probe hook: register a noise at `level` (0..1).
+    pub(crate) fn probe_noise(&mut self, level: f32) {
+        self.burrowers.make_noise(level);
+    }
+
+    /// Read-only dev probe: burrower noise level, live burrowers and queued sound cues.
+    pub(crate) fn burrower_probe_json(&self) -> serde_json::Value {
+        let bodies = self.enemies.iter().filter(|e| is_burrow_body(e)).count();
+        let sounds: Vec<serde_json::Value> = self
+            .sounds
+            .iter()
+            .take(32)
+            .map(|s| serde_json::json!({"cue": format!("{:?}", s.cue), "gain": s.gain, "pitch": s.pitch, "positional": s.pos.is_some()}))
+            .collect();
+        let warning = self.sounds.iter().filter(|s| format!("{:?}", s.cue) == "Warning").count();
+        serde_json::json!({
+            "ruckus": self.burrowers.ruckus, "strains": STRAINS.len(), "bodies": bodies,
+            "sound_count": self.sounds.len(), "warning_cues": warning, "sounds": sounds,
+            "strain_kinds": STRAINS.iter().map(|s| s.kind).collect::<Vec<u32>>(),
+        })
+    }
+}
+
 fn unit(h: u32) -> f32 {
     (h & 0xff_ffff) as f32 / 16_777_216.0
 }
@@ -669,6 +693,10 @@ pub(super) fn tick(
             if hunt && hostile && distance < sense && !sanctuary {
                 b.mode = Mode::Stalk;
                 b.cooldown = b.cooldown.max(1.0 + b.rng(11) * 1.5);
+                if st.hears {
+                    // Audible tell so the player knows their noise woke it.
+                    fx.push(Fx::Sound { cue: Cue::Splash, at: head, gain: 0.5, pitch: 0.35 });
+                }
             } else if b.timer <= 0.0 || (b.goal - head).length() < 2.5 {
                 let a = b.rng(12) * TAU;
                 let r = 4.0 + b.rng(13) * 10.0;
@@ -685,6 +713,10 @@ pub(super) fn tick(
         Mode::Stalk => {
             if !hunt || distance > sense * 1.6 {
                 b.mode = Mode::Roam;
+                if st.hears && hunt {
+                    // Quiet again: a soft settling cue shows sneaking worked.
+                    fx.push(Fx::Sound { cue: Cue::Splash, at: head, gain: 0.25, pitch: 0.3 });
+                }
                 if st.district.is_none() {
                     e.home = head;
                 }
@@ -1205,11 +1237,23 @@ pub(super) fn fall(adv: &mut Adventure, world: &mut World) {
         // counts from the body's slot so a reload rolls the same.
         let at = e.burrow.segs.first().copied().unwrap_or(e.pos);
         if let Some(species) = super::bestiary::species(e.kind) {
+            let looting = super::night::looting_ranks(adv, world);
             for (i, drop) in species.drops.iter().enumerate() {
                 let h = hash_u32(world.seed ^ e.slot ^ (i as u32).wrapping_mul(0x9e37_79b9));
-                let count = drop.min + h % (drop.max.saturating_sub(drop.min) + 1);
+                let mut count = drop.min + h % (drop.max.saturating_sub(drop.min) + 1);
+                if looting > 0 && drop.max > 0 {
+                    count += hash_u32(h ^ 0x27d4_eb2f) % (looting + 1);
+                }
                 if count > 0 && world.inventory.dropped.len() < 1024 {
                     world.inventory.dropped.push(DroppedStack { pos: at, stack: ItemStack::new(drop.item, count) });
+                }
+            }
+            if let Some((item, mut count)) = super::bestiary::roll_table(species.pool, world.seed, e.slot) {
+                if looting > 0 {
+                    count += hash_u32(world.seed ^ e.slot ^ 0x70_01) % (looting + 1);
+                }
+                if world.inventory.dropped.len() < 1024 {
+                    world.inventory.dropped.push(DroppedStack { pos: at, stack: ItemStack::new(item, count) });
                 }
             }
         }

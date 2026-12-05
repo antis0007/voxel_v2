@@ -1,0 +1,24 @@
+{
+ "id": "swarm-ds-12",
+ "parity": [
+  "DS-12"
+ ],
+ "note": "Switches marine_families on, then clears enemies and checks the enemies op replies. A real shark spawn and bite check isn't covered, because no shark spawns yet.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "marine_families": true
+   }
+  },
+  {
+   "op": "clear_enemies"
+  },
+  {
+   "op": "enemies",
+   "expect": {
+    "count": 0
+   }
+  }
+ ]
+}

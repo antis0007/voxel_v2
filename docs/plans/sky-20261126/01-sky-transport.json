@@ -1,0 +1,182 @@
+{
+ "action": "create",
+ "objective": "Make the sky and the sun at sunset, dusk and blue hour come from the atmosphere transport the engine already computes (Hillaire LUTs with Rayleigh, Mie, ozone and planet shadow), and remove the authored colour layers that currently overwrite it. Reference: eight shots S1 to S8 matched to the owner's photographs. Rules for every step: colour must come out of transport (transmittance LUT, phase function, optical depth, irradiance). Do not add or keep a tint, palette, hue mix, saturation or grade to reach a reference colour. Extend the named function; do not add a second atmosphere, cloud or sun model. A WGSL struct is declared once. Tunables go in the named RON table, not in Rust. Reference photographs and measured targets: docs/art/SKY_REFERENCE_20261126.md.",
+ "paths": [
+  "crates/app/src/shaders/atmosphere_shared.wgsl",
+  "crates/app/src/shaders/sky_shader.wgsl",
+  "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+  "crates/app/src/shaders/postprocess.wgsl",
+  "tools/Review-VisualDirection.ps1"
+ ],
+ "steps": [
+  {
+   "title": "Sky reference shots in the capture script",
+   "task": "Add a `sky-ref` case to tools/Review-VisualDirection.ps1 with a `-Shot` parameter. Each shot fixes TimeOfDay, `--benchmark-weather`, `VOXEL_SKY_AIR`, camera pose and `VOXEL_SUBLIME=0`, cloud divisor 2, seed 2738958700, HUD hidden, and writes to target/reviews/sky-ref/<Label>/<Shot>.png. Sun height is 0.972*sin((t-0.25)*tau); the sun sets toward -x. Shots (id: time, weather, air, pose 'x,z,clearance,yaw,pitch'): S1 dusk-bands: 0.7614 (sun -4 deg), partly, continental, toward sun '0,0,90,-1.806,0.06'. S2 blue-hour: 0.7729 (-8 deg), clear, clean, same pose. S3 golden-away: 0.7329 (+6 deg), clear, humid, yaw turned 90 deg from the sun, pitch 0.10. S4 sun-in-haze: 0.7443 (+2 deg), partly, humid, toward sun. S5 red-disc: 0.7500 (0 deg), partly, smoke, toward sun, pitch 0.04. S6 overcast: 0.70, overcast, continental, pitch 0.15. S7 moon-veil: 0.02, partly, clean, looking at the moon (opposite the sun azimuth, pitch from moon height). S8 high-cloud-afterglow: 0.7614, partly, clean, toward sun, pitch 0.45. Do not change existing cases. Confirm that a later `--benchmark-weather` overrides the script's `partly`; if not, pass weather through one variable.",
+   "acceptance": "The script accepts `-Case sky-ref -Shot S1..S8` and `-Shot all`; each shot's time, weather, air regime and pose appear in the printed command line; existing cases produce the same command line as before (diff the dry-run output for `-Case clouds`). No Rust or WGSL file changes.",
+   "paths": [
+    "tools/Review-VisualDirection.ps1"
+   ],
+   "mode": "refine"
+  },
+  {
+   "title": "One sun irradiance for sky and clouds",
+   "task": "The sky-view LUT multiplies in-scatter by a literal 8.0 and a tint vec3(1.0, 0.98, 0.96) in generate_sky_view_lut, and the cloud march uses its own literal `cloud_solar_irradiance = 5.5`. These are two definitions of how bright the sun is and one authored colour. Remove the tint. Replace both literals with one constant declared once in atmosphere_runtime_shared.wgsl (or the existing atmosphere uniform if a sun-irradiance field already exists; search before adding) and used by both passes. Keep overall sky brightness at noon within 3% by choosing the constant from the old sky factor, and scale the cloud term by the ratio so clouds do not change brightness in this step. State the chosen value and the ratio in the report.",
+   "acceptance": "`rg -n \"\\* 8\\.0|0\\.98, 0\\.96|cloud_solar_irradiance = 5\\.5\" crates/app/src/shaders` returns nothing; the new constant has exactly one definition; build-time WGSL validation passes. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S3 -Label irradiance, before and after, same executable settings. Mean sky luminance differs by under 3%.",
+   "paths": [
+    "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+    "crates/app/src/shaders/cloud_shader.wgsl",
+    "crates/app/src/shaders/atmosphere_runtime_shared.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+     "line": 285
+    },
+    {
+     "path": "crates/app/src/shaders/cloud_shader.wgsl",
+     "line": 1318
+    }
+   ]
+  },
+  {
+   "title": "Twilight sky is the LUT result",
+   "task": "runtime_sky_view_atmosphere_color adds CPU palette colours on top of the LUT (`light.sky_horizon_reserved.rgb * horizon_w * daylight * 0.03`, `sky_top_saturation.rgb * up * 0.02`, `fog_color_density.rgb * down * 0.04`) and replaces rays below 0.04 elevation with the tangent sky. generate_sky_view_lut adds a night floor from the CPU `sky_top` colour. The LUT already integrates Rayleigh, Mie, ozone and planet shadow with the sun below the horizon, so these terms are a second sky colour. Remove the three palette additions. Keep the tangent replacement only if a capture shows a seam without it, and say which. Replace the `night_sky` palette floor with an airglow constant in radiance units (spectrally flat, about 2e-4 of noon zenith luminance) declared in assets/atmosphere.ron on the preset, read through the existing atmosphere params path.",
+   "acceptance": "No reference to sky_horizon_reserved, sky_top_saturation or fog_color_density remains inside runtime_sky_view_atmosphere_color; the LUT night term reads the preset field, not params.sky_top_reserved. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S2 -Label twilight-lut, before and after, same executable settings. Target from photo 20261124_171844: zenith blue/red ratio above 2.0, a salmon band under 4 degrees high at the horizon, no green cast.",
+   "paths": [
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+    "assets/atmosphere.ron",
+    "crates/app/src/render/atmosphere.rs"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/atmosphere_shared.wgsl",
+     "line": 516
+    },
+    {
+     "path": "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+     "line": 284
+    }
+   ]
+  },
+  {
+   "title": "Sky grade defaults to the transport result",
+   "task": "photographic_sky_radiance regrades the physical sky: a palette grade whose strength is `sky_grade` at twilight but hard-coded 0.50 by day and 0.58 at night, an ozone tint, an authored belt of Venus and earth shadow, a veil, and `sunset_saturation`. The LUT already contains ozone absorption and the planet shadow. Make the function return `physical` unchanged when SkyArt.sky_grade is 0, at every time of day: route the day and night strengths through the same field, and remove the authored ozone tint and belt/earth-shadow terms outright (they duplicate transport). Set the shipped defaults of sky_grade to 0.0 and sunset_saturation to 1.0 in render/atmosphere_params.rs. Leave `VOXEL_SKY_GRADE` working as an explicit opt-in for review.",
+   "acceptance": "With defaults, photographic_sky_radiance(physical, ..) == physical (assert by reading the code path: no arithmetic on the colour when sky_grade == 0). `rg -n \"0\\.50|0\\.58\" crates/app/src/shaders/atmosphere_shared.wgsl` shows no day/night grade constant. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S1 -Label grade-off, before and after, same executable settings. Horizon to zenith must run orange-red, pale yellow, grey-teal, navy as in photo 20261123_175615.",
+   "paths": [
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/render/atmosphere_params.rs"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/atmosphere_shared.wgsl",
+     "line": 322
+    },
+    {
+     "path": "crates/app/src/render/atmosphere_params.rs",
+     "line": 45
+    }
+   ]
+  },
+  {
+   "title": "Remove the remaining sky hue overrides",
+   "task": "Three more places repaint the sky after transport: martin_vault (hue wells, swirl) in atmosphere_shared.wgsl, the sky-blue override in sky_shader.wgsl (the block computing `upper_sky`, strength up to 0.74, and its twin near line 272), and the body extinction literal `exp(-vec3(0.02, 0.05, 0.11) / ..)` used for celestial bodies instead of the transmittance LUT. Make martin_vault and the sky-blue override no-ops unless their existing review switch is set (find the switch; do not add a new env var; if none exists gate them on SkyArt.sky_grade > 0). Replace the body extinction literal with a transmittance LUT lookup at camera altitude along the body direction, the same call sun_disk uses.",
+   "acceptance": "With defaults the sky shader's output for a sky pixel is atmosphere_color plus discs, stars and moods only. `rg -n \"0\\.02, 0\\.05, 0\\.11\" crates/app/src/shaders/` returns nothing. WGSL validation passes. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S3 -Label no-override, before and after, same executable settings. Target from photo 20261124_162858: zenith pale blue, cream at 10 degrees, peach at the horizon, low saturation throughout.",
+   "paths": [
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/shaders/sky_shader.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/atmosphere_shared.wgsl",
+     "line": 265
+    },
+    {
+     "path": "crates/app/src/shaders/sky_shader.wgsl",
+     "line": 365
+    }
+   ]
+  },
+  {
+   "title": "Sun disc colour and shape from the atmosphere",
+   "task": "sun_disk mixes the transmittance-reddened colour 55% toward an authored pale gold (`core_hue = mix(hue, vec3(1.0, 0.93, 0.78) * 1.06, 0.55 * mu)`), which is why the setting sun never goes red. Remove the mix: disc colour is sun colour times the transmittance LUT along the view ray, times limb darkening (keep u = 0.6). Add refraction flattening: compress the disc vertically about its centre by k(h) where h is the true elevation in degrees, using Bennett refraction R(h) = 1.02 / tan(radians(h + 10.3 / (h + 5.11))) arcminutes; k = 1 - (R(h - r) - R(h + r)) / (2 r * 60) with r the disc radius in degrees, clamped to [0.75, 1]. Clip the disc at the geometric horizon so a half-set sun shows a flat lower edge. Delete solar_disk_chroma if it still has no caller.",
+   "acceptance": "No authored colour remains in sun_disk. At h = 0 the disc's height to width ratio is 0.80 to 0.88. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S5 -Label sun-disc, before and after, same executable settings. Target from photos 20261124_163612 and 20261124_1636421: disc deep orange-red (red channel saturated, green under 45% of red), half hidden by the horizon, visibly wider than tall.",
+   "paths": [
+    "crates/app/src/shaders/sky_shader.wgsl",
+    "crates/app/src/shaders/atmosphere_shared.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/sky_shader.wgsl",
+     "line": 175
+    },
+    {
+     "path": "crates/app/src/shaders/atmosphere_shared.wgsl",
+     "line": 164
+    }
+   ]
+  },
+  {
+   "title": "Solar aureole from aerosol single scattering",
+   "task": "The glow around the sun is an exponential skirt (`skirt = exp(-max(theta - radius, 0) / (radius * 1.3))`) scaled by SkyArt.solar_glare. The 192x108 sky-view LUT cannot hold a lobe a few degrees wide, so the narrow aureole is faked. Replace the skirt with per-pixel aerosol single scattering inside 15 degrees of the sun: L = E_sun * T_view * (1 - T_aerosol_view) * P_cs(cos_theta, g) where g and the aerosol extinction are the active sky_air regime values already in the atmosphere uniform, T comes from the transmittance LUT, and P_cs is the Cornette-Shanks phase already in the shader library (find it; do not write another). Subtract the LUT's own Mie contribution in that cone, or fade the analytic term in with a weight equal to how much the LUT under-resolves it, and say which you did. The aerosol optical depth grows toward the horizon, so the glow must come out wider than tall at low sun without any shaping term.",
+   "acceptance": "`rg -n \"skirt\" crates/app/src/shaders/sky_shader.wgsl` returns nothing; solar_glare is no longer read (remove the SkyArt field if nothing else uses it). Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S4 -Label aureole, before and after, same executable settings. Target from photos 20261124_162841/162845: amber glow about 12 degrees wide and 5 high centred on the sun, fading into grey-green sky, no hard ring.",
+   "paths": [
+    "crates/app/src/shaders/sky_shader.wgsl",
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/render/atmosphere_params.rs"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/sky_shader.wgsl",
+     "line": 197
+    }
+   ]
+  },
+  {
+   "title": "Audit: horizon resolution of the sky-view LUT at twilight",
+   "task": "Read generate_sky_view_lut and its lookup in runtime_sky_view_atmosphere_color. Report: the latitude parameterisation (linear or Hillaire's quadratic around the horizon), how many texel rows cover elevations 0 to 6 degrees at 192x108, whether the LUT is filtered or point-sampled, and whether the azimuth axis is sun-relative. The reference dusk photographs put the whole orange to yellow to grey-teal transition inside about 6 degrees. Recommend the smallest change that gives at least 24 rows in that band (parameterisation first, resolution second) and estimate the cost. Do not edit code.",
+   "acceptance": "Report names the mapping function and line, the row count in 0 to 6 degrees, and one recommended change with its texel and time cost. No source change.",
+   "paths": [
+    "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+    "crates/app/src/shaders/atmosphere_shared.wgsl",
+    "crates/app/src/render/atmosphere.rs"
+   ],
+   "mode": "audit",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/atmosphere_lut_generation.wgsl",
+     "line": 179
+    }
+   ]
+  },
+  {
+   "title": "Postprocess must not move sky chromaticity",
+   "task": "After the sky is right, postprocess still recolours it: grade_color saturation and vibrance, split_tone, `params.grade` tint and sublime_grade (default strength 1.0). For pixels at far depth (sky and clouds), apply only the tonemapper and exposure. Use the depth the pass already samples (`depth_px` in sublime_grade) to build one `is_sky` weight and multiply the colour-changing terms by (1 - is_sky). Ground pixels keep the authored grade unchanged. Do not add a new texture binding.",
+   "acceptance": "For a sky pixel the postprocess output equals tonemap(exposure * input): verified by reading the path, no saturation, tint or split-tone arithmetic is reached when is_sky == 1. Ground pixels are unchanged. Reviewer capture: tools/Review-VisualDirection.ps1 -Case sky-ref -Shot S1 -Label post-sky, before and after, same executable settings. Compare with VOXEL_SUBLIME=0 and =1: the sky region must be identical between the two.",
+   "paths": [
+    "crates/app/src/shaders/postprocess.wgsl"
+   ],
+   "mode": "refine",
+   "targets": [
+    {
+     "path": "crates/app/src/shaders/postprocess.wgsl",
+     "line": 132
+    }
+   ]
+  }
+ ],
+ "sourceContextVersion": 1,
+ "settings": {
+  "provider": "claude",
+  "publication": "review",
+  "checks": "compile",
+  "maxAttempts": 12,
+  "maxMinutes": 60
+ }
+}

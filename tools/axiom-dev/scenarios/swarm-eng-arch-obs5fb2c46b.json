@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs5fb2c46b",
+ "parity": [
+  "ENG-ARCH-OBS5FB2C46B"
+ ],
+ "note": "vm_probe reply adds locals_max (largest block local after the run). Compiles; NOT measured in engine. Covers ENG-OWN-V02 rollback check.",
+ "steps": [
+  {
+   "op": "vm_probe",
+   "fault_rollback": true,
+   "fault": true,
+   "expect": {
+    "faulted": true,
+    "rollback": true
+   }
+  }
+ ]
+}

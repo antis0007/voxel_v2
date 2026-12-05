@@ -17,7 +17,7 @@ pub(super) struct Composite {
 
 /// One destination view: HDR scene, indirect receiver, depth and its camera.
 pub(super) struct Target {
-    size: [u32; 2],
+    pub(super) size: [u32; 2],
     pub scene: wgpu::TextureView,
     pub receiver: wgpu::TextureView,
     pub depth: wgpu::TextureView,
@@ -46,8 +46,11 @@ pub(super) struct Renderer {
     layout: wgpu::BindGroupLayout,
     camera_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    window: wgpu::RenderPipeline,
-    veil: wgpu::RenderPipeline,
+    /// Aperture and veil pipelines, built at bootstrap or on first composite
+    /// with the `--defer-pipelines` launch flag.
+    pipelines: std::sync::OnceLock<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    pipeline_layout: wgpu::PipelineLayout,
+    shader: super::super::pipeline_cache::LazyShaderModule,
     blank: wgpu::TextureView,
     targets: Vec<Target>,
     veils: Vec<Veil>,
@@ -98,22 +101,74 @@ impl Renderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("portal composite"),
-            source: wgpu::ShaderSource::Wgsl(crate::shader_sources::PORTAL_COMPOSITE_SHADER.into()),
-        });
-        let pipeline = |label, entry: &str, blend, depth_write| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        // Compiles here unless --defer-shader-modules; then on first build (prewarm or draw).
+        // `--lazy-portal-pipeline` also leaves the WGSL module for the first portal draw.
+        let shader = if super::super::pipeline_cache::lazy_portal_pipeline() {
+            super::super::pipeline_cache::LazyShaderModule::deferred(
+                "portal composite", crate::shader_sources::PORTAL_COMPOSITE_SHADER)
+        } else {
+            super::super::pipeline_cache::LazyShaderModule::new(
+                device, "portal composite", crate::shader_sources::PORTAL_COMPOSITE_SHADER)
+        };
+        let pipelines = std::sync::OnceLock::new();
+        if lazy_pipelines() {
+            // Built on the first composite that has a portal view to draw.
+            super::super::pipeline_cache::note_lazy_secondary_deferred();
+            if super::super::pipeline_cache::lazy_portal_pipeline() {
+                PORTAL_FLAG_DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        } else {
+            let (owned_device, owned_layout, owned_shader) = (device.clone(), pipeline_layout.clone(), shader.clone());
+            // Deferred tier: no portal view is open on the first frame; an early
+            // composite still builds through the synchronous fallback.
+            super::super::pipeline_cache::eager_tier(&pipelines, LABEL, super::super::pipeline_cache::TIER_DEFERRED, move || {
+                build_pipelines(&owned_device, &owned_layout, owned_shader.get(&owned_device))
+            });
+        }
+        let blank = texture(device, "portal blank", [1, 1], SCENE_FORMAT);
+        Self { layout, camera_layout, sampler, pipelines, pipeline_layout, shader, blank, targets: Vec::new(), veils: Vec::new() }
+    }
+}
+
+const LABEL: &str = "portal composite";
+
+/// `--lazy-portal-pipeline` only: renderers that skipped the startup build,
+/// first-portal-draw builds, and their summed microseconds (shader included).
+static PORTAL_FLAG_DEFERRED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PORTAL_FLAG_BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PORTAL_FLAG_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// (deferred, built, first-use ms) for the startup report; zero with the flag off.
+pub(crate) fn portal_flag_counters() -> (u64, u64, f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (PORTAL_FLAG_DEFERRED.load(Relaxed), PORTAL_FLAG_BUILT.load(Relaxed),
+        PORTAL_FLAG_BUILD_US.load(Relaxed) as f64 / 1000.0)
+}
+
+/// Portal pipelines wait for the first portal draw (either lazy launch flag).
+fn lazy_pipelines() -> bool {
+    super::super::pipeline_cache::lazy_secondary_pipelines() || super::super::pipeline_cache::lazy_portal_pipeline()
+}
+
+/// The aperture window and the blended veil, from the shared composite shader.
+fn build_pipelines(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+        // Timed only with `--render-telemetry`; otherwise a direct create.
+        let pipeline = |label: &str, entry: &str, blend, depth_write| {
+            crate::render::frame_pacer::time_pipeline(label, || device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&pipeline_layout),
+                layout: Some(pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: shader,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState { format: SCENE_FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })],
@@ -128,16 +183,22 @@ impl Renderer {
                 }),
                 multisample: Default::default(),
                 multiview_mask: None,
-                cache: None,
-            })
+                // `--lazy-portal-pipelines`: reuse the shared disk-backed cache
+                // for the first-use build; default path keeps no cache.
+                cache: if super::super::pipeline_cache::lazy_portal_pipeline() {
+                    super::super::pipeline_cache::shared_cache()
+                } else {
+                    None
+                },
+            }))
         };
         let window = pipeline("portal aperture", "fs_main", None, true);
         // An unready opening stays see-through: the veil blends over the scene.
         let veil = pipeline("portal veil", "fs_veil", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), false);
-        let blank = texture(device, "portal blank", [1, 1], SCENE_FORMAT);
-        Self { layout, camera_layout, sampler, window, veil, blank, targets: Vec::new(), veils: Vec::new() }
-    }
+        (window, veil)
+}
 
+impl Renderer {
     fn group(&self, device: &wgpu::Device, uniform: &wgpu::Buffer, image: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("portal destination"),
@@ -159,7 +220,7 @@ impl Renderer {
         })
     }
 
-    fn target(&self, device: &wgpu::Device, size: [u32; 2], camera_bytes: usize) -> Target {
+    pub(super) fn target(&self, device: &wgpu::Device, size: [u32; 2], camera_bytes: usize) -> Target {
         let scene = texture(device, "portal HDR", size, SCENE_FORMAT);
         let receiver = texture(device, "portal diffuse receiver", size, SCENE_FORMAT);
         let depth = texture(device, "portal reverse depth", size, wgpu::TextureFormat::Depth32Float);
@@ -246,6 +307,25 @@ impl Renderer {
             let Some(parent) = plan.views.get(*parent) else { continue };
             queue.write_buffer(&veil.uniform, 0, bytemuck::bytes_of(&uniform(parent, *aperture, *kind)));
         }
+        // No rendered window and no veil: every pass below would be skipped, so a
+        // lazy build waits for the first frame that really draws a portal.
+        if !rendered.iter().skip(1).any(|r| *r) && unready.is_empty() {
+            return;
+        }
+        let (window, veil_pipeline) = self.pipelines.get_or_init(|| {
+            if lazy_pipelines() {
+                super::super::pipeline_cache::note_lazy_secondary_built();
+            }
+            let start = std::time::Instant::now();
+            let built = super::super::pipeline_cache::timed(LABEL, true, || build_pipelines(device, &self.pipeline_layout, self.shader.get(device)));
+            if super::super::pipeline_cache::lazy_portal_pipeline() {
+                use std::sync::atomic::Ordering::Relaxed;
+                PORTAL_FLAG_BUILT.fetch_add(1, Relaxed);
+                let us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+                PORTAL_FLAG_BUILD_US.fetch_add(us, Relaxed);
+            }
+            built
+        });
         for (index, view) in plan.render_order() {
             if index != 0 && !rendered[index] {
                 continue;
@@ -277,7 +357,7 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.window);
+            pass.set_pipeline(window);
             for (child_index, child) in children {
                 // Scissor to the child's screen bounds; the aperture quad and
                 // depth bound it further.
@@ -289,7 +369,7 @@ impl Renderer {
             pass.set_scissor_rect(0, 0, view.target_size[0], view.target_size[1]);
             // Vistas are opaque windows; mist membranes blend over the scene.
             for ((_, _, kind), veil) in veils {
-                pass.set_pipeline(if *kind == VISTA { &self.window } else { &self.veil });
+                pass.set_pipeline(if *kind == VISTA { window } else { veil_pipeline });
                 pass.set_bind_group(0, &veil.group, &[]);
                 pass.draw(0..6, 0..1);
             }

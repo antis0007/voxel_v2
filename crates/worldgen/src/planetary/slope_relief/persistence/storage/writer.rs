@@ -4,7 +4,7 @@ use std::fs::{self as disk, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 struct Entry { bytes: u64, modified: SystemTime, owned: bool }
@@ -134,8 +134,7 @@ impl Drop for Temporary {
 }
 fn temporary(root: &Path, key: &[u8]) -> io::Result<(File, Temporary)> {
     for _ in 0..16 {
-        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64;
-        let nonce = time ^ NONCE.fetch_add(1, Ordering::Relaxed);
+        let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
         let path = root.join(format!("{}{}.{:x}.{nonce:016x}.tmp", format::PREFIX, format::digest_name(key), std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((file, Temporary { path, published: false })),

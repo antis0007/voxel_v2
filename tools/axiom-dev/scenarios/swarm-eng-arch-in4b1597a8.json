@@ -1,0 +1,51 @@
+{
+ "id": "swarm-eng-arch-in4b1597a8",
+ "parity": [
+  "ENG-ARCH-IN4B1597A8"
+ ],
+ "note": "low_spec_preset_probe live_quotas.rigid adds contacts_carried/fractures_carried; rest of row already landed. Owner: collapse p95 caps on/off + two-run trace_hash, NOT measured",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "rigid_quota": [
+    4,
+    2
+   ],
+   "expect": {
+    "rigid_quota.contacts": 4,
+    "rigid_quota.fractures": 2,
+    "rigid_quota.contacts_carried": {
+     "ge": 0
+    },
+    "rigid_quota.fractures_carried": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "low_spec_preset_probe",
+   "expect": {
+    "live_quotas.rigid.contacts": 4,
+    "live_quotas.rigid.fractures": 2,
+    "live_quotas.rigid.contacts_carried": {
+     "ge": 0
+    },
+    "live_quotas.rigid.fractures_carried": {
+     "ge": 0
+    },
+    "quotas_before.rigid.contacts": 4
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "rigid_quota": [
+    0,
+    0
+   ],
+   "expect": {
+    "rigid_quota.contacts": 0,
+    "rigid_quota.fractures": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "id": "swarm-eng-arch-in8474d513",
+ "parity": [
+  "ENG-ARCH-IN8474D513"
+ ],
+ "note": "planet_terrain_probe en_echelon_folds_ab:true adds same-grid off/on A/B (riser_fraction, bed variety, digest, core_share) for --tilted-en-echelon-folds; default unchanged. Not measured.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 192,
+   "step_m": 8,
+   "en_echelon_folds_ab": true,
+   "expect": {
+    "en_echelon_folds_ab.applies": true,
+    "en_echelon_folds_ab.core_share": {
+     "ge": 0
+    },
+    "en_echelon_folds_ab.off.riser_fraction": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 192,
+   "step_m": 8,
+   "expect": {
+    "en_echelon_folds_ab": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

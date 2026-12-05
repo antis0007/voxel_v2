@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-obs619372fb",
+ "parity": [
+  "ENG-ARCH-OBS619372FB"
+ ],
+ "note": "No code change: digests_consistent compares two different section digests, so the old expectation was wrong; scenario now asserts digest_count and digests_absent. Not measured.",
+ "steps": [
+  {
+   "op": "replication_probe",
+   "expect": {
+    "digest_count": {
+     "ge": 0
+    },
+    "digests_one_sided": false
+   }
+  }
+ ]
+}

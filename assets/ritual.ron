@@ -1,0 +1,13 @@
+(
+    mode: 9,
+    shard_resource: 0,
+    period_ticks: 200,
+    ward_radius: 8,
+    craft_in_resource: 1,
+    craft_in_count: 2,
+    craft_out_resource: 2,
+    craft_out_count: 1,
+    summon_resource: 3,
+    summon_count: 4,
+    summon_kind: 0,
+)

@@ -21,7 +21,7 @@ fn fernwake_stop_breach_moves_finite_water_without_flooding_crossing() {
             blocks[ChunkData::local_index(x,y,z)] = waterworks::sample(&cfg,
                 (p-offset).as_vec3()+Vec3::splat(0.5)).unwrap_or(B::Stone);
         }}}
-        w.chunks.insert(c, Arc::new(ChunkData { blocks, light: Box::new([0;32*32*32]),
+        w.chunks.insert(c, Arc::new(ChunkData { blocks, light: Default::default(),
             torches: HashSet::new(), modified_bounds:None, structural_bounds:None }));
     }}
     let cells: Vec<_> = (-2..3).flat_map(|y| (34..63).flat_map(move |z|
@@ -86,12 +86,13 @@ fn tick(world: &mut World, p: IVec3) -> usize {
         &mut HashSet::new(),
     )
 }
-fn mass(world: &World) -> u32 {
+// Legacy eighths round each wet cell up; only microlitres measure conserved stock.
+fn mass(world: &World) -> u64 {
     let mut total = 0;
     for y in 100..116 {
         for z in 4..13 {
             for x in 4..17 {
-                total += world.water_volume(IVec3::new(x, y, z)) as u32;
+                total += world.water_microlitres(IVec3::new(x, y, z));
             }
         }
     }
@@ -348,6 +349,7 @@ fn flow_front_reaches_the_far_side_within_bounded_sweeps() {
         }
     }
     let before = mass(&world);
+    assert_eq!(before, 14 * engine_core::environment::cell_volume(world.voxel_scale));
     let mut sources = Residency::default();
     let mut sweeps = 0;
     while sweeps < 60 {

@@ -6,6 +6,11 @@ use crate::world::{BlockId, CHUNK_SIZE};
 use engine_content::RenderKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[path = "connectivity_portals.rs"]
+mod portals;
+pub use portals::{CameraFlood, ChunkVisibility, FaceOpenings};
+pub(crate) use portals::CameraVisibility;
+
 const N: usize = CHUNK_SIZE as usize;
 const FACE_BITS: u64 = (1 << 36) - 1;
 const SPILL_BIT: u64 = 1 << 36;
@@ -76,7 +81,9 @@ impl ChunkConnectivity {
         if chunk.blocks.len() != (PADDED_CHUNK_SIZE as usize).pow(3) {
             return None;
         }
-        let mut solid = vec![0u32; N * N];
+        let mut solid = FLOOD_SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        solid.clear();
+        solid.resize(N * N, 0);
         let mut solid_cells = 0;
         let mut spills = false;
         for y in 0..N {
@@ -100,10 +107,24 @@ impl ChunkConnectivity {
         } else if solid_cells == N * N * N {
             Self::SEALED
         } else {
-            flood(&mut solid, cancelled)?
+            let r = flood(&mut solid, cancelled);
+            FLOOD_SCRATCH.with(|s| *s.borrow_mut() = std::mem::take(&mut solid));
+            r?
         };
+        FLOOD_SCRATCH.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.capacity() == 0 {
+                *s = std::mem::take(&mut solid);
+            }
+        });
         Some(links.with_spill(spills))
     }
+}
+
+thread_local! {
+    /// Per-worker solid-row grid reused across connectivity jobs.
+    static FLOOD_STACK: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FLOOD_SCRATCH: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A full cube the mesher draws and culls neighbours against; cutout leaves,
@@ -120,7 +141,15 @@ fn spills_out(b: BlockId) -> bool {
 }
 
 fn flood(seen: &mut [u32], cancelled: &AtomicBool) -> Option<ChunkConnectivity> {
-    let mut stack: Vec<u16> = Vec::with_capacity(N * N);
+    let mut stack = FLOOD_STACK.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    stack.clear();
+    stack.reserve(N * N);
+    let out = flood_with(seen, cancelled, &mut stack);
+    FLOOD_STACK.with(|s| *s.borrow_mut() = stack);
+    out
+}
+
+fn flood_with(seen: &mut [u32], cancelled: &AtomicBool, stack: &mut Vec<u16>) -> Option<ChunkConnectivity> {
     let mut links = ChunkConnectivity::SEALED;
     for row in 0..N * N {
         while seen[row] != u32::MAX {

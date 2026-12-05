@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l078",
+ "parity": [
+  "L078"
+ ],
+ "note": "power_balance at default balance: machine_steps(10)==10 and generator_output(100)==100, proving the scaling hooks are identity at 100%.",
+ "steps": [
+  {
+   "op": "power_balance",
+   "steps": 10,
+   "output": 100,
+   "expect": {
+    "machine_steps": 10,
+    "generator_output": 100
+   }
+  }
+ ]
+}

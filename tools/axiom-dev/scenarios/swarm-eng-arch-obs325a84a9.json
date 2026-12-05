@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs325a84a9",
+ "parity": [
+  "ENG-ARCH-OBS325A84A9"
+ ],
+ "note": "aspect_state compound_parents now a [{name,parents}] list (duplicate object insert removed). Compiles; NOT measured: primal_count 6, Void in compounds.",
+ "steps": [
+  {
+   "op": "aspect_state",
+   "name": "Sulfur",
+   "planes": false,
+   "expect": {
+    "primal_count": 6,
+    "compounds": {
+     "has": "Void"
+    },
+    "compound_parents.0.name": "Void"
+   }
+  }
+ ]
+}

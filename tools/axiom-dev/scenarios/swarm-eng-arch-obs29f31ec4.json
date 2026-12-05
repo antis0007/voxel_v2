@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-obs29f31ec4",
+ "parity": [
+  "ENG-ARCH-OBS29F31EC4"
+ ],
+ "note": "quarry_probe live reply gains live.excavation (node excavated-cell count) for B-IE-06 Face budget proof. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "quarry_probe",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "shape": 3,
+   "width": 8,
+   "length": 8,
+   "live": true,
+   "kind": "Quarry",
+   "ticks": 10,
+   "expect": {
+    "live.excavation": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

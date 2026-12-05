@@ -21,8 +21,8 @@ impl Session {
     /// Crafting and combat can change without incrementing the block revision.
     fn building_save_mark(&self, world: &World, player: &Player, day: &DayNightCycle) -> Result<(u64, u64)> {
         let mut text = ron::to_string(&self.collected_profiles()?)?;
-        let gameplay = gameplay::capture(world, player, day, 0, Vec::new())?;
-        text.push_str(&engine_net::transfer::checksum(&gameplay).to_string());
+        let gameplay = gameplay::capture_text(world, player, day)?;
+        text.push_str(&engine_net::transfer::checksum(gameplay.as_bytes()).to_string());
         Ok((world.revision(), engine_net::transfer::checksum(text.as_bytes())))
     }
 }

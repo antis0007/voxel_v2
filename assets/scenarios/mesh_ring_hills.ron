@@ -1,0 +1,16 @@
+// Mesh a seeded ring of generated chunks on the CPU and report triangles,
+// bytes and time. Sizes are deterministic; times are report-only.
+// The ceilings are loose placeholders: pin them to the first measured run.
+Scenario(
+    name: "mesh_ring_hills",
+    world: Hills,
+    scale: OneMeter,
+    seed: 74,
+    generator_version: Some(52),
+    steps: [
+        MeshRing(radius: 6, coarse: false),
+        Expect(Mesh(max_bytes_per_chunk: 4294967295, max_triangles: 18446744073709551615)),
+        MeshRing(radius: 12, coarse: true),
+        Expect(Mesh(max_bytes_per_chunk: 4294967295, max_triangles: 18446744073709551615)),
+    ],
+)

@@ -16,7 +16,7 @@ impl Summary {
         for (i, &b) in chunk.blocks.iter().enumerate() {
             let column = i % 1024;
             let bit = 1 << (i / 1024);
-            if matches!(b, BlockId::Leaves | BlockId::PineLeaves | BlockId::Bush) {
+            if matches!(b, BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves | BlockId::Bush) {
                 s.leaves[column] |= bit;
             } else if b.is_solid() {
                 s.opaque[column] |= bit;

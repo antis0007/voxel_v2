@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-inf1f56801",
+ "parity": [
+  "ENG-ARCH-INF1F56801"
+ ],
+ "note": "water_probe with probe_ice_melt:true; checks the convective air film A/B reports a multiplier above 1 at 25C, a multiplier of 1 in cold air, and the session flag off by default.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_convective_air_film_single.enabled": false,
+    "ice_melt_convective_air_film_single.multiplier_25k": {
+     "gt": 1
+    },
+    "ice_melt_convective_air_film_single.multiplier_cold_air": {
+     "le": 1
+    },
+    "ice_melt_convective_air_film_single.deterministic": true,
+    "ice_melt_convective_air_film_single.off_boosted_faces": 0
+   }
+  }
+ ]
+}

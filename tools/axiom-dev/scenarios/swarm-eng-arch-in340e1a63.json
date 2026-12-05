@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in340e1a63",
+ "parity": [
+  "ENG-ARCH-IN340E1A63"
+ ],
+ "note": "startup op adds globe_shell_compile {startup_ms,startup_builds,worker_ms,first_draw_ms} for --lazy-globe-shell-pipeline A/B. Report-only, default unchanged. Startup ms NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_globe_shell_pipeline": false,
+    "globe_shell_compile.startup_ms": {
+     "ge": 0
+    },
+    "globe_shell_compile.startup_builds": {
+     "ge": 0
+    },
+    "globe_shell_compile.worker_ms": {
+     "ge": 0
+    },
+    "globe_shell_compile.first_draw_ms": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

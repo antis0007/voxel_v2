@@ -1,0 +1,65 @@
+{
+ "id": "swarm-b-ie-03",
+ "parity": [
+  "B-IE-03"
+ ],
+ "note": "Enable automation, fill intake cell beside a mode-4 Waterwheel, run it, and check the intake water falls below its start value.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "automation": true
+   }
+  },
+  {
+   "op": "power_probe",
+   "set_water": [
+    1,
+    40,
+    0,
+    1000000000
+   ],
+   "cells": [
+    [
+     1,
+     40,
+     0
+    ]
+   ],
+   "expect": {
+    "wrote": {
+     "ne": null
+    }
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Generator",
+   "set": {
+    "mode": 4,
+    "enabled": true
+   },
+   "ticks": 240
+  },
+  {
+   "op": "power_probe",
+   "cells": [
+    [
+     1,
+     40,
+     0
+    ]
+   ],
+   "expect": {
+    "cells.0.water_microlitres": {
+     "lt": 1000000000
+    }
+   }
+  }
+ ]
+}

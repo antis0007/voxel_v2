@@ -11,6 +11,45 @@ then undo. Source files are not rewritten by live controls.
 3. **Inspect / refresh** loads controls from the running engine, including units,
    limits and current values. **Capabilities** explains live and rebuild support.
 
+Fresh isolated engine sessions automatically request maximum supported shading
+quality: native scene resolution, cloud divisor 2 (the renderer's highest setting),
+shadows and indirect lighting enabled, and no adaptive quality reduction. View
+distance remains the caller's choice. `status.run.arguments` and
+`status.run.qualityRequested` record the launch request; they are not a substitute
+for observed hardware settings. Saved player preferences are not changed.
+`VOXEL_SHADER_DEV_DIR` is forwarded only for isolated engine sessions and recorded
+as `status.run.shaderDevDir`, so shader reviews can use a frozen source snapshot.
+
+`tools/Review-WaterLight.ps1` uses the same quality defaults, writes requested and
+effective cloud quality to `quality.json`, and fails if hardware silently reduces
+that setting. Use explicit `-CloudDivisor` only for a documented comparison; keep
+it equal on both sides. It also rejects missing benchmark summaries or captures.
+
+For a cadence acceptance run, use `-NoFrames -Duration 60 -TargetFps 144`.
+Timing-only runs keep `metrics/frames.csv`, disable synchronous periodic console
+diagnostics, and isolate irrelevant raw input without changing rendering quality.
+`-TraceFrames` additionally enables the asynchronous event-loop trace. The FPS
+gate requires p99 within one frame budget and no frame over two budgets; it writes
+`frame-budget.json` and fails rather than treating a high average as stable FPS.
+
+For a before/after claim, compare runs instead of eyeballing two summaries:
+`node tools/axiom-dev/frame-compare.mjs --a before1/frames.csv before2/frames.csv --b after1/frames.csv after2/frames.csv [--fps 144] [--require]`.
+Give passes interleaved (A B A B). It cuts `--warmup-s` (default 5 s), reports
+p50/p95/p99 change with a seeded moving-block bootstrap 95% CI (frames are
+autocorrelated; an i.i.d. bootstrap understates spread), the Vargha-Delaney A12
+effect size, consecutive-hitch runs, and which stage columns moved at the median
+and in each side's slowest 5% of frames. A change counts as a regression only
+when its CI excludes zero and it exceeds `--threshold` (default 5%). One pass per
+side measures within-run noise only, and the report says so.
+
+Shadow attribution: frames.csv carries `shadow_layers` (bit i = cascade i drawn
+whole), `shadow_staged` (cascade whose staged redraw started, -1 none),
+`shadow_patched` (cascades given a scissored ownership patch) and `shadow_cause`
+(bits: 1 force, 2 mesh, 4 coverage handoff, 8 receivers uncovered, 16 wind,
+32 refit; `render/shadow.rs` `CAUSE_*`). frame-compare prints frames, mean cost
+and slow-tail share per cause. `VOXEL_SHADOW_PATCH=0` restores whole-layer
+redraws on ownership handoffs for a same-exe A/B.
+
 From the checkout, the same workflow in PowerShell is:
 
 ```powershell
@@ -31,6 +70,11 @@ Use `--session target/axiom-dev/engine-session-<pid>.json` when multiple panels
 are open. This file contains a local session credential; do not attach it to AI
 context or copy its contents into reports. Neither client accepts a remote host.
 
+`status` reports only the selected panel, identified by `panel.origin` and
+`panel.pid`; it is not a machine-wide process scan. `running: false` or
+`building: false` does not rule out a game or build owned by another panel or
+shell. Select its session file before drawing conclusions about that work.
+
 `status.ready` means the command bridge is connected. `inspect` additionally
 requires a loaded solo world. The native response distinguishes that condition
 from an unsupported command or an old build. Hosted, joined and cellular worlds
@@ -43,6 +87,24 @@ are stable across two observations (up to sixty seconds). **Close experiment** /
 world without requesting a save; captures and presets remain. Ordinary playtest
 worlds still use the game's save/quit controls.
 
+Picture work: `frame-style hud=off hands=off` hides the HUD and the first-person
+hands for captures and live frames (`hud=on hands=on` restores them).
+`weather-set clear|partly|overcast|storm|winter` sets a preset and rebuilds the
+drawn cloud field at once; the chat `weather` command knows only clear, rain and
+thunder and lets the field refresh over about twenty seconds. `sky` prints the
+bearing and elevation of the sun and moon from the renderer's own lighting.
+`poses <file> <prefix>` uses all three: it captures each pose without HUD or
+hands and reports where the sun stood, so a pose file can be checked. `time set`
+jumps the calendar; give the world a second before reading `sky`.
+
+To revisit a disposable world, issue `command save-all` and wait for its
+`quicksave.vxw` to finish writing, then `close` and `resume <session-id>`.
+The ID is the final 16-character folder name in `saveDirectory`. New sessions
+record their launch settings in `session.json`; resume accepts only these local
+disposable folders and uses the game's production checkpoint loader. Inspect
+the reopened world's actual generator and state before recording persistence
+evidence. Closing alone does not request a save.
+
 `survey 128` returns nine generated surface positions and biomes around the
 player. These are navigation leads, not collision clearance or measured local
 mana. Visit a position with the camera controls, then inspect the actual place.
@@ -52,6 +114,14 @@ and actual machines already in view. It is a model review scene, not a gameplay
 or performance measurement.
 
 ## Compact inspection
+
+Use **Ask AI** in the shared tool bar to open a task for the current view.
+The panel carries the selected catalog record or file, Parity carries the
+selected brief, Wand Lab carries the current deck, and Foundry can hand off a
+specific performance receipt. The AI workbench shows the task and attached
+sources before you run it. For these handoffs it gathers project and available
+live evidence on run by default. Model proposals still use the existing draft
+and review workflow.
 
 Use `node tools/axiom-dev/engine-cli.mjs inspect world civilization` in a
 running Hills, Ridged, or Planet session. The civilization section uses the
@@ -98,6 +168,46 @@ and explicitly labelled one observation, not a complete playthrough. Known run o
 preview changes require gathering fresh context before applying an AI proposal.
 
 ## Live edits and scope
+
+For a realm rendering comparison, run
+`node tools/axiom-dev/realm-review-cli.mjs gloaming highfold`. With no world
+arguments, it captures a surface reference and each supported dimension. Set
+`AXIOM_DEV_EXE` to the build you want to compare. The tool opens disposable
+worlds at seed 74 and captures two opposing views at spawn, plus elevated
+lookouts in the Gloaming and Highfold. Each JSON record includes the completed
+PNG path, observed pose, world generator, and binary hash.
+Set `VOXEL_SHADER_DEV_DIR` to the checkout's `crates/app/src` directory to
+preview shader changes on the same executable. Unset it to capture the
+executable's embedded shaders.
+
+Run `node tools/axiom-dev/exploration-review-cli.mjs` for a seed-74
+Overworld and dimension walking comparison and standing-torch captures in
+both hands. Pass a world name or `torch` to repeat a single check. The
+JSON lines include the executable hash, movement progress, nearby passive
+and hostile creature counts, and capture paths. Each route has four legs
+at most. Native walking stops after twelve seconds at most, or after two
+seconds without horizontal progress. Three consecutive short legs end that route.
+Creature counts are distances from the player and can include creatures
+behind terrain.
+
+Use `--deep --seed=137 --seed=2718` to compare deeper Survival walks across
+seeds. Deep runs allow ten legs per route and stop at repeated positions and
+headings. They sample a second Highfold island when the survey finds a
+landing, recording the camera transfer before resuming normal walking.
+If the Manyfold arrival walk stays within 32 m, the runner can try one
+verified waypoint near a farther encounter and record that transfer too.
+Use `--manyfold-waypoint=X,Y,Z,YAW` to supply a surveyed waypoint in metres
+and radians when terrain around the available encounters is obstructed.
+Hall walks toward either the foundry or cistern when they reach the court.
+Nether, Highfold and Lightless walks use the native lava and drop cutoff when available.
+One invocation accepts up to four distinct seeds.
+
+Run `tools/Review-PixelFire.ps1 -Executable <build> -Approach` to compare
+the older cube proxy and the resident 3D Embers mesh on a disposable Fire-block
+fixture. Both use the same executable. The script saves frames, logs, and
+binary/shader identity under `target/pixel-fire-review`. Use `-NoFrames` for
+timing without PNG readback. The earlier `embers` and `tongues` styles remain
+available for visual comparison through a fluid shader override.
 
 | Control | Live scope | Persistence |
 | --- | --- | --- |
@@ -217,7 +327,13 @@ node tools/axiom-dev/engine-cli.mjs fill 38 37 64 38 38 64 Ice  # inclusive voxe
 node tools/axiom-dev/engine-cli.mjs probe 38 37 64              # block in one cell
 node tools/axiom-dev/engine-cli.mjs hedrons 256                 # mana hedrons, capture state, pylon cells
 node tools/axiom-dev/engine-cli.mjs capture-hedron              # build the pylon frame on the nearest one
+node tools/axiom-dev/engine-cli.mjs bodies                      # moons and planets: distance, altitude, mesh or sky disc
+node tools/axiom-dev/engine-cli.mjs bodies moon 600 day         # stand 600 m above the moon's sunlit ground
 ```
+
+`bodies` needs a Planet world session (`"world":"planet"`). Sides: `day` (sun 20 degrees
+up, craters cast shadows), `noon`, `night`, `far` (away from home), `near`. The anchor to
+the body follows on the next fixed step; see `docs/axiom-notes/moons-and-planets.md`.
 
 `command` reports `needs_ui: true` when the game window, not the protocol, applies the
 effect. `fill` edits loaded chunks only and reports how many cells now hold the block.
@@ -242,6 +358,8 @@ native data, not the envelope. Steps run outside the frame budget; drills and
 quarries edit resident chunks only. Single-step commands (`place-machine`,
 `set-machine`, `step-factory`) remain for scripted sequences. F3 shows the same state.
 
+`{"op":"replay","ticks":600,"sections":["world","civilization"]}` snapshots the factory through its save codec, steps it `ticks` fixed steps (at most 60 s), hashes the chosen `inspect` sections plus the factory state (FNV-1a), rewinds to the snapshot and runs again. It replies `hash_a`, `hash_b`, `same`, `start_a`/`start_b` with `restored` (whether run b began at the same observed state), `summary` (run b's final view) and `note`. The restore is approximate: voxel edits, inventory, dropped items and the day clock are not rewound, so assert `same` together with `restored`.
+
 ## Enemy tests and scenarios
 
 ```powershell
@@ -253,9 +371,27 @@ node tools/axiom-dev/engine-cli.mjs scenario tools/axiom-dev/scenarios-combat/fi
 
 `spawn-enemy` takes any bestiary name; groups fan out sideways 3 m ahead unless
 `position_m` is given, and blocked spots are skipped. Elements apply as one hit each.
+`clear-enemies` accepts one finite nonnegative radius in metres, including zero.
+Invalid radii and extra arguments are rejected without sending a request. Only
+omitting the radius requests clearing all enemies.
+
 `scenario` runs `{steps:[{op,..., expect}]}` (the factory-lab shape) or
 `{steps:[{request, expect}]}`; `expect` maps dot paths in the reply data to a value or
-`{min,max}`. It prints `pass` and failures and exits 1 on failure. Field foes
+`{min,max}`. Ranges require finite numeric bounds and numeric results; arrays
+compare exactly. Object expectations must be nonempty ranges with only `min`
+and/or `max`; use dot paths to assert fields of objects. Unlike factory-lab,
+operators such as `lt` and `absent` are unsupported and rejected before any step
+runs, along with malformed expectations. It prints `pass` and failures and exits
+1 on failure. Before execution, every step must contain a request object with a
+nonempty string `op` (flat or nested), and expectation paths must have nonempty
+dot-separated segments. Native operation names, payload fields and runtime
+conditions are still checked by the engine as each request runs. Execution is
+not atomic: runtime failures can leave earlier changes in place.
+Results distinguish planned `steps`, `attemptedRequests` (including a request
+that throws), `successfulRequests` (native replies received without error), and
+`assertionsChecked` (including failed assertions). An assertion failure does not
+undo or stop later steps; a request error stops execution. Missing actual values
+are identified with `missing: true` in failures. Field foes
 (`world/adventure/field_foes.rs`): Blade Rotor 60, Stone Colossus 61, Ruin Walker 62;
 the Great Rock Worm is burrower strain 87.
 
@@ -277,3 +413,12 @@ CLI: `'{"op":"layout"}'`, `'{"op":"layout","action":"set","values":{"pillar_form
 actions `describe`, `set`, `reset`, `reroll` (`seed`), `save`, `export`, `view` (`view`).
 Edits are dev previews; player edits inside regenerated chunks are kept.
 
+
+## content_probe (no world needed)
+
+Read-only scratch observer for pure content functions. Request: `{"op":"content_probe","displays":["<block>"],"reactor":{"ignite_ticks":..,"burn_ticks":..,"heat_per_tick_k":..,"coolant_removes_k":..,"scram_above_k":..,"breach_above_k":..,"out_energy_per_tick_j":..},"reactor_ticks":N,"cooled":true}`.
+Reply: `pack_hash` (installed datapack hash), `displays` (per block: `w`,`h`,`palette`,`max_writes_per_step` after clamping, or `spec:null`), `reactor` (`energy_j`, first 8 `accidents`, final `phase`, `tick`, `heat_k`; null without a def). Covers ENG-MOD-11, ENG-MOD-14 and A13-07.
+
+## Live co-pilot (copilot-cli.mjs)
+
+Pairs a vision model with the human playing this panel's world. `node tools/axiom-dev/copilot-cli.mjs look [inspect|playtest|art] ["focus"]` grabs a `frame` plus `inspect` player/location/look and `perf`, asks NVIDIA `nemotron-3.5-super-vl` (local vision only as fallback, never while the game holds the GPU), and appends a note (summary, score, issues with fixes, cited files checked to exist, up to three suggested actions) to `%LOCALAPPDATA%\axiom-dev\copilot\feed.jsonl`. `watch [mode] --every 90 --max 20` repeats while the picture changes; `note "text"` sets the developer's focus; `feed [n]` reads; `apply <note-id> [index]` runs a note's actions, allowlisted to `time`, `weather_set`, `frame_style`, creative `camera`, `tune` (undoable) and the `time/weather/gamemode/tp/give/effect/clear-enemies` chat commands. Veyra reads and drives the same feed through `/v1/studio/copilot` (see `C:\AI\veyra\integrations\axiom-studio\README.md`).

@@ -7,22 +7,39 @@ fn environment_full_queue_can_retire_unrelated_events() {
     let mut w = uniform(VoxelScalePreset::OneMeter, B::Stone);
     w.environment.fixed_steps = 120;
     assert!(w.environment.schedule((8, 8, 8), 1));
-    for x in 1..env::MAX_EVENTS as i32 {
-        assert!(w.environment.schedule((x + 8, 99_999, 0), 1));
+    // Background work stops before the reserved player-edit slots. Fill to
+    // actual admission saturation, without relying on that private reserve.
+    let mut saturated = false;
+    for x in 1..=env::MAX_EVENTS as i32 {
+        let key = (x + 8, 99_999, 0);
+        let before = w.environment.scheduled.len();
+        if !w.environment.schedule(key, 1) {
+            assert_eq!(w.environment.scheduled.len(), before);
+            assert_eq!(w.environment.due.len(), before);
+            assert!(!w.environment.scheduled.contains_key(&key));
+            assert!(!w.environment.due.contains(&(1, key)));
+            saturated = true;
+            break;
+        }
     }
+    assert!(saturated, "background admission must reach a bounded limit");
+    let full = w.environment.scheduled.len();
+    assert!(full > 1 && full <= env::MAX_EVENTS);
     let mut sources = Residency::default();
     update(
         &mut w,
         &mut sources,
         IVec3::splat(16),
+        None,
         &mut HashSet::new(),
         &mut HashSet::new(),
         super::super::Budget::UNBOUNDED,
     );
     // Geometry dependencies need no event slots. Read-only admission must not
-    // prevent consuming the first event when all slots are occupied.
+    // prevent consuming the first event when all background slots are occupied.
     assert!(w.environment.serviced > 0);
-    assert!(w.environment.scheduled.len() < env::MAX_EVENTS);
+    assert!(!w.environment.scheduled.contains_key(&(8, 8, 8)));
+    assert!(w.environment.scheduled.len() < full);
 }
 
 #[test]

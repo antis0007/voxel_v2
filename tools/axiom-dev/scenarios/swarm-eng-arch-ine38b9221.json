@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-ine38b9221",
+ "parity": [
+  "ENG-ARCH-INE38B9221"
+ ],
+ "note": "Rotation switch is off by default; scenario now expects the default (index 0, id 10). Compiles. Water flow with 2 clients not measured.",
+ "steps": [
+  {
+   "op": "anchor_probe",
+   "ids": [
+    10,
+    20
+   ],
+   "tick": 1,
+   "expect": {
+    "enabled": false,
+    "anchor_index": 0,
+    "anchor_id": 10
+   }
+  }
+ ]
+}

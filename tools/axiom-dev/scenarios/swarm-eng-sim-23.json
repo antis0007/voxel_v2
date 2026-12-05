@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-sim-23",
+ "parity": [
+  "ENG-SIM-23"
+ ],
+ "note": "After reset, water_stats reports no water motion (moved_ul 0, stepped_cells 0) and the tick is readable. A weak check; it doesn't build a pool.",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "water_stats",
+   "expect": {
+    "moved_ul": 0,
+    "stepped_cells": {
+     "ge": 0
+    },
+    "settled_cells": {
+     "ge": 0
+    },
+    "tick": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

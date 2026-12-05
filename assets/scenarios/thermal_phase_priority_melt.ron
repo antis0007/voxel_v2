@@ -1,0 +1,21 @@
+// Phase-priority ice melt: the frame_steps_four_ice_melt_quota.ron cube with the
+// thermal phase-priority step on. Up to 64 phase-changing cells step first each tick
+// and ambient gain above the melt point goes into the latent store. Compare the
+// [ice-melt] first/last melt ticks against the flag-off quota run.
+Scenario(
+    name: "thermal_phase_priority_melt",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        ThermalPhasePriority(on: true),
+        ThermalCellQuota(cells: 512),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        MeasureMelt(at: (2, 4, 2), size: 2, ticks: 2400, set_ambient_c: Some(25.0), expect_ambient_c: Some(25.0)),
+        Expect(Finite),
+        ThermalPhasePriority(on: false),
+    ],
+)

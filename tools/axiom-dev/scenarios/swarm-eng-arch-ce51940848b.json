@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-ce51940848b",
+ "parity": [
+  "ENG-ARCH-CE51940848B"
+ ],
+ "note": "Replays 120 factory ticks and checks that stepping is deterministic and restorable. This covers the power reserve loop that now uses let-else. The change is otherwise a pure refactor.",
+ "steps": [
+  {
+   "op": "replay",
+   "ticks": 120,
+   "sections": [
+    "factory"
+   ],
+   "expect": {
+    "same": true,
+    "restored": true
+   }
+  }
+ ]
+}

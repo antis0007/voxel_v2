@@ -1,0 +1,37 @@
+{
+ "id": "swarm-eng-phy-13",
+ "parity": [
+  "ENG-PHY-13"
+ ],
+ "note": "detmath_probe at angle 0.5: sin/cos/atan2 near true values, sin_err tiny, quat.w ~cos(0.25).",
+ "steps": [
+  {
+   "op": "detmath_probe",
+   "angle": 0.5,
+   "expect": {
+    "sin_err": {
+     "lt": 0.0001
+    },
+    "sin": {
+     "gt": 0.479
+    },
+    "cos": {
+     "gt": 0.877
+    },
+    "atan2": {
+     "gt": 0.4636,
+     "lt": 0.4637
+    }
+   }
+  },
+  {
+   "op": "detmath_probe",
+   "angle": 0.5,
+   "expect": {
+    "quat.3": {
+     "gt": 0.968
+    }
+   }
+  }
+ ]
+}

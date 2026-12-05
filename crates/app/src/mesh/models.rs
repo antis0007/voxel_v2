@@ -19,8 +19,13 @@ mod particle;
 mod spell_fx;
 mod precipitation;
 mod realm_air;
+mod highfold_sea;
+mod aquatic;
+pub(crate) use aquatic::export_art as export_aquatic_art;
 pub(crate) mod voxel_asset;
 mod machine_casing;
+pub(crate) mod transmission;
+pub(crate) mod bin;
 mod wand;
 pub(crate) mod held_item;
 pub(crate) mod wand_kit;
@@ -30,8 +35,9 @@ pub(crate) mod wand_sprite;
 mod network_player;
 mod traversal;
 mod wayfarer;
+mod melee_arm;
 mod wand_asset;
-mod wand_pose;
+pub(crate) mod wand_pose;
 pub(crate) mod fingers;
 #[cfg(test)]
 mod wand_checks;
@@ -39,6 +45,7 @@ mod wand_checks;
 mod cuboid_tests;
 mod hart;
 mod orbital;
+pub(crate) use orbital::{megastructure_vertex_counts,megastructure_lod_tier_vertex_counts};
 pub mod posed;
 pub use hart::HartPose;
 
@@ -144,7 +151,7 @@ impl Model {
         Self::with_vertices(scale, Vec::with_capacity(65536))
     }
 
-    fn with_vertices(scale: f32, vertices: Vec<Vertex3>) -> Self {
+    pub(crate) fn with_vertices(scale: f32, vertices: Vec<Vertex3>) -> Self {
         Self {
             vertices,
 
@@ -226,6 +233,11 @@ impl Model {
     }
 
     pub fn cuboid(&mut self, c: Vec3, size: Vec3, rot: Quat, color: [f32; 3], glow: f32) {
+        self.cuboid_faces(c, size, rot, color, glow, 0b11_1111);
+    }
+
+    #[inline]
+    fn cuboid_faces(&mut self, c: Vec3, size: Vec3, rot: Quat, color: [f32; 3], glow: f32, faces: u8) {
         // Adjacent faces share corners, including rotation, translation and scale.
         let half = size * 0.5;
         let corners = [
@@ -240,14 +252,17 @@ impl Model {
         ].map(|p| c + rot * p);
         let positions = corners.map(|p| (p / self.scale).to_array());
         let surface = self.triangle_surface(glow);
-        for (normal, [a, b, c, d]) in [
+        for (face, (normal, [a, b, c, d])) in [
             (Vec3::X, [1, 3, 7, 5]),
             (-Vec3::X, [0, 4, 6, 2]),
             (Vec3::Y, [2, 6, 7, 3]),
             (-Vec3::Y, [0, 1, 5, 4]),
             (Vec3::Z, [4, 5, 7, 6]),
             (-Vec3::Z, [0, 2, 3, 1]),
-        ] {
+        ].into_iter().enumerate() {
+            if faces & (1 << face) == 0 {
+                continue;
+            }
             let normal = rot * normal;
             // Test both triangles in world space, as triangle() does. Negative
             // or collapsed dimensions still preserve the original winding.
@@ -493,6 +508,13 @@ pub fn range_fade(distance: f32, range: f32) -> f32 {
     ((range - distance) / (range * 0.15).max(1e-3)).clamp(0.0, 1.0)
 }
 
+pub(super) fn share_factory_geometry() -> bool {
+    static SHARED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("VOXEL_REVIEW_UNCACHED_FACTORY_MODELS").as_deref() != Ok("1")
+    });
+    *SHARED
+}
+
 /// Mark vertices as camera-relative (see `CAMERA_RELATIVE_FLAG`).
 fn tag_camera_relative(vertices: &mut [Vertex3]) {
     for vertex in vertices {
@@ -500,7 +522,8 @@ fn tag_camera_relative(vertices: &mut [Vertex3]) {
     }
 }
 
-pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::DayNightCycle, pixel_angle: f32, chunks: &crate::render::ChunkCache) -> Vec<Vertex3> {
+/// `step_alpha` is `simulation::fixed::drawn_alpha`: stepped bodies are drawn on the camera's timeline.
+pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::DayNightCycle, pixel_angle: f32, chunks: &crate::render::ChunkCache, step_alpha: f32) -> Vec<Vertex3> {
     let mut trace = crate::gameplay_trace::Trace::new();
     crate::egui_ui::held_art::sync_tools(held_item::review_bank().unwrap_or(&world.adventure.tool_bank));
     let scale = world.voxel_scale.meters();
@@ -520,9 +543,11 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     });
     posed::begin_frame();
     trace.mark("scene-prepare");
+    highfold_sea::draw(&mut mesh, world, viewer, chunks);
     chest::build(&mut mesh, world, viewer);
     crate::world::hell_gate::appearance::draw(&mut mesh, world, viewer);
     crate::world::adventure::hedrons::draw(&mut mesh, world, viewer);
+    aquatic::draw(&mut mesh, world, player.eye(world.voxel_scale) * scale, chunks);
     trace.mark("scene-ground-props");
     crate::manyfold::weave::draw(&mut mesh, world);
     crate::manyfold::undercroft::draw(&mut mesh, world);
@@ -550,26 +575,33 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         orbital::build(&mut mesh, world, day, viewer, pixel_angle);
     }
     trace.mark("scene-orbital");
-    if player.anchor.is_some() && world.sample_config().is_planet() {
+    // Draws nothing unless a foreign body is near; it needs no anchor.
+    if world.sample_config().is_planet() || world.sample_config().is_hell() {
         crate::planet::ground_mesh::draw(&mut mesh.vertices, world, player);
     }
     network_player::review(&mut mesh,player,world.adventure.time);
     traversal::draw(&mut mesh, player, world.adventure.time);
 
-    let mut nodes: Vec<_> = world
-        .factory
-        .nodes
-        .iter()
-        .filter(|(p, _)| (p.as_vec3() * scale - viewer).length_squared() < 128.0 * 128.0)
-        .collect();
-
-    nodes.sort_by(|(a, _), (b, _)| {
-        (a.as_vec3() * scale - viewer)
-            .length_squared()
-            .total_cmp(&(b.as_vec3() * scale - viewer).length_squared())
-    });
+    let brickwork = |kind| matches!(kind, Kind::CokeBrick | Kind::BlastBrick | Kind::CokeOven | Kind::BlastFurnace);
+    let mut masonry = Vec::new();
+    let mut machines = Vec::new();
+    for (&p, n) in &world.factory.nodes {
+        let distance = (p.as_vec3() * scale - viewer).length_squared();
+        if distance >= 128.0 * 128.0 {
+            continue;
+        }
+        if brickwork(n.kind) {
+            masonry.push((p, n));
+        } else {
+            machines.push((distance, p, n));
+        }
+    }
+    // Only machinery competes for nearby detail. Opaque masonry needs no
+    // distance sort and usually accounts for most nodes in an oven bank.
+    machines.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let step = factory::step(world);
+    transmission::draw_spans(&mut mesh, world, viewer);
 
     // Items in transit, drawn at the position their real travel time puts them.
     {
@@ -577,15 +609,14 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             .factory
             .packets
             .iter()
-            .map(|k| (k, k.position(scale)))
-            .filter(|(_, at)| (*at - viewer).length_squared() < 48.0 * 48.0)
+            .map(|k| {
+                let at = k.position(scale);
+                ((at - viewer).length_squared(), k, at)
+            })
+            .filter(|(d, _, _)| *d < 48.0 * 48.0)
             .collect();
-        moving.sort_by(|a, b| {
-            (a.1 - viewer)
-                .length_squared()
-                .total_cmp(&(b.1 - viewer).length_squared())
-        });
-        for (packet, at) in moving.into_iter().take(220) {
+        moving.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, packet, at) in moving.into_iter().take(220) {
             let color = factory::resource_color(packet.item);
             let spin = world.adventure.time * 3.0 + packet.progress;
             // A full stack reads as a fuller bead.
@@ -600,11 +631,34 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         }
     }
 
-    for (index, (&p, n)) in nodes.into_iter().enumerate() {
+    let mut detail_slots = 96;
+    for (p, n) in machines.into_iter().map(|(_, p, n)| (p, n)).chain(masonry) {
         let o = p.as_vec3() * scale;
 
         let c = o + Vec3::splat(0.5);
         if crate::world::industry::presentation::machine(&mut mesh,world,p,n,o) { continue; }
+        if let Some(skin) = n.skin.filter(|_| !n.kind.conduit() && n.kind.tower_tier().is_none()) {
+            // Painted facade: the sample block inside a thin frame of the machine's casing.
+            let frame = n.kind.block().color(p);
+            mesh.cuboid(c, Vec3::splat(0.94), Quat::IDENTITY, skin.color(p), 0.0);
+            for axis in 0..3 {
+                for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                    let mut offset = Vec3::splat(0.0);
+                    let mut size = Vec3::splat(0.08);
+                    offset[(axis + 1) % 3] = a * 0.46;
+                    offset[(axis + 2) % 3] = b * 0.46;
+                    size[axis] = 1.0;
+                    mesh.cuboid(c + offset, size, Quat::IDENTITY, frame, 0.0);
+                }
+            }
+            continue;
+        }
+        let nearby = (c - viewer).length_squared() <= 38.0 * 38.0;
+        let masonry = brickwork(n.kind);
+        let detailed = nearby && (masonry || detail_slots > 0);
+        if detailed && !masonry {
+            detail_slots -= 1;
+        }
 
         let active = n.enabled && matches!(n.status, "Processing" | "Generating");
 
@@ -613,20 +667,38 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         let dark = [0.085, 0.11, 0.13];
 
         if matches!(n.kind, Kind::Pipe | Kind::Cable | Kind::FluidPipe) {
-            let near = index <= 95 && (c - viewer).length_squared() <= 38.0 * 38.0;
-            conduit::draw(&mut mesh, world, p, n, o, step, near);
+            conduit::draw(&mut mesh, world, p, n, o, step, detailed);
+            continue;
+        }
+        if n.kind.tower_tier().is_some() {
+            transmission::draw_tower(&mut mesh, o, n, detailed);
+            continue;
+        }
+        if crate::world::factory::residential::wired_only(n.kind) {
+            transmission::draw_service(&mut mesh, o, n);
             continue;
         }
 
-        if index > 95 || (c - viewer).length() > 38.0 {
-            mesh.cuboid(
-                o + Vec3::new(0.5, 0.45, 0.5),
-                Vec3::new(0.88, 0.84, 0.88),
-                Quat::IDENTITY,
-                n.kind.block().color(p),
-                0.0,
-            );
-
+        if !detailed && !masonry {
+            // This casing has no moving parts. Share the exact same geometry
+            // and colour between all matching machines instead of streaming
+            // 36 transformed vertices per machine on each frame.
+            let color = n.kind.block().color(p);
+            let center = o + Vec3::new(0.5, 0.45, 0.5);
+            let size = Vec3::new(0.88, 0.84, 0.88);
+            if !share_factory_geometry() {
+                mesh.cuboid(center, size, Quat::IDENTITY, color, 0.0);
+                continue;
+            }
+            let surface = mesh.surface_kind;
+            let [r, g, b] = color.map(f32::to_bits);
+            let range = posed::intern(posed::key(&[0x4641_4354, surface.to_bits(), r, g, b]), || {
+                let mut body = Model::with_vertices(1.0, Vec::with_capacity(36));
+                body.surface_kind = surface;
+                body.cuboid(Vec3::ZERO, size, Quat::IDENTITY, color, 0.0);
+                body.vertices
+            });
+            posed::place(&mut mesh, range, Quat::IDENTITY, center);
             continue;
         }
 
@@ -699,10 +771,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         // Brick multiblocks: coursed brick bodies, no machine plinth. The
         // controller adds its door or tuyere on the outward face, glowing
         // with the hearth temperature.
-        if matches!(
-            n.kind,
-            Kind::CokeBrick | Kind::BlastBrick | Kind::CokeOven | Kind::BlastFurnace
-        ) {
+        if masonry {
             let blast = matches!(n.kind, Kind::BlastBrick | Kind::BlastFurnace);
             let brick = if blast {
                 [0.37, 0.31, 0.28]
@@ -714,16 +783,37 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             } else {
                 [0.29, 0.24, 0.20]
             };
-            mesh.cuboid(c, Vec3::splat(0.996), Quat::IDENTITY, mortar, 0.0);
+            let mut faces = 0b11_1111;
+            for (side, dir) in factory::DIRS.into_iter().enumerate() {
+                let q = p + dir * step;
+                if (q.as_vec3() * scale - viewer).length_squared() < 128.0 * 128.0
+                    && world.factory.nodes.get(&q).is_some_and(|node| brickwork(node.kind))
+                {
+                    faces &= !(1 << side);
+                }
+            }
+            if !detailed {
+                // Keep window openings and the silhouette of continuous brick
+                // walls when their individual mortar courses become too fine.
+                if faces != 0 {
+                    mesh.cuboid_faces(c, Vec3::ONE, Quat::IDENTITY, brick, 0.0, faces);
+                }
+                continue;
+            }
+            if faces == 0 && n.kind.structural() {
+                continue;
+            }
+            mesh.cuboid_faces(c, Vec3::splat(0.996), Quat::IDENTITY, mortar, 0.0, faces);
             for k in 0..4 {
                 // Alternate courses differ slightly, as fired bricks do.
                 let tone = if k % 2 == 0 { 1.0 } else { 0.9 };
-                mesh.cuboid(
+                mesh.cuboid_faces(
                     o + Vec3::new(0.5, 0.125 + k as f32 * 0.25, 0.5),
                     Vec3::new(1.0, 0.215, 1.0),
                     Quat::IDENTITY,
                     [brick[0] * tone, brick[1] * tone, brick[2] * tone],
                     0.0,
+                    faces | 0b00_1100,
                 );
             }
             if matches!(n.kind, Kind::CokeOven | Kind::BlastFurnace) {
@@ -788,46 +878,154 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             continue;
         }
 
+        if factory::bin::is_bin(n) {
+            bin::draw(&mut mesh, o, n, viewer);
+            continue;
+        }
+        if n.kind == Kind::Generator && n.mode == crate::world::adventure::hedrons::TAP_MODE {
+            machine_casing::tap_panel(&mut mesh, o, n);
+        }
+        // Opt-in (AXIOM_MACHINE_STATUS_BAND): voxel status band on the plinth of
+        // every machine (authored casings included), from simulation state.
+        static STATUS_BAND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *STATUS_BAND.get_or_init(|| std::env::var_os("AXIOM_MACHINE_STATUS_BAND").is_some()) {
+            let (band, glow) = if matches!(
+                n.status,
+                "No power"
+                    | "No power source"
+                    | "Unpowered"
+                    | "Blocked route"
+                    | "No connection"
+                    | "Needs cable / power"
+                    | "Needs power"
+                    | "Output blocked"
+                    | "Output full"
+                    | "Output Full"
+                    | "Tool Broken"
+                    | "Seal broken"
+                    | "Tank full"
+            ) {
+                ([0.80, 0.16, 0.12], 0.4)
+            } else if active {
+                ([0.16, 0.93, 0.56], 0.9)
+            } else {
+                ([0.73, 0.50, 0.17], 0.0)
+            };
+            mesh.cuboid(
+                o + Vec3::new(0.5, 0.03, 0.5),
+                Vec3::new(1.02, 0.06, 1.02),
+                Quat::IDENTITY,
+                band,
+                glow,
+            );
+            // Output spout on the facing side: shows which way product leaves.
+            let fv = n.facing.as_vec3();
+            if fv.y == 0.0 {
+                mesh.cuboid(
+                    o + Vec3::new(0.5, 0.2, 0.5) + fv * 0.54,
+                    Vec3::new(0.18, 0.12, 0.18),
+                    Quat::IDENTITY,
+                    [0.30, 0.31, 0.33],
+                    0.0,
+                );
+                // Input intake on the back side: shows where material enters.
+                mesh.cuboid(
+                    o + Vec3::new(0.5, 0.2, 0.5) - fv * 0.54,
+                    Vec3::new(0.22, 0.16, 0.22),
+                    Quat::IDENTITY,
+                    [0.45, 0.33, 0.20],
+                    0.0,
+                );
+                // Vent stack on top, offset to the back: darker when idle,
+                // warm-glowing while the machine is running.
+                mesh.cuboid(
+                    o + Vec3::new(0.5, 1.06, 0.5) - fv * 0.3,
+                    Vec3::new(0.16, 0.12, 0.16),
+                    Quat::IDENTITY,
+                    if active { [0.55, 0.30, 0.18] } else { [0.24, 0.25, 0.27] },
+                    if active { 0.3 } else { 0.0 },
+                );
+                // Side conduit strip: lit blue while running, dull when idle.
+                let side = Vec3::new(-fv.z, 0.0, fv.x);
+                mesh.cuboid(
+                    o + Vec3::new(0.5, 0.55, 0.5) + side * 0.52,
+                    Vec3::new(0.08, 0.5, 0.08),
+                    Quat::IDENTITY,
+                    if active { [0.25, 0.60, 0.90] } else { [0.30, 0.31, 0.34] },
+                    if active { 0.5 } else { 0.0 },
+                );
+                // Pipe elbow joining the conduit foot to the back intake.
+                mesh.cuboid(
+                    o + Vec3::new(0.5, 0.2, 0.5) + side * 0.52 - fv * 0.27,
+                    Vec3::new(0.08 + 0.54 * fv.x.abs(), 0.08, 0.08 + 0.54 * fv.z.abs()),
+                    Quat::IDENTITY,
+                    [0.30, 0.31, 0.34],
+                    0.0,
+                );
+            }
+        }
         if let Some(asset) = machine_casing::authored(n, active) {
             machine_casing::draw_authored(&mut mesh, asset, o, n, active, world.adventure.time);
             continue;
         }
         machine_casing::draw(&mut mesh, o, n, active);
 
-        machine_casing::module(&mut mesh, o, n, active, world.adventure.time, step);
+        machine_casing::module(&mut mesh, p, o, n, active, world.adventure.time, step);
     }
 
+    trace.mark("scene-factory");
     mesh.surface_kind = AUTHORED_SURFACE;
 
     world.habitats.models(&mut mesh, viewer, &world.sample_config());
     freight::draw(&mut mesh, world, viewer);
+    // The adventure clock on the same timeline as the blended positions.
+    let enemy_time = (world.adventure.time - (1.0 - step_alpha) * crate::simulation::STEP_SECONDS).rem_euclid(10000.0);
     for enemy in &world.adventure.enemies {
         let coverage = if enemy.habitat.is_some() {
             range_fade(enemy.pos.distance(viewer), crate::world::habitats::DRAW_M)
         } else {
-            1.0
+            // Render-only distance cull: bodies past the draw range add no
+            // visible pixels; simulation is untouched.
+            range_fade(enemy.pos.distance(viewer), crate::world::habitats::DRAW_M)
         };
         if coverage <= 0.0 { continue; }
         let mark = mesh.mark();
-        mesh.with_surface_kind(AUTHORED_SURFACE, |mesh| enemy.model(mesh, world.adventure.time, world));
+        crate::world::adventure::with_drawn_alpha(step_alpha, || {
+            mesh.with_surface_kind(AUTHORED_SURFACE, |mesh| enemy.model(mesh, enemy_time, world))
+        });
+        enemy.blend_drawn(&mut mesh.vertices[mark..], step_alpha, mesh.scale);
         mesh.fade_since(mark, coverage);
     }
-    world.adventure.draw_hurled(&mut mesh, world.voxel_scale.meters());
+    world.adventure.draw_hurled(&mut mesh, world.voxel_scale.meters(), viewer, step_alpha);
+    for (position, velocity) in world.water_stream.droplets() {
+        // Render-only distance cull; simulation is untouched.
+        if position.distance(viewer) > crate::world::habitats::DRAW_M { continue; }
+        let orientation = Quat::from_rotation_arc(Vec3::Y, velocity.try_normalize().unwrap_or(Vec3::Y));
+        let drawn_pos = if step_alpha < 1.0 { let shift = -velocity * (crate::simulation::STEP_SECONDS * (1.0 - step_alpha)); if shift.is_finite() { position + shift } else { position } } else { position };
+        mesh.cuboid(drawn_pos, Vec3::new(0.10, 0.51, 0.10), orientation, [0.18, 0.53, 0.74], 0.0);
+    }
     for companion in world.adventure.companions() {
-        mesh.with_surface_kind(AUTHORED_SURFACE, |mesh| companion.model(mesh, world.adventure.time, viewer));
+        // Render-only distance cull; simulation is untouched.
+        if companion.pos.distance(viewer) > crate::world::habitats::DRAW_M { continue; }
+        let mark = mesh.mark();
+        mesh.with_surface_kind(AUTHORED_SURFACE, |mesh| companion.model(mesh, enemy_time, viewer));
+        companion.blend_drawn(&mut mesh.vertices[mark..], step_alpha);
     }
     for shot in &world.adventure.projectiles {
+        // Render-only distance cull for untethered shots; simulation is untouched.
+        if shot.tether().is_none() && shot.pos.distance(viewer) > crate::world::habitats::DRAW_M { continue; }
         if let Some(tether) = shot.tether() {
             let color = tether.color(shot.color());
-            let slack = tether.anchor.distance(shot.pos).min(5.0)
+            let drawn_pos = if step_alpha < 1.0 { let shift = -shot.velocity * (crate::simulation::STEP_SECONDS * (1.0 - step_alpha)); if shift.is_finite() { shot.pos + shift } else { shot.pos } } else { shot.pos };
+            let slack = tether.anchor.distance(drawn_pos).min(5.0)
                 * if tether.returning { 0.016 } else { 0.048 };
             let path = std::array::from_fn(|i| {
                 let t = i as f32 / 6.0;
-                tether.anchor.lerp(shot.pos, t) - Vec3::Y * (4.0 * t * (1.0 - t) * slack)
+                tether.anchor.lerp(drawn_pos, t) - Vec3::Y * (4.0 * t * (1.0 - t) * slack)
             });
             mesh.spell_thread(&path, color, tether.returning);
-            mesh.orb(shot.pos, 0.052, color, 1.1);
-            mesh.glow_orb(shot.pos, 0.082, color, 1.2, 0.40);
+            mesh.orb(drawn_pos, 0.052, color, 1.1);
+            mesh.glow_orb(drawn_pos, 0.082, color, 1.2, 0.40);
             continue;
         }
         let shot_mark = mesh.mark();
@@ -839,7 +1037,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         }
         if !shot.hostile && (shot.spell == 10 || shot.spell == 6) {
             mesh.surface_kind = 46.0;
-            let spin = world.adventure.time * if shot.spell == 10 { -0.55 } else { 0.4 };
+            let spin = enemy_time * if shot.spell == 10 { -0.55 } else { 0.4 };
             let rings = if shot.spell == 10 { 4 } else { 3 };
             for i in 0..rings {
                 let a = spin + i as f32 * 1.4;
@@ -848,7 +1046,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
                 } else {
                     0.16
                 };
-                let wobble = (world.adventure.time * 0.8 + i as f32).sin() * 0.015;
+                let wobble = (enemy_time * 0.8 + i as f32).sin() * 0.015;
                 mesh.orb(
                     shot.pos + Vec3::new(a.cos() * r, wobble, a.sin() * r),
                     0.04,
@@ -862,7 +1060,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             mesh.orb(shot.pos, 0.1, [0.08, 0.05, 0.12], 0.3);
             mesh.glow_orb(shot.pos, 0.13, color, 1.4, 0.4);
             for i in 0..4 {
-                let a = world.adventure.time * 0.7 + i as f32 * 1.57;
+                let a = enemy_time * 0.7 + i as f32 * 1.57;
                 let r = 0.18;
                 let p = shot.pos + Vec3::new(a.cos() * r, (a * 0.5).sin() * 0.02, a.sin() * r);
                 mesh.glow_voxel(
@@ -975,7 +1173,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         }
         if !shot.hostile && shot.mods.orbit {
             for i in 0..2 {
-                let a = world.adventure.time * 0.7 + i as f32 * std::f32::consts::PI;
+                let a = enemy_time * 0.7 + i as f32 * std::f32::consts::PI;
                 let side = dir.any_orthonormal_vector();
                 let up_v = dir.cross(side).normalize_or_zero();
                 let sat = shot.pos + (side * a.cos() + up_v * a.sin()) * 0.19;
@@ -990,7 +1188,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             }
         }
         if !shot.hostile && shot.mods.homing {
-            let a = world.adventure.time * 0.6;
+            let a = enemy_time * 0.6;
             let side = dir.any_orthonormal_vector();
             let up_v = dir.cross(side).normalize_or_zero();
             for i in 0..3 {
@@ -1014,10 +1212,33 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             let near_scale = (distance/3.0).clamp(0.02,1.0);
             mesh.scale_since(shot_mark,shot.pos,Vec3::splat(near_scale));
         }
+        if step_alpha < 1.0 {
+            let shift = -shot.velocity * (crate::simulation::STEP_SECONDS * (1.0 - step_alpha)) / mesh.scale;
+            if shift.is_finite() {
+                for v in &mut mesh.vertices[shot_mark..] {
+                    v.pos = (Vec3::from_array(v.pos) + shift).to_array();
+                }
+            }
+        }
     }
     let time = world.adventure.time;
     for (idx, drop) in world.inventory.dropped.iter().enumerate() {
         draw_loose_item(&mut mesh, world, drop.stack, drop.pos, idx, time);
+    }
+    let shelf_range = 24.0_f32;
+    let low = (((viewer.x - shelf_range) / scale).floor() as i32, i32::MIN, i32::MIN);
+    let high = (((viewer.x + shelf_range) / scale).ceil() as i32, i32::MAX, i32::MAX);
+    for (idx, (&(x, y, z), entry)) in world.block_data.entries.range(low..=high).enumerate() {
+        let crate::world::block_data::Entry::Chest(slots) = entry else { continue };
+        let Some(stack) = slots.first().copied().flatten() else { continue };
+        let cell = glam::IVec3::new(x, y, z);
+        let pos = (cell.as_vec3() + Vec3::new(0.5, 1.0, 0.5)) * scale;
+        if pos.distance_squared(viewer) <= shelf_range * shelf_range
+            && world.chunks.contains_key(&crate::world::chunk_coord_from_world_block(cell))
+            && world.get(cell) == crate::material::BlockId::Bookcase
+        {
+            draw_loose_item(&mut mesh, world, stack, pos, idx, time);
+        }
     }
     for (idx, (pos, item)) in crate::world::undercrown::plinth_displays(world).into_iter().enumerate() {
         draw_loose_item(&mut mesh, world, ItemStack::new(item, 1), pos, idx, time);
@@ -1041,6 +1262,8 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             }
             continue;
         }
+        // Render-only distance cull; simulation is untouched.
+        if effect.pos.distance(viewer) > crate::world::habitats::DRAW_M { continue; }
 
         for i in 0..10 {
             let a = i as f32 * 2.39996 + effect.pos.x * 0.37;
@@ -1078,6 +1301,8 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     world.adventure.quest_beacon_models(quest.as_ref(), &mut mesh);
 
     for rem in &world.adventure.remains {
+        // Render-only distance cull; simulation is untouched.
+        if rem.pos.distance(viewer) > crate::world::habitats::DRAW_M { continue; }
         if rem.model(&mut mesh, world.adventure.time) { continue; }
         let t = 0.65 - rem.life;
 
@@ -1117,12 +1342,45 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     // and drawn forward when a cast is under way. The tool takes the hand on a swing.
     let pinned = held_item::pinned();
     // Far above a planet the wand is stowed with the hands; see `held_item::stowed`.
-    let stowed = held_item::stowed(world, player);
+    // The command view looks down from above; first-person hands would float at the player's eye.
+    let stowed = held_item::stowed(world, player) || crate::egui_ui::command_view::active()
+        || crate::dev_panel::engine::hands_hidden();
     if (world.adventure.wand > 0 || player.viewmodel.equip > 0.01)
         && world.adventure.swing() <= 0.0 && !pinned && !stowed {
         let adv = &world.adventure;
         let spell = if adv.casting() { adv.last_cast } else { adv.loadout.slot(adv.loadout.cursor) };
         let held_seed=if adv.wand>0 { adv.loadout.seed } else { player.viewmodel.seed };
+        wand_pose::set_fail(adv.failed_cast_recoil());
+        wand_pose::set_move_pose(player.viewmodel.move_pose());
+        wand_pose::set_cast_cost(adv.last_cast_cost);
+        wand_pose::set_rapid_cycle(adv.cast_cooldown() < 0.25);
+        wand_pose::set_cast_hold_tick(
+            (!adv.cast_ready() && adv.failed_cast_tick.is_none_or(|t| adv.step_tick.saturating_sub(t) > 30))
+                .then_some(adv.step_tick),
+        );
+        wand_pose::set_failed_cast_elapsed(
+            adv.failed_cast_tick.map(|t| adv.step_tick.saturating_sub(t)),
+        );
+        {
+            static HELD_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+            use std::sync::atomic::Ordering::Relaxed;
+            if adv.casting() || !adv.cast_ready() {
+                let s = HELD_SINCE.load(Relaxed);
+                let s = if s == u64::MAX || s > adv.step_tick { HELD_SINCE.store(adv.step_tick, Relaxed); adv.step_tick } else { s };
+                wand_pose::set_cast_held(Some(adv.step_tick - s + 1));
+            } else {
+                HELD_SINCE.store(u64::MAX, Relaxed);
+                wand_pose::set_cast_held(None);
+            }
+        }
+        if wand_pose::emote_hand_pose_on() {
+            static START: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+            use std::sync::atomic::Ordering::Relaxed;
+            if crate::local_commands::take_emote_clip().is_some() { START.store(adv.step_tick, Relaxed); }
+            let s = START.load(Relaxed);
+            let t = adv.step_tick.saturating_sub(s);
+            wand_pose::set_emote_elapsed((s != u64::MAX && t < 60).then_some(t));
+        }
         let view = wand::WandView {
                 eye,
                 forward,
@@ -1136,30 +1394,42 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
                 } else {
                     0.0
                 },
-                spell: crate::world::adventure::spell_color(spell),
+                spell: wand_sprite::mana_glow(crate::comfort::dim_spell_for_mana(crate::world::adventure::spell_color(spell), adv.mana, adv.max_mana()), adv.mana, adv.max_mana()),
         };
         if crate::world::adventure::wands::is_grimoire(adv.loadout.mode) {
             wand::draw_grimoire(&mut mesh, &view);
         } else {
+            let deck = crate::comfort::wand_deck_marks().then(|| {
+                let used = adv.loadout.slots.len().min(crate::world::adventure::wands::MAX_SLOTS);
+                let _ = used;
+                let colours: Vec<[f32; 3]> = (0..crate::world::adventure::wands::MAX_SLOTS)
+                    .map(|i| adv.loadout.slot(i))
+                    .filter(|&s| s != crate::world::adventure::wands::EMPTY)
+                    .map(crate::world::adventure::spell_color)
+                    .collect();
+                (colours, adv.loadout.cursor)
+            });
+            wand::set_deck(deck);
             wand::draw(&mut mesh,
                 crate::world::adventure::wand_items::style(held_seed, crate::wand_style::current()), &view);
+            wand::set_deck(None);
         }
     }
     // Held hotbar items drop away while a wand is drawn; a melee swing takes the hand.
     let swinging = world.adventure.swing() > 0.0;
-    if !stowed && (pinned || swinging || world.adventure.wand == 0 && player.viewmodel.equip <= 0.01) {
+    if !stowed && held_item::visible(world, player) {
+        let held = held_item::displayed(world, player);
+        let clip = player.viewmodel.pose(held_item::melee_style(held));
         let mut held_view = held_item::View {
             eye, forward, right, up,
             time: world.adventure.time,
             sway: player.viewmodel.sway.value,
             gait: player.viewmodel.gait,
             speed: player.viewmodel.speed,
-            clip: player.viewmodel.pose(),
+            clip,
             lowered: if pinned || swinging { 0.0 } else { player.viewmodel.equip },
             torch_lit: false,
         };
-        let held=held_item::held(world,player);
-        let held=if swinging { held_item::swung(world,held) } else { held };
         let holding_torch = held.and_then(|item| item.placeable_block()).is_some_and(|block| block.is_torch());
         if holding_torch {
             let position = held_item::torch_position(world, player, &held_view, false);
@@ -1169,7 +1439,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
             Some(item) => held_item::draw(&mut mesh, item, &held_view),
             None => held_item::bare_placement(&held_view),
         };
-        wayfarer::draw_hand(&mut mesh, &hand_view, Some(placement), player.viewmodel.fingers);
+        wayfarer::draw_hand(&mut mesh, &hand_view, placement, player.viewmodel.fingers, clip, holding_torch);
     }
     if let Some(stack) = world.inventory.offhand.filter(|_| !stowed) {
         // Reflect geometry, including winding, to retain front-facing surfaces.
@@ -1184,19 +1454,26 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         }
         let placement = held_item::draw(&mut mesh, stack.item, &v);
         let fingers = fingers::preset(held_item::grip(Some(stack.item)));
-        wayfarer::draw_hand(&mut mesh, &hand_view, Some(placement), fingers);
+        wayfarer::draw_hand(&mut mesh, &hand_view, placement, fingers, v.clip, holding_torch);
         for vertex in &mut mesh.vertices[start..] {
             let p = Vec3::from_array(vertex.pos);
             vertex.pos = (p - right * (2.0 * (p-eye/mesh.scale).dot(right))).to_array();
             let n = Vec3::from_array(vertex.normal);
             vertex.normal = (n - right * (2.0*n.dot(right))).to_array();
         }
-        for triangle in mesh.vertices[start..].chunks_exact_mut(3) { triangle.swap(1, 2); }
+        for triangle in mesh.vertices[start..].chunks_exact_mut(3) {
+            // Spark corners are expanded in the shader after mirroring their centers.
+            if triangle[0].surface[3] != -4.0 {
+                triangle.swap(1, 2);
+            }
+        }
     }
     tag_camera_relative(&mut mesh.vertices[viewmodel_mark..]);
     for vertex in &mut mesh.vertices[viewmodel_mark..] {
         let kind=vertex.surface[2]-CAMERA_RELATIVE_FLAG;
-        if kind==54.0 || kind==55.0 { vertex.ao_strength=2.0+player.viewmodel.sky; }
+        if (kind == 54.0 || kind == 55.0) && vertex.surface[3] != -4.0 {
+            vertex.ao_strength = 2.0 + player.viewmodel.sky;
+        }
     }
     posed::end_frame();
     mesh.vertices
@@ -1217,6 +1494,9 @@ pub fn wand_tip_light(
     let right = forward.cross(player.up_dir()).normalize_or_zero();
     let up = right.cross(forward).normalize_or_zero();
     let spell = if adv.casting() { adv.last_cast } else { adv.loadout.slot(adv.loadout.cursor) };
+    wand_pose::set_failed_cast_elapsed(
+        adv.failed_cast_tick.map(|t| adv.step_tick.saturating_sub(t)),
+    );
     Some(wand::tip_light(
         crate::world::adventure::wand_items::style(adv.loadout.seed, crate::wand_style::current()),
         &wand::WandView {
@@ -1232,7 +1512,7 @@ pub fn wand_tip_light(
             } else {
                 0.0
             },
-            spell: crate::world::adventure::spell_color(spell),
+            spell: crate::comfort::dim_spell_for_mana(crate::world::adventure::spell_color(spell), adv.mana, adv.max_mana()),
         },
     ))
 }
@@ -1303,7 +1583,7 @@ mod dissolve_tests {
             let mut player = Player::new();
             player.precise_pos = glam::DVec3::new(x, 80.0, 1_000.0);
             player.pos = player.precise_pos.as_vec3();
-            let vertices = build(&world, &player, &day, 0.0005, &crate::render::ChunkCache::new(IVec3::ZERO));
+            let vertices = build(&world, &player, &day, 0.0005, &crate::render::ChunkCache::new(IVec3::ZERO), 1.0);
             vertices.into_iter().filter(|v| v.surface[2] >= CAMERA_RELATIVE_FLAG).map(|v| v.pos).collect::<Vec<_>>()
         };
         let near = hand(329_440.0);
@@ -1384,6 +1664,9 @@ fn draw_loose_item(mesh: &mut Model, world: &World, stack: ItemStack, pos: Vec3,
                 ArmorTier::Glider => [0.82, 0.72, 0.45],
                 ArmorTier::Survey => [0.26, 0.73, 0.68],
                 ArmorTier::Runesight => [0.67, 0.48, 0.93],
+                ArmorTier::Electrician => [0.25, 0.92, 0.46],
+                ArmorTier::Magnetic => [0.78, 0.26, 0.24],
+                ArmorTier::Hazmat => [0.86, 0.78, 0.22],
             };
             (col, 1.1, Some(col))
         }

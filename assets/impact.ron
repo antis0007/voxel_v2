@@ -1,0 +1,9 @@
+(
+    // Finite body excavation for a drill in laser-bore mode when space rules are on.
+    bore_mode: 3,
+    body_cells: 512,
+    // Impact table: energy per crater radius step, debris stacks per step, fire chance percent.
+    energy_per_radius: 400,
+    debris_per_radius: 4,
+    fire_percent: 25,
+)

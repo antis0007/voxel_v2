@@ -65,7 +65,7 @@ pub(super) fn toolbar(ui: &mut egui::Ui, pos: IVec3, action: &mut UiAction) {
             toggle_sorted(ui.ctx(), pos);
         }
         if button(ui, "Stack", false).clicked() {
-            *action = UiAction::Factory(Action::QuickStack(pos));
+            *action = UiAction::factory(Action::QuickStack(pos));
         }
     });
 }

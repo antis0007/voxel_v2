@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in95e749a8",
+ "parity": [
+  "ENG-ARCH-IN95E749A8"
+ ],
+ "note": "Default-off world rule tilted_hogback_ridges (bit 67) adds seeded ±36 m hogback ridges where the tilted rock dips >28° in tilted::fold (gates 736/737, no new gate). Terrain effect not measured.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "tilted_hogback_ridges": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "tilted_hogback_ridges": false
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

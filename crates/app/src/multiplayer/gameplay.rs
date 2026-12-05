@@ -1,8 +1,90 @@
 //! Complete authoritative gameplay images. Transient combat and machinery state
 //! travel alongside the existing bounded subsystem checkpoint formats.
 use super::*;
+use super::replication::{components::{self, SnapshotSections}, words};
 use crate::world::{adventure::Adventure,expedition::Expedition,inventory::SurvivalInventory};
 use std::io::Write;
+use engine_netcode::wire::{put_bits, put_f32q, put_u64, Reader, WireError};
+use std::f32::consts::{FRAC_PI_2, PI};
+const CONTROLS_MAX: usize = 64;
+const QUAT_LIMIT: f32 = 0.70711;
+/// Compact `Controls` message (tag 30). Yaw and pitch are 16-bit quantised, damage is in
+/// quarter steps; body position is raw f32 and velocity is i16 at 1/256.
+pub(super) fn controls_to_bytes(c: &Controls) -> Vec<u8> {
+    let mut out = vec![AppTag::ControlsBin.byte()];
+    let bools = [c.cast, c.cycle, c.dash, c.interact, c.alt, c.ctrl, c.forward, c.back, c.left, c.right,
+        c.jump, c.sprint, c.sneak, c.flying, c.mine, c.place, c.use_secondary];
+    let mut flags = bools.iter().enumerate().fold(0u64, |a, (i, &b)| a | (u64::from(b) << i));
+    if c.body.is_some() { flags |= 1 << 17; }
+    put_bits(&mut out, flags, 3);
+    out.push(c.slot);
+    put_u64(&mut out, c.seq);
+    put_f32q(&mut out, (c.yaw + PI).rem_euclid(2.0 * PI) - PI, -PI, PI, 16);
+    put_f32q(&mut out, c.pitch, -FRAC_PI_2, FRAC_PI_2, 16);
+    let q = c.gravity_frame;
+    if q == glam::Quat::IDENTITY || !q.is_finite() || q.length_squared() < 1e-6 {
+        out.push(0);
+    } else {
+        let a = q.normalize().to_array();
+        let big = (0..4).fold(0, |m, i| if a[i].abs() > a[m].abs() { i } else { m });
+        let sign = if a[big] < 0.0 { -1.0 } else { 1.0 };
+        out.push(0x80 | big as u8);
+        for i in (0..4).filter(|&i| i != big) {
+            put_f32q(&mut out, a[i] * sign, -QUAT_LIMIT, QUAT_LIMIT, 16);
+        }
+    }
+    put_u64(&mut out, u64::from(c.block));
+    put_bits(&mut out, u64::from(c.ack), 2);
+    out.push((c.damage.max(0.0) * 4.0).round().min(255.0) as u8);
+    if let Some((pos, vel)) = c.body {
+        pos.iter().for_each(|p| put_bits(&mut out, u64::from(p.to_bits()), 4));
+        vel.iter().for_each(|v| put_bits(&mut out, u64::from((((*v * 256.0).round()).clamp(-32768.0, 32767.0) as i16) as u16), 2));
+    }
+    out
+}
+pub(super) fn controls_from_bytes(bytes: &[u8]) -> Result<Controls, WireError> {
+    if bytes.len() > CONTROLS_MAX { return Err(WireError("controls too long")); }
+    let mut r = Reader::new(bytes);
+    if r.u8()? != AppTag::ControlsBin.byte() { return Err(WireError("wrong tag")); }
+    let flags = r.bits(3)?;
+    if flags >> 18 != 0 { return Err(WireError("unknown flags")); }
+    let bit = |i: u32| flags & (1 << i) != 0;
+    let mut c = Controls {
+        cast: bit(0), cycle: bit(1), dash: bit(2), interact: bit(3), alt: bit(4), ctrl: bit(5),
+        forward: bit(6), back: bit(7), left: bit(8), right: bit(9), jump: bit(10), sprint: bit(11),
+        sneak: bit(12), flying: bit(13), mine: bit(14), place: bit(15), use_secondary: bit(16),
+        ..Controls::default()
+    };
+    c.slot = r.u8()?;
+    c.seq = r.u64()?;
+    c.yaw = r.f32q(-PI, PI, 16)?;
+    c.pitch = r.f32q(-FRAC_PI_2, FRAC_PI_2, 16)?;
+    let g = r.u8()?;
+    if g != 0 {
+        if g & 0x7c != 0 || g & 0x80 == 0 { return Err(WireError("bad gravity frame")); }
+        let big = usize::from(g & 3);
+        let mut a = [0.0f32; 4];
+        for i in (0..4).filter(|&i| i != big) { a[i] = r.f32q(-QUAT_LIMIT, QUAT_LIMIT, 16)?; }
+        let rest: f32 = a.iter().map(|v| v * v).sum();
+        a[big] = (1.0 - rest).max(0.0).sqrt();
+        c.gravity_frame = glam::Quat::from_array(a).normalize();
+    }
+    c.block = r.u32()?;
+    c.ack = r.bits(2)? as u16;
+    c.damage = f32::from(r.u8()?) / 4.0;
+    if bit(17) {
+        let mut pos = [0.0f32; 3];
+        let mut vel = [0.0f32; 3];
+        for p in &mut pos {
+            *p = f32::from_bits(r.bits(4)? as u32);
+            if !p.is_finite() { return Err(WireError("non-finite position")); }
+        }
+        for v in &mut vel { *v = f32::from(r.bits(2)? as u16 as i16) / 256.0; }
+        c.body = Some((pos, vel));
+    }
+    if !r.done() { return Err(WireError("trailing bytes")); }
+    Ok(c)
+}
 pub const MAX_IMAGE:usize=16*1024*1024;
 pub struct Target {pub id:PlayerId,pub feet:Vec3,pub min:Vec3,pub max:Vec3,pub alive:bool}
 pub struct Hit {pub id:PlayerId,pub amount:f32,pub direction:Vec3}
@@ -27,6 +109,11 @@ pub struct Personal {
     pub expedition:Expedition,
     #[serde(skip)]
     pub progression: world::progression::State,
+    /// Records and goal track; saved beside `progression` in the player record.
+    #[serde(skip)]
+    pub stats: world::stats::State,
+    #[serde(skip)]
+    pub goals: world::goals::State,
     #[serde(skip)]
     pub ride: Option<world::travel::Ride>,
     #[serde(skip)]
@@ -71,6 +158,8 @@ impl Personal {
         if w.inventory.balance != w.rules.stacks { w.inventory.migrate_balance(w.rules.stacks); }
         std::mem::swap(&mut self.expedition,&mut w.expedition);
         std::mem::swap(&mut self.progression, &mut w.progression);
+        std::mem::swap(&mut self.stats, &mut w.stats);
+        std::mem::swap(&mut self.goals, &mut w.goals);
         std::mem::swap(&mut self.ride, &mut w.travel.riding);
         std::mem::swap(&mut self.cast, &mut w.travel.cast);
         std::mem::swap(&mut self.last_colour, &mut w.travel.last_colour);
@@ -86,23 +175,43 @@ impl Personal {
 }
 pub fn pack<T:Serialize>(value:&T)->Result<Vec<u8>> {
     let text=ron::to_string(value)?;
-    ensure!(text.len()<=MAX_IMAGE,"gameplay image exceeds budget");
-    let mut encoder=flate2::write::ZlibEncoder::new(Vec::new(),flate2::Compression::fast());
-    encoder.write_all(text.as_bytes())?;let bytes=encoder.finish()?;
-    ensure!(bytes.len()<=engine_net::transfer::MAX_TRANSFER,"compressed image exceeds budget");Ok(bytes)
+    compress_image(text.as_bytes())
 }
 pub fn unpack<T:serde::de::DeserializeOwned>(bytes:&[u8])->Result<T> {unpack_limit(bytes,MAX_IMAGE)}
 pub fn unpack_limit<T:serde::de::DeserializeOwned>(bytes:&[u8],limit:usize)->Result<T> {
-    ensure!(bytes.len()<=MAX_IMAGE,"oversized gameplay image");
-    let mut decoded=Vec::new();
-    flate2::read::ZlibDecoder::new(bytes).take(limit as u64+1).read_to_end(&mut decoded)?;
-    ensure!(decoded.len()<=limit,"expanded gameplay image exceeds budget");
+    let decoded = expand_image(bytes, limit)?;
     Ok(ron::from_str(std::str::from_utf8(&decoded)?)?)
 }
-fn words<T>(bytes:&[u8],f:impl FnOnce(&mut dyn FnMut()->Result<u32>)->Result<T>)->Result<T> {
-    let mut offset=0;
-    let mut next=|| {let slice=bytes.get(offset..offset+4).context("truncated gameplay component")?;offset+=4;Ok(u32::from_le_bytes(slice.try_into()?))};
-    let value=f(&mut next)?;ensure!(offset==bytes.len(),"trailing gameplay component data");Ok(value)
+
+pub(super) fn compress_image(raw: &[u8]) -> Result<Vec<u8>> {
+    ensure!(raw.len() <= MAX_IMAGE, "gameplay image exceeds budget");
+    log_digest("send", raw);
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(raw)?;
+    let bytes = encoder.finish()?;
+    ensure!(bytes.len() <= engine_net::transfer::MAX_TRANSFER, "compressed image exceeds budget");
+    Ok(bytes)
+}
+
+pub(super) fn expand_image(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= MAX_IMAGE, "oversized gameplay image");
+    let mut decoded = Vec::new();
+    flate2::read::ZlibDecoder::new(bytes).take(limit as u64 + 1).read_to_end(&mut decoded)?;
+    ensure!(decoded.len() <= limit, "expanded gameplay image exceeds budget");
+    log_digest("recv", &decoded);
+    Ok(decoded)
+}
+/// Latest edited-terrain hash, published by the world owner (only when `--multiplayer-digest`); 0 = unset.
+pub static EDITED_TERRAIN_DIGEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Prints a gameplay checksum per image when `--multiplayer-digest` is given (default off).
+fn log_digest(side: &str, raw: &[u8]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let terrain = EDITED_TERRAIN_DIGEST.load(Ordering::Relaxed);
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if !*ON.get_or_init(|| std::env::args().any(|a| a == "--multiplayer-digest")) { return; }
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    eprintln!("[multiplayer] {side} {}", super::digest::digest_line(n, terrain, super::digest::gameplay_digest(raw)));
 }
 #[derive(Serialize)]
 struct ImageRef<'a> {
@@ -138,46 +247,60 @@ pub struct Image {
     manyfold_weight: crate::manyfold::Weight,
 }
 pub fn capture<'a>(w:&'a World, body:&'a Player, day:&DayNightCycle, command_ack:u64, others:Vec<&'a Adventure>)->Result<Vec<u8>> {
-    let mut parts=vec![Vec::new();7];
-    w.factory.chips.encode(&mut parts[0]);w.undercrown.encode(&mut parts[1]);
-    w.sandbox.encode(&mut parts[2]);w.orbital.encode(&mut parts[3],world::storage::SAVE_VERSION);
-    w.habitats.encode_versioned(&mut parts[4],world::storage::SAVE_VERSION);
-    w.environment.encode(&mut parts[5]);w.activity.snapshot().encode(&mut parts[6]);
+    static DIGEST_ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *DIGEST_ON.get_or_init(|| std::env::args().any(|a| a == "--multiplayer-digest")) {
+        let cells: Vec<(IVec3, Vec<u16>)> = w.chunks.iter()
+            .map(|(c, ch)| (*c, ch.blocks.iter().map(|b| b.as_u32() as u16).collect())).collect();
+        let h = super::digest::terrain_digest(cells.iter().map(|(c, v)| (*c, v.as_slice())));
+        EDITED_TERRAIN_DIGEST.store(h, std::sync::atomic::Ordering::Relaxed);
+    }
+    pack(&capture_image(w,body,day,command_ack,others)?)
+}
+/// Raw RON text of the gameplay image, uncompressed; for cheap change detection.
+pub fn capture_text(w:&World, body:&Player, day:&DayNightCycle)->Result<String> {
+    Ok(ron::to_string(&capture_image(w,body,day,0,Vec::new())?)?)
+}
+/// FNV-1a hash and byte length of `capture_text`; deterministic, no clock.
+pub fn save_mark(w:&World, body:&Player, day:&DayNightCycle)->Result<(u64,usize)> {
+    let t = capture_text(w,body,day)?;
+    let mut h:u64 = 0xcbf29ce484222325;
+    for b in t.as_bytes() { h ^= *b as u64; h = h.wrapping_mul(0x100000001b3); }
+    Ok((h,t.len()))
+}
+fn capture_image<'a>(w:&'a World, body:&'a Player, day:&DayNightCycle, command_ack:u64, others:Vec<&'a Adventure>)->Result<ImageRef<'a>> {
+    let SnapshotSections { parts, block_data, caches, farming, travel } = components::capture_snapshot(w);
     let snapshot=w.water_levels.snapshot_all();
     let mut water:Vec<_>=snapshot.iter().map(|(&p,&v)|(p,v,w.water_levels.velocity(p))).collect();
     water.sort_by_key(|(p,_,_)|p.to_array());
     let mut industry=Vec::new();w.industry.encode(&mut industry);
-    let mut caches = Vec::new();
-    world::containers::encode(&w.caches, &mut caches);
-    pack(&ImageRef{caches,block_data:world::block_data::sidecar::encode(&w.block_data),rules:w.rules.encode(),version:1,command_ack,body,day:*day,adventure:&w.adventure,inventory:&w.inventory,expedition:&w.expedition,
-        factory:&w.factory,parts,water,others,industry,
-        farming:world::farming::sidecar::encode(w),travel:world::travel::sidecar::encode(&w.travel),
+    Ok(ImageRef{caches,block_data,rules:w.rules.encode(),version:1,command_ack,body,day:*day,adventure:&w.adventure,inventory:&w.inventory,expedition:&w.expedition,
+        factory:&w.factory,parts,water,others,industry,farming,travel,
         progression: world::progression::sidecar::encode(&w.progression, &w.inventory),
         manyfold_weight:w.manyfold_weight})
 }
 impl Image {
     pub fn apply(self,w:&mut World,p:&mut Player,day:&mut DayNightCycle,blocks:&mut HashSet<IVec3>,chunks:&mut HashSet<IVec3>)->Result<()> {
-        ensure!(self.version==1 && self.parts.len()==7 && self.others.len()<=16,"invalid gameplay image schema");
+        ensure!(self.version==1 && self.others.len()<=16,"invalid gameplay image schema");
         ensure!(self.adventure.enemies.len()<=512 && self.adventure.projectiles.len()<=4096
-            && self.factory.nodes.len()<=8192 && self.inventory.dropped.len()<=1024 && self.water.len()<=262144,"gameplay entity budget exceeded");
+            && self.factory.nodes.len()<=crate::world::factory::MAX_ASSEMBLIES && self.inventory.dropped.len()<=1024 && self.water.len()<=262144,"gameplay entity budget exceeded");
         // Decode every component before publishing any of them.
         let industry=if self.industry.is_empty(){world::industry::State::default()}else{words(&self.industry,|r|world::industry::State::decode(&mut ||r()))?};
-        let chips=words(&self.parts[0],|r|world::factory::chips::Bay::decode(&mut ||r()))?;
-        let undercrown=words(&self.parts[1],|r|world::undercrown::State::decode(&mut ||r()))?;
-        let sandbox=words(&self.parts[2],|r|crate::simulation::sandbox::Sandbox::decode(&mut ||r()))?;
-        let orbital=words(&self.parts[3],|r|world::orbital::State::decode(&mut ||r(),world::storage::SAVE_VERSION))?;
-        let habitats=words(&self.parts[4],|r|world::habitats::State::decode(&mut ||r(),world::storage::SAVE_VERSION))?;
-        let environment=words(&self.parts[5],|r|world::environment::State::decode(&mut ||r(),w.voxel_scale))?;
-        let activity=words(&self.parts[6],|r|world::activity::Activity::decode(&mut ||r(),true))?;
-        let farming=if self.farming.is_empty(){None}else{Some(world::farming::sidecar::decode(&self.farming)?.0)};
-        let travel=if self.travel.is_empty(){None}else{Some(world::travel::sidecar::decode(&self.travel)?)};
+        let components = components::prepare_snapshot(
+            &SnapshotSections {
+                parts: self.parts,
+                block_data: self.block_data,
+                caches: self.caches,
+                farming: self.farming,
+                travel: self.travel,
+            },
+            w,
+            &self.inventory,
+        )?;
         let progression = if self.progression.is_empty() {
             world::progression::State::default()
         } else {
             world::progression::sidecar::decode(&self.progression)?
         };
-        let caches=if self.caches.is_empty(){None}else{Some(words(&self.caches, |r| world::containers::decode(&mut ||r(), &self.inventory))?)};
-        let block_data=if self.block_data.is_empty(){None}else{Some(world::block_data::sidecar::decode(&self.block_data)?)};
         let rules=if self.rules.is_empty(){None}else{Some(world::rules::Rules::decode(&self.rules)?)};
         ensure!(self.manyfold_weight.valid(), "Invalid Manyfold weight");
         let old=w.water_levels.snapshot_all();
@@ -197,17 +320,6 @@ impl Image {
         for (&p, &v) in old.iter() {
             if current.get(&p).copied().unwrap_or(8) != v { changed.insert(p); }
         }
-        // A thin film can move without crossing a coarse eighth-cell boundary.
-        for (key, value) in environment.water_deficit.iter() {
-            if w.environment.water_deficit.get(key) != Some(value) {
-                changed.insert(IVec3::new(key.0, key.1, key.2));
-            }
-        }
-        for (key, value) in w.environment.water_deficit.iter() {
-            if environment.water_deficit.get(key) != Some(value) {
-                changed.insert(IVec3::new(key.0, key.1, key.2));
-            }
-        }
         for p in changed { blocks.insert(p);world::mark_chunk_and_neighbors_dirty(chunks,p); }
         w.industry=industry;
         w.manyfold_weight=self.manyfold_weight;
@@ -216,13 +328,11 @@ impl Image {
         w.adventure.location = location;
         w.progression = progression;
         world::progression::study::restore_spells(w);
-        w.factory=self.factory;w.factory.chips=chips;w.undercrown=undercrown;w.sandbox=sandbox;
-        w.orbital=orbital;w.habitats=habitats;w.environment=environment;w.activity=activity;
+        w.factory=self.factory;
+        for publish in components {
+            publish(w, blocks, chunks);
+        }
         w.water_levels=levels;
-        if let Some(farming)=farming {w.farming=farming;}
-        if let Some(travel)=travel {w.travel=travel;}
-        if let Some(caches)=caches {w.caches=caches;}
-        if let Some(block_data)=block_data {w.block_data=block_data;}
         if let Some(rules)=rules {w.rules=rules;}
         // Movement state stays with the joiner, which steps its own body.
         p.scale=self.body.scale;p.viewmodel=self.body.viewmodel;
@@ -247,10 +357,21 @@ pub fn load_player(bytes: &[u8]) -> Result<SavedPlayer> {
         personal: Personal,
         #[serde(default)]
         progression: Vec<u8>,
+        #[serde(default)]
+        stats: Vec<u8>,
+        #[serde(default)]
+        goals: Vec<u8>,
     }
-    let Record { player, mut personal, progression } = unpack(bytes)?;
+    let Record { player, mut personal, progression, stats, goals } = unpack(bytes)?;
     if !progression.is_empty() {
         personal.progression = world::progression::sidecar::decode(&progression)?;
+    }
+    // Records written before these fields existed start a fresh track.
+    if !stats.is_empty() {
+        personal.stats = world::stats::sidecar::decode(&stats)?;
+    }
+    if !goals.is_empty() {
+        personal.goals.completed = world::goals::sidecar::decode(&goals)?;
     }
     Ok(SavedPlayer { player, personal })
 }
@@ -261,11 +382,15 @@ pub fn save_player(player:&Player,personal:&Personal)->Result<Vec<u8>> {
         player: &'a Player,
         personal: &'a Personal,
         progression: Vec<u8>,
+        stats: Vec<u8>,
+        goals: Vec<u8>,
     }
     pack(&Ref {
         player,
         personal,
         progression: world::progression::sidecar::encode(&personal.progression, &personal.inventory),
+        stats: world::stats::sidecar::encode(&personal.stats),
+        goals: world::goals::sidecar::encode(&personal.goals.completed),
     })
 }
 

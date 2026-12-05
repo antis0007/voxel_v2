@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in586c2dc8",
+ "parity": [
+  "ENG-ARCH-IN586C2DC8"
+ ],
+ "note": "Opt-in --adaptive-terrain-cull: terrain-ms governor steps cull px 1-4 (<=0.25/sample), 64 m near unculled, feeds GPU cull uniform; reported in terrain_cost_split. Owner must A/B view-64 terrain ms; un",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "adaptive_cull.enabled": false,
+    "adaptive_cull.active": false,
+    "adaptive_cull.px": 0,
+    "adaptive_cull.near_m": 64
+   }
+  }
+ ]
+}

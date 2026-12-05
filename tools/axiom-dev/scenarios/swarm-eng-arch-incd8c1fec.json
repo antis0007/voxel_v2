@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-incd8c1fec",
+ "parity": [
+  "ENG-ARCH-INCD8C1FEC"
+ ],
+ "note": "Trim A/B now reports verdict (saves/costs/no_gain/insufficient, 120 frames per arm) + verdict_check. Default off and unchanged. Owner must measure view-64 terrain GPU ms; NOT measured here",
+ "steps": [
+  {
+   "op": "reset"
+  },
+  {
+   "op": "cull",
+   "expect": {
+    "terrain_screen_cull.pacer_horizon_batch_trim.ab.verdict_check": {
+     "eq": [
+      true,
+      true,
+      true,
+      true,
+      true
+     ]
+    },
+    "terrain_screen_cull.pacer_horizon_batch_trim.ab.verdict": "insufficient",
+    "terrain_screen_cull.pacer_horizon_batch_trim.ab.min_frames_per_arm": 120
+   }
+  }
+ ]
+}

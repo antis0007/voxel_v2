@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-in282df5ef",
+ "parity": [
+  "ENG-ARCH-IN282DF5EF"
+ ],
+ "note": "warm_water_melts counter noted in thermal::step melt branch; water_probe reports warm_water_ice_melt/contact_faces/melts. Default off. Owner: measure on<off melt ticks; NOT measured",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "warm_water_ice_melt": false,
+    "ice_melt_warm_water.off_contact_faces": 0,
+    "ice_melt_warm_water.on_contact_faces": {
+     "gt": 0
+    },
+    "ice_melt_warm_water.deterministic": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "warm_water_contact_faces": {
+     "gt": 0
+    },
+    "warm_water_melts": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

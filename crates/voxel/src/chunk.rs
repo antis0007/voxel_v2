@@ -2,6 +2,8 @@ use engine_content::BlockId;
 use engine_core::CHUNK_SIZE;
 use glam::IVec3;
 use std::collections::HashSet;
+mod light;
+pub use light::ChunkLight;
 
 #[derive(Clone)]
 pub struct ChunkData {
@@ -10,7 +12,7 @@ pub struct ChunkData {
     pub modified_bounds: Option<(IVec3, IVec3)>,
     pub structural_bounds: Option<(IVec3, IVec3)>,
     pub blocks: Box<[BlockId; (CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) as usize]>,
-    pub light: Box<[u8; (CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE) as usize]>,
+    pub light: ChunkLight,
     pub torches: HashSet<IVec3>,
 }
 

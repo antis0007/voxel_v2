@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obs388be093",
+ "parity": [
+  "ENG-ARCH-OBS388BE093"
+ ],
+ "note": "rider_probe reply now has riders_truncated (riders[] is capped at 16). Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "rider_probe",
+   "expect": {
+    "rider_count": 0,
+    "riders_truncated": false,
+    "found": false
+   }
+  }
+ ]
+}

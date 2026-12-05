@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-ine62d0705",
+ "parity": [
+  "ENG-ARCH-INE62D0705"
+ ],
+ "note": "shader_check validates the composed WGSL (including the world_shader fs_main macro_dist>118 gate edit) with naga: expects supported, no failed modules, modules>0. GPU timing isn't observable headless.",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "supported": true,
+    "failed": {
+     "eq": []
+    },
+    "modules": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -308,6 +308,49 @@ pub(crate) fn raycast_loaded_block_precise(
 
 fn raycast_precise(
     world: &World,
+    mut origin: glam::DVec3,
+    mut dir: Vec3,
+    mut reach: f32,
+    water: bool,
+    mut read: impl FnMut(IVec3) -> Option<BlockId>,
+) -> Option<(IVec3, IVec3)> {
+    if world.world_type != super::WorldType::Manyfold
+        || !engine_worldgen::manyfold::belfry::enabled(world.generator_version) {
+        return raycast_local(world, origin, dir, reach, water, read);
+    }
+    if !origin.is_finite() || !dir.is_finite() || !reach.is_finite() || reach <= 0.0 || dir.length_squared() < 1e-12 {
+        return None;
+    }
+    dir = dir.normalize();
+    let scale = f64::from(world.voxel_scale.meters());
+    let portals = crate::manyfold::maze_portal::active(world)?;
+    // The same canonical cells are picked through a fold. Bound loops without
+    // changing reach or looking through an unknown resident terrain segment.
+    for _ in 0..4 {
+        let start = origin * scale;
+        let end = start + dir.as_dvec3() * f64::from(reach) * scale;
+        let crossing = portals.iter().filter_map(|portal| portal.intersect(start, end, glam::DVec2::ZERO)
+            .map(|t| (portal, t))).min_by(|a,b| a.1.total_cmp(&b.1));
+        let Some((portal, t)) = crossing else { return raycast_local(world, origin, dir, reach, water, read); };
+        let distance = reach * t as f32;
+        let mut unknown = false;
+        let hit = raycast_local(world, origin, dir, distance.max(0.00001), water, |cell| {
+            let value = read(cell);
+            unknown |= value.is_none();
+            value
+        });
+        if hit.is_some() || unknown { return hit; }
+        let epsilon = 0.001 / scale;
+        dir = portal.vector(dir.as_dvec3()).as_vec3().normalize();
+        origin = portal.point(start.lerp(end, t)) / scale + dir.as_dvec3() * epsilon;
+        reach -= distance + epsilon as f32;
+        if reach <= 0.0 { return None; }
+    }
+    None
+}
+
+fn raycast_local(
+    world: &World,
     precise_origin: glam::DVec3,
     dir: Vec3,
     max_dist: f32,

@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 use crate::world::industry::{State, STEAM};
 use crate::world::factory::{self, Kind};
 use std::time::{Duration, Instant};
@@ -60,7 +61,7 @@ fn ambient_malformed_section_keeps_every_component_unpublished() {
 #[test]
 fn ambient_terrain_transaction_publishes_only_after_staging_and_rejects_replay() {
     let (mut host,mut peer)=(world(),world());let coord=IVec3::new(0,4,0);
-    let base=std::sync::Arc::new(world::ChunkData{blocks:Box::new([BlockId::Stone;32768]),light:Box::new([0;32768]),torches:HashSet::new(),modified_bounds:None,structural_bounds:None});
+    let base=std::sync::Arc::new(world::ChunkData{blocks:Box::new([BlockId::Stone;32768]),light: Default::default(),torches:HashSet::new(),modified_bounds:None,structural_bounds:None});
     host.chunks.insert(coord,base.clone());peer.chunks.insert(coord,base);
     let cells:Vec<_>=(0..12000).map(|i|([i%32,128+i/1024,(i/32)%32],BlockId::Air.as_u32())).collect();
     host.industry.air.insert((0,128,0,1),[13;6]);let now=Instant::now();let mut image=FactoryImage::default();image.refresh(&mut host,now).unwrap();

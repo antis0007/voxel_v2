@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in880e2ff4",
+ "parity": [
+  "ENG-ARCH-IN880E2FF4"
+ ],
+ "note": "Session stamp_cap + SleepStamps(cap) + Slept(min_evicted) make eviction observable; new water_sleep_eviction.ron. Compiles only; settle, exact gap, two-run match, eviction NOT measured",
+ "steps": [
+  {
+   "op": "activity_state",
+   "expect": {
+    "sleep_stamps": false,
+    "stamps_evicted": 0
+   }
+  }
+ ]
+}

@@ -5,7 +5,7 @@
 use super::block_data::KeyRing;
 use super::{BlockId, World};
 use crate::audio::{Cue, Event};
-use engine_worldgen::dungeon::{QuestKey, quest_at};
+use engine_worldgen::dungeon::{QuestKey, barred_door_at, quest_at};
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 
@@ -18,6 +18,37 @@ pub fn is_door(b: BlockId) -> bool {
 
 fn centre(world: &World, p: IVec3) -> Vec3 {
     (p.as_vec3() + Vec3::splat(0.5)) * world.voxel_scale.meters()
+}
+
+/// For a Barred Door (generator 733): whether `feet`, in voxels, stands on
+/// the side it opens from. `None` for an ordinary lock.
+fn barred(world: &World, p: IVec3, door: BlockId, feet: Vec3) -> Option<bool> {
+    (door == BlockId::LockedDoor)
+        .then(|| barred_door_at(&world.sample_config(), centre(world, p), feet * world.voxel_scale.meters()))
+        .flatten()
+}
+
+/// Prompt line for a quest door: what it needs, before any use.
+pub fn door_action(world: &World, p: IVec3, feet: Vec3) -> Option<&'static str> {
+    let door = world.get(p);
+    if !is_door(door) {
+        return None;
+    }
+    match barred(world, p, door, feet) {
+        Some(true) => return Some("[F] Unbar"),
+        Some(false) => return Some("Barred · Opens from far side"),
+        None => {}
+    }
+    let Some(q) = quest_at(&world.sample_config(), centre(world, p)) else {
+        return Some("Sealed");
+    };
+    let ring = world.block_data.dungeon_keys.get(&q.id).copied().unwrap_or_default();
+    Some(match door {
+        BlockId::LockedDoor if ring.small > 0 => "[F] Unlock · Uses 1 Small Key",
+        BlockId::LockedDoor => "Requires Small Key",
+        _ if ring.great => "[F] Unlock · Uses Great Key",
+        _ => "Requires Great Key",
+    })
 }
 
 fn chime(world: &mut World, cue: Cue, at: Vec3, pitch: f32) {
@@ -44,18 +75,49 @@ pub fn on_cache_open(world: &mut World, p: IVec3) {
             ring.great = true;
             "Great Key".to_string()
         }
+        QuestKey::Boots => {
+            use super::inventory::{ArmorTier, DroppedStack, EquipSlot, Item, ItemStack};
+            let boots = Item::Armor(EquipSlot::Feet, ArmorTier::Magnetic);
+            let (_, left) = world.inventory.try_insert(ItemStack::new(boots, 1));
+            if left > 0 {
+                world.inventory.dropped.push(DroppedStack { pos: at, stack: ItemStack::new(boots, left) });
+            }
+            world.sync_from_inventory();
+            boots.name().to_string()
+        }
     };
     world.expedition.say(message);
     chime(world, Cue::Treasure, at, if kind == QuestKey::Great { 0.8 } else { 1.15 });
 }
 
 /// Use on a quest door: spend a key and clear the connected door slab.
-pub fn try_open(world: &mut World, p: IVec3, blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) -> bool {
+pub fn try_open(world: &mut World, p: IVec3, feet: Vec3, blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) -> bool {
     let door = world.get(p);
     if !is_door(door) {
         return false;
     }
     let at = centre(world, p);
+    if let Some(near_side) = barred(world, p, door, feet) {
+        if !near_side {
+            world.expedition.say("Barred Door: Opens from far side");
+            chime(world, Cue::Clang, at, 0.6);
+            return true;
+        }
+        let cells = slab(world, p, door);
+        let edits: Vec<(IVec3, BlockId)> = cells.iter().map(|&c| (c, BlockId::Air)).collect();
+        world.set_many_mechanism(&edits);
+        let mut opened = false;
+        for c in cells.into_iter().filter(|&c| world.get(c) == BlockId::Air) {
+            blocks.insert(c);
+            chunks.insert(super::chunk_coord_from_world_block(c));
+            opened = true;
+        }
+        if opened {
+            chime(world, Cue::ForgeSlam, at, 0.9);
+            world.expedition.say("Barred Door: Open · Shortcut");
+        }
+        return true;
+    }
     let Some(q) = quest_at(&world.sample_config(), at) else {
         world.expedition.say(format!("{}: Sealed", door.display_name()));
         return true;
@@ -124,6 +186,7 @@ enum When {
     SmallLocks,
     GreatLock,
     Mechanisms,
+    Shortcuts,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -153,6 +216,7 @@ pub fn lectern_lines(world: &World, p: IVec3) -> Option<Vec<String>> {
             When::Always => true,
             When::SmallLocks => q.small_locks > 0,
             When::GreatLock => q.great_lock,
+            When::Shortcuts => q.shortcuts > 0,
             When::Mechanisms => engine_worldgen::features::legacy_preview(world.generator_version, engine_voxel::DUNGEON_MECHANISMS_GENERATOR),
         })
         .map(|l| {

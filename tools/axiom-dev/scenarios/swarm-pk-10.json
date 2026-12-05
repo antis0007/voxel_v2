@@ -1,0 +1,39 @@
+{
+ "id": "swarm-pk-10",
+ "parity": [
+  "PK-10"
+ ],
+ "note": "crater_probe at full charge: powered radius = base+1 m, drain_per_cell 2000, cost>0, no battery carried after reset so battery_energy 0 and charged false.",
+ "steps": [
+  {
+   "op": "crater_probe",
+   "fraction": 1,
+   "expect": {
+    "drain_per_cell": 2000,
+    "cost": {
+     "gt": 0
+    },
+    "cell_budget": {
+     "gt": 0
+    },
+    "battery_energy": 0,
+    "charged": false,
+    "powered_radius_m": {
+     "gt": 1
+    }
+   }
+  },
+  {
+   "op": "crater_probe",
+   "fraction": 0,
+   "expect": {
+    "drain_per_cell": 2000,
+    "battery_energy": 0,
+    "charged": false,
+    "powered_radius_m": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

@@ -185,6 +185,7 @@ impl Adventure {
             "shock" => Family::Shock,
             "rift" => Family::Rift,
             "lumen" => Family::Lumen,
+            "water" => Family::Water,
             _ => return false,
         };
         self.spell_contact(eye + forward * 2.4, forward * 4.0, family.look().hot,
@@ -322,6 +323,30 @@ impl Adventure {
                 7.5,
                 (0.38 + (i % 5) as f32 * 0.075 + strength * 0.20) * lifetime,
                 family,
+            );
+        }
+    }
+
+    pub(crate) fn waterfall_spray_ready(&self) -> bool {
+        self.time >= self.next_waterfall_spray && self.particles.len() <= 384
+    }
+
+    /// Cosmetic spray at the receiving surface. Use the shared particle
+    /// renderer and leave room in its pool for player and spell effects.
+    pub(crate) fn waterfall_spray(&mut self, impact: Vec3, outward: Vec3, strength: f32, scale: f32) {
+        self.next_waterfall_spray = self.time + 0.12;
+        let tangent = Vec3::Y.cross(outward);
+        let count = if strength >= 0.55 { 4 } else { 2 };
+        for i in 0..count {
+            let seed = self.time * 14.9 + i as f32 * 2.399963;
+            let (spread, lift) = seed.sin_cos();
+            let radial = outward * (0.45 + strength * 0.8) + tangent * (spread * 0.7);
+            self.spawn_styled_particle(
+                impact + (tangent * spread * 0.18 + Vec3::Y * 0.04) * scale,
+                radial + Vec3::Y * (0.9 + strength + lift * 0.25),
+                [0.68, 0.87, 0.93],
+                (0.014 + 0.012 * strength) * scale.sqrt(),
+                1.25, 0.70, 9.81, 0.24 + strength * 0.13, magic_fx::Family::Water,
             );
         }
     }
@@ -506,7 +531,7 @@ impl Adventure {
         let mut wall = None;
         let mut revealed_mirage = false;
         for _ in 0..steps {
-            let previous = *path.last().unwrap();
+            let Some(&previous) = path.last() else { break; };
             let start = flight.position(previous);
             let delta = flight.advance(&mut tangent, step, mods.path);
             let mut next = flight.translate(previous, delta);
@@ -534,7 +559,7 @@ impl Adventure {
             path.push(next);
             if wall.is_some() { break; }
         }
-        let end = *path.last().unwrap();
+        let end = path.last().copied().unwrap_or(start);
         let rank = self.rank();
         #[cfg(feature = "multiplayer")]
         self.player_beam_path(world, &path, (26.0 + rank as f32 * 3.5) * mods.damage_mul);
@@ -790,7 +815,8 @@ impl Adventure {
                     && line(world, *p, e.center()))
                 .min_by(|a, b| a.distance_squared(e.center()).total_cmp(&b.distance_squared(e.center())));
             if let Some(from) = contact {
-                e.hurt(damage * e.affixes.damage_taken());
+                let taken = damage * e.affixes.damage_taken();
+                e.hurt_element(taken, super::status::Element::Shock);
                 e.flash = 0.22;
                 e.stagger = 0.35;
                 if self.arcs.len() < 32 { self.arcs.push(Arc { a: from, b: e.center(), life: 0.22 }); }
@@ -849,9 +875,10 @@ impl Adventure {
         let rank = self.rank();
         let mut heat_points = Vec::new();
         let sustained = self.concentration.as_mut().and_then(super::concentration::Channel::plasma_mut);
-        for (cross, temporary) in self.crosses.iter_mut().map(|cross| (cross, true))
-            .chain(sustained.map(|cross| (cross, false)))
-        {
+        let mut active: Vec<(&mut _, bool)> = Vec::new();
+        for cross in self.crosses.iter_mut() { active.push((cross, true)); }
+        if let Some(cross) = sustained { active.push((cross, false)); }
+        for (cross, temporary) in active {
             if temporary { cross.life -= dt; }
             cross.pulse -= dt;
             if cross.pulse <= 0.0 {

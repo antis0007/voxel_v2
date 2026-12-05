@@ -53,6 +53,8 @@ pub struct Installed {
 
 pub struct Bay {
     pub production: Arc<production::Production>,
+    /// Worker job ownership (job -> worker); runtime only, not saved.
+    pub jobs: BTreeMap<u32, u32>,
     /// Shared with the UI's view snapshot; copied only when it changes.
     pub library: Arc<Library>,
     installed: BTreeMap<Key, Installed>,
@@ -70,7 +72,7 @@ impl Default for Bay {
     fn default() -> Self {
         let mut library = Library::default();
         library.session = session();
-        Self { production: Arc::default(), library: Arc::new(library), installed: BTreeMap::new(), now: 0, queue: BinaryHeap::new() }
+        Self { production: Arc::default(), jobs: BTreeMap::new(), library: Arc::new(library), installed: BTreeMap::new(), now: 0, queue: BinaryHeap::new() }
     }
 }
 
@@ -107,6 +109,8 @@ pub struct Diagnostics {
     pub state: State,
     pub model: Option<engine_chip::characterize::Model>,
     pub sensors: Vec<IVec3>,
+    /// Fixed-step tick the bay last advanced to.
+    pub now: u64,
 }
 
 impl Bay {
@@ -146,6 +150,7 @@ impl Bay {
             state: c.state.clone(),
             model: self.library.model(c.package.revision).copied(),
             sensors: c.sensors.clone().unwrap_or_default(),
+            now: self.now,
         })
     }
 
@@ -286,17 +291,18 @@ impl Factory {
 
 mod actions;
 mod save;
+pub mod sequence;
 pub mod production;
 mod orders;
 mod sensors;
-pub use sensors::fits;
+pub use sensors::{channel_readout, chip_channel_readout, fits};
 use sensors::{level, sensors};
 
 type Key = (i32, i32, i32);
 fn key(p: IVec3) -> Key {
     (p.x, p.y, p.z)
 }
-pub use actions::{chip_action, resources, review_fixture};
+pub use actions::{activate, chip_action, resources, review_fixture};
 
 #[cfg(test)]
 #[path = "chips_tests.rs"]

@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-obs946d97c3",
+ "parity": [
+  "ENG-ARCH-OBS946D97C3"
+ ],
+ "note": "Calls tool_workshop_probe directly with loot [7,1]; checks reply has tools count and loot.tier echoed, reforge null when not requested.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "loot": [
+    7,
+    1
+   ],
+   "expect": {
+    "loot.tier": 1,
+    "tools": {
+     "ge": 0
+    },
+    "reforge": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

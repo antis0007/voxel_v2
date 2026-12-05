@@ -16,8 +16,8 @@ pub(super) fn transformed(w: &World, slots: &[Option<ItemStack>], r: &crate::wor
     }
     let mut output = r.output;
     let limit = w.inventory.stack_limit(output.item);
-    for slot in next.iter_mut().filter(|s| s.is_some_and(|x| x.item == output.item)) {
-        if let Some(s) = slot {
+    for slot in next.iter_mut() {
+        if let Some(s) = slot.as_mut().filter(|s| s.item == output.item) {
             let n = output.count.min(limit.saturating_sub(s.count));
             s.count += n; output.count -= n;
         }

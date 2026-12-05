@@ -18,6 +18,7 @@ sprite:(0.45,0.55,0.20,0.15,0.15),
 // Handle hooked by the fingers.
 handle:(0.2,0.0,0.0,0.0,0.0),
 // Ready stance of a held blade: turn (pitch, yaw, roll) and seat (right, up, forward metres).
-blade_turn:(-0.5,-0.2,0.25),
+// Yaw -1.4 holds the edge toward the cut, so slashes lead with the edge, not the flat (captured 2026-11-18).
+blade_turn:(-0.5,-1.4,0.25),
 blade_seat:(0.0,0.0,0.0),
 )

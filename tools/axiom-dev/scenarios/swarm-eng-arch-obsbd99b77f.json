@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsbd99b77f",
+ "parity": [
+  "ENG-ARCH-OBSBD99B77F"
+ ],
+ "note": "New op save_state (no request fields) replies active,pending,applying,manual,failed,busy,status of a fresh idle SaveService; cannot observe a live save. Not run.",
+ "steps": [
+  {
+   "op": "save_state",
+   "expect": {
+    "busy": false,
+    "failed": false,
+    "applying": 0
+   }
+  }
+ ]
+}

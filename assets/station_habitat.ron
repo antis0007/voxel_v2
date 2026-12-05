@@ -7,4 +7,13 @@
     tank_pressure_pa: 400000.0,
     minimum_breach_radius_m: 6.0,
     hull_cost_per_m3: 100.0,
+    deck: Some((radius_m: 16, length_m: 26)),
+    // Forms a new station is drawn from by weight. `roof_m` glazes a wheel's
+    // inner roof that far above the floor; `bands` lays station plans side by
+    // side along the axis; `sun` strings daylight down the axis.
+    forms: [
+        (name: "drum", weight: 2, bore: (radius_m: 16, length_m: 26, sun: true)),
+        (name: "wheel", weight: 3, bore: (radius_m: 28, length_m: 26, roof_m: 8)),
+        (name: "cylinder", weight: 2, bore: (radius_m: 20, length_m: 56, bands: 2, sun: true)),
+    ],
 )

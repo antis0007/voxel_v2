@@ -8,7 +8,8 @@ struct Placement {
     first: u32,
     count: u32,
     out_start: u32,
-    _pad: u32,
+    // Replaces ao_strength (the celestial eclipse tag); 0 keeps the pool value.
+    ao_strength: f32,
 };
 
 struct Params {
@@ -33,22 +34,23 @@ fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(64)
-fn cs_pose(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    if i >= params.vertices {
+fn cs_pose(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+) {
+    if id.y >= params.placements {
         return;
     }
-    // Last placement starting at or before i; out_start is ascending.
-    var lo = 0u;
-    var hi = params.placements;
-    loop {
-        if hi - lo <= 1u { break; }
-        let mid = (lo + hi) / 2u;
-        if placements[mid].out_start <= i { lo = mid; } else { hi = mid; }
+    let p = placements[id.y];
+    let stride = groups.x * 64u;
+    for (var vertex = id.x; vertex < p.count; vertex += stride) {
+        pose_vertex(p, vertex);
     }
-    let p = placements[lo];
-    let s = (p.first + i - p.out_start) * STRIDE;
-    let d = i * STRIDE;
+}
+
+fn pose_vertex(p: Placement, vertex: u32) {
+    let s = (p.first + vertex) * STRIDE;
+    let d = (p.out_start + vertex) * STRIDE;
     let position = (p.translation + rotate(p.rotation, vec3<f32>(pool[s], pool[s + 1u], pool[s + 2u]))) / p.scale;
     let normal = rotate(p.rotation, vec3<f32>(pool[s + 6u], pool[s + 7u], pool[s + 8u]));
     posed[d] = position.x;
@@ -59,4 +61,7 @@ fn cs_pose(@builtin(global_invocation_id) id: vec3<u32>) {
     posed[d + 7u] = normal.y;
     posed[d + 8u] = normal.z;
     for (var k = 9u; k < STRIDE; k += 1u) { posed[d + k] = pool[s + k]; }
+    if p.ao_strength != 0.0 {
+        posed[d + 13u] = p.ao_strength;
+    }
 }

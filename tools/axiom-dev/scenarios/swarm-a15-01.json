@@ -1,0 +1,18 @@
+{
+ "id": "swarm-a15-01",
+ "parity": [
+  "A15-01"
+ ],
+ "note": "plane_probe selftest: on-demand Mana plane absent, then present after ensure, released to 0 bytes, and a zero budget refuses allocation.",
+ "steps": [
+  {
+   "op": "plane_probe",
+   "expect": {
+    "selftest_absent_before": true,
+    "selftest_present_after": true,
+    "selftest_released": true,
+    "selftest_over_budget_refused": true
+   }
+  }
+ ]
+}

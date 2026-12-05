@@ -1,0 +1,43 @@
+{
+ "id": "swarm-a05-05",
+ "parity": [
+  "A05-05"
+ ],
+ "note": "Boiling probe: data rules load (sunlit 120, shaded -100, 30000 Pa); fate is vented when hot, ice when below 0, liquid at 20C sealed.",
+ "steps": [
+  {
+   "op": "boiling_probe",
+   "expect": {
+    "sunlit_c": 120,
+    "shaded_c": -100,
+    "sealed_pressure_pa": 30000,
+    "max_changes": 8,
+    "orbit_axes": 3
+   }
+  },
+  {
+   "op": "boiling_probe",
+   "celsius": 120,
+   "pressure_pa": 30000,
+   "expect": {
+    "fate": "vented"
+   }
+  },
+  {
+   "op": "boiling_probe",
+   "celsius": -100,
+   "pressure_pa": 30000,
+   "expect": {
+    "fate": "ice"
+   }
+  },
+  {
+   "op": "boiling_probe",
+   "celsius": 20,
+   "pressure_pa": 30000,
+   "expect": {
+    "fate": "liquid"
+   }
+  }
+ ]
+}

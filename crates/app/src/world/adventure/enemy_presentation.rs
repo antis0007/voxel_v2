@@ -126,7 +126,28 @@ pub(super) fn walk(e: &Enemy, stride: f32, height: f32, offset: f32, weight: f32
 
 /// Fixed-size rigs keep stance travel in world metres.
 pub(super) fn walk_scaled(e: &Enemy, stride: f32, height: f32, offset: f32, weight: f32, scale: f32) -> (f32, f32) {
-    locomotion::distance_step(e.phase / scale, stride, height, offset, e.gait * weight)
+    locomotion::distance_step(gait_phase(e) / scale, stride, height, offset, e.gait * weight)
+}
+
+thread_local! {
+    /// Step alpha of the body being drawn; 1 (newest step) outside drawing, so
+    /// simulation-side pose queries never see a blended phase.
+    static DRAWN_ALPHA: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Builds a body's model on the camera's timeline (`simulation::fixed::drawn_alpha`),
+/// matching the vertex shift applied afterwards by `Enemy::blend_drawn`.
+pub(crate) fn with_drawn_alpha<R>(alpha: f32, f: impl FnOnce() -> R) -> R {
+    let previous = DRAWN_ALPHA.with(|a| a.replace(alpha));
+    let out = f();
+    DRAWN_ALPHA.with(|a| a.set(previous));
+    out
+}
+
+/// Gait phase as drawn: blended with the body position so planted feet hold.
+/// Bobs and arm swings read this too, so they stay in step with the feet.
+pub(super) fn gait_phase(e: &Enemy) -> f32 {
+    e.drawn_phase(DRAWN_ALPHA.with(|a| a.get()))
 }
 
 /// Ground travel advances the pose; falling and stepping up do not.
@@ -147,7 +168,7 @@ pub(super) fn travel(e: &Enemy, distance: f32) -> Vec3 {
 fn pose_frame(e: &Enemy, time: f32, wind: f32) -> (Vec3, Quat) {
     let moving = e.gait.clamp(0.0, 1.0);
     let breath = (time * 1.8 + e.slot as f32 * 2.4).sin() * 0.007 * (1.0 - moving);
-    let roll = (e.phase * 4.2).sin() * moving * 0.018 * (1.0 - wind);
+    let roll = (gait_phase(e) * 4.2).sin() * moving * 0.018 * (1.0 - wind);
     let up = if e.up.length_squared() > 0.5 { e.up.normalize() } else { Vec3::Y };
     let upright = Quat::from_rotation_arc(Vec3::Y, up);
     (upright * Vec3::Y * breath, upright * Quat::from_rotation_y(e.yaw)

@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in4862a67c",
+ "parity": [
+  "ENG-ARCH-IN4862A67C"
+ ],
+ "note": "probe_cellular_far_ab: far water chunk via real step, off/on/on: cells, volume, trace hash; in water_probe probe_skips. Owner: live cells_stepped/volume/hash NOT measured",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_skips": true,
+   "expect": {
+    "cellular_far_ab.ticks": 48,
+    "cellular_far_ab.skips_on": 24,
+    "cellular_far_ab.cells_off": {
+     "gt": 0
+    },
+    "cellular_far_ab.same_hash": true,
+    "cellular_far_ab.volume_equal": true,
+    "cellular_far_ab.volume_start": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

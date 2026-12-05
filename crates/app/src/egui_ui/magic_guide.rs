@@ -8,6 +8,7 @@ use egui::{Color32, RichText, Sense, vec2};
 const SPELL_INDEX: usize = 7;
 const CIRCLE: usize = 2;
 const GATES: usize = 3;
+const DIMENSIONS: usize = 8;
 
 pub(super) fn open_circle(ctx: &egui::Context) {
     recipe_book::open_magic_guide(ctx);
@@ -16,7 +17,7 @@ pub(super) fn open_circle(ctx: &egui::Context) {
         d.remove::<String>(egui::Id::new("magic_guide_query"));
     });
 }
-const ENTRIES: [(&str, &str, &str); SPELL_INDEX + 1] = [
+const ENTRIES: [(&str, &str, &str); DIMENSIONS + 1] = [
     ("Start here", "Early game", "craft wand workbench components materials copper crystal fibre"),
     ("Casting and decks", "Early game", "spell cards cast equip gear slots modifiers triggers mana recharge"),
     ("Teleportation Circle", "Early game", "recall temporary return waypoint anchor draw circle link teleportation circles"),
@@ -25,6 +26,7 @@ const ENTRIES: [(&str, &str, &str); SPELL_INDEX + 1] = [
     ("Grimoire bindings", "Midgame", "enchanting table reservoir focus concentration salvage bind"),
     ("Working flowers", "Midgame workshop", "mana machinery collector flower automation farm chest"),
     ("Spell Index", "Reference", "spell cards spells mana tier"),
+    ("Dimensions and Portals", "Travel", "gilded cave caves gold lightless shaft highfold gloaming hell nether manyfold hall crimson king dimensional portal gate return"),
 ];
 
 pub(super) fn draw(ui: &mut egui::Ui, cells_per_metre: i32) {
@@ -37,7 +39,14 @@ pub(super) fn draw(ui: &mut egui::Ui, cells_per_metre: i32) {
     ui.heading(RichText::new("Field Guide to Magic").color(AMBER));
     ui.add(egui::TextEdit::singleline(&mut query).hint_text("Find a spell, topic or material"));
     let needle = query.trim().to_lowercase();
-    let matches: Vec<_> = ENTRIES.iter().enumerate().filter(|(_, (title, stage, keywords))| {
+    // Travel chapter stays hidden until the Crystal Gates chapter has been read (session only).
+    let unlock_id = egui::Id::new("magic_guide_travel_unlocked");
+    let travel_open = ui.ctx().data(|d| d.get_temp::<bool>(unlock_id).unwrap_or(false));
+    if selected == 3 && !travel_open {
+        ui.ctx().data_mut(|d| d.insert_temp(unlock_id, true));
+    }
+    let matches: Vec<_> = ENTRIES.iter().enumerate().filter(|(index, (title, stage, keywords))| {
+        (*index != DIMENSIONS || travel_open) &&
         needle.split_whitespace().all(|word| {
             title.to_lowercase().contains(word) || stage.to_lowercase().contains(word)
                 || keywords.to_lowercase().contains(word)
@@ -255,6 +264,7 @@ fn article(ui: &mut egui::Ui, entry: usize, cells_per_metre: i32) -> Option<usiz
             ui.weak("Optional corners · No spell required");
             ui.label("Resonant Crystal · Mine underground with a Stone Pickaxe or better.");
             recipe(ui, Item::Block(B::Crystal));
+            if ui.link("Dimensions and Portals").clicked() { next = Some(DIMENSIONS); }
             if ui.link("Teleportation Circle").clicked() { next = Some(CIRCLE); }
         }
         4 => {
@@ -282,6 +292,10 @@ fn article(ui: &mut egui::Ui, entry: usize, cells_per_metre: i32) -> Option<usiz
             recipe(ui, Item::Block(B::EnchantingTable));
             if ui.link("Next · Working flowers").clicked() { next = Some(6); }
         }
+        DIMENSIONS => {
+            dimension_guide(ui);
+            if ui.link("Crystal Gate construction").clicked() { next = Some(GATES); }
+        }
         _ => {
             ui.strong("Mana flower");
             ui.label("Plant on grass, dirt or grove moss under open sky. A mature flower sends 1 mana every 2 s to a receiver within 8 m, or restores mana to a player in range.");
@@ -294,6 +308,22 @@ fn article(ui: &mut egui::Ui, entry: usize, cells_per_metre: i32) -> Option<usiz
                     feed.item.name(), feed.reach_metres, feed.mana_per_item));
             }
             recipe(ui, Item::Block(B::ManaFlower));
+            let aura = &engine_content::aura::DIALS;
+            ui.label(format!("Regional aura: each {}-chunk region holds up to {} and regains {} every {} ticks.",
+                aura.region_chunks, aura.base_cap, aura.regen_per_interval, aura.regen_interval_ticks));
+            let mut field = engine_content::aura::Field::default();
+            let taken = field.draw((0, 0), 10, aura.base_cap);
+            ui.label(format!("A draw of 10 from a full region takes {taken} and leaves {}.", field.level((0, 0), aura.base_cap)));
+            if let Some(anim) = engine_content::entity_anim::find("default") {
+                let v = engine_content::entity_anim::variant_index("default", glam::IVec3::ZERO, anim.variants.len());
+                ui.label(format!("Body animation: {} clips, look variant {}.", anim.clips.len(), anim.variants[v]));
+                if let Some(n) = engine_content::entity_anim::variant_name("default", glam::IVec3::new(5, 64, -3)) {
+                    ui.label(format!("Look variant at a sample spot: {n}."));
+                }
+                if let Some(r) = engine_content::entity_anim::pose("default", "idle", "body", 20) {
+                    ui.label(format!("Idle body turn at tick 20: {:.1} degrees.", r.1));
+                }
+            }
             ui.strong("Collector flower");
             ui.label("Plant on grass, dirt, grove moss or sand, touching a chest. Once mature, it gathers dropped stacks within 6 m while the chest has space.");
             recipe(ui, Item::Block(B::CollectorFlower));
@@ -301,5 +331,40 @@ fn article(ui: &mut egui::Ui, entry: usize, cells_per_metre: i32) -> Option<usiz
         }
     }
     next
+}
+
+fn dimension_guide(ui: &mut egui::Ui) {
+    use crate::world::lightless_gate::{DEPTH_M, SKY_M, WOODS_LOGS};
+    let interact = hint(Action::Interact);
+    ui.strong("Realm Gates");
+    ui.label("Origin: Hills, Ridged, Superflat or Planet · Local play");
+    ui.label(format!("Craft the gate, place it underfoot, then stand on it and press [{interact}]."));
+    ui.label(format!("Return: stand on the matching gate in the arrival chamber and press [{interact}]."));
+    for (block, title, requirement) in [
+        (B::GildedGate, "Gilded Cave", "No depth or sky requirement. No frame or Spark required.".to_owned()),
+        (B::LightlessShaft, "The Lightless", format!("Overhead cover: {DEPTH_M:.0} m of mostly solid rock.")),
+        (B::HighfoldGate, "Highfold", format!("Overhead clearance: {SKY_M:.0} m of open air.")),
+        (B::GloamingGate, "Gloaming", format!("Woodland: {WOODS_LOGS} logs within 6 m. Ordinary logs and Gloaming logs count.")),
+    ] {
+        ui.push_id(block, |ui| {
+            ui.separator();
+            ui.strong(title);
+            ui.label(requirement);
+            recipe(ui, Item::Block(block));
+        });
+    }
+    ui.separator();
+    ui.strong("Hell");
+    ui.label("Upright basalt frame · Clear opening 2–4 m wide × 3–5 m tall · One cell thick · Optional corners");
+    ui.label(format!("Cast Spark at the frame from within 5 m, then [{interact}] Cross. The first crossing builds a return frame."));
+    recipe(ui, Item::Block(B::Basalt));
+    ui.separator();
+    ui.strong("Hall of the Crimson King · Nether · Manyfold");
+    ui.label(format!("Hills: the departure chart near the surface Hell ruin. Stand on the chart and [{interact}] Enter."));
+    ui.label("Hall: defeat the Furnace Saint and Chain Astronomer. The throne charts then open the Nether and Manyfold routes.");
+    ui.label(format!("Hall return: the entrance court chart · [{interact}] Return · Local play"));
+    ui.separator();
+    ui.strong("Crystal Gates");
+    ui.label("Two matching crystal frames link places in the same world. They do not enter another dimension.");
 }
 

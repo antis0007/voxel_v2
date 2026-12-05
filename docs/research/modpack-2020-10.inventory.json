@@ -1,0 +1,4860 @@
+{
+  "archive": "2020-10 Modpack.zip",
+  "sha256": "a2d827cd60e87cf049526944bfe73fa2f7d853d49861d7bb812783ff20de9272",
+  "entries": 58,
+  "otherFiles": [],
+  "mods": [
+    {
+      "name": "appliedenergistics2-rv6-stable-7.jar",
+      "sha256": "e7f7fbf6caaf6206dbd958fb8f9185f874a405289e62ae3e97209b455a89fb1a",
+      "bytes": 4062630,
+      "files": 3131,
+      "classes": 1537,
+      "resources": 1586,
+      "namespaces": [
+        "appliedenergistics2"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "appliedenergistics2"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 310,
+      "comparableRecipes": 27,
+      "englishKeys": 586,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 17,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "appeng/api/config/NetworkEmitterMode",
+            "method": "<clinit>",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "appeng/api/events/LocatableEventAnnounce$LocatableEvent",
+            "method": "<clinit>",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "appeng/api/exceptions/RecipeException.class",
+        "appeng/api/exceptions/RegistrationException.class",
+        "appeng/api/features/IChargerRegistry.class",
+        "appeng/api/features/IGrinderRecipe.class",
+        "appeng/api/features/IGrinderRecipeBuilder.class",
+        "appeng/api/features/IGrinderRegistry.class",
+        "appeng/api/features/IInscriberRecipe.class",
+        "appeng/api/features/IInscriberRecipeBuilder.class",
+        "appeng/api/features/IInscriberRegistry.class",
+        "appeng/api/features/ILocatableRegistry.class",
+        "appeng/api/features/IMatterCannonAmmoRegistry.class",
+        "appeng/api/features/IP2PTunnelRegistry.class"
+      ]
+    },
+    {
+      "name": "Atomic-Science-1.12.2-3.2.0b3.jar",
+      "sha256": "6c817e7c0987e81363c55e81a55bad2ac9942cf86a34383ee4aeeaa170e261cd",
+      "bytes": 1630629,
+      "files": 744,
+      "classes": 409,
+      "resources": 331,
+      "namespaces": [
+        "atomicscience"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "atomicscience"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 70,
+      "comparableRecipes": 3,
+      "englishKeys": 211,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 37,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/builtbroken/atomic/map/data/node/MapDataSources",
+            "method": "serverTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "com/builtbroken/atomic/network/netty/PacketSystem",
+            "method": "toMCPacket",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "com/builtbroken/atomic/lib/transform/vector/AbstractPos",
+            "method": "getTileEntity",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "com/builtbroken/atomic/network/netty/PacketSystem",
+            "method": "init",
+            "roles": [
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "com/builtbroken/atomic/lib/transform/vector/AbstractPos",
+            "method": "toNBT",
+            "roles": [
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/atomicscience/recipes/_factories.json",
+        "assets/atomicscience/recipes/actuallyadditions/cell_powered.json",
+        "assets/atomicscience/recipes/ic2/cell_powered.json",
+        "assets/atomicscience/recipes/ic2/machine/boiler.json",
+        "assets/atomicscience/recipes/ic2/machine/centrifuge.json",
+        "assets/atomicscience/recipes/ic2/machine/extractor.json",
+        "assets/atomicscience/recipes/ic2/machine/reactor_cell.json",
+        "assets/atomicscience/recipes/ic2/machine/steam_turbine.json",
+        "assets/atomicscience/recipes/ic2/tools/heat_probe.json",
+        "assets/atomicscience/recipes/normal/armor/classic/hazmat_boot.json",
+        "assets/atomicscience/recipes/normal/armor/classic/hazmat_chest.json",
+        "assets/atomicscience/recipes/normal/armor/classic/hazmat_helm.json"
+      ]
+    },
+    {
+      "name": "Baubles-1.12-1.5.2.jar",
+      "sha256": "b32010b2f2778aa1188585e7ead91ad46d4cb2c715f9c778a61848ba7fe51f8d",
+      "bytes": 108450,
+      "files": 76,
+      "classes": 46,
+      "resources": 25,
+      "namespaces": [
+        "baubles"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "baubles"
+          ],
+          "minecraft": [
+            "1.12"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 11,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 24,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "baubles/client/ClientEventHandler",
+            "method": "playerTick",
+            "roles": [
+              "simulation",
+              "processing",
+              "network"
+            ]
+          },
+          {
+            "owner": "baubles/common/event/EventHandlerEntity",
+            "method": "cloneCapabilitiesEvent",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "baubles/client/ClientEventHandler",
+            "method": "registerItemModels",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "baubles/common/event/KeyHandler",
+            "method": "<init>",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "baubles/client/ClientEventHandler",
+            "method": "tooltipEvent",
+            "roles": []
+          }
+        ]
+      },
+      "leads": []
+    },
+    {
+      "name": "Botania+r1.10-363.jar",
+      "sha256": "e31c3aebdf631ebd68032d39cb02558db35841a55d568165efce7fdad64e9cd4",
+      "bytes": 13814617,
+      "files": 4178,
+      "classes": 1076,
+      "resources": 3096,
+      "namespaces": [
+        "botania",
+        "minecraft"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "botania"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 946,
+      "comparableRecipes": 910,
+      "englishKeys": 3323,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 35,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "vazkii/botania/client/core/handler/ModelHandler",
+            "method": "registerSubtiles",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "vazkii/botania/client/core/handler/ModelHandler",
+            "method": "registerInventoryVariant",
+            "roles": [
+              "registration",
+              "processing",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "vazkii/botania/common/block/tile/TileMod",
+            "method": "onDataPacket",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "vazkii/botania/common/core/version/ThreadDownloadMod",
+            "method": "run",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "vazkii/botania/client/core/handler/ModelHandler",
+            "method": "registerItemAllMeta",
+            "roles": [
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/botania/advancements/challenge/desu_gun.json",
+        "assets/botania/advancements/challenge/flugel_eye.json",
+        "assets/botania/advancements/challenge/gaia_guardian_no_armor.json",
+        "assets/botania/advancements/challenge/infinite_fruit.json",
+        "assets/botania/advancements/challenge/king_key.json",
+        "assets/botania/advancements/challenge/l20_shard_use.json",
+        "assets/botania/advancements/challenge/loki_ring.json",
+        "assets/botania/advancements/challenge/null_flower.json",
+        "assets/botania/advancements/challenge/odin_ring.json",
+        "assets/botania/advancements/challenge/pinkinator.json",
+        "assets/botania/advancements/challenge/rank_ss_pick.json",
+        "assets/botania/advancements/challenge/root.json"
+      ]
+    },
+    {
+      "name": "buildcraft-all-7.99.24.5.jar",
+      "sha256": "11761454a5427d9d8c0e66581f077d0ca2827ee6ea34e5b5e7158d32932bd90b",
+      "bytes": 4797886,
+      "files": 3668,
+      "classes": 2061,
+      "resources": 1429,
+      "namespaces": [
+        "buildcraft",
+        "buildcraftbuilders",
+        "buildcraftcompat",
+        "buildcraftcore",
+        "buildcraftenergy",
+        "buildcraftfactory",
+        "buildcraftlib",
+        "buildcraftrobotics",
+        "buildcraftsilicon",
+        "buildcrafttransport"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "buildcraftlib",
+            "buildcraftcore",
+            "buildcraftbuilders",
+            "buildcraftenergy",
+            "buildcraftfactory",
+            "buildcraftsilicon",
+            "buildcrafttransport",
+            "buildcraftrobotics",
+            "buildcraftcompat"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 43,
+      "comparableRecipes": 16,
+      "englishKeys": 847,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 39,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "buildcraft/compat/module/jei/energy/combustionengine/HandlerCombustionEngine",
+            "method": "getRecipeWrapper",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "buildcraft/compat/network/CompatGui$IGuiTarget",
+            "method": "<clinit>",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "buildcraft/compat/module/jei/energy/combustionengine/WrapperCombustionEngine",
+            "method": "drawInfo",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "buildcraft/compat/network/CompatGui$IGuiTarget",
+            "method": "lambda$static$0",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "buildcraft/api/core/CapabilitiesHelper",
+            "method": "registerCapability",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "assets/buildcraftbuilders/advancements/architect.json",
+        "assets/buildcraftbuilders/advancements/building_for_the_future.json",
+        "assets/buildcraftbuilders/advancements/destroying_the_world.json",
+        "assets/buildcraftbuilders/advancements/diggy_diggy_hole.json",
+        "assets/buildcraftbuilders/advancements/paving_the_way.json",
+        "assets/buildcraftbuilders/advancements/shaping_the_world.json",
+        "assets/buildcraftbuilders/advancements/start_of_something_big.json",
+        "assets/buildcraftbuilders/recipes/architect_table.json",
+        "assets/buildcraftbuilders/recipes/blueprint.json",
+        "assets/buildcraftbuilders/recipes/quarry.json",
+        "assets/buildcraftbuilders/recipes/template.json",
+        "assets/buildcraftcore/advancements/free_power.json"
+      ]
+    },
+    {
+      "name": "CodeChickenLib-1.12.2-3.2.3.358-universal.jar",
+      "sha256": "5f8499f7ee2590e45110bbf296b2bf101aec15897e28d5e9759cf8f2387d8a74",
+      "bytes": 704330,
+      "files": 398,
+      "classes": 390,
+      "resources": 1,
+      "namespaces": [
+        "codechickenlib"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "codechickenlib"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 1,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "codechicken/lib/configuration/ConfigSyncManager",
+            "method": "readSyncPacket",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "codechicken/lib/internal/CCLLog",
+            "method": "logOncePerTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "codechicken/lib/texture/TextureUtils",
+            "method": "textureLoad",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "codechicken/lib/data/MCDataUtils",
+            "method": "readFluidStack",
+            "roles": [
+              "registration",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "codechicken/lib/packet/PacketCustom",
+            "method": "sendPacketToAllAround",
+            "roles": [
+              "network",
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/codechickenlib/recipes/_factories.json",
+        "codechicken/lib/model/ModelRegistryHelper.class",
+        "codechicken/lib/recipe/AbstractConfigConditionalFactory.class",
+        "codechicken/lib/recipe/AbstractForgeConfigConditionalFactory.class",
+        "codechicken/lib/recipe/ConditionalIngredientFactory.class",
+        "codechicken/lib/recipe/OreExistsConditionalFactory.class",
+        "codechicken/lib/render/block/BlockRenderingRegistry.class",
+        "codechicken/lib/render/item/map/MapRenderRegistry.class"
+      ]
+    },
+    {
+      "name": "CoFHCore-1.12.2-4.6.3.27-universal.jar",
+      "sha256": "d71bf404bd9031774f6ad49f4844a6aac008a9d830f8510fa67ea81404e990ed",
+      "bytes": 847938,
+      "files": 473,
+      "classes": 355,
+      "resources": 113,
+      "namespaces": [
+        "cofh"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "cofhcore"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 235,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/core/proxy/EventHandler",
+            "method": "handleLivingHurtEvent",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/core/proxy/EventHandlerRender",
+            "method": "handleFogDensityEvent",
+            "roles": [
+              "world",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/core/proxy/EventHandler",
+            "method": "handlePlayerDropsEvent",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/core/proxy/EventHandlerClient",
+            "method": "handleClientTickEvent",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/core/network/PacketHandler",
+            "method": "handlePacketClient",
+            "roles": [
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "cofh/core/util/RegistrySocial.class",
+        "cofh/core/util/crafting/ShapedFluidRecipeFactory.class",
+        "cofh/core/util/crafting/ShapedUpgradeRecipeFactory.class",
+        "cofh/core/util/crafting/ShapelessColorRecipeFactory.class",
+        "cofh/core/util/crafting/ShapelessColorRemoveRecipeFactory.class",
+        "cofh/core/util/crafting/ShapelessFluidRecipeFactory.class",
+        "cofh/core/util/crafting/ShapelessSecureRecipeFactory.class",
+        "cofh/core/util/crafting/ShapelessUpgradeKitRecipeFactory.class",
+        "cofh/core/util/helpers/RecipeHelper.class"
+      ]
+    },
+    {
+      "name": "CoFHWorld-1.12.2-1.2.0.5-universal.jar",
+      "sha256": "25b98770513812b48305c3d23b25604eb5923f1c7676c94f130c631c86398519",
+      "bytes": 449717,
+      "files": 252,
+      "classes": 242,
+      "resources": 4,
+      "namespaces": [
+        "cofhworld"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "cofhworld"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 5,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 48,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/cofhworld/init/WorldHandler",
+            "method": "handleChunkSaveEvent",
+            "roles": [
+              "persistence",
+              "world"
+            ]
+          },
+          {
+            "owner": "cofh/cofhworld/init/WorldTickHandler",
+            "method": "tickEnd",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "cofh/cofhworld/util/Utils",
+            "method": "lookupFluidForBlock",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "cofh/cofhworld/util/LinkedHashList",
+            "method": "add",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/cofhworld/init/WorldHandler",
+            "method": "handlePopulateChunkEvent",
+            "roles": [
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "cofh/cofhworld/util/WeightedRandomWorldGenerator.class",
+        "cofh/cofhworld/world/generator/WorldGenAdvLakes.class",
+        "cofh/cofhworld/world/generator/WorldGenBoulder.class",
+        "cofh/cofhworld/world/generator/WorldGenDecoration.class",
+        "cofh/cofhworld/world/generator/WorldGenGeode.class",
+        "cofh/cofhworld/world/generator/WorldGenMinableCluster.class",
+        "cofh/cofhworld/world/generator/WorldGenMinableLargeVein.class",
+        "cofh/cofhworld/world/generator/WorldGenMinablePlate.class",
+        "cofh/cofhworld/world/generator/WorldGenMulti.class",
+        "cofh/cofhworld/world/generator/WorldGenSequential.class",
+        "cofh/cofhworld/world/generator/WorldGenSmallTree.class",
+        "cofh/cofhworld/world/generator/WorldGenSparseMinableCluster.class"
+      ]
+    },
+    {
+      "name": "conarm-1.12.2-1.2.5.4.jar",
+      "sha256": "89996bfb774a8feab840f574cd79d89eba1a2bab49148c8ecf6fc600d08a7d9a",
+      "bytes": 894192,
+      "files": 811,
+      "classes": 248,
+      "resources": 551,
+      "namespaces": [
+        "conarm"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "conarm"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 22,
+      "comparableRecipes": 2,
+      "englishKeys": 249,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 58,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "c4/conarm/common/ConstructsRegistry",
+            "method": "registerItems",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "c4/conarm/common/events/ArmorEvents",
+            "method": "onPlayerTick",
+            "roles": [
+              "simulation",
+              "registration"
+            ]
+          },
+          {
+            "owner": "c4/conarm/client/events/ClientArmorEvents",
+            "method": "onKeyInput",
+            "roles": [
+              "simulation",
+              "processing",
+              "network"
+            ]
+          },
+          {
+            "owner": "c4/conarm/client/events/ClientArmorEvents",
+            "method": "onArmorPreview",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "c4/conarm/common/inventory/ContainerKnapsack",
+            "method": "func_75134_a",
+            "roles": [
+              "processing",
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/conarm/recipes/_constants.json",
+        "assets/conarm/recipes/armor_station.json",
+        "assets/conarm/recipes/book.json",
+        "assets/conarm/recipes/frosty_soles.json",
+        "assets/conarm/recipes/gauntlet_mat.json",
+        "assets/conarm/recipes/gauntlet_mat_attack.json",
+        "assets/conarm/recipes/gauntlet_mat_reach.json",
+        "assets/conarm/recipes/gauntlet_mat_speed.json",
+        "assets/conarm/recipes/invisible_ink.json",
+        "assets/conarm/recipes/resist_mat.json",
+        "assets/conarm/recipes/resist_mat_blast.json",
+        "assets/conarm/recipes/resist_mat_fire.json"
+      ]
+    },
+    {
+      "name": "Cucumber-1.12.2-1.1.2.jar",
+      "sha256": "6215fb088278044cf1f70c6c8056ed084511f0fd4500b8fb5f9145fb9f1534ee",
+      "bytes": 126755,
+      "files": 95,
+      "classes": 81,
+      "resources": 9,
+      "namespaces": [
+        "cucumber"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "cucumber"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 6,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 30,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/blakebr0/cucumber/registry/ModRegistry",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "com/blakebr0/cucumber/registry/ModRegistry",
+            "method": "registerModels",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/blakebr0/cucumber/event/BowFovHandler",
+            "method": "onFovChanged",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "com/blakebr0/cucumber/helper/NBTHelper",
+            "method": "newCompoundTagHelper",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "com/blakebr0/cucumber/helper/RecipeHelper",
+            "method": "addShapedRecipe",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "com/blakebr0/cucumber/crafting/OreOutputRecipeValidator.class",
+        "com/blakebr0/cucumber/crafting/ShapedOreOutputRecipe.class",
+        "com/blakebr0/cucumber/crafting/ShapelessOreOutputRecipe.class",
+        "com/blakebr0/cucumber/helper/RecipeHelper.class",
+        "com/blakebr0/cucumber/registry/GuideRegistry.class",
+        "com/blakebr0/cucumber/registry/ModRegistry.class",
+        "com/blakebr0/cucumber/registry/Ore.class",
+        "com/blakebr0/cucumber/registry/RegistryObject.class"
+      ]
+    },
+    {
+      "name": "DarkUtils-1.12.2-1.8.230.jar",
+      "sha256": "62ef749c6c4acd3b057a9d13e46626910fe4a4b877603d50c82af58a73485d33",
+      "bytes": 426515,
+      "files": 438,
+      "classes": 107,
+      "resources": 324,
+      "namespaces": [
+        "darkutils",
+        "minecraft"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "darkutils"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 252,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 21,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/darkhax/darkutils/features/endertether/FeatureEnderTether",
+            "method": "onPreRecipe",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "net/darkhax/darkutils/features/sneaky/TileEntitySneaky",
+            "method": "onDataPacket",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "net/darkhax/darkutils/features/endertether/FeatureEnderTether",
+            "method": "onClientPreInit",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/darkhax/darkutils/features/endertether/FeatureEnderTether",
+            "method": "onEnderTeleport",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "net/darkhax/darkutils/features/monolith/TileEntityMonolithEXP",
+            "method": "onEntityUpdate",
+            "roles": [
+              "simulation",
+              "world",
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "net/darkhax/darkutils/features/loretag/AnvilRecipeLoreTag.class"
+      ]
+    },
+    {
+      "name": "EnderIO-1.12.2-5.2.61.jar",
+      "sha256": "ad7f33db77f4218894609765bbbe6bffd54ae37b641b13fcc4ae1334bef51393",
+      "bytes": 8508268,
+      "files": 3853,
+      "classes": 2524,
+      "resources": 1320,
+      "namespaces": [
+        "enderio",
+        "enderioconduits",
+        "enderiointegrationforestry",
+        "enderiomachines"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "enderio",
+            "enderiobase",
+            "enderioconduits",
+            "enderiopowertools",
+            "enderioconduitsappliedenergistics",
+            "enderioconduitsopencomputers",
+            "enderioconduitsrefinedstorage",
+            "enderiointegrationforestry",
+            "enderiointegrationtic",
+            "enderiointegrationticlate",
+            "enderiomachines"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [
+        "Nested JARs require separate inspection"
+      ],
+      "bundled": [
+        {
+          "path": "META-INF/libraries/AutoConfig-1.12.2-1.0.2.jar",
+          "declared": [],
+          "classes": 52
+        },
+        {
+          "path": "META-INF/libraries/AutoSave-1.12.2-1.0.11.jar",
+          "declared": [],
+          "classes": 61
+        }
+      ],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 1872,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "crazypants/enderio/base/init/ModObject",
+            "method": "<clinit>",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "crazypants/enderio/base/capacitor/CapacitorKeyRegistry",
+            "method": "registerRegistry",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "crazypants/enderio/base/TileEntityEio",
+            "method": "onServerTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "crazypants/enderio/base/TileEntityEio",
+            "method": "onAfterDataPacket",
+            "roles": [
+              "simulation",
+              "network",
+              "world",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "crazypants/enderio/base/recipe/MachineRecipeRegistry",
+            "method": "getRecipesForInput",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/enderio/advancements/gears/g1_wooden_gear.json",
+        "assets/enderio/advancements/gears/g2_stone_gear.json",
+        "assets/enderio/advancements/gears/g3_iron_gear.json",
+        "assets/enderio/advancements/gears/g4_energized_gear.json",
+        "assets/enderio/advancements/gears/g5_vibrant_gear.json",
+        "assets/enderio/advancements/root.json",
+        "assets/enderio/advancements/start/1_infinity_powder_get.json",
+        "assets/enderio/advancements/start/2_simple_chassis_get.json",
+        "assets/enderio/config/recipes/aliases.pdf",
+        "assets/enderio/config/recipes/aliases.xml",
+        "assets/enderio/config/recipes/alloying.pdf",
+        "assets/enderio/config/recipes/alloying.xml"
+      ]
+    },
+    {
+      "name": "energyconverters_1.12.2-1.3.7.30.jar",
+      "sha256": "d7ab6459e6432c73c717423e222b130ecb7deb4f3d3831579305d00d5e0f8253",
+      "bytes": 158910,
+      "files": 120,
+      "classes": 46,
+      "resources": 70,
+      "namespaces": [
+        "energyconverters"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "energyconverters"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 30,
+      "comparableRecipes": 27,
+      "englishKeys": 24,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 28,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/xalcon/energyconverters/common/tiles/TileEntityProducerRf",
+            "method": "extractEnergy",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "net/xalcon/energyconverters/common/blocks/BlockConverterEuBase",
+            "method": "registerItemModel",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/xalcon/energyconverters/common/blocks/ItemBlockEnumMeta",
+            "method": "func_77667_c",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "net/xalcon/energyconverters/common/tiles/TileEntityProducerEu",
+            "method": "onChunkUnload",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "net/xalcon/energyconverters/common/blocks/BlockEnergyBridge",
+            "method": "<init>",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "assets/energyconverters/recipes/_constants.json",
+        "assets/energyconverters/recipes/_factories.json",
+        "assets/energyconverters/recipes/energy_bridge.json",
+        "assets/energyconverters/recipes/energy_consumer_eu_0.json",
+        "assets/energyconverters/recipes/energy_consumer_eu_1.json",
+        "assets/energyconverters/recipes/energy_consumer_eu_2.json",
+        "assets/energyconverters/recipes/energy_consumer_eu_3.json",
+        "assets/energyconverters/recipes/energy_consumer_eu_4.json",
+        "assets/energyconverters/recipes/energy_consumer_fe.json",
+        "assets/energyconverters/recipes/energy_consumer_mj.json",
+        "assets/energyconverters/recipes/energy_consumer_rf.json",
+        "assets/energyconverters/recipes/energy_consumer_tesla.json"
+      ]
+    },
+    {
+      "name": "ExtremeReactors-1.12.2-0.4.5.67.jar",
+      "sha256": "946861f89e75a68e45e3117e9488498eb14db1143872c226f442706be523a890",
+      "bytes": 1110113,
+      "files": 806,
+      "classes": 294,
+      "resources": 506,
+      "namespaces": [
+        "bigreactors"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "bigreactors"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "Forge",
+            "zerocore"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 51,
+      "comparableRecipes": 13,
+      "englishKeys": 222,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 30,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "erogenousbeef/bigreactors/init/ObjectsHandler",
+            "method": "onRegisterBlocks",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "erogenousbeef/bigreactors/common/BigReactorsTickHandler",
+            "method": "onWorldTick",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "erogenousbeef/bigreactors/client/BRRenderTickHandler",
+            "method": "onRenderTick",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "erogenousbeef/bigreactors/init/ObjectsHandler",
+            "method": "onRegisterRecipes",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "erogenousbeef/bigreactors/common/BigReactors",
+            "method": "onInit",
+            "roles": [
+              "simulation",
+              "registration",
+              "network",
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/bigreactors/recipes/_factories.json",
+        "assets/bigreactors/recipes/block_blutonium.json",
+        "assets/bigreactors/recipes/block_cyanite.json",
+        "assets/bigreactors/recipes/block_graphite.json",
+        "assets/bigreactors/recipes/block_ludicrite.json",
+        "assets/bigreactors/recipes/block_ludicrite_enderium.json",
+        "assets/bigreactors/recipes/block_ludicrite_netherstar.json",
+        "assets/bigreactors/recipes/block_steel.json",
+        "assets/bigreactors/recipes/block_yellorium.json",
+        "assets/bigreactors/recipes/ingot_blutonium.json",
+        "assets/bigreactors/recipes/ingot_blutonium_temp.json",
+        "assets/bigreactors/recipes/ingot_cyanite.json"
+      ]
+    },
+    {
+      "name": "forestry_1.12.2-5.8.2.387.jar",
+      "sha256": "812260f39b7a17c856d30ba97bbe36578635a2f3b9413fc4dc98ccbf7b0d9884",
+      "bytes": 5232265,
+      "files": 4179,
+      "classes": 2521,
+      "resources": 1645,
+      "namespaces": [
+        "forestry"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "forestry"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 1631,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "forestry/core/ModuleCore",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "forestry/core/ModuleCore",
+            "method": "getSaveEventHandler",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "forestry/core/ModuleCore",
+            "method": "getPacketRegistry",
+            "roles": [
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "forestry/core/multiblock/MultiblockWorldRegistry",
+            "method": "tickStart",
+            "roles": [
+              "simulation",
+              "registration"
+            ]
+          },
+          {
+            "owner": "forestry/energy/blocks/BlockEngine",
+            "method": "isOrientedAtEnergyReciever",
+            "roles": [
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/forestry/loot_tables/chests/abandoned_mineshaft/apiculture.json",
+        "assets/forestry/loot_tables/chests/abandoned_mineshaft/factory.json",
+        "assets/forestry/loot_tables/chests/abandoned_mineshaft/storage.json",
+        "assets/forestry/loot_tables/chests/desert_pyramid/apiculture.json",
+        "assets/forestry/loot_tables/chests/desert_pyramid/arboriculture.json",
+        "assets/forestry/loot_tables/chests/desert_pyramid/factory.json",
+        "assets/forestry/loot_tables/chests/end_city_treasure/apiculture.json",
+        "assets/forestry/loot_tables/chests/end_city_treasure/arboriculture.json",
+        "assets/forestry/loot_tables/chests/igloo_chest/apiculture.json",
+        "assets/forestry/loot_tables/chests/jungle_temple/apiculture.json",
+        "assets/forestry/loot_tables/chests/jungle_temple/arboriculture.json",
+        "assets/forestry/loot_tables/chests/nether_bridge/apiculture.json"
+      ]
+    },
+    {
+      "name": "ForgeMultipart-1.12.2-2.6.2.83-universal.jar",
+      "sha256": "25718bd80799a608c45299d13d86e5d67248f07a3c00657c690948b1821835ce",
+      "bytes": 1304958,
+      "files": 721,
+      "classes": 684,
+      "resources": 28,
+      "namespaces": [
+        "microblockcbe",
+        "multipart"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "forgemultipartcbe",
+            "minecraftmultipartcbe",
+            "microblockcbe"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [
+        "Nested JARs require separate inspection"
+      ],
+      "bundled": [
+        {
+          "path": "ChickenASM-1.12-1.0.2.7.jar",
+          "declared": [],
+          "classes": 27
+        }
+      ],
+      "recipeFiles": 5,
+      "comparableRecipes": 0,
+      "englishKeys": 32,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "codechicken/multipart/minecraft/MinecraftMultipartMod",
+            "method": "preInit",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "codechicken/microblock/MicroMaterialRegistry$",
+            "method": "codechicken$microblock$MicroMaterialRegistry$$typeMap",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "codechicken/multipart/TMultiPart",
+            "method": "scheduleTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "codechicken/multipart/minecraft/McMultipartCPH",
+            "method": "spawnBurnoutSmoke",
+            "roles": [
+              "world",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "codechicken/microblock/MicroMaterialRegistry$",
+            "method": "codechicken$microblock$MicroMaterialRegistry$$nameMap",
+            "roles": [
+              "registration"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/microblockcbe/recipes/_factories.json",
+        "assets/microblockcbe/recipes/diamond_saw.json",
+        "assets/microblockcbe/recipes/iron_saw.json",
+        "assets/microblockcbe/recipes/stone_rod.json",
+        "assets/microblockcbe/recipes/stone_saw.json",
+        "codechicken/microblock/MicroMaterialRegistry.class",
+        "codechicken/microblock/MicroRecipe.class",
+        "codechicken/multipart/DuplicateValueRegistry.class",
+        "codechicken/multipart/MultiPartRegistry.class",
+        "codechicken/multipart/MultiPartRegistryClient.class",
+        "codechicken/multipart/MultipartCapRegistry.class",
+        "codechicken/multipart/WrappedTileEntityRegistry.class"
+      ]
+    },
+    {
+      "name": "furniture-6.3.1-1.12.2.jar",
+      "sha256": "1a35017a806ff1ae1ae35b377aca2919d41e80e1221fd5b8c3f9b7017eb3d760",
+      "bytes": 2435626,
+      "files": 2327,
+      "classes": 431,
+      "resources": 1891,
+      "namespaces": [
+        "cfm"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "cfm"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 451,
+      "comparableRecipes": 445,
+      "englishKeys": 627,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 48,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/mrcrayfish/furniture/api/RecipeRegistry",
+            "method": "registerConfigRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/furniture/MrCrayfishFurnitureMod",
+            "method": "init",
+            "roles": [
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/furniture/handler/ConfigurationHandler",
+            "method": "updateEnabledRecipes",
+            "roles": [
+              "simulation",
+              "processing"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/furniture/handler/ConfigurationHandler",
+            "method": "loadConfig",
+            "roles": [
+              "simulation",
+              "registration",
+              "processing",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/furniture/gui/GuiHandler",
+            "method": "getServerGuiElement",
+            "roles": [
+              "processing",
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/cfm/advancements/all_clean.json",
+        "assets/cfm/advancements/appliance_city.json",
+        "assets/cfm/advancements/bathroom.json",
+        "assets/cfm/advancements/buy_item.json",
+        "assets/cfm/advancements/careful.json",
+        "assets/cfm/advancements/cook_item.json",
+        "assets/cfm/advancements/copy_item.json",
+        "assets/cfm/advancements/dingdong.json",
+        "assets/cfm/advancements/first_mail.json",
+        "assets/cfm/advancements/freeze_item.json",
+        "assets/cfm/advancements/gardening.json",
+        "assets/cfm/advancements/heyeyey.json"
+      ]
+    },
+    {
+      "name": "generators-0.9.20.12-mc1.12.2.jar",
+      "sha256": "b691c1413be669b83e83c4ab9c3d0248e9a1a9214155b7b5d065bfe3bfc05d36",
+      "bytes": 1674251,
+      "files": 1116,
+      "classes": 869,
+      "resources": 245,
+      "namespaces": [
+        "advgenerators"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "advgenerators"
+          ],
+          "minecraft": [],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 204,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 34,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/bdew/generators/config/Blocks$",
+            "method": "regFluid",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/bdew/generators/Generators$",
+            "method": "init",
+            "roles": [
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "net/bdew/generators/config/loader/Loader$$anonfun$processRecipeStatement$1",
+            "method": "apply",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "net/bdew/generators/config/Config$",
+            "method": "load",
+            "roles": [
+              "processing",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "net/bdew/generators/config/Items$",
+            "method": "<init>",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "assets/advgenerators/config/recipes.cfg",
+        "net/bdew/generators/config/CarbonValueRegistry.class",
+        "net/bdew/generators/config/ExchangerRegistry.class"
+      ]
+    },
+    {
+      "name": "Guide-API-1.12-2.1.8-63.jar",
+      "sha256": "e201712ef8fadc6c4b6380939751e92fe32cad2ba2dcb717e1acb3b07e0c2125",
+      "bytes": 169528,
+      "files": 90,
+      "classes": 74,
+      "resources": 12,
+      "namespaces": [
+        "guideapi"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "guideapi"
+          ],
+          "minecraft": [
+            "1.12"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 23,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 41,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "amerifrance/guideapi/RegistrarGuideAPI",
+            "method": "registerItemsInADifferentRegistryEventBecauseLoadOrderingAndObjectHoldersAreImpo",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "amerifrance/guideapi/RegistrarGuideAPI",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "amerifrance/guideapi/util/EventHandler",
+            "method": "renderOverlay",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "amerifrance/guideapi/GuideMod",
+            "method": "preInit",
+            "roles": [
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "amerifrance/guideapi/ConfigHandler",
+            "method": "handleBookConfigs",
+            "roles": [
+              "registration",
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "amerifrance/guideapi/api/IRecipeRenderer.class",
+        "amerifrance/guideapi/page/PageBrewingRecipe.class",
+        "amerifrance/guideapi/page/PageFurnaceRecipe.class",
+        "amerifrance/guideapi/page/PageIRecipe.class",
+        "amerifrance/guideapi/page/PageJsonRecipe.class",
+        "amerifrance/guideapi/page/reciperenderer/BasicRecipeRenderer.class",
+        "amerifrance/guideapi/page/reciperenderer/ShapedOreRecipeRenderer.class",
+        "amerifrance/guideapi/page/reciperenderer/ShapedRecipesRenderer.class",
+        "amerifrance/guideapi/page/reciperenderer/ShapelessOreRecipeRenderer.class",
+        "amerifrance/guideapi/page/reciperenderer/ShapelessRecipesRenderer.class",
+        "assets/guideapi/textures/gui/recipe_elements.png"
+      ]
+    },
+    {
+      "name": "Hwyla-1.8.26-B41_1.12.2.jar",
+      "sha256": "e9ddecd4920ee9a57e11e4b43fb1dd395bbf37e276be726a99a2590272304124",
+      "bytes": 453778,
+      "files": 164,
+      "classes": 141,
+      "resources": 18,
+      "namespaces": [
+        "waila"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "waila"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 81,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 41,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mcp/mobius/waila/client/KeyEvent",
+            "method": "onKeyEvent",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "mcp/mobius/waila/handlers/JEIHandler",
+            "method": "displayRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "mcp/mobius/waila/gui/screens/config/ScreenHUDConfig$EventCanvas",
+            "method": "onWidgetEvent",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "mcp/mobius/waila/api/impl/DataAccessorCommon",
+            "method": "isTagCorrectTileEntity",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "mcp/mobius/waila/network/MessageRequestTile$Handler",
+            "method": "onMessage",
+            "roles": [
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": []
+    },
+    {
+      "name": "ICBM-classic-1.12.2-3.3.0b63.jar",
+      "sha256": "1bdd737fb41450977daa97f283630e1bd9b31bd13312179ec8bf1f3c82b7a29a",
+      "bytes": 7013799,
+      "files": 887,
+      "classes": 346,
+      "resources": 536,
+      "namespaces": [
+        "icbmclassic"
+      ],
+      "declared": [],
+      "boundaries": [
+        "Loader or version declaration unavailable"
+      ],
+      "bundled": [],
+      "recipeFiles": 121,
+      "comparableRecipes": 82,
+      "englishKeys": 325,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 48,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "icbm/classic/ICBMClassic",
+            "method": "registerItems",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "icbm/classic/ICBMClassic",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "icbm/classic/lib/radar/RadarRegistry",
+            "method": "worldUpdateTick",
+            "roles": [
+              "simulation",
+              "registration",
+              "world"
+            ]
+          },
+          {
+            "owner": "icbm/classic/ICBMClassic",
+            "method": "preInit",
+            "roles": [
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "icbm/classic/ICBMClassic",
+            "method": "registerAllModels",
+            "roles": [
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/icbmclassic/recipes/_factories.json",
+        "assets/icbmclassic/recipes/antidote.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.1.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.10.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.11.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.12.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.13.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.14.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.15.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.16.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.17.json",
+        "assets/icbmclassic/recipes/bombcarts/bombcart.18.json"
+      ]
+    },
+    {
+      "name": "ImmersiveEngineering-0.12-92.jar",
+      "sha256": "c5ccdd4892679317bfbe7c0018d5255db611ba2cebb88190493a19496cb5e19e",
+      "bytes": 6802153,
+      "files": 2764,
+      "classes": 1110,
+      "resources": 1645,
+      "namespaces": [
+        "immersiveengineering",
+        "minecraft"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "immersiveengineering"
+          ],
+          "minecraft": [
+            "1.12"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [
+        "Nested JARs require separate inspection"
+      ],
+      "bundled": [
+        {
+          "path": "META-INF/libraries/ImmersiveEngineering-0.12-92-core.jar",
+          "declared": [],
+          "classes": 4
+        }
+      ],
+      "recipeFiles": 382,
+      "comparableRecipes": 367,
+      "englishKeys": 1481,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "blusunrize/immersiveengineering/client/ImmersiveModelRegistry",
+            "method": "onModelBakeEvent",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "blusunrize/immersiveengineering/api/crafting/AlloyRecipe",
+            "method": "removeRecipes",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "blusunrize/immersiveengineering/api/ApiUtils",
+            "method": "preventsConnection",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "blusunrize/immersiveengineering/common/entities/EntitySkylineHook",
+            "method": "sendUpdatePacketTo",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "blusunrize/immersiveengineering/common/util/Utils",
+            "method": "saveFluidTank",
+            "roles": [
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/immersiveengineering/advancements/main/connect_wire.json",
+        "assets/immersiveengineering/advancements/main/craft_chemthrower.json",
+        "assets/immersiveengineering/advancements/main/craft_drill.json",
+        "assets/immersiveengineering/advancements/main/craft_hammer.json",
+        "assets/immersiveengineering/advancements/main/craft_heater.json",
+        "assets/immersiveengineering/advancements/main/craft_pump.json",
+        "assets/immersiveengineering/advancements/main/craft_railgun.json",
+        "assets/immersiveengineering/advancements/main/craft_revolver.json",
+        "assets/immersiveengineering/advancements/main/craft_skyhook.json",
+        "assets/immersiveengineering/advancements/main/craft_wolfpack.json",
+        "assets/immersiveengineering/advancements/main/craft_workbench.json",
+        "assets/immersiveengineering/advancements/main/make_steel.json"
+      ]
+    },
+    {
+      "name": "industrialforegoing-1.12.2-1.12.13-237.jar",
+      "sha256": "8b6e1aa820d7d02571aeae818b4ab9aa2d78e0d3b277d7be6df53e3153ae9ea7",
+      "bytes": 1603134,
+      "files": 1451,
+      "classes": 579,
+      "resources": 868,
+      "namespaces": [
+        "industrialforegoing"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "industrialforegoing"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "teslacorelib"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 338,
+      "comparableRecipes": 336,
+      "englishKeys": 362,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/buuz135/industrial/proxy/ItemRegistry",
+            "method": "<clinit>",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "com/buuz135/industrial/proxy/BlockRegistry",
+            "method": "createRecipes",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "com/buuz135/industrial/proxy/BlockRegistry",
+            "method": "modelRegistryEvent",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/buuz135/industrial/utils/RecipeUtils",
+            "method": "addShapedRecipe",
+            "roles": [
+              "registration",
+              "processing",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "com/buuz135/industrial/item/infinity/ItemInfinityDrill",
+            "method": "func_179218_a",
+            "roles": [
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/industrialforegoing/loot_tables/entities/pink_slime.json",
+        "assets/industrialforegoing/models/item/book_manual.json",
+        "assets/industrialforegoing/recipes/_constants.json",
+        "assets/industrialforegoing/recipes/_factories.json",
+        "assets/industrialforegoing/recipes/adult_filter.json",
+        "assets/industrialforegoing/recipes/animal_byproduct_recolector.json",
+        "assets/industrialforegoing/recipes/animal_byproduct_recolector_enderio.json",
+        "assets/industrialforegoing/recipes/animal_byproduct_recolector_mekanism.json",
+        "assets/industrialforegoing/recipes/animal_byproduct_recolector_thermal.json",
+        "assets/industrialforegoing/recipes/animal_growth_increaser.json",
+        "assets/industrialforegoing/recipes/animal_growth_increaser_enderio.json",
+        "assets/industrialforegoing/recipes/animal_growth_increaser_mekanism.json"
+      ]
+    },
+    {
+      "name": "jei_1.12.2-4.15.0.291.jar",
+      "sha256": "51e4410e1bfb30e3b31fa79bfa7e09a7a83f320d7c665767ee505a8d03b3fb90",
+      "bytes": 651473,
+      "files": 423,
+      "classes": 371,
+      "resources": 46,
+      "namespaces": [
+        "jei"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "jei"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 106,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mezz/jei/recipes/RecipeRegistry",
+            "method": "getRecipeCategories",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "mezz/jei/ingredients/IngredientFilter",
+            "method": "onEditModeToggleEvent",
+            "roles": [
+              "simulation",
+              "processing"
+            ]
+          },
+          {
+            "owner": "mezz/jei/util/ErrorUtil",
+            "method": "createRenderIngredientException",
+            "roles": [
+              "registration",
+              "processing",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mezz/jei/config/Config",
+            "method": "syncSearchColorsConfig",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "mezz/jei/config/Config",
+            "method": "toggleOverlayEnabled",
+            "roles": [
+              "network",
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/jei/textures/gui/icons/recipe_transfer.png",
+        "assets/jei/textures/gui/single_recipe_background.png",
+        "mezz/jei/api/IModRegistry.class",
+        "mezz/jei/api/IRecipeRegistry.class",
+        "mezz/jei/api/IRecipesGui.class",
+        "mezz/jei/api/ISubtypeRegistry.class",
+        "mezz/jei/api/gui/IRecipeLayout.class",
+        "mezz/jei/api/gui/IRecipeLayoutDrawable.class",
+        "mezz/jei/api/ingredients/IIngredientRegistry.class",
+        "mezz/jei/api/ingredients/IModIngredientRegistration.class",
+        "mezz/jei/api/recipe/BlankRecipeCategory.class",
+        "mezz/jei/api/recipe/BlankRecipeWrapper.class"
+      ]
+    },
+    {
+      "name": "Mantle-1.12-1.3.3.55.jar",
+      "sha256": "0975ad3ef3b8b35fe43461feabe44d406b5521b0a2f3d1965c8d2f6a59ad2e65",
+      "bytes": 843486,
+      "files": 476,
+      "classes": 438,
+      "resources": 27,
+      "namespaces": [
+        "mantle"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "mantle"
+          ],
+          "minecraft": [
+            "1.12"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 36,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "slimeknights/mantle/tileentity/TileInventory",
+            "method": "writeInventoryToNBT",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "slimeknights/mantle/util/RecipeMatchRegistry",
+            "method": "addRecipeMatch",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "slimeknights/mantle/inventory/ContainerMultiModule",
+            "method": "detectTE",
+            "roles": [
+              "processing",
+              "world"
+            ]
+          },
+          {
+            "owner": "slimeknights/mantle/tileentity/TileInventory",
+            "method": "readInventoryFromNBT",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "slimeknights/mantle/inventory/BaseContainer",
+            "method": "addPlayerInventory",
+            "roles": [
+              "processing"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "slimeknights/mantle/util/RecipeMatch.class",
+        "slimeknights/mantle/util/RecipeMatchRegistry.class"
+      ]
+    },
+    {
+      "name": "mcjtylib-1.12-3.5.4.jar",
+      "sha256": "af7d2b3c421329e7b97202302a072867e7c9bd73c5b8fab9bdb3a76fbfe474e3",
+      "bytes": 544856,
+      "files": 321,
+      "classes": 315,
+      "resources": 1,
+      "namespaces": [
+        "mcjtylib_ng"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "mcjtylib_ng"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mcjty/lib/McJtyLib$EventHandler",
+            "method": "onPlayerTickEvent",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "mcjty/lib/gui/GenericGuiContainer",
+            "method": "keyTypedFromEvent",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "mcjty/lib/gui/widgets/BlockRender",
+            "method": "addSelectionEvent",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mcjty/lib/tileentity/GenericTileEntity",
+            "method": "onDataPacket",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "mcjty/lib/gui/Window",
+            "method": "initializeBinding",
+            "roles": [
+              "registration"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "mcjty/lib/crafting/CopyNBTRecipeFactory.class"
+      ]
+    },
+    {
+      "name": "MCMultiPart-2.5.3.jar",
+      "sha256": "ce28db33cfdca80c98dfbb2e5928a5f090477897fa6d28a37300d5564617fde2",
+      "bytes": 173426,
+      "files": 87,
+      "classes": 82,
+      "resources": 2,
+      "namespaces": [
+        "mcmultipart"
+      ],
+      "declared": [],
+      "boundaries": [
+        "Loader or version declaration unavailable"
+      ],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 40,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mcmultipart/MCMPCommonProxy",
+            "method": "onServerTick",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "mcmultipart/api/slot/IPartSlot",
+            "method": "setRegistryName",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "mcmultipart/MCMPCommonProxy",
+            "method": "placePart",
+            "roles": [
+              "registration",
+              "world"
+            ]
+          },
+          {
+            "owner": "mcmultipart/block/TileMultipartContainer",
+            "method": "func_145833_n",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mcmultipart/api/multipart/MultipartCapabilityHelper",
+            "method": "hasCapability",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "mcmultipart/api/multipart/IMultipartRegistry.class",
+        "mcmultipart/multipart/MultipartRegistry.class",
+        "mcmultipart/slot/SlotRegistry.class"
+      ]
+    },
+    {
+      "name": "Mekanism-1.12.2-9.8.3.390.jar",
+      "sha256": "17573e0c3b2ff9d071a719a06a84c8cd89ca26d1ea3bd7f6e9f3842c4df88ea1",
+      "bytes": 7863657,
+      "files": 3093,
+      "classes": 1269,
+      "resources": 1820,
+      "namespaces": [
+        "mekanism"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "mekanism"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "forge@[14.23.5.2768,)"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 452,
+      "comparableRecipes": 88,
+      "englishKeys": 980,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mekanism/api/transmitters/TransmitterNetworkRegistry",
+            "method": "tickEnd",
+            "roles": [
+              "simulation",
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "mekanism/common/base/IFactory$RecipeType",
+            "method": "<clinit>",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "mekanism/client/render/MekanismRenderer",
+            "method": "initFluidTextures",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mekanism/common/PacketHandler",
+            "method": "encode",
+            "roles": [
+              "network",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "mekanism/api/Range4D",
+            "method": "getIntersectingChunks",
+            "roles": [
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/mekanism/gui/elements/guirecipetype.png",
+        "assets/mekanism/recipes/_constants.json",
+        "assets/mekanism/recipes/_factories.json",
+        "assets/mekanism/recipes/anchorupgrade.json",
+        "assets/mekanism/recipes/armoredjetpack.json",
+        "assets/mekanism/recipes/atomicdisassembler.json",
+        "assets/mekanism/recipes/balloon_0.json",
+        "assets/mekanism/recipes/balloon_0_alt.json",
+        "assets/mekanism/recipes/balloon_1.json",
+        "assets/mekanism/recipes/balloon_10.json",
+        "assets/mekanism/recipes/balloon_10_alt.json",
+        "assets/mekanism/recipes/balloon_11.json"
+      ]
+    },
+    {
+      "name": "MekanismGenerators-1.12.2-9.8.3.390.jar",
+      "sha256": "2bc1f1b8601abd40180eab9666e34a947d1be9e9b878ffd788d4b44e7713313c",
+      "bytes": 336364,
+      "files": 216,
+      "classes": 122,
+      "resources": 92,
+      "namespaces": [
+        "mekanismgenerators"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "mekanismgenerators"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "mekanism@[1.12.2-9.8.3.390]"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 22,
+      "comparableRecipes": 3,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 20,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mekanism/generators/common/tile/reactor/TileEntityReactorController",
+            "method": "handlePacketData",
+            "roles": [
+              "simulation",
+              "network",
+              "world"
+            ]
+          },
+          {
+            "owner": "mekanism/generators/common/FusionReactor",
+            "method": "getInventory",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "mekanism/generators/common/FusionReactor",
+            "method": "transferHeat",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "mekanism/generators/common/tile/reactor/TileEntityReactorController",
+            "method": "getRenderBoundingBox",
+            "roles": [
+              "world",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mekanism/generators/common/tile/TileEntityBioGenerator",
+            "method": "getCapability",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "assets/mekanismgenerators/recipes/_constants.json",
+        "assets/mekanismgenerators/recipes/generator_0.json",
+        "assets/mekanismgenerators/recipes/generator_1.json",
+        "assets/mekanismgenerators/recipes/generator_10.json",
+        "assets/mekanismgenerators/recipes/generator_11.json",
+        "assets/mekanismgenerators/recipes/generator_12.json",
+        "assets/mekanismgenerators/recipes/generator_13.json",
+        "assets/mekanismgenerators/recipes/generator_3.json",
+        "assets/mekanismgenerators/recipes/generator_4.json",
+        "assets/mekanismgenerators/recipes/generator_5.json",
+        "assets/mekanismgenerators/recipes/generator_6.json",
+        "assets/mekanismgenerators/recipes/generator_7.json"
+      ]
+    },
+    {
+      "name": "MekanismTools-1.12.2-9.8.3.390.jar",
+      "sha256": "bbfbe3b0e5237b068e296f6503472252ce36463b67191bc6eb267b68e74adda3",
+      "bytes": 159785,
+      "files": 217,
+      "classes": 19,
+      "resources": 196,
+      "namespaces": [
+        "mekanismtools"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "mekanismtools"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "mekanism@[1.12.2-9.8.3.390]"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 66,
+      "comparableRecipes": 65,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 19,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mekanism/tools/common/MekanismTools",
+            "method": "addSmeltingRecipe",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "mekanism/tools/common/MekanismTools",
+            "method": "addSmeltingRecipe",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "mekanism/tools/common/MekanismTools",
+            "method": "registerModels",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mekanism/tools/common/ToolsItem",
+            "method": "remapItems",
+            "roles": [
+              "simulation",
+              "registration"
+            ]
+          },
+          {
+            "owner": "mekanism/tools/common/MekanismTools",
+            "method": "registerRecipes",
+            "roles": [
+              "processing"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/mekanismtools/recipes/_constants.json",
+        "assets/mekanismtools/recipes/bronzeaxe.json",
+        "assets/mekanismtools/recipes/bronzeboots.json",
+        "assets/mekanismtools/recipes/bronzechestplate.json",
+        "assets/mekanismtools/recipes/bronzehelmet.json",
+        "assets/mekanismtools/recipes/bronzehoe.json",
+        "assets/mekanismtools/recipes/bronzeleggings.json",
+        "assets/mekanismtools/recipes/bronzepaxel.json",
+        "assets/mekanismtools/recipes/bronzepickaxe.json",
+        "assets/mekanismtools/recipes/bronzeshovel.json",
+        "assets/mekanismtools/recipes/bronzesword.json",
+        "assets/mekanismtools/recipes/diamondpaxel.json"
+      ]
+    },
+    {
+      "name": "NaturesCompass-1.12.2-1.8.5.jar",
+      "sha256": "bd4f556b7e5480687dbc09735dca05a1ceb3622dc93422adb5dab4f68cc9f2d1",
+      "bytes": 196434,
+      "files": 117,
+      "classes": 41,
+      "resources": 72,
+      "namespaces": [
+        "naturescompass"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "naturescompass"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 1,
+      "comparableRecipes": 0,
+      "englishKeys": 40,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 20,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/chaosthedude/naturescompass/client/ClientEventHandler",
+            "method": "onRegisterModels",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/chaosthedude/naturescompass/client/ClientEventHandler",
+            "method": "onRenderTick",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/chaosthedude/naturescompass/registry/NaturesCompassRegistry",
+            "method": "registerItems",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "com/chaosthedude/naturescompass/network/PacketTeleport$Handler",
+            "method": "onMessage",
+            "roles": [
+              "network",
+              "world"
+            ]
+          },
+          {
+            "owner": "com/chaosthedude/naturescompass/client/ClientEventHandler",
+            "method": "<clinit>",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "assets/naturescompass/recipes/natures_compass.json",
+        "com/chaosthedude/naturescompass/registry/NaturesCompassRegistry.class"
+      ]
+    },
+    {
+      "name": "obfuscate-0.2.6-1.12.2.jar",
+      "sha256": "6164c2be7126b858ef20380c772baf72958577841c785fed9b123b05ce8420ed",
+      "bytes": 37885,
+      "files": 37,
+      "classes": 33,
+      "resources": 0,
+      "namespaces": [],
+      "declared": [],
+      "boundaries": [
+        "Loader or version declaration unavailable"
+      ],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 18,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/mrcrayfish/obfuscate/client/ClientEvents",
+            "method": "patchPlayerRender",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/obfuscate/client/event/ModelPlayerEvent",
+            "method": "getPartialTicks",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/obfuscate/client/ClientEvents",
+            "method": "patchArmor",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/obfuscate/client/event/RenderItemEvent",
+            "method": "getPartialTicks",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/obfuscate/client/ClientEvents",
+            "method": "<init>",
+            "roles": [
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": []
+    },
+    {
+      "name": "omlib-1.12.2-3.1.4-249.jar",
+      "sha256": "9958d638d5cdd707e9438bf7ce90d2ecc69065fb4b22e4e358215a91971185f9",
+      "bytes": 213641,
+      "files": 163,
+      "classes": 144,
+      "resources": 15,
+      "namespaces": [
+        "omlib"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "omlib"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "MinecraftForge"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 5,
+      "comparableRecipes": 0,
+      "englishKeys": 47,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 58,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "omtteam/omlib/handler/OMLibEventHandler",
+            "method": "playerJoinEvent",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "omtteam/omlib/handler/OMLibEventHandler",
+            "method": "tickEvent",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "omtteam/omlib/handler/OMLibEventHandler",
+            "method": "itemRegisterEvent",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "omtteam/omlib/handler/OMLibEventHandler",
+            "method": "renderRegisterEvent",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "omtteam/omlib/tileentity/TileEntityContainerElectric",
+            "method": "readInventoryFromNBT",
+            "roles": [
+              "processing",
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/omlib/recipes/_constants.json",
+        "assets/omlib/recipes/_factories.json",
+        "assets/omlib/recipes/multi_tool_enderio.json",
+        "assets/omlib/recipes/multi_tool_mekanism.json",
+        "assets/omlib/recipes/multi_tool_vanilla.json",
+        "omtteam/omlib/handler/recipes/RecipeConfigFactory.class"
+      ]
+    },
+    {
+      "name": "OpenComputers-MC1.12.2-1.7.5.192.jar",
+      "sha256": "212a09fdb4bb528e5cb2abe6681f64f3f95886ae6ef0c7b2c7e7ecd5d4cac127",
+      "bytes": 15643758,
+      "files": 6450,
+      "classes": 4639,
+      "resources": 1799,
+      "namespaces": [
+        "opencomputers"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "opencomputers"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [
+        "Native library"
+      ],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 453,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 42,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "li/cil/oc/common/asm/SimpleComponentTickHandler",
+            "method": "onTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "li/cil/oc/server/driver/Registry",
+            "method": "inventoryProviders",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "li/cil/oc/api/Network",
+            "method": "joinOrCreateNetwork",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "li/cil/oc/common/asm/SimpleComponentTickHandler",
+            "method": "schedule",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "li/cil/oc/common/asm/SimpleComponentTickHandler",
+            "method": "<clinit>",
+            "roles": [
+              "simulation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/opencomputers/doc/de_de/item/manual.md",
+        "assets/opencomputers/doc/en_us/item/manual.md",
+        "assets/opencomputers/doc/fr_fr/item/manual.md",
+        "assets/opencomputers/doc/img/manual.png",
+        "assets/opencomputers/doc/ru_ru/item/manual.md",
+        "assets/opencomputers/doc/zh_cn/item/manual.md",
+        "assets/opencomputers/models/item/manual.json",
+        "assets/opencomputers/recipes/default.recipes",
+        "assets/opencomputers/recipes/gregtech.recipes",
+        "assets/opencomputers/recipes/hardmode.recipes",
+        "assets/opencomputers/recipes/peaceful.recipes",
+        "assets/opencomputers/recipes/user.recipes"
+      ]
+    },
+    {
+      "name": "openmodularturrets-1.12.2-3.1.11-372.jar",
+      "sha256": "229427108aed8218c3cd19f47318d8a4cedb49338e068a2348150cb5a631e838",
+      "bytes": 966860,
+      "files": 581,
+      "classes": 195,
+      "resources": 381,
+      "namespaces": [
+        "cofh",
+        "openmodularturrets"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "openmodularturrets"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 159,
+      "comparableRecipes": 48,
+      "englishKeys": 253,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "omtteam/openmodularturrets/handler/OMTEventHandler",
+            "method": "blockRegisterEvent",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "omtteam/openmodularturrets/handler/OMTEventHandler",
+            "method": "renderRegisterEvent",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "omtteam/openmodularturrets/tileentity/TurretBase",
+            "method": "getCapabilityInventory",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "omtteam/openmodularturrets/handler/OMTNetworkingHandler",
+            "method": "initNetworking",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "omtteam/openmodularturrets/tileentity/turrets/TurretHead",
+            "method": "onDataPacket",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/openmodularturrets/recipes/_constants.json",
+        "assets/openmodularturrets/recipes/_factories.json",
+        "assets/openmodularturrets/recipes/addon_meta_0_enderio.json",
+        "assets/openmodularturrets/recipes/addon_meta_0_mekanism.json",
+        "assets/openmodularturrets/recipes/addon_meta_0_vanilla.json",
+        "assets/openmodularturrets/recipes/addon_meta_1_enderio.json",
+        "assets/openmodularturrets/recipes/addon_meta_1_mekanism.json",
+        "assets/openmodularturrets/recipes/addon_meta_1_vanilla.json",
+        "assets/openmodularturrets/recipes/addon_meta_3_enderio.json",
+        "assets/openmodularturrets/recipes/addon_meta_3_mekanism.json",
+        "assets/openmodularturrets/recipes/addon_meta_3_vanilla.json",
+        "assets/openmodularturrets/recipes/addon_meta_4_enderio.json"
+      ]
+    },
+    {
+      "name": "OptiFine_1.12.2_HD_U_F5.jar",
+      "sha256": "fc70db439793b257228ad50dbb497dd50e33c3e08f7d0d6b2bba3a7d7c349619",
+      "bytes": 2598821,
+      "files": 2722,
+      "classes": 487,
+      "resources": 68,
+      "namespaces": [
+        "minecraft"
+      ],
+      "declared": [],
+      "boundaries": [
+        "Nested JARs require separate inspection",
+        "Loader or version declaration unavailable"
+      ],
+      "bundled": [
+        {
+          "path": "launchwrapper-of-2.1.jar",
+          "declared": [],
+          "classes": 6
+        }
+      ],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 623,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/optifine/reflect/ReflectorForge",
+            "method": "getDetailItemRegistryName",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "net/optifine/util/TileEntityUtils",
+            "method": "getTileEntityName",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "Config",
+            "method": "getModelManager",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/optifine/DynamicLights",
+            "method": "updateMapDynamicLights",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "net/optifine/shaders/Shaders",
+            "method": "saveShaderPackOptions",
+            "roles": [
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "net/minecraftforge/fml/common/registry/RegistryDelegate.class",
+        "net/minecraftforge/registries/IRegistryDelegate.class",
+        "net/optifine/entity/model/CustomModelRegistry.class"
+      ]
+    },
+    {
+      "name": "Patchouli-1.0-20.jar",
+      "sha256": "1f2664d0e81444e88398f24eafa54c07d64ee491a24c04f89752cb069cd234ae",
+      "bytes": 466243,
+      "files": 179,
+      "classes": 141,
+      "resources": 34,
+      "namespaces": [
+        "patchouli"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "patchouli"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 79,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 46,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "vazkii/patchouli/client/base/ClientTicker",
+            "method": "clientTickEnd",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "vazkii/patchouli/client/base/ClientTicker",
+            "method": "renderTick",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "vazkii/patchouli/client/base/ClientAdvancements",
+            "method": "setDoneAdvancements",
+            "roles": [
+              "simulation",
+              "registration"
+            ]
+          },
+          {
+            "owner": "vazkii/patchouli/client/base/InventoryBookButtonHandler",
+            "method": "onGuiInitPost",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "vazkii/patchouli/common/network/NetworkHandler",
+            "method": "registerMessages",
+            "roles": [
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/patchouli/lang/de_DE.lang",
+        "assets/patchouli/lang/en_US.lang",
+        "assets/patchouli/lang/it_IT.lang",
+        "assets/patchouli/lang/pl_PL.lang",
+        "assets/patchouli/lang/ru_RU.lang",
+        "assets/patchouli/lang/zh_CN.lang",
+        "assets/patchouli/models/item/book_blue.json",
+        "assets/patchouli/models/item/book_brown.json",
+        "assets/patchouli/models/item/book_completion.json",
+        "assets/patchouli/models/item/book_cyan.json",
+        "assets/patchouli/models/item/book_gray.json",
+        "assets/patchouli/models/item/book_green.json"
+      ]
+    },
+    {
+      "name": "pneumaticcraft-repressurized-1.12.2-0.11.10-385.jar",
+      "sha256": "5c1e6892452f20e375cf3850e740b00dca324524e3bd8b78dd6339d0e60914b2",
+      "bytes": 9527994,
+      "files": 2979,
+      "classes": 1584,
+      "resources": 1389,
+      "namespaces": [
+        "pneumaticcraft"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "pneumaticcraft"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 157,
+      "comparableRecipes": 45,
+      "englishKeys": 1256,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "me/desht/pneumaticcraft/common/recipes/PressureChamberRecipe$SimpleRecipe",
+            "method": "isValidRecipe",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "me/desht/pneumaticcraft/common/recipes/PneumaticRecipeRegistry",
+            "method": "registerThermopneumaticProcessingPlantRecipe",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "me/desht/pneumaticcraft/client/util/GuiUtils",
+            "method": "drawFluid",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "me/desht/pneumaticcraft/client/render/tileentity/FastFluidTESR",
+            "method": "renderTileEntityFast",
+            "roles": [
+              "world",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "me/desht/pneumaticcraft/common/tileentity/TileEntityPlasticMixer",
+            "method": "updateScaledFluidAmount",
+            "roles": [
+              "simulation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/pneumaticcraft/advancements/advanced_pressure_tube.json",
+        "assets/pneumaticcraft/advancements/aerial_interface.json",
+        "assets/pneumaticcraft/advancements/air_compressor.json",
+        "assets/pneumaticcraft/advancements/amadron_tablet.json",
+        "assets/pneumaticcraft/advancements/aphorism_tile.json",
+        "assets/pneumaticcraft/advancements/assembly_controller.json",
+        "assets/pneumaticcraft/advancements/block_hack.json",
+        "assets/pneumaticcraft/advancements/empty_pcb.json",
+        "assets/pneumaticcraft/advancements/entity_hack.json",
+        "assets/pneumaticcraft/advancements/etchacid_bucket.json",
+        "assets/pneumaticcraft/advancements/flight.json",
+        "assets/pneumaticcraft/advancements/flux_compressor.json"
+      ]
+    },
+    {
+      "name": "railcraft-12.0.0.jar",
+      "sha256": "5db83f6a177ac2b143dcb50d0a35c2c0873b7cac6e1d8b58ee577494d5937ed2",
+      "bytes": 5541089,
+      "files": 3585,
+      "classes": 2270,
+      "resources": 1226,
+      "namespaces": [
+        "railcraft"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "railcraft"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "forge"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 1,
+      "comparableRecipes": 0,
+      "englishKeys": 1439,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mods/railcraft/common/blocks/machine/MachineTileRegistry",
+            "method": "registerTileEntities",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "mods/railcraft/client/render/models/resource/FluidModelRenderer",
+            "method": "renderFluid",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mods/railcraft/common/util/inventory/InvTools",
+            "method": "spewInventory",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "mods/railcraft/common/util/steam/SteamBoiler",
+            "method": "tick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "mods/railcraft/common/fluids/TankManager",
+            "method": "writePacketData",
+            "roles": [
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/railcraft/advancements/carts/bed_cart.json",
+        "assets/railcraft/advancements/carts/jukebox_cart.json",
+        "assets/railcraft/advancements/carts/link_carts.json",
+        "assets/railcraft/advancements/carts/locomotive.json",
+        "assets/railcraft/advancements/carts/root.json",
+        "assets/railcraft/advancements/carts/seasons.json",
+        "assets/railcraft/advancements/carts/struck_by_locomotive.json",
+        "assets/railcraft/advancements/carts/surprise.json",
+        "assets/railcraft/advancements/tracks/blast_furnace.json",
+        "assets/railcraft/advancements/tracks/coke_oven.json",
+        "assets/railcraft/advancements/tracks/firestone.json",
+        "assets/railcraft/advancements/tracks/high_speed_track.json"
+      ]
+    },
+    {
+      "name": "RedstoneFlux-1.12-2.1.1.1-universal.jar",
+      "sha256": "6ff7f96d076bfaad83fb6ba92ec457b8a76391439663b0cc32a9ec5398345280",
+      "bytes": 31802,
+      "files": 21,
+      "classes": 16,
+      "resources": 1,
+      "namespaces": [
+        "redstoneflux"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "redstoneflux"
+          ],
+          "minecraft": [
+            "1.12"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 12,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/redstoneflux/impl/EnergyStorage",
+            "method": "extractEnergy",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/redstoneflux/impl/ItemEnergyContainer",
+            "method": "receiveEnergy",
+            "roles": []
+          },
+          {
+            "owner": "cofh/redstoneflux/impl/ItemEnergyContainerCap",
+            "method": "initCapabilities",
+            "roles": []
+          },
+          {
+            "owner": "cofh/redstoneflux/impl/EnergyStorage",
+            "method": "setEnergyStored",
+            "roles": []
+          },
+          {
+            "owner": "cofh/redstoneflux/impl/EnergyStorage",
+            "method": "modifyEnergyStored",
+            "roles": []
+          }
+        ]
+      },
+      "leads": []
+    },
+    {
+      "name": "rftools-1.12-7.73.jar",
+      "sha256": "558c38d0f7852d17a03aef81e4bd6cc2f28e60db8a8749c710c9ee829f2de0a4",
+      "bytes": 2895803,
+      "files": 1698,
+      "classes": 835,
+      "resources": 857,
+      "namespaces": [
+        "rftools"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "rftools"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 135,
+      "comparableRecipes": 105,
+      "englishKeys": 203,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mcjty/rftools/items/storage/StorageModuleItem",
+            "method": "initModel",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mcjty/rftools/apiimpl/ScreenModuleRegistry",
+            "method": "registerBuiltins",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "mcjty/rftools/ForgeEventHandlers",
+            "method": "onEntitySpawnEvent",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "mcjty/rftools/ForgeEventHandlers",
+            "method": "onWorldTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "mcjty/rftools/blocks/endergen/EndergenicTileEntity",
+            "method": "handleSendingEnergy",
+            "roles": [
+              "processing",
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/rftools/advancements/alltheitems.json",
+        "assets/rftools/advancements/builder.json",
+        "assets/rftools/advancements/clearvision.json",
+        "assets/rftools/advancements/elevator.json",
+        "assets/rftools/advancements/hardpower.json",
+        "assets/rftools/advancements/root.json",
+        "assets/rftools/advancements/shieldsafety.json",
+        "assets/rftools/advancements/specialores.json",
+        "assets/rftools/advancements/storepower.json",
+        "assets/rftools/models/item/rftools_manual.json",
+        "assets/rftools/models/item/rftools_shape_manual.json",
+        "assets/rftools/recipes/_factories.json"
+      ]
+    },
+    {
+      "name": "rftoolspower-1.12-1.2.0.jar",
+      "sha256": "bf678ca007953e8d5aee96f29aeefd88120485a988a05b7ec6d37663bb824891",
+      "bytes": 148083,
+      "files": 96,
+      "classes": 37,
+      "resources": 56,
+      "namespaces": [
+        "rftoolspower"
+      ],
+      "declared": [],
+      "boundaries": [
+        "Loader or version declaration unavailable"
+      ],
+      "bundled": [],
+      "recipeFiles": 12,
+      "comparableRecipes": 11,
+      "englishKeys": 9,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 18,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "mcjty/rftoolspower/blocks/PowerCellTileEntity",
+            "method": "dismantleNetwork",
+            "roles": [
+              "network",
+              "world"
+            ]
+          },
+          {
+            "owner": "mcjty/rftoolspower/blocks/PowerCellTileEntity",
+            "method": "receiveEnergyFacing",
+            "roles": [
+              "simulation",
+              "network",
+              "world"
+            ]
+          },
+          {
+            "owner": "mcjty/rftoolspower/blocks/PowerCellTileEntity",
+            "method": "sendOutEnergy",
+            "roles": [
+              "simulation",
+              "processing",
+              "network",
+              "world"
+            ]
+          },
+          {
+            "owner": "mcjty/rftoolspower/setup/ClientRegistration",
+            "method": "registerModels",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "mcjty/rftoolspower/setup/Registration",
+            "method": "registerBlocks",
+            "roles": [
+              "registration"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/rftoolspower/recipes/_factories.json",
+        "assets/rftoolspower/recipes/cell1.json",
+        "assets/rftoolspower/recipes/cell1_rftools.json",
+        "assets/rftoolspower/recipes/cell2.json",
+        "assets/rftoolspower/recipes/cell3.json",
+        "assets/rftoolspower/recipes/information_screen.json",
+        "assets/rftoolspower/recipes/information_screen_rftools.json",
+        "assets/rftoolspower/recipes/power_core1.json",
+        "assets/rftoolspower/recipes/power_core2.json",
+        "assets/rftoolspower/recipes/power_core2_rftools.json",
+        "assets/rftoolspower/recipes/power_core3.json",
+        "assets/rftoolspower/recipes/power_core3_rftools.json"
+      ]
+    },
+    {
+      "name": "sonarcore-1.12.2-5.0.19-20.jar",
+      "sha256": "d3c5c5c1e3e09c6c7b49fc6505aad57c1ca0e76a8e5396acabf6123e8c96fa58",
+      "bytes": 1160618,
+      "files": 1346,
+      "classes": 451,
+      "resources": 891,
+      "namespaces": [
+        "sonarcore"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "sonarcore"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 75,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 50,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "sonar/core/recipes/RecipeHelperV2",
+            "method": "buildRecipeObject",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "sonar/core/registries/AbstractSonarRegistry",
+            "method": "getRegistryName",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "sonar/core/sync/SyncHandlerList",
+            "method": "save",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "sonar/core/sync/SyncHandlerNBTSyncable",
+            "method": "save",
+            "roles": [
+              "network",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "sonar/core/utils/SimpleObservableList",
+            "method": "updateList",
+            "roles": [
+              "simulation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "sonar/core/api/IRegistryObject.class",
+        "sonar/core/helpers/SimpleIDRegistry.class",
+        "sonar/core/helpers/SimpleRegistry.class",
+        "sonar/core/integration/crafttweaker/SonarAddRecipe.class",
+        "sonar/core/integration/crafttweaker/SonarRemoveRecipe.class",
+        "sonar/core/integration/jei/JEISonarRecipe.class",
+        "sonar/core/recipes/DefaultSonarRecipe.class",
+        "sonar/core/recipes/DefinedRecipeHelper.class",
+        "sonar/core/recipes/IRecipeHelperV2.class",
+        "sonar/core/recipes/ISonarRecipe.class",
+        "sonar/core/recipes/ISonarRecipeItem.class",
+        "sonar/core/recipes/ISonarRecipeObject.class"
+      ]
+    },
+    {
+      "name": "TConstruct-1.12.2-2.13.0.179.jar",
+      "sha256": "631e5f46bc615af47ce31fe2c9f94675e45c6d9c17891ddc12d81476638dc93e",
+      "bytes": 4023076,
+      "files": 3112,
+      "classes": 841,
+      "resources": 2264,
+      "namespaces": [
+        "tconstruct"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "tconstruct"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 237,
+      "comparableRecipes": 123,
+      "englishKeys": 817,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "slimeknights/tconstruct/library/TinkerRegistry",
+            "method": "registerDryingRecipe",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "slimeknights/tconstruct/library/client/crosshair/CrosshairRenderEvents",
+            "method": "<clinit>",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "slimeknights/tconstruct/library/client/crosshair/CrosshairRenderEvents",
+            "method": "onCrosshairRender",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "slimeknights/tconstruct/library/utils/ToolHelper",
+            "method": "calcAOEBlocks",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "slimeknights/tconstruct/library/utils/ToolHelper",
+            "method": "canBreakExtraBlock",
+            "roles": [
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/tconstruct/loot_tables/entities/blueslime.json",
+        "assets/tconstruct/recipes/_constants.json",
+        "assets/tconstruct/recipes/_factories.json",
+        "assets/tconstruct/recipes/common/book.json",
+        "assets/tconstruct/recipes/common/firewood/firewood.json",
+        "assets/tconstruct/recipes/common/firewood/firewood_slab.json",
+        "assets/tconstruct/recipes/common/firewood/firewood_stairs.json",
+        "assets/tconstruct/recipes/common/firewood/lavawood_slab.json",
+        "assets/tconstruct/recipes/common/firewood/lavawood_stairs.json",
+        "assets/tconstruct/recipes/common/flint.json",
+        "assets/tconstruct/recipes/common/glass/black_stained_clear_glass.json",
+        "assets/tconstruct/recipes/common/glass/blue_stained_clear_glass.json"
+      ]
+    },
+    {
+      "name": "ThermalDynamics-1.12.2-2.5.6.1-universal.jar",
+      "sha256": "ce3f08c8a0f36ba02fceafa47f25e80c7130727bd8e11206b37a4454d51da3b0",
+      "bytes": 728082,
+      "files": 369,
+      "classes": 242,
+      "resources": 122,
+      "namespaces": [
+        "thermaldynamics"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "thermaldynamics"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 163,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 63,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/thermaldynamics/util/TickHandler",
+            "method": "addMultiBlockToNextTickBatch",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "cofh/thermaldynamics/duct/fluid/DuctUnitFluid",
+            "method": "getRenderFluidConnections",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/thermaldynamics/duct/tiles/TileGrid",
+            "method": "handleTilePacket",
+            "roles": [
+              "simulation",
+              "registration",
+              "network"
+            ]
+          },
+          {
+            "owner": "cofh/thermaldynamics/duct/attachments/ConnectionBase",
+            "method": "sendGuiNetworkData",
+            "roles": [
+              "processing",
+              "network"
+            ]
+          },
+          {
+            "owner": "cofh/thermaldynamics/duct/tiles/DuctUnit",
+            "method": "tickPass",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "cofh/thermaldynamics/duct/AttachmentRegistry.class",
+        "cofh/thermaldynamics/plugins/jei/CoverRecipeCategory.class",
+        "cofh/thermaldynamics/plugins/jei/CoverRecipeWrapper.class",
+        "cofh/thermaldynamics/plugins/jei/RecipeUidsTD.class",
+        "cofh/thermaldynamics/util/RecipeCover.class"
+      ]
+    },
+    {
+      "name": "ThermalExpansion-1.12.2-5.5.4.43-universal.jar",
+      "sha256": "08ac2de31e9cc0c174c2795f9371cb209d3251ea18210ec682d1816f1e39b08a",
+      "bytes": 2426151,
+      "files": 979,
+      "classes": 481,
+      "resources": 491,
+      "namespaces": [
+        "thermalexpansion"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "thermalexpansion"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 531,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 30,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/thermalexpansion/plugins/jei/device/factorizer/FactorizerRecipeCategoryCombine",
+            "method": "getRecipes",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/thermalexpansion/util/managers/device/FactorizerManager",
+            "method": "loadRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/thermalexpansion/block/device/TileFluidBuffer",
+            "method": "getModePacket",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "cofh/thermalexpansion/block/machine/TileMachineBase",
+            "method": "processTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "cofh/thermalexpansion/gui/client/device/GuiFluidBuffer",
+            "method": "func_146979_b",
+            "roles": [
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "cofh/thermalexpansion/plugins/jei/RecipeUidsTE.class",
+        "cofh/thermalexpansion/plugins/jei/device/factorizer/FactorizerRecipeCategory.class",
+        "cofh/thermalexpansion/plugins/jei/device/factorizer/FactorizerRecipeCategoryCombine.class",
+        "cofh/thermalexpansion/plugins/jei/device/factorizer/FactorizerRecipeCategorySplit.class",
+        "cofh/thermalexpansion/plugins/jei/device/factorizer/FactorizerRecipeWrapper.class",
+        "cofh/thermalexpansion/plugins/jei/machine/BaseRecipeCategory.class",
+        "cofh/thermalexpansion/plugins/jei/machine/BaseRecipeWrapper.class",
+        "cofh/thermalexpansion/plugins/jei/machine/brewer/BrewerRecipeCategory.class",
+        "cofh/thermalexpansion/plugins/jei/machine/brewer/BrewerRecipeWrapper.class",
+        "cofh/thermalexpansion/plugins/jei/machine/centrifuge/CentrifugeRecipeCategory.class",
+        "cofh/thermalexpansion/plugins/jei/machine/centrifuge/CentrifugeRecipeCategoryMobs.class",
+        "cofh/thermalexpansion/plugins/jei/machine/centrifuge/CentrifugeRecipeWrapper.class"
+      ]
+    },
+    {
+      "name": "ThermalFoundation-1.12.2-2.6.3.27-universal.jar",
+      "sha256": "f7c424aa09860dbb151252dfe58920d8df62c0e9193d6b733ceb26fc7c4a0357",
+      "bytes": 2312713,
+      "files": 1080,
+      "classes": 133,
+      "resources": 940,
+      "namespaces": [
+        "thermalfoundation"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "thermalfoundation"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 13,
+      "comparableRecipes": 0,
+      "englishKeys": 615,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 23,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/thermalfoundation/block/BlockOre",
+            "method": "preInit",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/thermalfoundation/block/BlockOreFluid",
+            "method": "removedByPlayer",
+            "roles": [
+              "world"
+            ]
+          },
+          {
+            "owner": "cofh/thermalfoundation/block/BlockOre",
+            "method": "initialize",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/thermalfoundation/block/BlockStorage",
+            "method": "preInit",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/thermalfoundation/block/BlockOreFluid",
+            "method": "preInit",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/thermalfoundation/loot_tables/entities/basalz.json",
+        "assets/thermalfoundation/loot_tables/entities/blitz.json",
+        "assets/thermalfoundation/loot_tables/entities/blizz.json",
+        "assets/thermalfoundation/recipes/_factories.json",
+        "assets/thermalfoundation/recipes/block_dirt.json",
+        "assets/thermalfoundation/recipes/block_mycelium.json",
+        "assets/thermalfoundation/recipes/block_podzol.json",
+        "assets/thermalfoundation/recipes/clay_ball.json",
+        "assets/thermalfoundation/recipes/dust_aerotheum.json",
+        "assets/thermalfoundation/recipes/dust_cryotheum.json",
+        "assets/thermalfoundation/recipes/dust_enderium.json",
+        "assets/thermalfoundation/recipes/dust_lumium.json"
+      ]
+    },
+    {
+      "name": "ThermalInnovation-1.12.2-0.3.6.1-universal.jar",
+      "sha256": "5c72f0db4476dab72c5c9cb68e9ef21ddb45f7b4cbedf4673d069f7d194b9886",
+      "bytes": 182379,
+      "files": 155,
+      "classes": 29,
+      "resources": 121,
+      "namespaces": [
+        "thermalinnovation"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "thermalinnovation"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 77,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 22,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "cofh/thermalinnovation/item/ItemMagnet",
+            "method": "onWornTick",
+            "roles": [
+              "simulation",
+              "processing",
+              "world",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "cofh/thermalinnovation/init/TIBlocks",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "cofh/thermalinnovation/item/ItemMultiRFTool",
+            "method": "harvestBlock",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "cofh/thermalinnovation/item/ItemInjector",
+            "method": "onWornTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "cofh/thermalinnovation/init/TIItems",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          }
+        ]
+      },
+      "leads": []
+    },
+    {
+      "name": "vehicle-mod-0.41.1-1.12.2.jar",
+      "sha256": "b1897f848ac94f0e0ec4a97e02bb05e657bc91d76ff5dda41e2f87f1558e29c1",
+      "bytes": 1926513,
+      "files": 513,
+      "classes": 277,
+      "resources": 231,
+      "namespaces": [
+        "vehicle"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "vehicle"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 42,
+      "comparableRecipes": 42,
+      "englishKeys": 148,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/mrcrayfish/vehicle/init/ModTileEntities",
+            "method": "register",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/vehicle/client/Models",
+            "method": "<clinit>",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/vehicle/init/ModBlocks",
+            "method": "<clinit>",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/vehicle/client/ClientEvents",
+            "method": "onRenderTick",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "com/mrcrayfish/vehicle/common/CommonEvents",
+            "method": "onPlayerTick",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/vehicle/recipes/boost_pad.json",
+        "assets/vehicle/recipes/boost_ramp.json",
+        "assets/vehicle/recipes/electric_engine_diamond.json",
+        "assets/vehicle/recipes/electric_engine_gold.json",
+        "assets/vehicle/recipes/electric_engine_iron.json",
+        "assets/vehicle/recipes/electric_engine_stone.json",
+        "assets/vehicle/recipes/electric_engine_wood.json",
+        "assets/vehicle/recipes/fluid_extractor.json",
+        "assets/vehicle/recipes/fluid_mixer.json",
+        "assets/vehicle/recipes/fluid_pipe.json",
+        "assets/vehicle/recipes/fluid_pump.json",
+        "assets/vehicle/recipes/fuel_drum.json"
+      ]
+    },
+    {
+      "name": "WR-CBE-1.12.2-2.3.2.33-universal.jar",
+      "sha256": "a8305c42e29f43abbad906c3c91c36ed0a1a6f949ff2bff9eec66499fb57f36e",
+      "bytes": 364036,
+      "files": 147,
+      "classes": 80,
+      "resources": 60,
+      "namespaces": [
+        "wrcbe"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "wrcbe"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 18,
+      "comparableRecipes": 5,
+      "englishKeys": 100,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 46,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "codechicken/wirelessredstone/client/render/RenderWireless",
+            "method": "registerIcons",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "codechicken/wirelessredstone/handler/WREventHandler",
+            "method": "clientTick",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "codechicken/wirelessredstone/network/WRServerPH",
+            "method": "sendMapUpdatePacketTo",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "codechicken/wirelessredstone/entity/EntityWirelessTracker",
+            "method": "isRetractingStickyPistonFacing",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "codechicken/wirelessredstone/handler/WREventHandler",
+            "method": "onWorldSave",
+            "roles": [
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/wrcbe/recipes/items/empty_wireless_map.json",
+        "assets/wrcbe/recipes/items/private_sniffer.json",
+        "assets/wrcbe/recipes/items/remote.json",
+        "assets/wrcbe/recipes/items/rep.json",
+        "assets/wrcbe/recipes/items/sniffer.json",
+        "assets/wrcbe/recipes/items/tracker.json",
+        "assets/wrcbe/recipes/items/triangulator.json",
+        "assets/wrcbe/recipes/material/blaze_receiver_dish.json",
+        "assets/wrcbe/recipes/material/blaze_transceiver.json",
+        "assets/wrcbe/recipes/material/obsidian_stick.json",
+        "assets/wrcbe/recipes/material/receiver_dish.json",
+        "assets/wrcbe/recipes/material/rether_pearl_0.json"
+      ]
+    },
+    {
+      "name": "Xaeros_Minimap_20.25.1_Forge_1.12.jar",
+      "sha256": "17e68bbd0d29197f4b2f9952eb6cfbbc5913a977496d1aba11cdf10bf978803d",
+      "bytes": 571638,
+      "files": 215,
+      "classes": 179,
+      "resources": 31,
+      "namespaces": [
+        "xaerobetterpvp",
+        "xaeropatreon"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "xaerominimap"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 378,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 64,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "xaero/common/events/ForgeEventHandler",
+            "method": "handleDrawScreenEventPost",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "xaero/common/events/FMLEventHandler",
+            "method": "handleRenderTickEvent",
+            "roles": [
+              "simulation",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "xaero/common/events/ForgeEventHandler",
+            "method": "handleGuiOpenEvent",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "xaero/common/minimap/MinimapProcessor",
+            "method": "onPlayerTick",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "xaero/common/server/events/ServerEvents",
+            "method": "onPlayerWorldJoin",
+            "roles": [
+              "network",
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": []
+    },
+    {
+      "name": "zerocore-1.12.2-0.1.2.8.jar",
+      "sha256": "99ca0107097641349055713e3505b434c4115e55a82d427975d6b2528500310b",
+      "bytes": 228623,
+      "files": 150,
+      "classes": 139,
+      "resources": 5,
+      "namespaces": [
+        "zerocore"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "zerocore"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 1,
+      "comparableRecipes": 0,
+      "englishKeys": 24,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 24,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "it/zerono/mods/zerocore/internal/common/MultiblockEventHandler",
+            "method": "onWorldTick",
+            "roles": [
+              "simulation",
+              "registration"
+            ]
+          },
+          {
+            "owner": "it/zerono/mods/zerocore/lib/crafting/RecipeHelper",
+            "method": "addShapelessRecipe",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "it/zerono/mods/zerocore/api/multiblock/MultiblockControllerBase",
+            "method": "updateMultiblockEntity",
+            "roles": [
+              "simulation",
+              "registration",
+              "world"
+            ]
+          },
+          {
+            "owner": "it/zerono/mods/zerocore/lib/block/ModTileEntity",
+            "method": "onDataPacket",
+            "roles": [
+              "simulation",
+              "network"
+            ]
+          },
+          {
+            "owner": "it/zerono/mods/zerocore/api/multiblock/MultiblockControllerBase",
+            "method": "checkForDisconnections",
+            "roles": [
+              "registration",
+              "persistence",
+              "world"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/zerocore/recipes/_factories.json",
+        "it/zerono/mods/zerocore/api/multiblock/IMultiblockRegistry.class",
+        "it/zerono/mods/zerocore/internal/common/MultiblockRegistry.class",
+        "it/zerono/mods/zerocore/internal/common/MultiblockWorldRegistry.class",
+        "it/zerono/mods/zerocore/lib/crafting/IRecipeGrouped.class",
+        "it/zerono/mods/zerocore/lib/crafting/RecipeHelper.class",
+        "it/zerono/mods/zerocore/lib/data/fixer/MissingRegistryEntryHandler.class",
+        "it/zerono/mods/zerocore/lib/recipe/factory/ModLoadedConditional.class",
+        "it/zerono/mods/zerocore/lib/recipe/factory/OreNameRegisteredConditional.class",
+        "it/zerono/mods/zerocore/lib/world/IWorldGenWhiteList.class",
+        "it/zerono/mods/zerocore/lib/world/ModWorldGeneratorBase.class",
+        "it/zerono/mods/zerocore/lib/world/WorldGenMinableOres.class"
+      ]
+    },
+    {
+      "name": "Bookshelf-1.12.2-2.3.588.jar",
+      "sha256": "071ca3bd2ea1cc02f1be99214b470bdc1f9f2625e511a5564098e59c5e6d2957",
+      "bytes": 266516,
+      "files": 144,
+      "classes": 124,
+      "resources": 12,
+      "namespaces": [
+        "bookshelf"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "bookshelf"
+          ],
+          "minecraft": [],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 27,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 30,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/darkhax/bookshelf/registry/AutoRegistry",
+            "method": "registerRecipes",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "net/darkhax/bookshelf/registry/AutoRegistry",
+            "method": "modelRegistryEvent",
+            "roles": [
+              "registration",
+              "processing",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/darkhax/bookshelf/block/tileentity/TileEntityBasic",
+            "method": "onDataPacket",
+            "roles": [
+              "simulation",
+              "network",
+              "persistence"
+            ]
+          },
+          {
+            "owner": "net/darkhax/bookshelf/block/tileentity/TileEntityBasicTickable",
+            "method": "func_73660_a",
+            "roles": [
+              "simulation",
+              "world"
+            ]
+          },
+          {
+            "owner": "net/darkhax/bookshelf/registry/RegistryHelper",
+            "method": "registerInventoryModel",
+            "roles": [
+              "registration",
+              "processing",
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "net/darkhax/bookshelf/BookshelfRegistry.class",
+        "net/darkhax/bookshelf/adapters/RegistryEntryAdapter.class",
+        "net/darkhax/bookshelf/crafting/AnvilRecipe.class",
+        "net/darkhax/bookshelf/crafting/IAnvilRecipe.class",
+        "net/darkhax/bookshelf/json/RecipeGenerator.class",
+        "net/darkhax/bookshelf/lib/WeightedSelectorRegistry.class",
+        "net/darkhax/bookshelf/registry/AutoRegistry.class",
+        "net/darkhax/bookshelf/registry/IAutoRegistry.class",
+        "net/darkhax/bookshelf/registry/IVariant.class",
+        "net/darkhax/bookshelf/registry/RegistryHelper.class",
+        "net/darkhax/bookshelf/util/RegistryUtils.class"
+      ]
+    },
+    {
+      "name": "EnderCore-1.12.2-0.5.76.jar",
+      "sha256": "589a5c20816025835b00874d8de5b52544a3cdb508c391a9389d1f70ef20ab2e",
+      "bytes": 647959,
+      "files": 355,
+      "classes": 330,
+      "resources": 17,
+      "namespaces": [
+        "endercore"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "endercore"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [
+        "Nested JARs require separate inspection"
+      ],
+      "bundled": [
+        {
+          "path": "META-INF/libraries/EnderCore-1.12.2-0.5.76-core.jar",
+          "declared": [],
+          "classes": 20
+        }
+      ],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 20,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 60,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "com/enderio/core/client/handlers/ClientHandler",
+            "method": "getTicksElapsed",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "com/enderio/core/common/imc/IMCRegistry",
+            "method": "handleEvent",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "com/enderio/core/common/TileEntityBase",
+            "method": "getProgressPacket",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "com/enderio/core/common/config/ConfigProcessor",
+            "method": "process",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "com/enderio/core/client/handlers/FluidVisualsHandler",
+            "method": "onRenderBlockOverlay",
+            "roles": [
+              "world",
+              "presentation"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "com/enderio/core/common/compat/CompatRegistry.class",
+        "com/enderio/core/common/imc/IMCRegistry.class",
+        "com/enderio/core/common/tweaks/SlabRecipes.class",
+        "com/enderio/core/common/tweaks/SlabRecipesAutomatic.class"
+      ]
+    },
+    {
+      "name": "bdlib-1.14.3.12-mc1.12.2.jar",
+      "sha256": "af43cc43c4f7775fbbaa50d63cf1f933911b768ca5e10378a106fdfc0dfe76ef",
+      "bytes": 1962731,
+      "files": 1417,
+      "classes": 1407,
+      "resources": 8,
+      "namespaces": [
+        "bdlib"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "bdlib"
+          ],
+          "minecraft": [],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 26,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 43,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/bdew/lib/tooltip/TooltipHandler$",
+            "method": "handleTooltipEvent",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "net/bdew/lib/BdLib$",
+            "method": "preInit",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "net/bdew/lib/BdLib$",
+            "method": "init",
+            "roles": [
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/bdew/lib/recipes/CndHaveMod",
+            "method": "copy",
+            "roles": [
+              "processing"
+            ]
+          },
+          {
+            "owner": "net/bdew/lib/data/mixins/DataSlotNBTOption$class",
+            "method": "save",
+            "roles": [
+              "persistence"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "net/bdew/lib/CommandDumpRegistry.class",
+        "net/bdew/lib/crafting/RecipeMatcher.class",
+        "net/bdew/lib/recipes/CndAND.class",
+        "net/bdew/lib/recipes/CndHaveAPI.class",
+        "net/bdew/lib/recipes/CndHaveMod.class",
+        "net/bdew/lib/recipes/CndHaveOD.class",
+        "net/bdew/lib/recipes/CndNOT.class",
+        "net/bdew/lib/recipes/CndOR.class",
+        "net/bdew/lib/recipes/Condition.class",
+        "net/bdew/lib/recipes/ConfigStatement.class",
+        "net/bdew/lib/recipes/CraftingStatement.class",
+        "net/bdew/lib/recipes/CsClearRecipes.class"
+      ]
+    },
+    {
+      "name": "tesla-core-lib-1.12.2-1.0.17.jar",
+      "sha256": "caf6ec0c4c53862cb0806af027f0153ac18f88f692434f620fbe1d135bda1c63",
+      "bytes": 1138988,
+      "files": 677,
+      "classes": 583,
+      "resources": 87,
+      "namespaces": [
+        "teslacorelib"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "teslacorelib",
+            "teslacorelib_registries"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": [
+            "forgelin"
+          ]
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 23,
+      "comparableRecipes": 0,
+      "englishKeys": 109,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 58,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/modcrafters/mclib/registries/BaseRecipeRegistry",
+            "method": "registerRegistry",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          },
+          {
+            "owner": "net/ndrei/teslacorelib/TeslaCoreLib",
+            "method": "getNetwork",
+            "roles": [
+              "network"
+            ]
+          },
+          {
+            "owner": "net/modcrafters/mclib/registries/BaseRecipeRegistry",
+            "method": "registerRenderers",
+            "roles": [
+              "registration",
+              "presentation"
+            ]
+          },
+          {
+            "owner": "net/ndrei/teslacorelib/config/GenericModConfigFlags",
+            "method": "init",
+            "roles": [
+              "simulation"
+            ]
+          },
+          {
+            "owner": "net/modcrafters/mclib/registries/BaseRecipeRegistry",
+            "method": "registrationCompleted",
+            "roles": [
+              "registration",
+              "processing"
+            ]
+          }
+        ]
+      },
+      "leads": [
+        "assets/teslacorelib/recipes/_factories.json",
+        "assets/teslacorelib/recipes/base_addon_item.json",
+        "assets/teslacorelib/recipes/battery.json",
+        "assets/teslacorelib/recipes/energy_upgrade_tier_1.json",
+        "assets/teslacorelib/recipes/energy_upgrade_tier_2_1.json",
+        "assets/teslacorelib/recipes/energy_upgrade_tier_2_2.json",
+        "assets/teslacorelib/recipes/gear_diamond_1.json",
+        "assets/teslacorelib/recipes/gear_diamond_2.json",
+        "assets/teslacorelib/recipes/gear_emerald_1.json",
+        "assets/teslacorelib/recipes/gear_emerald_2.json",
+        "assets/teslacorelib/recipes/gear_gold_1.json",
+        "assets/teslacorelib/recipes/gear_gold_2.json"
+      ]
+    },
+    {
+      "name": "Forgelin-1.8.4.jar",
+      "sha256": "ccfcad80ef73ab815875a91979128ed58c262c479c7c0e5da65b225954bee197",
+      "bytes": 6278399,
+      "files": 3513,
+      "classes": 3482,
+      "resources": 0,
+      "namespaces": [],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "forgelin"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 0,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 58,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "kotlin/reflect/jvm/internal/impl/protobuf/ExtensionRegistryLite",
+            "method": "getEmptyRegistry",
+            "roles": [
+              "registration"
+            ]
+          },
+          {
+            "owner": "kotlin/reflect/jvm/internal/KClassImpl",
+            "method": "getLocalProperty",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "net/shadowfacts/forgelin/ForgelinAutomaticEventSubscriber",
+            "method": "hasObjectEventHandlers",
+            "roles": []
+          },
+          {
+            "owner": "net/shadowfacts/forgelin/ForgelinAutomaticEventSubscriber",
+            "method": "hasStaticEventHandlers",
+            "roles": []
+          },
+          {
+            "owner": "kotlin/reflect/jvm/internal/impl/storage/LockBasedStorageManager$MapBasedMemoizedFunction",
+            "method": "getStorageManager",
+            "roles": []
+          }
+        ]
+      },
+      "leads": [
+        "kotlin/reflect/jvm/internal/impl/protobuf/ExtensionRegistryLite.class"
+      ]
+    },
+    {
+      "name": "Tesla-1.12.2-1.0.63.jar",
+      "sha256": "7631502a9b0e54bfde32b0d2e7c524bac4e51198b10f54b828288977000d9590",
+      "bytes": 30925,
+      "files": 30,
+      "classes": 17,
+      "resources": 8,
+      "namespaces": [
+        "tesla"
+      ],
+      "declared": [
+        {
+          "loader": "Legacy Forge",
+          "file": "mcmod.info",
+          "modIds": [
+            "tesla"
+          ],
+          "minecraft": [
+            "1.12.2"
+          ],
+          "dependencies": []
+        }
+      ],
+      "boundaries": [],
+      "bundled": [],
+      "recipeFiles": 0,
+      "comparableRecipes": 0,
+      "englishKeys": 11,
+      "skippedReads": 0,
+      "trace": {
+        "classes": 12,
+        "entryPoints": [],
+        "methods": [
+          {
+            "owner": "net/darkhax/tesla/api/implementation/BaseTeslaContainer",
+            "method": "serializeNBT",
+            "roles": [
+              "persistence"
+            ]
+          },
+          {
+            "owner": "net/darkhax/tesla/api/implementation/InfiniteTeslaConsumerProvider",
+            "method": "getCapability",
+            "roles": []
+          },
+          {
+            "owner": "net/darkhax/tesla/Tesla",
+            "method": "preInit",
+            "roles": []
+          },
+          {
+            "owner": "net/darkhax/tesla/Tesla",
+            "method": "onFingerprintViolation",
+            "roles": []
+          },
+          {
+            "owner": "net/darkhax/tesla/api/implementation/BaseTeslaContainerProvider",
+            "method": "hasCapability",
+            "roles": []
+          }
+        ]
+      },
+      "leads": []
+    }
+  ]
+}

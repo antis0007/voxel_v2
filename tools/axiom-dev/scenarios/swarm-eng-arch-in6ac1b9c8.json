@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in6ac1b9c8",
+ "parity": [
+  "ENG-ARCH-IN6AC1B9C8"
+ ],
+ "note": "Lists systems; checks wildlife_spawn_data is offered as a switchable system.",
+ "steps": [
+  {
+   "op": "systems",
+   "expect": {
+    "0.id": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

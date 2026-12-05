@@ -79,9 +79,11 @@ pub(super) fn condense(
         ).map_or(0, |receipt| receipt.publish(world, blocks, chunks));
         let condensed = infiltrated + pooled;
         if condensed > 0 {
-            state.air.get_mut(&key).expect("condensate source")[STEAM] -= condensed;
-            state.transformed[STEAM] += condensed;
-            world.environment.ledger.edited_water_added_ul += condensed;
+            if let Some(m) = state.air.get_mut(&key) {
+                m[STEAM] -= condensed;
+                state.transformed[STEAM] += condensed;
+                world.environment.ledger.edited_water_added_ul += condensed;
+            }
         }
     }
     state.air.retain(|_, m| total(m) > 0);

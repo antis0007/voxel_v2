@@ -1,0 +1,50 @@
+{
+ "id": "swarm-l045",
+ "parity": [
+  "L045"
+ ],
+ "note": "Enable automation, place two enabled bin controllers (Storage mode 5) 4 cells apart; bin_network must list '2 of 2 chain links active for transfer'.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "automation": true
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage",
+   "mode": 5,
+   "enabled": true
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    4,
+    40,
+    0
+   ],
+   "kind": "Storage",
+   "mode": 5,
+   "enabled": true
+  },
+  {
+   "op": "bin_network",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "lines": {
+     "has": "2 of 2 chain links active for transfer"
+    }
+   }
+  }
+ ]
+}

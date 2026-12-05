@@ -11,7 +11,7 @@
 
 struct Globe {
     // Rows of the planet-to-view rotation; view x right, y up, z to the eye.
-    // view_x.w: sub-texel grain strength (0 while crust moves under it).
+    // view_x.w: sub-texel grain strength (0 while a crossfade moves crust under it).
     // view_y.w: plate-motion blend between the two history frames, or < 0
     // when the maps simply crossfade.
     view_x: vec4<f32>,
@@ -34,18 +34,22 @@ struct Globe {
 // r: sea ice cover; gba: seam emission as a fraction of GLOW_E.
 @group(0) @binding(4) var current_ice: texture_2d_array<f32>;
 @group(0) @binding(5) var previous_ice: texture_2d_array<f32>;
-// Newer history frame: owning plate per texel, and per plate the scaled-axis
-// Euler rotation (radians) that carried its crust from the older frame.
+// Owning plate per texel in the newer (r) and older (g) history frame, and
+// per plate the scaled-axis Euler rotation (radians) that carried its crust
+// from the older frame to the newer one; entries 64.. hold each plate's
+// rotation from the first frame to the older one (quaternion xyzw).
 @group(0) @binding(6) var plate_ids: texture_2d_array<u32>;
-@group(0) @binding(7) var<uniform> plate_axes: array<vec4<f32>, 64>;
-// Newer history frame: margin colour (rgb) and strength (a) on both sides of
-// each plate boundary, for the screen-resolution seam line.
+@group(0) @binding(7) var<uniform> plate_axes: array<vec4<f32>, 128>;
+// Margin colour (rgb) and strength (a) on both sides of each plate boundary:
+// layers 0-5 the newer frame's faces, 6-11 the older frame's.
 @group(0) @binding(8) var seam_tint: texture_2d_array<f32>;
 
-// Per-pixel plate carry, set once in fs_main by globe_carry: lookups into
-// the newer map turn by carry_now, into the older map by carry_before.
+// Per-pixel plate carry, set in fs_main by globe_carry: lookups into the
+// newer map turn by carry_now, into the older map by carry_before. The older
+// frame's seams are found through the older ownership, by carry_old.
 var<private> carry_now: vec3<f32>;
 var<private> carry_before: vec3<f32>;
+var<private> carry_old: vec3<f32>;
 
 const GLOBE_PI: f32 = 3.14159265;
 // Atmosphere shell top as a fraction of the radius. Scale heights are about
@@ -129,26 +133,32 @@ fn globe_rotate(v: vec3<f32>, axis: vec3<f32>) -> vec3<f32> {
     return v * c + cross(k, v) * sin(a) + k * dot(k, v) * (1.0 - c);
 }
 
-fn globe_plate(d: vec3<f32>) -> u32 {
+fn globe_owner(ij: vec2<i32>, layer: i32, older: bool) -> u32 {
+    let v = textureLoad(plate_ids, ij, layer, 0);
+    return min(select(v.r, v.g, older), 63u);
+}
+
+fn globe_plate(d: vec3<f32>, older: bool) -> u32 {
     let f = globe_face(d);
     let n = max(g.maps.x, 2.0);
     let ij = clamp(vec2<i32>(round((f.yz + 1.0) * 0.5 * (n - 1.0))), vec2<i32>(0), vec2<i32>(i32(n) - 1));
-    return min(textureLoad(plate_ids, ij, i32(f.x), 0).r, 63u);
+    return globe_owner(ij, i32(f.x), older);
 }
 
 // Crust now at d sits on plate k at R_k^(1-b) d in the newer frame and at
 // R_k^(-b) d in the older one. Find the plate whose crust lands here with a
-// short fixed-point search over the newer frame's ownership.
+// short fixed-point search over each frame's ownership.
 fn globe_carry(d: vec3<f32>) {
     carry_now = vec3<f32>(0.0);
     carry_before = vec3<f32>(0.0);
+    carry_old = vec3<f32>(0.0);
     let b = g.view_y.w;
     if b < 0.0 {
         return;
     }
-    var plate = globe_plate(d);
+    var plate = globe_plate(d, false);
     for (var i = 0; i < 3; i = i + 1) {
-        let owner = globe_plate(globe_rotate(d, plate_axes[plate].xyz * (1.0 - b)));
+        let owner = globe_plate(globe_rotate(d, plate_axes[plate].xyz * (1.0 - b)), false);
         if owner == plate {
             break;
         }
@@ -157,19 +167,51 @@ fn globe_carry(d: vec3<f32>) {
     let axis = plate_axes[plate].xyz;
     carry_now = axis * (1.0 - b);
     carry_before = axis * -b;
+    var old = globe_plate(d, true);
+    for (var i = 0; i < 3; i = i + 1) {
+        let owner = globe_plate(globe_rotate(d, plate_axes[old].xyz * -b), true);
+        if owner == old {
+            break;
+        }
+        old = owner;
+    }
+    carry_old = plate_axes[old].xyz * -b;
 }
 
-// Plate seam of the newer frame, carried with the crust, as a line of fixed
-// screen width: rgb = margin colour scaled by strength, zero off the line.
-// The four plate ids around the carried point give a 0/1 "same plate" field;
-// its bilinear 0.5 contour is the boundary, and the field's gradient turns
-// the distance to it into texels, then pixels, with no derivatives (this runs
-// in non-uniform control flow).
-fn globe_seam_line(d: vec3<f32>, texel_px: f32) -> vec3<f32> {
-    if g.view_y.w < 0.0 {
-        return vec3<f32>(0.0);
-    }
-    let f = globe_face(globe_rotate(d, carry_now));
+struct Seam {
+    tint: vec4<f32>,
+    // Signed distance to the contour in pixels, positive on the side of the
+    // lower plate id, so the same boundary has the same sign in both frames.
+    sd: f32,
+    // The cell's lowest and highest plate ids; equal where there is no seam.
+    lo: u32,
+    hi: u32,
+};
+
+// Seam line profile at a distance in pixels: a crisp core about 1.5 px
+// across, never wider than a third of a texel.
+fn globe_seam_core(dist_px: f32, texel_px: f32) -> f32 {
+    let half_px = min(0.75, texel_px * 0.17);
+    return 1.0 - smoothstep(half_px * 0.5, half_px + 0.6, dist_px);
+}
+
+// Soft halo around the core. It stays inside the mixed cell (a uniform
+// neighbour is at least about a third of a texel from the contour), so it
+// never shows a cut.
+fn globe_seam_halo(dist_px: f32, texel_px: f32) -> f32 {
+    let reach = max(min(4.0, texel_px * 0.3), min(0.75, texel_px * 0.17) + 0.7);
+    let h = 1.0 - smoothstep(0.0, reach, dist_px);
+    return h * h;
+}
+
+// One history frame's plate seam, carried with the crust, as a line of fixed
+// screen width plus a soft halo. The four plate ids around the carried point
+// give a 0/1 "same plate" field; its bilinear 0.5 contour is the boundary,
+// and the field's gradient turns the distance to it into texels, then pixels,
+// with no derivatives (this runs in non-uniform control flow).
+fn globe_seam(d: vec3<f32>, carry: vec3<f32>, older: bool, texel_px: f32) -> Seam {
+    var out = Seam(vec4<f32>(0.0), 1e4, 0u, 0u);
+    let f = globe_face(globe_rotate(d, carry));
     let n = max(g.maps.x, 2.0);
     let q = (f.yz + 1.0) * 0.5 * (n - 1.0);
     let hi = vec2<i32>(i32(n) - 1);
@@ -177,12 +219,12 @@ fn globe_seam_line(d: vec3<f32>, texel_px: f32) -> vec3<f32> {
     let i1 = min(i0 + vec2<i32>(1), hi);
     let fr = clamp(q - vec2<f32>(i0), vec2<f32>(0.0), vec2<f32>(1.0));
     let layer = i32(f.x);
-    let p00 = textureLoad(plate_ids, i0, layer, 0).r;
-    let p10 = textureLoad(plate_ids, vec2<i32>(i1.x, i0.y), layer, 0).r;
-    let p01 = textureLoad(plate_ids, vec2<i32>(i0.x, i1.y), layer, 0).r;
-    let p11 = textureLoad(plate_ids, i1, layer, 0).r;
+    let p00 = globe_owner(i0, layer, older);
+    let p10 = globe_owner(vec2<i32>(i1.x, i0.y), layer, older);
+    let p01 = globe_owner(vec2<i32>(i0.x, i1.y), layer, older);
+    let p11 = globe_owner(i1, layer, older);
     if p00 == p10 && p00 == p01 && p00 == p11 {
-        return vec3<f32>(0.0);
+        return out;
     }
     // Own plate: the nearest corner's.
     let own = select(select(p00, p10, fr.x >= 0.5), select(p01, p11, fr.x >= 0.5), fr.y >= 0.5);
@@ -190,12 +232,11 @@ fn globe_seam_line(d: vec3<f32>, texel_px: f32) -> vec3<f32> {
         select(0.0, 1.0, p01 == own), select(0.0, 1.0, p11 == own));
     let s = mix(mix(c.x, c.y, fr.x), mix(c.z, c.w, fr.x), fr.y);
     let grad = vec2<f32>(mix(c.y - c.x, c.w - c.z, fr.y), mix(c.z - c.x, c.w - c.y, fr.x));
-    let dist_px = abs(s - 0.5) / max(length(grad), 0.25) * texel_px;
-    // About 1.6 px across, never wider than a third of a texel.
-    let half_px = min(0.8, texel_px * 0.17);
-    let line = 1.0 - smoothstep(half_px * 0.5, half_px + 0.6, dist_px);
-    let t = textureSampleLevel(seam_tint, linear_clamp, globe_uv(f.yz, n), layer, 0.0);
-    return t.rgb * t.a * line;
+    out.lo = min(min(p00, p10), min(p01, p11));
+    out.hi = max(max(p00, p10), max(p01, p11));
+    out.sd = (s - 0.5) / max(length(grad), 0.25) * texel_px * select(-1.0, 1.0, own == out.lo);
+    out.tint = textureSampleLevel(seam_tint, linear_clamp, globe_uv(f.yz, n), layer + select(0, 6, older), 0.0);
+    return out;
 }
 
 // Albedo and height at a planet direction, crossfading two published maps.
@@ -209,6 +250,75 @@ fn globe_texel(d: vec3<f32>) -> vec4<f32> {
     let fb = globe_face(globe_rotate(d, carry_before));
     let before = textureSampleLevel(previous, linear_clamp, globe_uv(fb.yz, g.maps.y), i32(fb.x), 0.0);
     return mix(before, now, g.maps.z);
+}
+
+// Cubic B-spline sample from four bilinear taps; x in texel-centre units.
+// Its gradient is continuous, where a bilinear one is constant per texel and
+// shades relief as faceted squares under grazing light.
+fn globe_bspline(tex: texture_2d_array<f32>, x: vec2<f32>, layer: i32, n: f32) -> vec4<f32> {
+    let i = floor(x);
+    let f = x - i;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    let w3 = f3 / 6.0;
+    let g0 = w0 + w1;
+    let g1 = w2 + w3;
+    let h0 = (i - 1.0 + w1 / g0 + 0.5) / n;
+    let h1 = (i + 1.0 + w3 / g1 + 0.5) / n;
+    let a = textureSampleLevel(tex, linear_clamp, vec2<f32>(h0.x, h0.y), layer, 0.0);
+    let b = textureSampleLevel(tex, linear_clamp, vec2<f32>(h1.x, h0.y), layer, 0.0);
+    let c = textureSampleLevel(tex, linear_clamp, vec2<f32>(h0.x, h1.y), layer, 0.0);
+    let e = textureSampleLevel(tex, linear_clamp, vec2<f32>(h1.x, h1.y), layer, 0.0);
+    return g0.y * (g0.x * a + g1.x * b) + g1.y * (g0.x * c + g1.x * e);
+}
+
+// Smooth height (km) for relief normals, crossfading and carrying like globe_texel.
+fn globe_height(d: vec3<f32>) -> f32 {
+    let f = globe_face(globe_rotate(d, carry_now));
+    let nn = max(g.maps.x, 2.0);
+    let now = globe_bspline(current, (f.yz + 1.0) * 0.5 * (nn - 1.0), i32(f.x), nn).w;
+    if g.maps.z >= 1.0 {
+        return now;
+    }
+    let fb = globe_face(globe_rotate(d, carry_before));
+    let nb = max(g.maps.y, 2.0);
+    let before = globe_bspline(previous, (fb.yz + 1.0) * 0.5 * (nb - 1.0), i32(fb.x), nb).w;
+    return mix(before, now, g.maps.z);
+}
+
+// Steps and reach (in map texels) of the terrain shadow march toward the sun.
+const SHADOW_STEPS: i32 = 5;
+const SHADOW_REACH: f32 = 1.6;
+
+// Shadow that higher ground toward the sun casts on `d`: 1 lit, 0 shaded.
+// `h` is the land height at `d` in km, `mu` the sine of the sun's elevation
+// there and `exaggeration` the vertical scale the relief normals use.
+fn globe_relief_shadow(d: vec3<f32>, h: f32, sun_planet: vec3<f32>, mu: f32, eps: f32, exaggeration: f32) -> f32 {
+    // Fade the march out as the sun nears the zenith instead of cutting it
+    // off at a threshold, which left a hard edge across the shaded valleys.
+    let strength = 1.0 - smoothstep(0.45, 0.8, mu);
+    if mu <= 0.0 || strength <= 0.0 {
+        return 1.0;
+    }
+    let flat = sun_planet - d * mu;
+    let run = length(flat);
+    if run < 1e-4 {
+        return 1.0;
+    }
+    let toward = flat / run;
+    // Height the ray gains per radian of ground travelled, in map km.
+    let climb = g.maps.w * (mu / run) / exaggeration;
+    var lit = 1.0;
+    for (var i = 1; i <= SHADOW_STEPS; i += 1) {
+        let s = eps * SHADOW_REACH * f32(i);
+        let over = max(globe_texel(normalize(d + toward * s)).w, 0.0) - h - climb * s;
+        // Penumbra widens with distance from the caster.
+        lit = min(lit, 1.0 - smoothstep(0.0, 0.35 * climb * s + 0.004, over));
+    }
+    return mix(1.0, lit, strength);
 }
 
 fn globe_ice(d: vec3<f32>) -> f32 {
@@ -282,7 +392,101 @@ fn globe_noise3(p: vec3<f32>) -> vec3<f32> {
 // follow texel rows, so warp the lookup by a static fBm sized to that pitch.
 // Coastlines break into bays and headlands (fractal, D ~ 1.3); a fine final
 // map has a small pitch and the warp shrinks below a texel.
+fn globe_qrot(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+// Crust-pinned sampling. While plates move, a pattern that belongs to the
+// ground (coast warp, sub-texel relief and grain) is sampled where this crust
+// sat in the first frame: the older frame's position, unwound by the plate's
+// accumulated rotation. That coordinate is the same on both sides of a frame
+// swap, so the pattern moves rigidly with its plate, never sliding over it or
+// swinging back. Plates differ, so the plates of the four texels around the
+// pixel are blended; nearest-texel ownership alone cuts along a staircase.
+var<private> crust_plates: vec4<u32>;
+var<private> crust_weights: vec4<f32>;
+
+// Set the blend for d; call after globe_carry.
+fn globe_crust_setup(d: vec3<f32>) {
+    let f = globe_face(globe_rotate(d, carry_now));
+    let n = max(g.maps.x, 2.0);
+    let q = (f.yz + 1.0) * 0.5 * (n - 1.0);
+    let hi = vec2<i32>(i32(n) - 1);
+    let i0 = clamp(vec2<i32>(floor(q)), vec2<i32>(0), hi);
+    let i1 = min(i0 + vec2<i32>(1), hi);
+    let fr = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), clamp(q - vec2<f32>(i0), vec2<f32>(0.0), vec2<f32>(1.0)));
+    let layer = i32(f.x);
+    crust_plates = vec4<u32>(globe_owner(i0, layer, false), globe_owner(vec2<i32>(i1.x, i0.y), layer, false),
+        globe_owner(vec2<i32>(i0.x, i1.y), layer, false), globe_owner(i1, layer, false));
+    crust_weights = vec4<f32>((1.0 - fr.x) * (1.0 - fr.y), fr.x * (1.0 - fr.y), (1.0 - fr.x) * fr.y, fr.x * fr.y);
+    // Merge corners on the same plate into its first occurrence.
+    for (var i = 1; i < 4; i = i + 1) {
+        for (var j = 0; j < i; j = j + 1) {
+            if crust_weights[i] > 0.0 && crust_weights[j] > 0.0 && crust_plates[i] == crust_plates[j] {
+                crust_weights[j] = crust_weights[j] + crust_weights[i];
+                crust_weights[i] = 0.0;
+            }
+        }
+    }
+}
+
+// First-frame crust position of d on plate p.
+fn globe_crust(d: vec3<f32>, p: u32) -> vec3<f32> {
+    let q = plate_axes[64u + p];
+    return globe_qrot(vec4<f32>(-q.xyz, q.w), globe_rotate(d, plate_axes[p].xyz * -g.view_y.w));
+}
+
+// A first-frame crust vector of plate p, turned back to the present frame.
+fn globe_uncrust(v: vec3<f32>, p: u32) -> vec3<f32> {
+    return globe_rotate(globe_qrot(plate_axes[64u + p], v), plate_axes[p].xyz * g.view_y.w);
+}
+
 fn globe_warp(d: vec3<f32>) -> vec3<f32> {
+    var w = vec3<f32>(0.0);
+    if g.view_y.w >= 0.0 {
+        for (var i = 0; i < 4; i = i + 1) {
+            if crust_weights[i] > 0.0 {
+                let p = crust_plates[i];
+                w = w + globe_uncrust(globe_warp_offset(globe_crust(d, p)), p) * crust_weights[i];
+            }
+        }
+    } else {
+        w = globe_warp_offset(d);
+    }
+    return normalize(d + w - d * dot(w, d));
+}
+
+// Sub-texel grain (xy bump, z albedo), pinned to the crust while plates move.
+fn globe_grain(d: vec3<f32>, eps: f32, texel_px: f32) -> vec3<f32> {
+    if g.view_y.w < 0.0 {
+        return globe_grain_at(d, eps, texel_px);
+    }
+    var v = vec3<f32>(0.0);
+    var ww = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        if crust_weights[i] > 0.0 {
+            v = v + globe_grain_at(globe_crust(d, crust_plates[i]), eps, texel_px) * crust_weights[i];
+            ww = ww + crust_weights[i] * crust_weights[i];
+        }
+    }
+    // Blended uncorrelated grain loses contrast; restore it.
+    return v / sqrt(max(ww, 1e-4));
+}
+
+// Three octaves below the map pitch. Each fades out before its features
+// shrink under about 1.3 px, so the ground reads as relief, not sandpaper.
+// The middle octave is ridged: steep ground breaks into ranges, not mottle.
+fn globe_grain_at(x: vec3<f32>, eps: f32, texel_px: f32) -> vec3<f32> {
+    let k = 0.85 / eps;
+    let f2 = smoothstep(1.3, 2.6, texel_px / 3.3);
+    let f3 = smoothstep(1.3, 2.6, texel_px / 7.1);
+    let ridge = 0.5 - abs(globe_noise3(x * (3.3 * k) + 9.1) - 0.5) * 2.0;
+    return (globe_noise3(x * (1.7 * k)) - 0.5) * 0.8
+        + ridge * 0.5 * f2
+        + (globe_noise3(x * (7.1 * k) + 4.7) - 0.5) * 0.3 * f3;
+}
+
+fn globe_warp_offset(d: vec3<f32>) -> vec3<f32> {
     let cell = GLOBE_PI * 0.5 / max(g.maps.x, 2.0);
     var w = vec3<f32>(0.0);
     var amp = 0.9 * cell;
@@ -292,7 +496,7 @@ fn globe_warp(d: vec3<f32>) -> vec3<f32> {
         x = x * 2.07 + 5.3;
         amp = amp * 0.616;
     }
-    return normalize(d + w - d * dot(w, d));
+    return w;
 }
 
 // 1 on an unsurveyed texel (dark, matte, height 0; see surface::UNSURVEYED).
@@ -455,12 +659,17 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let n_view = vec3<f32>(p, near);
         let d = normalize(globe_planet(n_view));
         globe_carry(d);
+        globe_crust_setup(d);
         // Surface lookups use the warped direction; light and clouds keep `d`.
         // Where a face is not surveyed yet (one-face previews, flat worlds) the
         // warp would ripple the edge of the surveyed patch, so it fades out there.
         let dw = globe_warp(d);
         let unseen = max(globe_unseen(globe_texel(d)), globe_unseen(globe_texel(dw)));
         let ds = normalize(mix(dw, d, unseen));
+        // Carry from the point actually looked up, so the seam line and the
+        // plate switch under it share one contour.
+        globe_carry(ds);
+        globe_crust_setup(ds);
         let texel = globe_texel(ds);
         let raw_albedo = texel.xyz;
         let h = texel.w;
@@ -470,33 +679,76 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let t1 = normalize(cross(helper, d));
         let t2 = cross(d, t1);
         let eps = 0.85 * GLOBE_PI * 0.5 / max(g.maps.x, 2.0);
-        let hx0 = globe_texel(normalize(ds - t1 * eps)).w;
-        let hx1 = globe_texel(normalize(ds + t1 * eps)).w;
-        let hy0 = globe_texel(normalize(ds - t2 * eps)).w;
-        let hy1 = globe_texel(normalize(ds + t2 * eps)).w;
+        let hx0 = globe_height(normalize(ds - t1 * eps));
+        let hx1 = globe_height(normalize(ds + t1 * eps));
+        let hy0 = globe_height(normalize(ds - t2 * eps));
+        let hy1 = globe_height(normalize(ds + t2 * eps));
         let gx = max(hx1, 0.0) - max(hx0, 0.0);
         let gy = max(hy1, 0.0) - max(hy0, 0.0);
         let k = g.disc.w / (2.0 * eps * g.maps.w);
+        // Hollows against the mean of their surroundings darken (valleys,
+        // basins), crests lift a little: the land's grain reads at any sun.
+        let hc = max(globe_height(ds), 0.0);
+        let around = 0.25 * (max(hx0, 0.0) + max(hx1, 0.0) + max(hy0, 0.0) + max(hy1, 0.0));
+        let hollow = (around - hc) / (eps * g.maps.w) * g.disc.w;
+        let cavity = 1.0 - clamp(hollow * 1.6, -0.18, 0.42);
+        // True ground slope (rise over run) at map pitch: steep ground is bare rock.
+        let steep = length(vec2<f32>(gx, gy)) / (2.0 * eps * g.maps.w);
         // Sub-texel detail: micro-relief and albedo grain below the map pitch,
         // stronger on steep ground, fading out once a texel is under a few
         // pixels so a small globe never shimmers.
         let texel_px = eps / 0.85 * radius * max(near, 0.12);
         let detail = smoothstep(2.0, 6.0, texel_px) * clamp(g.view_x.w, 0.0, 1.0);
-        let grain = globe_noise3(d * (5.0 / eps)) - 0.5 + 0.5 * (globe_noise3(d * (11.0 / eps) + 9.1) - 0.5);
-        let rough = (0.3 + clamp(length(vec2<f32>(gx, gy)) * 5.0, 0.0, 1.0)) * detail;
-        let bump = (t1 * grain.x + t2 * grain.y) * 0.45 * rough;
+        let grain = globe_grain(d, eps, texel_px);
+        // Rugged where the map is steep, nearly smooth on plains and shelves.
+        let rough = (0.12 + clamp(length(vec2<f32>(gx, gy)) * 6.0, 0.0, 1.0)) * detail;
+        // Sub-texel bumps are noise, not mapped relief: under grazing sun they
+        // would blacken into cells, so they flatten toward the terminator.
+        let graze = mix(0.3, 1.0, smoothstep(0.04, 0.35, dot(vec3<f32>(p, near), normalize(g.sun.xyz))));
+        let bump = (t1 * grain.x + t2 * grain.y) * 0.3 * rough * graze;
         let n_land = normalize(globe_view(normalize(d - (t1 * gx + t2 * gy) * k - bump)));
-        // History endpoints bake their seams into the albedo and emission.
-        // Refine the moving contour at screen resolution within the interval.
-        // The detailed boundary belongs to the incoming ownership map.
-        // Ease it in and out so replacing that map cannot snap the contour.
-        let phase = g.view_y.w;
-        let detail_weight = smoothstep(0.0, 0.30, phase) * (1.0 - smoothstep(0.70, 1.0, phase));
-        let seam_line = globe_seam_line(ds, texel_px) * detail_weight;
-        let seam_line_peak = max(seam_line.r, max(seam_line.g, seam_line.b));
-        let seam_albedo = seam_line / max(seam_line_peak, 1e-3) * 0.8;
-        let albedo = mix(raw_albedo * (1.0 + grain.z * 0.22 * detail * step(0.0, h)), seam_albedo,
-            0.45 * min(seam_line_peak * 1.4, 1.0));
+        var albedo = raw_albedo * (1.0 + grain.z * 0.22 * detail * step(0.0, h));
+        let scarp = smoothstep(0.05, 0.22, steep) * step(0.0, h);
+        albedo = mix(albedo, vec3<f32>(0.19, 0.165, 0.145), 0.55 * scarp);
+        // Carried playback draws the seams here at screen resolution (history
+        // maps then leave them out). The older frame's seams hand over to the
+        // newer frame's across the interval: at a frame swap both are the same
+        // frame at rest, so the line is continuous through it; mid-interval
+        // only boundaries that actually reorganised crossfade.
+        var seam_light = vec3<f32>(0.0);
+        if g.view_y.w >= 0.0 {
+            let k = smoothstep(0.0, 1.0, g.view_y.w);
+            let a = globe_seam(ds, carry_old, true, texel_px);
+            let c = globe_seam(ds, carry_now, false, texel_px);
+            var core = 0.0;
+            var halo = 0.0;
+            var tint = vec3<f32>(0.0);
+            if a.lo != a.hi && a.lo == c.lo && a.hi == c.hi {
+                // The same boundary in both frames: slide one line from the
+                // older contour to the newer by blending signed distances.
+                let dist = abs(mix(a.sd, c.sd, k));
+                let strength = mix(a.tint.a, c.tint.a, k);
+                core = globe_seam_core(dist, texel_px) * strength;
+                halo = globe_seam_halo(dist, texel_px) * strength;
+                tint = mix(a.tint.rgb, c.tint.rgb, k);
+            } else {
+                // A boundary that formed, died or changed partner fades.
+                let wa = (1.0 - k) * a.tint.a;
+                let wc = k * c.tint.a;
+                let ca = globe_seam_core(abs(a.sd), texel_px);
+                let cc = globe_seam_core(abs(c.sd), texel_px);
+                let ha = globe_seam_halo(abs(a.sd), texel_px);
+                let hc = globe_seam_halo(abs(c.sd), texel_px);
+                core = ca * wa + cc * wc;
+                halo = ha * wa + hc * wc;
+                let ea = wa * max(ca, ha);
+                let ec = wc * max(cc, hc);
+                tint = (a.tint.rgb * ea + c.tint.rgb * ec) / max(ea + ec, 1e-4);
+            }
+            let peak = max(tint.r, max(tint.g, tint.b));
+            albedo = mix(albedo, tint / max(peak, 1e-3) * 0.85, min(0.55 * min(core * 1.3, 1.0) + 0.12 * halo, 0.6));
+            seam_light = tint * (0.9 * core + 0.35 * halo);
+        }
 
         // Sea-level crossing filtered at screen resolution: the signed height
         // change across one pixel, from the same taps (foreshortened toward
@@ -513,8 +765,9 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
         // Land: Lambert on the relief normal; the terminator mask stops relief
         // from catching light that the sphere itself cannot receive.
-        let lambert = max(dot(n_land, sun), 0.0) * smoothstep(-0.04, 0.10, mu);
-        let ground = albedo * (direct * lambert + sky / GLOBE_PI + 0.012);
+        let shadow = globe_relief_shadow(ds, hc, normalize(globe_planet(sun)), mu, eps, g.disc.w);
+        let lambert = max(dot(n_land, sun), 0.0) * smoothstep(-0.04, 0.10, mu) * shadow;
+        let ground = albedo * (direct * lambert + (sky / GLOBE_PI + 0.012) * cavity);
 
         // Water: body colour under a Fresnel sky reflection and a broad sunglint;
         // at globe scale the sea is rough, so there is no hot calm-water core.
@@ -542,7 +795,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         // The bilinear tail of a one-texel line is cut back so the seam stays thin.
         let seam = globe_glow(ds);
         let seam_peak = max(seam.r, max(seam.g, seam.b));
-        surface += (seam * smoothstep(0.1, 0.45, seam_peak) * (1.0 - detail_weight) + seam_line) * GLOW_E * (0.25 + 0.75 * night);
+        surface += (seam * smoothstep(0.1, 0.45, seam_peak) + seam_light) * GLOW_E * (0.25 + 0.75 * night);
 
         // Cloud shell: lit tops over a soft cast shadow offset toward the sun.
         let cover = globe_clouds(d);

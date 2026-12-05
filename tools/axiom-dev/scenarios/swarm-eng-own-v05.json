@@ -1,0 +1,82 @@
+{
+ "id": "swarm-eng-own-v05",
+ "parity": [
+  "ENG-OWN-V05"
+ ],
+ "note": "V05: /script swap <n> <node> exchanges a two-input node's wires, restarts program. Compile only; replies NOT measured in game. Left: computer kind+UI, graphical node editor, tests.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "script_computer": true
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script stop"
+  },
+  {
+   "op": "command",
+   "line": "/script install set x = 2 - 3",
+   "expect": {
+    "replies": {
+     "has": "Script: Installed 1 of"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script swap 1 2",
+   "expect": {
+    "replies": {
+     "has": "Script: Node 2 inputs swapped · Program 1 restarted"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script show",
+   "expect": {
+    "replies": {
+     "has": "Script: set v0 = 3 - 2"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script show nodes",
+   "expect": {
+    "replies": {
+     "has": "Script: nodes int(3) int(2) sub(0, 1) set(v0, 2)"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script swap 1 0",
+   "expect": {
+    "replies": {
+     "has": "Script: Node 0 is not a two-input node · Program 1 unchanged"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script swap 1",
+   "expect": {
+    "replies": {
+     "has": "/script swap <number 1-1> <node> · Installed 1"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/script stop",
+   "expect": {
+    "replies": {
+     "has": "Script: Stopped 1"
+    }
+   }
+  }
+ ]
+}

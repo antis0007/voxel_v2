@@ -1,0 +1,5 @@
+// Per-crate ceiling for clippy::unwrap_used + clippy::expect_used outside tests.
+// A crate without a row is reported only (no ceiling yet). Never raise a number
+// without review; `node tools/axiom-dev/unwrap-ratchet.mjs --write` lowers only.
+// Baselines are not yet measured: run the script once and add rows.
+(version: 1, crates: [])

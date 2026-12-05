@@ -1,0 +1,33 @@
+{
+ "id": "swarm-eng-arch-in42c2f6dd",
+ "parity": [
+  "ENG-ARCH-IN42C2F6DD"
+ ],
+ "note": "Regression check: climate_probe home still loads with positive sea-level pressure/temp and lower pressure at 5000 m after belt Profile refactor with identical defaults.",
+ "steps": [
+  {
+   "op": "climate_probe",
+   "planet": "home",
+   "height_m": 0,
+   "expect": {
+    "id": "home",
+    "surface_pressure_kpa": {
+     "gt": 0
+    },
+    "surface_temp_k": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "climate_probe",
+   "planet": "home",
+   "height_m": 5000,
+   "expect": {
+    "pressure_kpa": {
+     "lt": 101.4
+    }
+   }
+  }
+ ]
+}

@@ -1,9 +1,9 @@
 //! One heap allowance covers construction scratch and every completed result.
 //! Workers reserve BEFORE allocating output; reservations survive world resets.
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 static LIMIT_MIB: AtomicUsize = AtomicUsize::new(256);
 pub fn mesh_budget_mib() -> usize {
     LIMIT_MIB.load(Ordering::Relaxed)
@@ -15,15 +15,132 @@ pub fn set_mesh_budget_mib(value: usize) {
 struct State {
     used: usize,
     next_ticket: usize,
-    waiters: VecDeque<usize>,
+    waiters: VecDeque<(usize, usize)>,
     planning: usize,
 }
 /// Exact-LOD jobs that may plan at once. Each holds `PLANNING_BYTES` while it
 /// waits to grow, so the count is bounded: four hold 96 MiB, which leaves
 /// 64 MiB for the largest single mesh under the smallest allowed budget
 /// (160 MiB). One planner made every exact mesh wait on a single thread.
-const PLANNERS: usize = 4;
-const _: () = assert!(PLANNERS * crate::mesh::PLANNING_BYTES + 64 * 1024 * 1024 <= 160 * 1024 * 1024);
+const MIN_PLANNERS: usize = 4;
+const _: () = assert!(MIN_PLANNERS * crate::mesh::PLANNING_BYTES + 64 * 1024 * 1024 <= 160 * 1024 * 1024);
+/// Planner limit derived from the live byte budget, always leaving 64 MiB for
+/// the largest single mesh. Equals four at the smallest budget (160 MiB).
+fn planner_limit() -> usize {
+    let limit = mesh_budget_mib() * 1024 * 1024;
+    let byte_limit = (limit.saturating_sub(64 * 1024 * 1024) / crate::mesh::PLANNING_BYTES).max(MIN_PLANNERS);
+    if PLANNER_CORE_CAP.load(Ordering::Relaxed) {
+        byte_limit.min(MIN_PLANNERS.max(core_count().saturating_sub(1)))
+    } else {
+        byte_limit
+    }
+}
+static PLANNER_CORE_CAP: AtomicBool = AtomicBool::new(false);
+static CORES: AtomicUsize = AtomicUsize::new(0);
+static PLANNING_PEAK: AtomicUsize = AtomicUsize::new(0);
+pub fn set_mesh_planner_core_cap(on: bool) {
+    PLANNER_CORE_CAP.store(on, Ordering::Relaxed);
+}
+pub fn mesh_planning_peak() -> usize {
+    PLANNING_PEAK.load(Ordering::Relaxed)
+}
+// Measurement only: these counters never feed scheduling decisions.
+static WAITS: AtomicU64 = AtomicU64::new(0);
+static CANCELLED_WAITS: AtomicU64 = AtomicU64::new(0);
+static WAIT_TOTAL_US: AtomicU64 = AtomicU64::new(0);
+static WAIT_MAX_US: AtomicU64 = AtomicU64::new(0);
+/// Cumulative mesh budget waits since start: count, cancellations while
+/// waiting, total and longest wait in microseconds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MeshWaitStats {
+    pub waits: u64,
+    pub cancelled_waits: u64,
+    pub wait_total_us: u64,
+    pub wait_max_us: u64,
+    /// Subset of `waits` spent waiting for a planner slot (`begin_plan`)
+    /// rather than for bytes, so planner count and byte budget can be told apart.
+    pub plan_waits: u64,
+    pub plan_wait_total_us: u64,
+    /// Workers blocked on the budget right now, and the most at once since
+    /// start: near the worker count means the budget, not cores, limits meshing.
+    pub waiting_now: u64,
+    pub waiting_peak: u64,
+}
+static PLAN_WAITS: AtomicU64 = AtomicU64::new(0);
+static PLAN_WAIT_TOTAL_US: AtomicU64 = AtomicU64::new(0);
+static WAITING_NOW: AtomicU64 = AtomicU64::new(0);
+static WAITING_PEAK: AtomicU64 = AtomicU64::new(0);
+pub fn mesh_wait_stats() -> MeshWaitStats {
+    MeshWaitStats {
+        waits: WAITS.load(Ordering::Relaxed),
+        cancelled_waits: CANCELLED_WAITS.load(Ordering::Relaxed),
+        wait_total_us: WAIT_TOTAL_US.load(Ordering::Relaxed),
+        wait_max_us: WAIT_MAX_US.load(Ordering::Relaxed),
+        plan_waits: PLAN_WAITS.load(Ordering::Relaxed),
+        plan_wait_total_us: PLAN_WAIT_TOTAL_US.load(Ordering::Relaxed),
+        waiting_now: WAITING_NOW.load(Ordering::Relaxed),
+        waiting_peak: WAITING_PEAK.load(Ordering::Relaxed),
+    }
+}
+/// Starts timing on the first wait; records once when the wait ends.
+#[derive(Default)]
+struct WaitClock(Option<Instant>);
+impl WaitClock {
+    /// `done` for a planner-slot wait: also counts it in the planner subset.
+    fn done_plan(&mut self, cancelled: bool) {
+        if let Some(start) = self.0 {
+            let us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+            PLAN_WAITS.fetch_add(1, Ordering::Relaxed);
+            PLAN_WAIT_TOTAL_US.fetch_add(us, Ordering::Relaxed);
+        }
+        self.done(cancelled);
+    }
+    fn waiting(&mut self) {
+        if self.0.is_none() {
+            self.0 = Some(Instant::now());
+            let now = WAITING_NOW.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            WAITING_PEAK.fetch_max(now, Ordering::Relaxed);
+        }
+    }
+    fn done(&mut self, cancelled: bool) {
+        let Some(start) = self.0.take() else { return };
+        WAITING_NOW.fetch_sub(1, Ordering::Relaxed);
+        let us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        WAITS.fetch_add(1, Ordering::Relaxed);
+        if cancelled {
+            CANCELLED_WAITS.fetch_add(1, Ordering::Relaxed);
+        }
+        WAIT_TOTAL_US.fetch_add(us, Ordering::Relaxed);
+        WAIT_MAX_US.fetch_max(us, Ordering::Relaxed);
+        WINDOW_MAX_US.fetch_max(us, Ordering::Relaxed);
+    }
+}
+impl Drop for WaitClock {
+    // A return path that skips `done` must still leave the live gauge.
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            WAITING_NOW.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+/// Longest wait since the last `take_window_max_us`, so a catch-up run can
+/// report its own maximum. Measurement only.
+static WINDOW_MAX_US: AtomicU64 = AtomicU64::new(0);
+pub(super) fn take_window_max_us() -> u64 {
+    WINDOW_MAX_US.swap(0, Ordering::Relaxed)
+}
+pub(super) fn peek_window_max_us() -> u64 {
+    WINDOW_MAX_US.load(Ordering::Relaxed)
+}
+fn core_count() -> usize {
+    let cached = CORES.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    CORES.store(n, Ordering::Relaxed);
+    n
+}
 #[derive(Default)]
 pub(super) struct MeshBudget {
     state: Mutex<State>,
@@ -49,10 +166,13 @@ impl MeshBudget {
     // wait for a large output reservation. Mesh construction stays parallel.
     pub fn begin_plan(self: &Arc<Self>, cancelled: &AtomicBool) -> Option<PlanningPermit> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while state.planning >= PLANNERS {
+        let mut clock = WaitClock::default();
+        while state.planning >= planner_limit() {
             if cancelled.load(Ordering::Relaxed) {
+                clock.done_plan(true);
                 return None;
             }
+            clock.waiting();
             state = self
                 .available
                 .wait_timeout(state, Duration::from_millis(25))
@@ -60,9 +180,12 @@ impl MeshBudget {
                 .0;
         }
         if cancelled.load(Ordering::Relaxed) {
+            clock.done_plan(true);
             return None;
         }
+        clock.done_plan(false);
         state.planning += 1;
+        PLANNING_PEAK.fetch_max(state.planning, Ordering::Relaxed);
         Some(PlanningPermit(self.clone()))
     }
     pub fn acquire(self: &Arc<Self>, bytes: usize, cancelled: &AtomicBool) -> Option<MeshLease> {
@@ -76,28 +199,39 @@ impl MeshBudget {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let ticket = state.next_ticket;
         state.next_ticket = state.next_ticket.wrapping_add(1);
-        state.waiters.push_back(ticket);
+        state.waiters.push_back((ticket, bytes));
+        let mut clock = WaitClock::default();
         loop {
             let limit = mesh_budget_mib() * 1024 * 1024;
             if cancelled.load(Ordering::Relaxed) || retained.saturating_add(bytes) > limit {
-                state.waiters.retain(|&t| t != ticket);
+                state.waiters.retain(|&(queued_ticket, _)| queued_ticket != ticket);
                 self.available.notify_all();
+                clock.done(true);
                 return None;
             }
-            // FIFO keeps a large near chunk from being starved by a continuous
-            // supply of smaller far meshes. Impossible requests leave the FIFO
-            // instead of holding the planner and starving every later job.
-            if state.waiters.front() == Some(&ticket)
-                && state.used.saturating_add(bytes) <= limit
-            {
-                state.waiters.pop_front();
+            // Ordinary acquisitions stay FIFO. A lease waiting to grow may
+            // hold bytes the head needs, so fitting growth may pass a blocked head.
+            let fits = |requested| state.used.saturating_add(requested) <= limit;
+            let Some(&(head_ticket, head_bytes)) = state.waiters.front() else {
+                self.available.notify_all();
+                return None;
+            };
+            let at_head = head_ticket == ticket;
+            if fits(bytes) && (at_head || (retained != 0 && !fits(head_bytes))) {
+                if at_head {
+                    state.waiters.pop_front();
+                } else {
+                    state.waiters.retain(|&(queued_ticket, _)| queued_ticket != ticket);
+                }
                 state.used += bytes;
                 self.available.notify_all();
+                clock.done(false);
                 return Some(MeshLease {
                     budget: Arc::clone(self),
                     bytes,
                 });
             }
+            clock.waiting();
             state = self
                 .available
                 .wait_timeout(state, Duration::from_millis(25))

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-own-w08",
+ "parity": [
+  "ENG-OWN-W08"
+ ],
+ "note": "W08: fall damage uses the dimensions.ron gravity factor so safe drop stays 5 m; default identical. Compile only; damage NOT measured. Left: glide/radial/multiplayer landings, jet, A14-034 port.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.dimensions.planet.gravity_factor": 1
+   }
+  }
+ ]
+}

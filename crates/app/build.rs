@@ -2,6 +2,8 @@
 #[path = "src/shader_sources.rs"]
 mod shader_sources;
 mod network_build;
+mod terrain_material_build;
+mod gpu_cull_build;
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(axiom_native_edit_review)");
@@ -32,7 +34,6 @@ fn main() {
         "build.rs",
         "src/shader_sources.rs",
         "src/shaders",
-        "src/fluid_compute.wgsl",
     ] {
         println!("cargo:rerun-if-changed={path}");
     }
@@ -73,6 +74,9 @@ fn validate() {
         ("UI", UI_SHADER.to_owned()),
         ("sky volume bake", SKY_VOLUME_BAKE_SHADER.to_owned()),
         ("UI magic", UI_MAGIC_SHADER.to_owned()),
+        ("gpu cull", GPU_CULL_SHADER.to_owned()),
+        ("ray tree probe", ray_tree_probe_shader_source()),
+        ("far voxels", far_voxels_shader_source()),
         ("Portal composite", PORTAL_COMPOSITE_SHADER.to_owned()),
         ("UI prism", UI_PRISM_SHADER.to_owned()),
         ("Title vista", MENU_SCENE_SHADER.to_owned()),
@@ -80,7 +84,6 @@ fn validate() {
         ("Loading globe", loading_globe_shader()),
         ("postprocess", POSTPROCESS_SHADER.to_owned()),
         ("present", PRESENT_SHADER.to_owned()),
-        ("fluid", FLUID_SHADER.to_owned()),
     ];
     let manifest=std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let programs=programs.map(|(name,source)|(name,current_validation_source(source,&manifest).expect("cannot read current shader input")));
@@ -88,7 +91,7 @@ fn validate() {
     let filtered_world_fingerprint=source_fingerprint(&programs[1].1);
     let count=programs.len();
     let mut errors = Vec::new();
-    for (name, source) in programs {
+    for (name, source) in &programs {
         match naga::front::wgsl::parse_str(&source) {
             Err(error) => errors.push(format!("{name}: {}", error.emit_to_string(&source))),
             Ok(module) => {
@@ -99,6 +102,13 @@ fn validate() {
                 if let Err(error) = validator.validate(&module) {
                     errors.push(format!("{name}: {}", error.emit_to_string(&source)));
                 }
+                // Terrain material table: WGSL row and binding against the host layout.
+                if name.starts_with("world") && let Err(error) = terrain_material_build::check(&module) {
+                    errors.push(format!("{name}: {error}"));
+                }
+                if *name == "gpu cull" && let Err(error) = gpu_cull_build::check(&module) {
+                    errors.push(format!("{name}: {error}"));
+                }
             }
         }
     }
@@ -107,6 +117,14 @@ fn validate() {
         "Invalid WGSL programs:\n{}",
         errors.join("\n")
     );
+    // Runtime embeds these exact validated bytes. In a shared checkout an art
+    // edit can land between this validation and rustc's include_str expansion;
+    // embedding the live source again would otherwise produce a broken build.
+    let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    for (file, index) in [("validated_world.wgsl", 0), ("validated_world_filtered.wgsl", 1)] {
+        std::fs::write(output.join(file), &programs[index].1)
+            .expect("cannot write validated world shader snapshot");
+    }
     println!("cargo:rustc-env=VOXEL_VALIDATED_WORLD_FNV={world_fingerprint:016x}");
     println!("cargo:rustc-env=VOXEL_VALIDATED_FILTERED_WORLD_FNV={filtered_world_fingerprint:016x}");
     println!("cargo:warning=Validated {count} composed WGSL programs; world_fnv1a64={world_fingerprint:016x}");

@@ -1,0 +1,30 @@
+{
+ "id": "swarm-eng-arch-in2647961f",
+ "parity": [
+  "ENG-ARCH-IN2647961F"
+ ],
+ "note": "rigid_probe far_quota.tick_us {last,peak,mean} µs for quota-planned ticks, reset with cursor; report only. Not compiled: foreign worldgen/tilted.rs:87 E0425 klippe_outliers. Step time/replay NOT measu",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "far_contact_quota": 1,
+   "reset_counters": true,
+   "expect": {
+    "counters.far_quota.quota": 1,
+    "counters.far_quota.tick_us.peak": {
+     "ge": 0
+    },
+    "counters.far_quota.tick_us.mean": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "far_contact_quota": 0,
+   "expect": {
+    "counters.far_quota.quota": 0
+   }
+  }
+ ]
+}

@@ -22,7 +22,7 @@ mod platform {
         (ok != 0).then(|| kernel.ticks().saturating_add(user.ticks()))
     }
 }
-pub(super) fn ticks() -> Option<u64> {
+pub(crate) fn ticks() -> Option<u64> {
     #[cfg(windows)] { platform::ticks() }
     #[cfg(not(windows))] { None }
 }

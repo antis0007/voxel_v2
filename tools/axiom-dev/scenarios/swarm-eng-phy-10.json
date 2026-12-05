@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-phy-10",
+ "parity": [
+  "ENG-PHY-10"
+ ],
+ "note": "Baseline: sandbox_observe after reset shows 0 volume bodies and body_cursor 0. The every-4th-pass sleeper probe is not directly visible in the reply.",
+ "steps": [
+  {
+   "op": "sandbox_observe",
+   "expect": {
+    "volume_bodies": 0,
+    "body_cursor": 0
+   }
+  }
+ ]
+}

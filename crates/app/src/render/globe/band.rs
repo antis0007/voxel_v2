@@ -8,6 +8,36 @@ use glam::DVec3;
 /// Width of the fade from the resident disc edge to an opaque globe; `GLOBE_FADE_M` in globe_mask.wgsl.
 pub const FADE_M: f32 = 256.0;
 
+/// Time-limited coverage ramp for the local Planet cover and the tiled globe.
+/// The altitude range overlaps the resident terrain budget in both directions.
+#[derive(Default)]
+pub(in crate::render) struct CoverHandoff {
+    globe_weight: f32,
+    last_s: Option<f64>,
+}
+
+impl CoverHandoff {
+    pub fn update(&mut self, altitude_m: f64, now_s: f64, globe_ready: bool, cover_ready: bool) {
+        let elapsed = self.last_s.replace(now_s).map_or(0.0, |last| now_s - last);
+        if !globe_ready {
+            self.globe_weight = 0.0;
+        } else if !cover_ready {
+            self.globe_weight = 1.0;
+        } else {
+            let start = crate::altitude::TRANSITION_M;
+            let end = crate::altitude::PLANET_SURFACE_LOAD_STOP_M;
+            let t = ((altitude_m - start) / (end - start)).clamp(0.0, 1.0) as f32;
+            let target = t * t * (3.0 - 2.0 * t);
+            let step = (elapsed / 0.45).clamp(0.0, 1.0) as f32;
+            self.globe_weight += (target - self.globe_weight).clamp(-step, step);
+        }
+    }
+
+    pub fn phase(&self) -> u32 {
+        (self.globe_weight * 64.0).round() as u32
+    }
+}
+
 /// `GlobeMask` in globe_mask.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

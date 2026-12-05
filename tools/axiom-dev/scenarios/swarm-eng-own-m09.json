@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-own-m09",
+ "parity": [
+  "ENG-OWN-M09"
+ ],
+ "note": "M09: access_ready row, first program reading access channel 22 (now pinned; links step over it), cap 19->20. Switch off by default. Compile-checked only; access timing and determinism NOT measured.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "signal_network": true
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 600,
+   "expect": {
+    "signal_display.programs.access_ready.lit_cells": 16,
+    "signal_display.programs.access_ready.lit_row": 15,
+    "signal_display.programs.count_edge_seen.lit_row": 15,
+    "signal_display.programs.count_reached.lit_row": 15
+   }
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+{
+ "id": "swarm-eng-arch-ina3721825",
+ "parity": [
+  "ENG-ARCH-INA3721825"
+ ],
+ "note": "planet_terrain_probe ribs_ab:true adds same-grid ribs off/on A/B (thread-local override, uncached columns). Default terrain identical. Riser/variety gain NOT measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 740,
+   "radius_m": 64,
+   "step_m": 4,
+   "ribs_ab": true,
+   "expect": {
+    "ribs_ab.applies": true,
+    "ribs_ab.off.rib_column_share": 0,
+    "ribs_ab.on.rib_column_share": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 7,
+   "generator": 736,
+   "radius_m": 64,
+   "step_m": 4,
+   "ribs_ab": true,
+   "expect": {
+    "ribs_ab.applies": false
+   }
+  }
+ ]
+}

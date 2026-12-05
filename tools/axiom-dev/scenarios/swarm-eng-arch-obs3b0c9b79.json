@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs3b0c9b79",
+ "parity": [
+  "ENG-ARCH-OBS3B0C9B79"
+ ],
+ "note": "New read-only op route (no fields) -> {package,version,build_profile,target_os,target_arch,target_gpu,gpu_adapter_recorded,recording,first_ready_frame}. Headless value is static (-1). Compiles; NOT me",
+ "steps": [
+  {
+   "op": "route",
+   "expect": {
+    "target_gpu": "Radeon 780M",
+    "first_ready_frame": -1
+   }
+  }
+ ]
+}

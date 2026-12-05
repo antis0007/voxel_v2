@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-obsce39cf5d",
+ "parity": [
+  "ENG-ARCH-OBSCE39CF5D"
+ ],
+ "note": "boss_probe {kind?} replies bosses[] (id,tell,slow,home,home_distance,site,slot,phase_timer). Already present; scenario fixed to avoid has-on-empty. Not measured.",
+ "steps": [
+  {
+   "op": "boss_probe",
+   "expect": {
+    "bosses.0.id": {
+     "absent": true
+    }
+   }
+  },
+  {
+   "op": "boss_state",
+   "expect": {
+    "live_bosses": 0
+   }
+  }
+ ]
+}

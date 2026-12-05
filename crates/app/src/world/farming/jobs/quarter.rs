@@ -30,6 +30,43 @@ pub struct Tradition {
     pub frame: B,
     pub roof: B,
     pub form: Roof,
+    #[serde(default)]
+    pub needs: Vec<CultureGood>,
+    #[serde(default)]
+    pub offers: Vec<CultureGood>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CultureGood {
+    pub item: String,
+    pub per_resident: u32,
+    pub price: u32,
+}
+
+/// Daily demand per good for a culture: `per_resident * residents`.
+pub fn culture_demand(t: &Tradition, residents: u32) -> Vec<(String, u32)> {
+    t.needs
+        .iter()
+        .map(|g| (g.item.clone(), g.per_resident.saturating_mul(residents)))
+        .collect()
+}
+
+/// Daily coin balance for a culture: offers sold minus needs bought.
+pub fn culture_balance(t: &Tradition, residents: u32) -> i64 {
+    let v = |gs: &[CultureGood]| -> i64 {
+        gs.iter().map(|g| i64::from(g.per_resident) * i64::from(residents) * i64::from(g.price)).sum()
+    };
+    v(&t.offers) - v(&t.needs)
+}
+
+fn goods_valid(t: &Tradition) -> bool {
+    let all: Vec<&CultureGood> = t.needs.iter().chain(t.offers.iter()).collect();
+    all.iter().enumerate().all(|(i, g)| {
+        !g.item.is_empty()
+            && g.per_resident > 0
+            && g.price > 0
+            && all[..i].iter().all(|o| o.item != g.item)
+    })
 }
 
 pub fn traditions() -> Result<Vec<Tradition>, String> {
@@ -39,6 +76,7 @@ pub fn traditions() -> Result<Vec<Tradition>, String> {
     )))
     .map_err(|e| e.to_string())?;
     if rows.len() != 3
+        || rows.iter().any(|r| !goods_valid(r))
         || rows.iter().any(|r| {
             [r.wall, r.frame, r.roof]
                 .iter()

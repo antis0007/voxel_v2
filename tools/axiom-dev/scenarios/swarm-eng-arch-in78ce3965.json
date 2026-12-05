@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in78ce3965",
+ "parity": [
+  "ENG-ARCH-IN78CE3965"
+ ],
+ "note": "crowd_day op: seeded 200-resident day over 12 regions; checks sample total equals residents, determinism (stable), and peak_wakes present.",
+ "steps": [
+  {
+   "op": "crowd_day",
+   "seed": 1,
+   "residents": 200,
+   "regions": 12,
+   "expect": {
+    "residents": 200,
+    "regions": 12,
+    "stable": true,
+    "samples.0.total": 200,
+    "samples.1.total": 200,
+    "samples.2.total": 200,
+    "crowd_day_line": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

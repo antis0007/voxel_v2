@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in1814daf1",
+ "parity": [
+  "ENG-ARCH-IN1814DAF1"
+ ],
+ "note": "controller_vm_probe reply now includes final VM stack; compiles only, not run or measured.",
+ "steps": [
+  {
+   "op": "controller_vm_probe",
+   "name": "sum",
+   "expect": {
+    "action_count": 1,
+    "outcome": "Halted"
+   }
+  }
+ ]
+}

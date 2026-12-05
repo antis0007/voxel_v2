@@ -47,19 +47,27 @@ fn mist_mean_density(y0: f32, y1: f32) -> f32 {
 // This models diffuse lowland haze, not shadowed light shafts. The previous
 // 12-step shadow march cost 102 ms in the terrain pass due to overdraw.
 fn local_mist(ray: vec3<f32>, distance_m: f32, sky_access: f32, environment: vec3<f32>) -> vec4<f32> {
+    // Frame-uniform exits first: every pixel of the frame takes the same
+    // branch, so no per-pixel smoothstep runs when mist is off for the frame.
+    if MIST_STRENGTH == 0.0 || cam.scene_seed.z != 0u || abs(cam.camera_pos.w) > 0.5 {
+        return vec4<f32>(0.0,0.0,0.0,1.0);
+    }
     let length_m = min(max(distance_m-MIST_NEAR_CLEARANCE_M,0.0),MIST_RANGE_M);
     // Smooth vertex-baked sky access at cave mouths and overhangs.
     let access = smoothstep(0.0, 0.42, sky_access);
-    let near_fade = smoothstep(MIST_NEAR_CLEARANCE_M, MIST_NEAR_CLEARANCE_M + 5.0, distance_m);
-    if MIST_STRENGTH == 0.0 || cam.scene_seed.z != 0u || length_m < 0.1 || abs(cam.camera_pos.w) > 0.5 || access < 0.001 {
+    if length_m < 0.1 || access < 0.001 {
         return vec4<f32>(0.0,0.0,0.0,1.0);
     }
+    let near_fade = smoothstep(MIST_NEAR_CLEARANCE_M, MIST_NEAR_CLEARANCE_M + 5.0, distance_m);
     let y0 = cam.camera_pos.y+ray.y*MIST_NEAR_CLEARANCE_M;
     let y1 = y0+ray.y*length_m;
     let density = mist_mean_density(y0,y1);
-    let sun = normalize(light.sun_dir_intensity.xyz);
+    // Per-frame terms: only the sun's height is read, so take y over the
+    // vector length instead of normalising all three components per pixel.
+    let sun_raw = light.sun_dir_intensity.xyz;
+    let sun_y = sun_raw.y * inverseSqrt(dot(sun_raw, sun_raw));
     let cover = clamp(light.weather_clip_summaries[0].y,0.0,1.0);
-    let low_sun = 1.0-smoothstep(0.08,0.45,sun.y);
+    let low_sun = 1.0-smoothstep(0.08,0.45,sun_y);
     let extinction = 0.00014+cover*0.00085+low_sun*0.00032+light.mana_ambience.w*0.00065;
     let optical_depth = min(extinction*length_m*density*access*MIST_STRENGTH*near_fade,0.22);
     let transmission = exp(-optical_depth);
@@ -67,6 +75,7 @@ fn local_mist(ray: vec3<f32>, distance_m: f32, sky_access: f32, environment: vec
     // palette or unshadowed directional term that brightens enclosed spaces.
     // Caller reuses its existing sky radiance. Re-evaluating the atmosphere in
     // this overdrawn geometry path caused a severe low-sun shader-cost spike.
-    let local_colour = mix(environment, environment*light.location_mood.xyz, light.location_mood.w);
-    return vec4<f32>(local_colour*(1.0-transmission),transmission);
+    // The mood tint is one per-frame factor: mix(e, e*m, w) == e*mix(1, m, w).
+    let mood_tint = mix(vec3<f32>(1.0), light.location_mood.xyz, light.location_mood.w);
+    return vec4<f32>(environment*mood_tint*(1.0-transmission),transmission);
 }

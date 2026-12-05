@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-obs748b1a25",
+ "parity": [
+  "ENG-ARCH-OBS748B1A25"
+ ],
+ "note": "comfort op takes optional machine_hover_card (sets pref) and replies machine_hover_card bool. Compiles; not run or measured in game.",
+ "steps": [
+  {
+   "op": "comfort",
+   "machine_hover_card": true,
+   "expect": {
+    "machine_hover_card": true
+   }
+  },
+  {
+   "op": "comfort",
+   "machine_hover_card": false,
+   "expect": {
+    "machine_hover_card": false
+   }
+  }
+ ]
+}

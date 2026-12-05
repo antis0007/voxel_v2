@@ -11,6 +11,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub const SPEED: f32 = 4.0;
 /// Hard cap on simultaneous packets; launches stall rather than grow the list.
 pub const MAX_PACKETS: usize = 768;
+/// Longest pipe route a packet may take. Deterministic bound on route search
+/// and on distant service: farther destinations are simply not reachable.
+pub const MAX_ROUTE_CELLS: u32 = 512;
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "multiplayer", derive(serde::Serialize, serde::Deserialize))]
@@ -47,6 +50,49 @@ impl Packet {
         let seg = (self.progress.floor().max(0.0) as usize).min(last - 1);
         let t = (self.progress - seg as f32).clamp(0.0, 1.0);
         centre(self.path[seg]).lerp(centre(self.path[seg + 1]), t)
+    }
+}
+
+/// Two-stop pressure lift. Travel needs supply and a clear shaft; the status
+/// string names the cause when it cannot move.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[allow(dead_code)]
+pub struct Lift {
+    /// 0.0 = floor A, 1.0 = floor B.
+    pub pos: f32,
+    /// Latched call target: 0 = A, 1 = B.
+    pub call: Option<u8>,
+}
+
+#[allow(dead_code)]
+impl Lift {
+    pub const TRAVEL_SECONDS: f32 = 3.0;
+    pub const PRESSURE_PER_SECOND: f32 = 1.0;
+
+    /// Latch a call from a floor; ignored if already there and idle.
+    pub fn call_to(&mut self, floor: u8) {
+        self.call = Some(floor.min(1));
+    }
+
+    /// One fixed step. Returns pressure used and a status line.
+    pub fn step(&mut self, dt: f32, pressure: f32, obstructed: bool) -> (f32, &'static str) {
+        let Some(target) = self.call else { return (0.0, "Waiting for a call") };
+        let goal = target as f32;
+        if (self.pos - goal).abs() < 1e-4 {
+            self.pos = goal;
+            self.call = None;
+            return (0.0, "Arrived");
+        }
+        if obstructed {
+            return (0.0, "Shaft obstructed");
+        }
+        let need = Self::PRESSURE_PER_SECOND * dt;
+        if pressure < need {
+            return (0.0, "Not enough pressure");
+        }
+        let d = dt / Self::TRAVEL_SECONDS;
+        self.pos = if goal > self.pos { (self.pos + d).min(goal) } else { (self.pos - d).max(goal) };
+        (need, "Moving")
     }
 }
 
@@ -87,8 +133,8 @@ pub(super) fn find_path(
     };
     let mut parent: HashMap<IVec3, IVec3> = HashMap::new();
     let mut seen: HashSet<IVec3> = starts.iter().copied().collect();
-    let mut queue: VecDeque<IVec3> = starts.into_iter().collect();
-    while let Some(c) = queue.pop_front() {
+    let mut queue: VecDeque<(IVec3, u32)> = starts.into_iter().map(|s| (s, 1)).collect();
+    while let Some((c, depth)) = queue.pop_front() {
         if open(c, to, false) {
             let mut route = vec![c];
             let mut cur = c;
@@ -103,11 +149,14 @@ pub(super) fn find_path(
             path.push(to);
             return Some(path);
         }
+        if depth >= MAX_ROUTE_CELLS {
+            continue;
+        }
         for d in DIRS {
             let n = c + d * size;
             if pipes.contains(&n) && !network.closed.contains(&(c, n)) && seen.insert(n) {
                 parent.insert(n, c);
-                queue.push_back(n);
+                queue.push_back((n, depth + 1));
             }
         }
     }

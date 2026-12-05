@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-inc79b35a9",
+ "parity": [
+  "ENG-ARCH-INC79B35A9"
+ ],
+ "note": "Old scenario left out probe_ice_melt, so the sweep blocks were never built (null). Code unchanged. Owner must measure 25C ice melt ticks, sweep off vs on, incl. 96-box; NOT measured here.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ambient_ice_sweep": false,
+    "ice_ambient_sweep.cells": 8,
+    "ice_ambient_sweep.off_melted": 0,
+    "ice_ambient_sweep.off_sweep_enrolled": 0,
+    "ice_ambient_sweep.on_sweep_enrolled": {
+     "gt": 0
+    },
+    "ice_ambient_sweep.on_melted": {
+     "gt": 0
+    },
+    "ice_ambient_sweep.deterministic": true,
+    "ice_ambient_sweep_game_box.radius": 48,
+    "ice_ambient_sweep_game_box.cells": 8,
+    "ice_ambient_sweep_game_box.max_ticks": 8000
+   }
+  }
+ ]
+}

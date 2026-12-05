@@ -8,7 +8,9 @@ use crate::{
 use engine_core::fast_hash::FastMap;
 use glam::{IVec3, Vec3};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+mod tree_lod;
 
 /// Canonical placement-cell summaries, independent of derived crown geometry.
 /// Exact and fixed-eight-metre source policies never share cached answers.
@@ -18,14 +20,22 @@ use std::sync::Arc;
 pub(super) struct TreeSamples {
     cfg:Option<WorldSampleConfig>, epoch:u64,
     values:FastMap<(i32,i32,bool),(Option<Arc<TreeVisual>>,u64)>,
+    details: Arc<Mutex<DetailSamples>>,
     hits:usize, misses:usize,
     reclaimed: bool,
+}
+
+#[derive(Default)]
+struct DetailSamples {
+    epoch: u64,
+    values: FastMap<(i32, i32), (Arc<tree_lod::Source>, u64)>,
 }
 impl TreeSamples {
     fn begin(&mut self,cfg:WorldSampleConfig) {
         if self.cfg!=Some(cfg) { *self=Self::default();self.cfg=Some(cfg); }
         self.epoch=self.epoch.wrapping_add(1);self.hits=0;self.misses=0;
         self.reclaimed = false;
+        self.begin_details();
     }
     fn insert(&mut self,key:(i32,i32,bool),value:Option<Arc<TreeVisual>>) {
         if self.values.len() >= 786_432 && !self.reclaimed {
@@ -42,6 +52,36 @@ impl TreeSamples {
             if self.values.len()>524_288 {self.values.retain(|_,v|v.1==epoch);}
         }
     }
+
+    fn begin_details(&self) {
+        let mut cache = self.details.lock().unwrap_or_else(|e| e.into_inner());
+        cache.epoch = cache.epoch.wrapping_add(1);
+        let epoch = cache.epoch;
+        cache.values.retain(|_, value| epoch.wrapping_sub(value.1) <= 1);
+    }
+
+    fn detail(&self, cfg: &WorldSampleConfig, tree: &TreeVisual) -> Arc<tree_lod::Source> {
+        let stride = cfg.blocks_for_span(12.0);
+        let anchor = (tree.base / cfg.voxel_meters()).round().as_ivec3();
+        let key = (anchor.x.div_euclid(stride), anchor.z.div_euclid(stride));
+        let mut cache = self.details.lock().unwrap_or_else(|e| e.into_inner());
+        let current = cache.epoch;
+        if let Some((source, epoch)) = cache.values.get_mut(&key) {
+            *epoch = current;
+            return Arc::clone(source);
+        }
+        drop(cache);
+        let source = Arc::new(tree_lod::Source::sample(cfg, tree));
+        let mut cache = self.details.lock().unwrap_or_else(|e| e.into_inner());
+        let current = cache.epoch;
+        if cache.values.len() >= 2048 {
+            cache.values.retain(|_, value| value.1 == current);
+        }
+        if cache.values.len() < 2048 {
+            cache.values.insert(key, (Arc::clone(&source), current));
+        }
+        source
+    }
 }
 
 #[derive(Clone)]
@@ -49,9 +89,12 @@ pub(super) struct TreeSource {
     pub indices: std::ops::Range<usize>,
     pub low: IVec3,
     pub high: IVec3,
+    /// Exact source for camera-local refinement; aggregate strata/structures
+    /// have no individual tree and are never treated as one.
+    pub visual: Option<Arc<TreeVisual>>,
 }
 
-fn record_tree(out: &mut Vec<TreeSource>, mesh: &ChunkMesh, start: (usize, usize), tree: &TreeVisual, scale: f32, stratum: Option<(i32,i32,i32,f32)>) {
+fn record_tree(out: &mut Vec<TreeSource>, mesh: &ChunkMesh, start: (usize, usize), tree: &Arc<TreeVisual>, scale: f32, stratum: Option<(i32,i32,i32,f32)>) {
     if start.1 == mesh.indices.len() { return; }
     let radius = tree.radius + 2.0 * scale;
     let mut low=tree.base-Vec3::new(radius,2.0*scale,radius);
@@ -66,7 +109,7 @@ fn record_tree(out: &mut Vec<TreeSource>, mesh: &ChunkMesh, start: (usize, usize
         high.z=low.z+stride as f32*cell+32.0;
         low.y-=32.0; high.y+=32.0;
     }
-    out.push(TreeSource { indices:start.1..mesh.indices.len(),low:(low/scale).floor().as_ivec3(),high:(high/scale).ceil().as_ivec3() });
+    out.push(TreeSource { indices:start.1..mesh.indices.len(),low:(low/scale).floor().as_ivec3(),high:(high/scale).ceil().as_ivec3(), visual: stratum.is_none().then(|| Arc::clone(tree)) });
 }
 
 fn align_crown(mesh:&mut ChunkMesh,start:usize,tree:&TreeVisual,scale:f32) {
@@ -222,23 +265,36 @@ pub fn append(
             let start = (mesh.vertices.len(), mesh.indices.len());
             // Stagger the detail change using each tree's stable seed.
             let tier = if distance < 200.0 + 80.0 * tone { 0 } else { 2 };
-            if matches!(tree.canopy,TreeCanopy::Cycad | TreeCanopy::Fungal)
+            if tree.canopy == TreeCanopy::Leafless {
+                cache.detail(cfg, &tree).append(mesh, &tree, scale, color, distance);
+            } else if foliage == BlockId::PalmLeaves {
+                palm_tree(mesh, cfg, &tree, scale, color);
+            } else if tree.canopy != TreeCanopy::Palm
+                && matches!(foliage, BlockId::Leaves | BlockId::PineLeaves | BlockId::GloamingLeaves)
+                && tree.lobe_count > 0
+            {
+                broadleaf_tree(mesh, &tree, scale, color, distance);
+            } else if matches!(tree.canopy,TreeCanopy::Cycad | TreeCanopy::Fungal)
                 || (tree.canopy == TreeCanopy::Redwood && tree.lobe_count == 0)
             {
                 relict_tree(mesh,&tree,scale,color);
-            } else { woodland_tree(
-                mesh,
-                base,
-                tree.height,
-                proxy_radius(tree.radius, tree.conifer, tier),
-                tree.crown_height,
-                tree.conifer,
-                scale,
-                color,
-                &mut rng,
-                tier,
-                &tree.lobes[..tree.lobe_count as usize],
-            );
+            } else {
+                // Authored lobes already encode crown reach. Keep the detailed
+                // trunk radius when sampling those same lobes on a coarser grid.
+                let radius_tier = if tree.lobe_count == 0 { tier } else { 0 };
+                woodland_tree(
+                    mesh,
+                    base,
+                    tree.height,
+                    proxy_radius(tree.radius, tree.conifer, radius_tier),
+                    tree.crown_height,
+                    tree.conifer,
+                    scale,
+                    color,
+                    &mut rng,
+                    tier,
+                    &tree.lobes[..tree.lobe_count as usize],
+                );
                 align_crown(mesh,start.0,&tree,scale);
             }
             if !retain_tree(mesh, start, byte_limit) {
@@ -312,7 +368,9 @@ pub fn append(
             let start = (mesh.vertices.len(), mesh.indices.len());
             // Canopy-area filtering. Do not multiply tree height with LOD.
             // A broad low crown is a forest summary, not a 40 m invented tree.
-            if matches!(tree.canopy,TreeCanopy::Cycad | TreeCanopy::Fungal | TreeCanopy::Redwood) {
+            if tree.canopy == TreeCanopy::Leafless {
+                cache.detail(cfg, &tree).append(mesh, &tree, scale, color, distance);
+            } else if matches!(tree.canopy,TreeCanopy::Cycad | TreeCanopy::Fungal | TreeCanopy::Redwood) {
                 relict_tree(mesh,&tree,scale,color);
             } else {
                 compact_crown(mesh, &tree, scale, color, stride as f32);
@@ -334,6 +392,77 @@ fn retain_tree(mesh: &mut ChunkMesh, start: (usize, usize), byte_limit: usize) -
     mesh.vertices.truncate(start.0);
     mesh.indices.truncate(start.1);
     false
+}
+
+/// Refine the derived publication around the actual eye, independently of the
+/// 512 m terrain-cache centre. Keep source ranges intact for authoritative edits.
+/// This runs on the existing horizon worker and reuses the immutable base.
+pub(super) fn refine_near(
+    mesh: &mut ChunkMesh, cfg: &WorldSampleConfig, eye: Vec3,
+    sources: &mut [TreeSource], cache: &TreeSamples, cancel: &AtomicBool,
+) -> Option<()> {
+    let scale = cfg.voxel_meters();
+    let mut candidates = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let Some(tree) = source.visual.as_ref() else { continue };
+        if tree.canopy == TreeCanopy::Palm { continue; }
+        let low = source.low.as_vec3() * scale;
+        let high = source.high.as_vec3() * scale;
+        let distance = eye.distance(eye.clamp(low, high)).max(12.0);
+        if distance <= tree_lod::DETAIL_REACH_M {
+            // Preserve large visible crowns as well as nearby small trees.
+            let priority = tree.radius / distance;
+            candidates.push((index, distance, priority));
+        }
+    }
+    candidates.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+    cache.begin_details();
+    let original_len = mesh.indices.len();
+    let mut replacements = vec![None; sources.len()];
+    let mut detail_bytes = 0;
+    let mut count = 0;
+    let limit = super::MAX_MESH_BYTES.saturating_sub(8 * 1024 * 1024);
+    for (index, distance, _) in candidates {
+        if cancel.load(Ordering::Relaxed) { return None; }
+        let Some(tree) = sources[index].visual.as_ref() else { continue };
+        let source = cache.detail(cfg, tree);
+        if source.is_empty() { continue; }
+        let start = (mesh.vertices.len(), mesh.indices.len());
+        let before = super::mesh_bytes(mesh);
+        let mut rng = tree.seed;
+        let tone = random(&mut rng);
+        let color = tree.foliage.color((tree.base / scale).floor().as_ivec3())
+            .map(|v| v * (0.97 + tone * 0.06));
+        source.append(mesh, tree, scale, color, distance);
+        let added = super::mesh_bytes(mesh) - before;
+        if detail_bytes + added > tree_lod::DETAIL_BYTES || super::mesh_bytes(mesh) > limit {
+            mesh.vertices.truncate(start.0);
+            mesh.indices.truncate(start.1);
+            continue;
+        }
+        replacements[index] = Some(start.1..mesh.indices.len());
+        detail_bytes += added;
+        count += 1;
+    }
+    if count > 0 {
+        // Source spans are disjoint and ordered in the base. Rebuild only the
+        // index stream, retaining all terrain/structures and updating each
+        // tree's exact ownership span before the edit/coverage pass consumes it.
+        let mut indices = Vec::with_capacity(mesh.indices.len());
+        let mut cursor = 0;
+        for (source, replacement) in sources.iter_mut().zip(replacements) {
+            let old = source.indices.clone();
+            indices.extend_from_slice(&mesh.indices[cursor..old.start]);
+            let start = indices.len();
+            indices.extend_from_slice(&mesh.indices[replacement.unwrap_or_else(|| old.clone())]);
+            source.indices = start..indices.len();
+            cursor = old.end;
+        }
+        indices.extend_from_slice(&mesh.indices[cursor..original_len]);
+        mesh.indices = indices;
+    }
+    println!("[horizon] tree_detail focus={eye:?} trees={count} bytes={detail_bytes} allowance={}", tree_lod::DETAIL_BYTES);
+    Some(())
 }
 /// `woodland_tree` draws crowns out to `PROXY_REACH[tier] * r` metres. Solve for
 /// `r` so the proxy's outer leaves land on the voxel crown's measured reach.
@@ -360,6 +489,9 @@ fn compact_tree(mesh:&mut ChunkMesh,tree:&TreeVisual,scale:f32,color:[f32;3]) {
 }
 
 pub(in crate::render) fn compact_crown(mesh:&mut ChunkMesh,tree:&TreeVisual,scale:f32,color:[f32;3],width_scale:f32) {
+    // Other horizon owners may ask for a summary without a source cache. A
+    // bare crown contributes no leaf cover; the main path supplies its wood.
+    if tree.canopy == TreeCanopy::Leafless { return; }
     let material=tree.foliage.surface();
     let r=tree.radius*0.8;let top=tree.height+tree.crown_height;
     let mut bottom=match tree.canopy {
@@ -428,6 +560,110 @@ fn lobe_bounds(lobes: &[crate::world::TreeLobe]) -> (Vec3, Vec3) {
     })
 }
 
+/// A crown with the same branch-group bounds at either near-horizon tier.
+/// Angular foliage still matches the voxel art, without metre-wide box faces.
+fn broadleaf_tree(mesh: &mut ChunkMesh, tree: &TreeVisual, scale: f32, color: [f32; 3], distance: f32) {
+    let lobes = &tree.lobes[..(tree.lobe_count as usize).min(tree.lobes.len())];
+    let horizontal = Vec3::new(1.0, 0.0, 1.0);
+    let centre_score = |lobe: &crate::world::TreeLobe| {
+        lobe.centre.y - (lobe.centre * horizontal).length() * 2.0
+    };
+    let Some(central) = lobes.iter().max_by(|a, b| centre_score(a).total_cmp(&centre_score(b))) else { return };
+    let drift = (central.centre * horizontal).clamp_length_max(tree.radius * 0.22);
+    let trunk_height = central.centre.y.max(scale);
+    let trunk_width = (tree.radius * 0.11).clamp(0.43, 2.2);
+    let bark = BlockId::Log.color((tree.base / scale).floor().as_ivec3());
+    let bark_key = BlockId::Log.surface().shader_key();
+    let first = mesh.vertices.len();
+    proxy_box(mesh, tree.base + Vec3::Y * (trunk_height * 0.5),
+        Vec3::new(trunk_width, trunk_height, trunk_width), scale, bark, bark_key);
+    for vertex in &mut mesh.vertices[first..] {
+        let local = Vec3::from_array(vertex.pos) * scale - tree.base;
+        let t = (local.y / trunk_height).clamp(0.0, 1.0);
+        let adjusted = local * Vec3::new(1.0 - 0.48 * t, 1.0, 1.0 - 0.48 * t) + drift * t;
+        vertex.pos = ((tree.base + adjusted) / scale).to_array();
+    }
+
+    for (i, lobe) in lobes.iter().enumerate() {
+        // Attach each lobe to the trunk, including offset rainforest boughs.
+        let fork_height = lobe.centre.y.min(trunk_height).max(0.0) * 0.72;
+        let fork = tree.base + drift * (fork_height / trunk_height) + Vec3::Y * fork_height;
+        let centre = tree.base + lobe.centre;
+        let reach = centre - fork;
+        if reach.length_squared() > scale * scale {
+            let first = mesh.vertices.len();
+            let pivot = (fork + centre) * 0.5;
+            let branch_width = (lobe.radii.min_element() * 0.34).clamp(0.19, trunk_width * 0.66);
+            proxy_box(mesh, pivot, Vec3::new(branch_width, reach.length(), branch_width), scale, bark, bark_key);
+            let rotation = glam::Quat::from_rotation_arc(Vec3::Y, reach.normalize());
+            for vertex in &mut mesh.vertices[first..] {
+                let local = Vec3::from_array(vertex.pos) * scale - pivot;
+                vertex.pos = ((pivot + rotation * local) / scale).to_array();
+                vertex.normal = (rotation * Vec3::from_array(vertex.normal)).to_array();
+            }
+        }
+        tree_lod::append_lobe(mesh, tree, lobe, scale, color, distance, i);
+    }
+}
+
+/// Use the six frond bounds to keep a radial crown at the horizon transition.
+fn palm_tree(mesh: &mut ChunkMesh, cfg: &WorldSampleConfig, tree: &TreeVisual, scale: f32, color: [f32; 3]) {
+    let lobes = &tree.lobes[..tree.lobe_count as usize];
+    if lobes.is_empty() {
+        return;
+    }
+    let centre = lobes.iter().map(|lobe| lobe.centre).sum::<Vec3>() / lobes.len() as f32;
+    let stride = cfg.blocks_for_span(12.0);
+    let anchor = (tree.base / scale).round().as_ivec3();
+    let segments = engine_worldgen::palm_segments(cfg, anchor.x.div_euclid(stride), anchor.z.div_euclid(stride));
+    let tip = segments.first().map_or(Vec3::new(centre.x, tree.height, centre.z), |first| first.start - tree.base);
+    let trunk_start = mesh.vertices.len();
+    let width = 0.64_f32.max(scale);
+    let trunk_height = tip.y.max(scale);
+    proxy_box(mesh, tree.base + Vec3::Y * (trunk_height * 0.5),
+        Vec3::new(width, trunk_height, width), scale,
+        BlockId::Log.color((tree.base / scale).floor().as_ivec3()), BlockId::Log.surface().shader_key());
+    for vertex in &mut mesh.vertices[trunk_start..] {
+        let height = ((vertex.pos[1] * scale - tree.base.y) / trunk_height).clamp(0.0, 1.0);
+        vertex.pos[0] += tip.x * height / scale;
+        vertex.pos[2] += tip.z * height / scale;
+    }
+    if !segments.is_empty() {
+        for segment in segments {
+            crate::mesh::palm_fronds::append(mesh, segment, scale, -1.0);
+        }
+        return;
+    }
+    let surface = tree.foliage.surface();
+    for lobe in lobes {
+        let radial = (lobe.centre - centre) * Vec3::new(1.0, 0.0, 1.0);
+        let half_width = radial.length() * 0.23;
+        let tangent = radial.cross(Vec3::Y).normalize_or_zero();
+        let arch = tip + radial * 0.88 + Vec3::Y * (lobe.centre.y + lobe.radii.y - tip.y);
+        let end = tip + radial * 1.84 + Vec3::Y * (lobe.centre.y - lobe.radii.y - tip.y);
+        let first = mesh.vertices.len() as u32;
+        for (point, tone) in [
+            (tip, 0.85),
+            (arch - tangent * half_width, 0.91),
+            (arch + Vec3::Y * 0.10, 1.05),
+            (arch + tangent * half_width, 0.91),
+            (end, 0.96),
+        ] {
+            mesh.vertices.push(Vertex3 {
+                pos: ((tree.base + point) / scale).to_array(),
+                color: color.map(|c| c * tone),
+                normal: Vec3::Y.to_array(),
+                surface: [surface.roughness, surface.specular, surface.shader_key(), 0.0],
+                // Like other horizon foliage, yield where resident chunks own the column.
+                ao_strength: -1.0,
+            });
+        }
+        for [a, b, c] in [[0, 1, 2], [0, 2, 3], [1, 4, 2], [2, 4, 3]] {
+            mesh.indices.extend([first + a, first + b, first + c, first + c, first + b, first + a]);
+        }
+    }
+}
+
 /// Keep the cap/frond silhouette and material through the voxel transition.
 fn relict_tree(mesh:&mut ChunkMesh,tree:&TreeVisual,scale:f32,color:[f32;3]) {
     compact_tree(mesh,tree,scale,color);
@@ -471,9 +707,10 @@ fn woodland_tree(
             BlockId::Log.color((p/scale).floor().as_ivec3()),
             BlockId::Log.surface().shader_key(),
         );
-        if tier < 2 && !lobes.is_empty() {
+        if !lobes.is_empty() {
             // Keep the trunk attached to an offset crown without drawing a
-            // constant-width post through its centre.
+            // constant-width post through its centre. Both crown meshes share
+            // the same trunk silhouette during the dithered handoff.
             let (lo, hi) = lobe_bounds(lobes);
             let drift = Vec3::new(lo.x + hi.x, 0.0, lo.z + hi.z) * 0.5;
             let drift = drift.clamp_length_max(r * 0.18) / scale;
@@ -785,7 +1022,7 @@ mod proxy_reach {
     #[test]
     fn canonical_crown_top_and_edit_source_survive_proxy_detail() {
         for scale in [1.0,0.5,0.25] { for conifer in [false,true] {
-            let tree=TreeVisual { base:Vec3::new(-75.0,27.0,-63.0),height:12.0,radius:5.0,crown_height:4.0,conifer,canopy:if conifer {TreeCanopy::Conifer}else{TreeCanopy::Broadleaf},foliage:if conifer {BlockId::PineLeaves}else{BlockId::Leaves},seed:12345,lobes:Default::default(),lobe_count:0 };
+            let tree=Arc::new(TreeVisual { base:Vec3::new(-75.0,27.0,-63.0),height:12.0,radius:5.0,crown_height:4.0,conifer,canopy:if conifer {TreeCanopy::Conifer}else{TreeCanopy::Broadleaf},foliage:if conifer {BlockId::PineLeaves}else{BlockId::Leaves},seed:12345,lobes:Default::default(),lobe_count:0 });
             let mut mesh=ChunkMesh::empty(); let mut rng=tree.seed;
             woodland_tree(&mut mesh,tree.base,tree.height,proxy_radius(tree.radius,conifer,2),tree.crown_height,conifer,scale,[0.2;3],&mut rng,2,&[]);
             align_crown(&mut mesh,0,&tree,scale);

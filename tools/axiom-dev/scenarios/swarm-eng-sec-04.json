@@ -1,0 +1,44 @@
+{
+ "id": "swarm-eng-sec-04",
+ "parity": [
+  "ENG-SEC-04"
+ ],
+ "note": "world_actions_probe reach_check: eye 10 m from cell in reach, 40 m out, max_reach_m is 25.",
+ "steps": [
+  {
+   "op": "world_actions_probe",
+   "eye": [
+    10,
+    0,
+    0
+   ],
+   "cell": [
+    0,
+    0,
+    0
+   ],
+   "scale_m": 1,
+   "expect": {
+    "max_reach_m": 25,
+    "in_reach": true
+   }
+  },
+  {
+   "op": "world_actions_probe",
+   "eye": [
+    40,
+    0,
+    0
+   ],
+   "cell": [
+    0,
+    0,
+    0
+   ],
+   "scale_m": 1,
+   "expect": {
+    "in_reach": false
+   }
+  }
+ ]
+}

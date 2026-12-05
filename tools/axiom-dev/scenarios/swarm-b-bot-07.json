@@ -1,0 +1,25 @@
+{
+ "id": "swarm-b-bot-07",
+ "parity": [
+  "B-BOT-07"
+ ],
+ "note": "Added infuse_bulk row to infusions.ron, read by step_infusion; larger batch, more mana, higher backfire loss. Compiles; untested in engine. Backfire/interruption already exist.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "TransmissionTower",
+   "set": {
+    "mode": 10
+   },
+   "ticks": 10,
+   "expect": {
+    "end.status": "Needs reagents"
+   }
+  }
+ ]
+}

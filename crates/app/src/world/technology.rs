@@ -52,6 +52,11 @@ impl Branch {
         match kind {
             Kind::Generator | Kind::GasGenerator
             | Kind::Cable
+            | Kind::TransmissionTower
+            | Kind::SteelTransmissionTower
+            | Kind::ResonantTransmissionTower
+            | Kind::ServiceTransformer
+            | Kind::ServiceMeter
             | Kind::Battery
             | Kind::Transformer
             | Kind::InductionCasing

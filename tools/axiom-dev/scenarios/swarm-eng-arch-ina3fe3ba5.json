@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-ina3fe3ba5",
+ "parity": [
+  "ENG-ARCH-INA3FE3BA5"
+ ],
+ "note": "Startup ledger + read-only op startup; cache saved again after first world frame. Owner must time cold vs seeded launch (pipelines_ms_total, time_to_first_frame_ms); NOT measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "pipelines_ms_total": {
+     "ge": 0
+    },
+    "seeded_bytes": {
+     "ge": 0
+    },
+    "saved_bytes": {
+     "ge": 0
+    },
+    "pipelines": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

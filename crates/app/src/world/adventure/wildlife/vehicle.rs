@@ -130,6 +130,19 @@ pub(crate) fn campaign_space(world: &World, at: Vec3) -> bool {
     cave::loaded(world, at) && free(world, at, VILLAGER) && supported(world, at, 0.25)
 }
 
+/// A loaded, clear, supported standing spot for a resident's feet (metres).
+pub(crate) fn post_space(world: &World, at: Vec3) -> bool {
+    cave::loaded(world, at) && free(world, at, VILLAGER) && supported(world, at, 0.25)
+}
+
+/// Loaded residents as (identity, feet in metres).
+pub(crate) fn resident_feet(world: &World) -> Vec<(u32, Vec3)> {
+    world.adventure.enemies.iter()
+        .filter(|e| e.health > 0.0)
+        .filter_map(|e| villager_id(e).map(|id| (id, e.pos)))
+        .collect()
+}
+
 pub(crate) fn campaign_crossing(world:&World,from:Vec3,to:Vec3)->bool {
     let at=walk(world,VILLAGER,from,to-from);
     at.distance_squared(to)<0.55*0.55 && campaign_space(world,to)
@@ -362,6 +375,11 @@ pub(super) fn daily_goal(world: &World, e: &Enemy, feet: Vec3) -> Option<Vec3> {
     let shift = u64::from(engine_core::hash::hash_u32(id)) % (day / 8);
     let phase = (world.farming.clock % day + day - day / 16 + shift) % day;
     let at_home = !(day / 4..day * 3 / 4).contains(&phase);
+    // Walled-city townsfolk: errand and street route are pure functions of id, day and hour.
+    if let Some(goal) = engine_worldgen::civilization::city::citizens::destination(
+        &world.sample_config(), id, e.pos, phase as f32 / day as f32, (world.farming.clock / day) as u32) {
+        return Some(goal);
+    }
     if let Some(goal) = engine_worldgen::civilization::daily_destination(&world.sample_config(), id, e.pos, at_home) {
         return Some(goal);
     }
@@ -386,6 +404,19 @@ pub(super) fn daily_goal(world: &World, e: &Enemy, feet: Vec3) -> Option<Vec3> {
         }
     };
     Some(goal + Vec3::Y * engine_worldgen::habitats_region::floor(&world.sample_config()))
+}
+
+/// Whether the feet are close enough to the local ground for a resident to be
+/// materialised. Every candidate home stands on the ground within the
+/// `SPAWN_METRES` band, so far above it the whole discovery is skipped.
+fn residents_in_reach(world: &World, feet: Vec3) -> bool {
+    let cfg = world.sample_config();
+    let ground = cfg.world_y(engine_worldgen::sample_column(
+        &cfg,
+        cfg.blocks_for_height(feet.x),
+        cfg.blocks_for_height(feet.z),
+    ).height);
+    feet.y - ground <= SPAWN_METRES * 4.0
 }
 
 /// Mirrors boat bodies into their records, then once a second loads nearby villagers and boats.
@@ -429,14 +460,23 @@ pub(crate) fn service(world: &mut World, feet: Vec3) {
     let district = if living && engine_worldgen::fernwake::active(&w.sample_config()) {
         engine_worldgen::fernwake::RESIDENTS + u32::from(engine_worldgen::fernwake::freight::active(&w.sample_config()))
     } else { 0 };
-    let households = if living { engine_worldgen::households::nearby(&w.sample_config(), feet) } else { Vec::new() };
-    let workers:std::collections::BTreeMap<_,_> = if living {
+    // Every candidate resident stands on the ground, and the spawn band is
+    // `SPAWN_METRES` around the feet. High above it (flight, ascent, orbit) the
+    // survey cannot produce an actor, so skip it rather than paying for village
+    // terrain every second.
+    let in_reach = living && residents_in_reach(w, feet);
+    let households = if in_reach { engine_worldgen::households::nearby(&w.sample_config(), feet) } else { Vec::new() };
+    trace.mark("residents-households");
+    let workers:std::collections::BTreeMap<_,_> = if in_reach {
         crate::world::farming::jobs::crew::saved_workers_near(w,feet,SPAWN_METRES).into_iter().collect()
     } else {std::collections::BTreeMap::new()};
-    let mut identities:Vec<_>=(0..if living {VILLAGERS+district} else {0}).chain(households.iter().map(|s|s.id))
-        .chain(civilization::residents(w, feet)).chain(w.travel.homes.keys().copied())
+    trace.mark("residents-workers");
+    let mut identities:Vec<_>=(0..if in_reach {VILLAGERS+district} else {0}).chain(households.iter().map(|s|s.id))
+        .chain(if in_reach { civilization::residents(w, feet) } else { Vec::new() })
+        .chain(w.travel.homes.keys().copied())
         .chain(w.travel.guard_posts.keys().copied()).chain(workers.keys().copied())
-        .filter(|_| living).collect();
+        .filter(|_| in_reach).collect();
+    trace.mark("residents-ledgers");
     identities.sort_unstable();identities.dedup();
     trace.mark("residents-discovery");
     for i in identities {

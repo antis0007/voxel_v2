@@ -1,0 +1,60 @@
+{
+ "id": "swarm-eng-arch-in1aef7db0",
+ "parity": [
+  "ENG-ARCH-IN1AEF7DB0"
+ ],
+ "note": "Added deep-water cellular::step/pressure_outlet probe on water_probe (still skip vs U-tube outlet); compiles. NOT measured here (owner: MeasureStep deep-water p95_ms/cells_per_ms).",
+ "steps": [
+  {
+   "op": "water_probe",
+   "fast_pressure_head": false,
+   "reset_counters": true,
+   "probe_deep_pool": true,
+   "expect": {
+    "fast_pressure_head": false,
+    "fast_pressure_head_pref_roundtrip": true,
+    "fast_pressure_head_skips": 0,
+    "fast_pressure_head_bfs": 2,
+    "deep_pool.fast_pressure_head": false,
+    "deep_pool.still_skips": 0,
+    "deep_pool.still_bfs": 1,
+    "deep_pool.still_updates": 0,
+    "deep_pool.outlet_skips": 0,
+    "deep_pool.outlet_bfs": 1,
+    "deep_pool.outlet_updates": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "water_probe",
+   "fast_pressure_head": true,
+   "reset_counters": true,
+   "probe_deep_pool": true,
+   "expect": {
+    "fast_pressure_head": true,
+    "fast_pressure_head_skips": 1,
+    "fast_pressure_head_bfs": 1,
+    "deep_pool.fast_pressure_head": true,
+    "deep_pool.still_skips": 1,
+    "deep_pool.still_bfs": 0,
+    "deep_pool.still_updates": 0,
+    "deep_pool.outlet_skips": 0,
+    "deep_pool.outlet_bfs": 1,
+    "deep_pool.outlet_updates": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "water_probe",
+   "fast_pressure_head": false,
+   "reset_counters": true,
+   "expect": {
+    "fast_pressure_head": false,
+    "fast_pressure_head_skips": 0,
+    "fast_pressure_head_bfs": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,87 @@
+{
+ "id": "swarm-a09-05",
+ "parity": [
+  "A09-05"
+ ],
+ "note": "link_probe drives apply_transfer: in-range debits source and credits destination; a full cell, a wrong owner or frequency, and out of range each move nothing.",
+ "steps": [
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    0,
+    0
+   ],
+   "dst": [
+    4,
+    0,
+    0
+   ],
+   "owner": 1,
+   "frequency": 5,
+   "src_stored": 10000,
+   "dst_stored": 0,
+   "dst_cap": 100000,
+   "expect": {
+    "transfer.sent": {
+     "gt": 0
+    },
+    "transfer.src_after": {
+     "lt": 10000
+    },
+    "transfer.dst_after": {
+     "gt": 0
+    },
+    "transfer.lost": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    0,
+    0
+   ],
+   "dst": [
+    4,
+    0,
+    0
+   ],
+   "owner": 1,
+   "frequency": 5,
+   "src_stored": 10000,
+   "dst_stored": 100000,
+   "dst_cap": 100000,
+   "expect": {
+    "transfer.sent": 0,
+    "transfer.src_after": 10000,
+    "transfer.dst_after": 100000
+   }
+  },
+  {
+   "op": "link_probe",
+   "src": [
+    0,
+    0,
+    0
+   ],
+   "dst": [
+    10000000,
+    0,
+    0
+   ],
+   "owner": 1,
+   "frequency": 5,
+   "src_stored": 10000,
+   "dst_stored": 0,
+   "dst_cap": 100000,
+   "expect": {
+    "transfer.sent": 0,
+    "transfer.src_after": 10000,
+    "transfer.dst_after": 0
+   }
+  }
+ ]
+}

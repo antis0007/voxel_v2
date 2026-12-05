@@ -1,0 +1,43 @@
+{
+ "id": "swarm-b-tc-04",
+ "parity": [
+  "B-TC-04"
+ ],
+ "note": "field_emitter op: one_in=1 gives a node candidate strength >=1; one_in=0 gives none; shell is nonempty.",
+ "steps": [
+  {
+   "op": "field_emitter",
+   "seed": 7,
+   "cell": [
+    3,
+    4,
+    5
+   ],
+   "one_in": 1,
+   "expect": {
+    "strength": {
+     "ge": 1
+    },
+    "shell_cells": {
+     "gt": 0
+    },
+    "one_in": 1
+   }
+  },
+  {
+   "op": "field_emitter",
+   "seed": 7,
+   "cell": [
+    3,
+    4,
+    5
+   ],
+   "one_in": 0,
+   "expect": {
+    "strength": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

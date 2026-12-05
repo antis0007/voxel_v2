@@ -1,0 +1,62 @@
+{
+ "id": "swarm-eng-own-v03",
+ "parity": [
+  "ENG-OWN-V03"
+ ],
+ "note": "V03: snapshot slot 16 'link' = highest output level of touching display blocks (pre-tick); program lights row 8 at that x; probe shows display.link. Compile only; determinism, round trip, rule-off NOT",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "vm_blocks": true
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "ServiceMeter",
+   "set": {
+    "mode": 3
+   },
+   "ticks": 120,
+   "expect": {
+    "end.display.output": 3,
+    "end.display.link": 0,
+    "end.display.fault": false
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    1,
+    40,
+    0
+   ],
+   "kind": "ServiceMeter",
+   "ticks": 120,
+   "expect": {
+    "end.display.link": 3,
+    "end.display.output": 0,
+    "end.display.fault": false
+   }
+  },
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "ticks": 60,
+   "expect": {
+    "end.display.link": 0,
+    "end.display.output": 3,
+    "end.display.fault": false
+   }
+  }
+ ]
+}

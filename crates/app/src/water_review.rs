@@ -16,6 +16,7 @@ pub struct WaterReview {
     splash_view: bool,
     seam_view: bool,
     splash_count: u32,
+    drain: Option<DrainReview>,
     /// Open-air block scene instead of the walled pool.
     block: bool,
 }
@@ -23,7 +24,80 @@ pub struct WaterReview {
 /// chunks are meshed fresh; ground-level edits to resident chunks did not show.
 pub const OPEN_BLOCK_ELEVATION: i32 = 79;
 
+#[derive(Default)]
+struct DrainReview {
+    opened: bool,
+    next_report: f32,
+    next_publication_report: f32,
+    next_capture: usize,
+}
+
+impl DrainReview {
+    // The hole sits at both an X and a Y chunk seam. The open front exposes
+    // the drop and its lower basin from the same fixed camera.
+    const RIM: IVec3 = IVec3::new(0, 96, 2);
+
+    fn install(world: &mut World, player: &mut Player) {
+        let mut edits = Vec::new();
+        for z in 0..=9 {
+            for x in -7i32..=7 {
+                for y in 86..=104 {
+                    let floor = y == 86 || y == 96;
+                    let rim = y > 96 && (x.abs() == 7 || z == 0 || z == 9);
+                    let basin = y < 96 && (x.abs() == 7 || z == 0 || z == 9);
+                    let block = if floor || rim && y < 100 || basin && (z != 9 || y <= 89) {
+                        BlockId::StoneBricks
+                    } else if (97..=98).contains(&y) && !rim {
+                        BlockId::Water
+                    } else {
+                        BlockId::Air
+                    };
+                    edits.push((IVec3::new(x, y, z - 5), block));
+                }
+            }
+        }
+        world.set_many(&edits);
+        *player = Player::new();
+        let (position, target) = if crate::terrain_review::option("VOXEL_WATER_IMPACT_VIEW") {
+            (Vec3::new(4.8, 90.0, 3.7), Vec3::new(0.5, 89.4, 2.5))
+        } else {
+            (Vec3::new(8.2, 100.5, 15.0), Vec3::new(-0.8, 96.0, 1.5))
+        };
+        player.pos = position;
+        player.precise_pos = player.pos.as_dvec3();
+        player.fly_mode = FlyMode::Creative;
+        player.flying = true;
+        let look = (target - player.eye(world.voxel_scale)).normalize();
+        player.yaw = look.x.atan2(-look.z);
+        player.pitch = look.y.asin();
+    }
+
+    fn step(&mut self, world: &mut World, elapsed: f32) {
+        if elapsed >= 4.0 && !self.opened {
+            self.opened = true;
+            world.set(Self::RIM, BlockId::Air);
+            // Also release an unsupported parcel on the other side of the seam.
+            world.set_water_volume(IVec3::new(-1, 102, 3), 8);
+        }
+        if !self.opened || elapsed < self.next_report {
+            return;
+        }
+        self.next_report = elapsed + 0.5;
+        let water = |y| world.water_microlitres(IVec3::new(Self::RIM.x, y, Self::RIM.z));
+        let (shaft, dry_rows) = (88..=96).map(water).fold((0, 0), |(sum, dry), fill| {
+            (sum + fill, dry + usize::from(fill == 0))
+        });
+        let parcel = world.water_microlitres(IVec3::new(-1, 102, 3));
+        println!("[drain-review] t={elapsed:.2} shaft_ul={shaft} dry_rows={dry_rows} rim_ul={} parcel_ul={parcel} pending={} particles={}",
+            water(97), world.activity.pending(), world.adventure.particles.len());
+    }
+}
+
 impl WaterReview {
+    pub fn drain_view() -> Self {
+        Self { drain: Some(DrainReview::default()), ..Self::default() }
+    }
+
     pub fn seam_view() -> Self {
         Self { seam_view: true, ..Self::default() }
     }
@@ -40,6 +114,9 @@ impl WaterReview {
     }
 
     pub fn install(&mut self, world: &mut World, player: &mut Player) {
+        if self.drain.is_some() {
+            return DrainReview::install(world, player);
+        }
         if self.block {
             return Self::install_block(world, player);
         }
@@ -133,6 +210,11 @@ impl WaterReview {
     }
     pub fn input(&mut self, player: &mut Player, input: &mut Input, world: &mut World, dt: f32) {
         self.elapsed += dt;
+        if let Some(drain) = &mut self.drain {
+            input.clear();
+            drain.step(world, self.elapsed);
+            return;
+        }
         if self.seam_view {
             input.clear();
             return;
@@ -143,6 +225,7 @@ impl WaterReview {
                 && let Some(surface) = world.water_surface_at(Vec3::new(0.5, 99.9, 0.5))
             {
                 world.adventure.splash(surface, 0.8);
+                world.disturb_water_surface(surface, 0.8);
                 self.splash_count += 1;
             }
             return;
@@ -157,6 +240,15 @@ impl WaterReview {
             || (6.68..10.5).contains(&self.elapsed);
     }
     pub fn observe(&mut self, player: &Player, scale: f32) -> Option<&'static str> {
+        if let Some(drain) = &mut self.drain {
+            let (at, name) = [(3.5, "drain-closed"), (4.4, "drain-opening"), (6.0, "drain-flowing"), (10.0, "drain-late")]
+                .get(drain.next_capture).copied()?;
+            if self.elapsed >= at {
+                drain.next_capture += 1;
+                return Some(name);
+            }
+            return None;
+        }
         if self.splash_view || self.seam_view { return None; }
         let y = player.pos.y * scale;
         if self.elapsed < 6.0 {
@@ -193,6 +285,16 @@ impl WaterReview {
             return Some("flight-exit");
         }
         None
+    }
+
+    pub fn observe_publication(&mut self, cache: &crate::render::ChunkCache, revision: u64) {
+        let Some(drain) = &mut self.drain else { return; };
+        if !drain.opened || self.elapsed < drain.next_publication_report { return; }
+        drain.next_publication_report = self.elapsed + 0.5;
+        let surface = crate::world::chunk_coord_from_world_block(DrainReview::RIM);
+        let shaft = surface - IVec3::Y;
+        println!("[drain-mesh] t={:.2} world={revision} surface={:?} shaft={:?}", self.elapsed,
+            cache.published_revision(surface), cache.published_revision(shaft));
     }
 }
 

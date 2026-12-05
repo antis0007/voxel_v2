@@ -1,0 +1,20 @@
+{
+ "id": "swarm-l064",
+ "parity": [
+  "L064"
+ ],
+ "note": "Tier 1 case recipe resolves via inventory_probe; can_craft false and missing_now>0 on empty inventory. The card-slot text isn't exposed by any op.",
+ "steps": [
+  {
+   "op": "inventory_probe",
+   "alias": "Computer Case · Tier 1",
+   "expect": {
+    "recipe.name": "Computer Case · Tier 1",
+    "can_craft": false,
+    "missing_now": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

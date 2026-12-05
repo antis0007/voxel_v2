@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-incfa1e568",
+ "parity": [
+  "ENG-ARCH-INCFA1E568"
+ ],
+ "note": "Planet terrain probe (seed 1, gen 737) with imbricate_splay_ab: checks applies true and off/on riser_fraction present with the on-off delta riser_fraction at least 0.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 1024,
+   "step_m": 32,
+   "imbricate_splay_ab": true,
+   "expect": {
+    "imbricate_splay_ab.applies": true,
+    "imbricate_splay_ab.off.riser_fraction": {
+     "ge": 0
+    },
+    "imbricate_splay_ab.on.riser_fraction": {
+     "ge": 0
+    },
+    "imbricate_splay_ab.delta.riser_fraction": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

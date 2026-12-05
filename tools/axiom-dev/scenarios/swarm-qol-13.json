@@ -1,0 +1,50 @@
+{
+ "id": "swarm-qol-13",
+ "parity": [
+  "QOL-13"
+ ],
+ "note": "Binds emote slot 1 to bow via /emote bind, checks /emote list shows '1 bow', then reset restores '1 wave'.",
+ "steps": [
+  {
+   "op": "command",
+   "line": "/emote",
+   "expect": {
+    "replies.0": {
+     "has": "1 wave"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/emote bind 1 bow",
+   "expect": {
+    "replies.0": "Slot 1 bound to bow"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/emote",
+   "expect": {
+    "replies.0": {
+     "has": "1 bow"
+    }
+   }
+  },
+  {
+   "op": "command",
+   "line": "/emote reset",
+   "expect": {
+    "replies.0": "Emote slots reset"
+   }
+  },
+  {
+   "op": "command",
+   "line": "/emote",
+   "expect": {
+    "replies.0": {
+     "has": "1 wave"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-obs5f8a91b8",
+ "parity": [
+  "ENG-ARCH-OBS5F8A91B8"
+ ],
+ "note": "Added read-only op tnt_probe {ignite?,steps?} -> {ignited,fuses_lit,max_fuses,queued_blast_cells,debris_bodies,volume_bodies}. Compiles; not run or measured. Owner: ignite TNT, step >480, check debris",
+ "steps": [
+  {
+   "op": "tnt_probe",
+   "expect": {
+    "max_fuses": 256,
+    "fuses_lit": 0
+   }
+  },
+  {
+   "op": "tnt_probe",
+   "ignite": [
+    0,
+    40,
+    0
+   ],
+   "steps": 1,
+   "expect": {
+    "ignited": false
+   }
+  }
+ ]
+}

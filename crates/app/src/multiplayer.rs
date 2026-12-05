@@ -11,7 +11,7 @@ pub mod text;
 mod travel_review;
 pub(crate) mod gameplay;
 pub mod mining;
-mod actions;
+pub(crate) mod actions;
 #[cfg(test)]
 pub(crate) use actions::admit_sequence;
 mod authority;
@@ -19,25 +19,44 @@ pub(crate) mod edit_admission_review;
 mod audio_events;
 mod combat;
 mod link;
-mod server_files;
+pub(crate) mod record;
+pub(crate) mod server_files;
 mod host_commands;
 pub use crate::social;
 pub mod coop;
 mod bot;
 mod rendered_review;
 mod base_review;
+mod bin_review;
 mod realm_review;
 mod open;
-mod profiles;
-mod pacing;
+pub(crate) mod profiles;
+#[allow(dead_code)]
+pub mod appearance;
+pub(crate) mod pacing;
 mod deltas;
 mod replica;
 mod coherence;
-mod realm;
+pub(crate) mod realm;
 pub(crate) use realm::Plan as RealmPlan;
 mod persist;
 mod smoothing;
 mod replication;
+pub(crate) mod digest;
+
+/// Read-only: digests of the local inventory and expedition sections.
+pub fn replica_digests(w: &crate::world::World) -> (Option<u64>, Option<u64>) {
+    replication::probe_digests(w)
+}
+
+/// Read-only: whether replica digest repair is switched on.
+pub fn replica_repair_enabled() -> bool {
+    replication::repair_enabled()
+}
+/// Read-only: interest filter configuration and a synthetic far-cell pass.
+pub fn interest_probe() -> serde_json::Value {
+    replication::interest::probe()
+}
 mod status;
 #[cfg(test)]
 mod owner_tests;
@@ -70,6 +89,8 @@ const STEP: f32 = 1.0 / 120.0;
 /// Leave room for movement while a burst of inventory or station actions uploads.
 const COMMAND_FRAGMENTS_PER_TICK: usize = 4;
 const MAX_OUTSTANDING_COMMANDS: usize = 128;
+/// Reassembled command bytes one joiner may spend per second.
+const COMMAND_BYTES_PER_SECOND: u64 = 1024 * 1024;
 /// Pending cells per peer. A hosted single-player world settles water and sand across its
 /// whole view while a joiner loads, so this holds a few hundred thousand.
 const MAX_EDITS: usize = 262_144;
@@ -186,11 +207,60 @@ struct Pose {
     #[serde(default)]
     crossing: [u64; 2],
 }
+/// Dev probe: encode a pose, return (length, tag byte, decode-then-encode equals original).
+pub(crate) fn pose_wire_probe(position: [f32; 3], yaw: f32, swing: f32) -> (usize, u8, bool) {
+    let pose = Pose { id: 1, position, velocity: [0.0; 3], yaw, gravity_frame: glam::Quat::IDENTITY, pitch: 0.0,
+        flying: false, swing, swing_duration: default_swing_duration(), sent: 0.0, crossing: [0, 0] };
+    let bytes = pose.to_bytes();
+    let same = Pose::from_bytes(&bytes).map(|p| p.to_bytes() == bytes).unwrap_or(false);
+    (bytes.len(), bytes.first().copied().unwrap_or(0), same)
+}
 fn unstamped(value: &f64) -> bool { *value == 0.0 }
 fn default_swing_duration() -> f32 { 0.30 }
 fn zero_swing(value: &f32) -> bool { *value == 0.0 }
 fn standard_swing_duration(value: &f32) -> bool { *value == default_swing_duration() }
 impl Pose {
+    /// Lossless compact pose (tag 31); optional fields are flagged and omitted at defaults.
+    fn to_bytes(&self) -> Vec<u8> {
+        use engine_netcode::wire::{put_bits, put_u64};
+        let framed = self.gravity_frame != glam::Quat::IDENTITY;
+        let flags = u8::from(self.flying) | u8::from(framed) << 1 | u8::from(self.swing != 0.0) << 2
+            | u8::from(self.swing_duration != default_swing_duration()) << 3 | u8::from(self.sent != 0.0) << 4;
+        let mut out = vec![AppTag::PoseBin.byte(), flags];
+        put_u64(&mut out, u64::from(self.id));
+        let f = |out: &mut Vec<u8>, v: f32| put_bits(out, u64::from(v.to_bits()), 4);
+        self.position.iter().chain(&self.velocity).for_each(|&v| f(&mut out, v));
+        f(&mut out, self.yaw);
+        f(&mut out, self.pitch);
+        if framed { self.gravity_frame.to_array().iter().for_each(|&v| f(&mut out, v)); }
+        if flags & 4 != 0 { f(&mut out, self.swing); }
+        if flags & 8 != 0 { f(&mut out, self.swing_duration); }
+        if flags & 16 != 0 { put_bits(&mut out, self.sent.to_bits(), 8); }
+        put_u64(&mut out, self.crossing[0]);
+        put_u64(&mut out, self.crossing[1]);
+        out
+    }
+    fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        use engine_netcode::wire::Reader;
+        let e = |e: engine_netcode::wire::WireError| anyhow::anyhow!(e.0);
+        ensure!(bytes.len() <= 128, "pose too long");
+        let mut r = Reader::new(bytes);
+        ensure!(r.u8().map_err(e)? == AppTag::PoseBin.byte(), "wrong tag");
+        let flags = r.u8().map_err(e)?;
+        ensure!(flags >> 5 == 0, "unknown pose flags");
+        let id = r.u32().map_err(e)?;
+        let mut f = || -> Result<f32> { Ok(f32::from_bits(r.bits(4).map_err(e)? as u32)) };
+        let position = [f()?, f()?, f()?];
+        let velocity = [f()?, f()?, f()?];
+        let (yaw, pitch) = (f()?, f()?);
+        let gravity_frame = if flags & 2 != 0 { glam::Quat::from_array([f()?, f()?, f()?, f()?]) } else { glam::Quat::IDENTITY };
+        let swing = if flags & 4 != 0 { f()? } else { 0.0 };
+        let swing_duration = if flags & 8 != 0 { f()? } else { default_swing_duration() };
+        let sent = if flags & 16 != 0 { f64::from_bits(r.bits(8).map_err(e)?) } else { 0.0 };
+        let crossing = [r.u64().map_err(e)?, r.u64().map_err(e)?];
+        ensure!(r.done(), "trailing pose bytes");
+        Ok(Self { id, position, velocity, yaw, gravity_frame, pitch, flying: flags & 1 != 0, swing, swing_duration, sent, crossing })
+    }
     fn with_combat(mut self, adventure: &world::adventure::Adventure) -> Self {
         self.swing = adventure.swing();
         self.swing_duration = adventure.swing_duration();
@@ -308,9 +378,19 @@ struct ActionPulses {
     dash: bool,
     mine: bool,
     place: bool,
+    cycle: bool,
+    interact: bool,
+}
+/// Dev switch: latch cycle/interact presses between ticks with the other pulses.
+pub fn latch_presses() -> bool {
+    std::env::var_os("VOXEL_MP_LATCH_PRESSES").is_some_and(|v| v != "0")
 }
 impl ActionPulses {
     fn record(&mut self, controls: &Controls) {
+        if latch_presses() {
+            self.cycle |= controls.cycle;
+            self.interact |= controls.interact;
+        }
         self.cast |= controls.cast;
         self.dash |= controls.dash;
         self.mine |= controls.mine;
@@ -322,6 +402,8 @@ impl ActionPulses {
         controls.dash |= self.dash;
         controls.mine |= self.mine;
         controls.place |= self.place;
+        controls.cycle |= self.cycle;
+        controls.interact |= self.interact;
     }
 }
 struct Actor {
@@ -329,6 +411,7 @@ struct Actor {
     personal:gameplay::Personal,
     tools:actions::Tools,
     command_sequence:u64,
+    command_cost:(Option<Instant>,u64),
     request_rx:Receiver,
     player: Player,
     controls: Controls,
@@ -337,6 +420,8 @@ struct Actor {
     last_sequence: u64,
     /// Counts portal moves accepted for the joiner's predicted body.
     portal_crossings: u64,
+    /// Fastest downward speed (m/s) in the current admitted fall.
+    fall_peak: f32,
     edit_cooldown: f32,
     mining: world::mining::Progress,
     spell_edits: crate::creative::CreativeState,
@@ -347,33 +432,64 @@ struct Actor {
     correction: u16,
     awaiting: bool,
     correction_pending: bool,
+    /// Host rejections that queued a correction (telemetry; several may merge into one send).
+    rejects: u64,
     /// Loaded from `profiles`, so it must be written back even if the join fails.
     restored: bool,
+    /// Look the host restored from its sidecar; a look the joiner sends later replaces it.
+    look: Option<appearance::Appearance>,
+    /// Metres of horizontal travel still grantable; see `move_bucket_limits`.
+    move_budget: f32,
+    /// Metres of upward travel still grantable; same limits as the horizontal bucket.
+    rise_budget: f32,
 }
+/// (capacity, refill per second) in metres: 1.25x the speed cap, plus one dash and slack in the cap.
+fn move_bucket_limits() -> (f32, f32) {
+    use crate::player::movement::{DASH_SPEED, DASH_TIME, MOMENTUM_SPEED_CAP};
+    let rate = MOMENTUM_SPEED_CAP * 1.25;
+    (rate + DASH_SPEED * DASH_TIME + 1.0, rate)
+}
+/// Probe: one joiner press recorded, then a later tick with no press; returns (cycle, interact) seen at apply.
+pub(crate) fn latch_press_probe() -> (bool, bool) {
+    let mut pulses = ActionPulses::default();
+    pulses.record(&Controls { cycle: true, interact: true, ..Controls::default() });
+    pulses.record(&Controls::default());
+    let mut out = Controls::default();
+    pulses.apply(&mut out);
+    (out.cycle, out.interact)
+}
+/// Read-only view of the host move bucket for the engine probe.
+pub(crate) fn move_bucket_probe() -> (f32, f32) { move_bucket_limits() }
 impl Actor {
     fn new(player: Player, now: Instant) -> Self {
         Self {
-            profile:String::new(),personal:Default::default(),tools:Default::default(),command_sequence:0,request_rx:Receiver::default(),
+            profile:String::new(),personal:Default::default(),tools:Default::default(),command_sequence:0,command_cost:(None,0),request_rx:Receiver::default(),
             player,
             controls: Controls::default(),
             pulses: ActionPulses::default(),
             last_input: now,
             last_sequence: 0,
             portal_crossings: 0,
+            fall_peak: 0.0,
             edit_cooldown: 0.0,
             mining: Default::default(),
             spell_edits: Default::default(),
             edits: Default::default(),
             history: world::edit_history::EditHistory::new(world::edit_history::REMOTE_CELLS),
             restored: false,
+            look: None,
             creative: false,
             correction: 0,
             awaiting: false,
             correction_pending: false,
+            rejects: 0,
+            move_budget: move_bucket_limits().0,
+            rise_budget: move_bucket_limits().0,
         }
     }
 
     fn queue_correction(&mut self) {
+        self.rejects += 1;
         if !self.correction_pending {
             self.correction = self.correction.wrapping_add(1);
         }
@@ -386,7 +502,7 @@ impl Actor {
             return Ok(true);
         }
         let body = &self.player;
-        let packet = encode(17, &(self.correction, body.pos.to_array(), body.vel.to_array(), body.gravity_frame))?;
+        let packet = encode(AppTag::Correction, &(self.correction, body.pos.to_array(), body.vel.to_array(), body.gravity_frame))?;
         let sent = socket.send_data(id, packet).map_err(|e| anyhow::anyhow!(e.to_string()))?;
         if sent {
             self.correction_pending = false;
@@ -417,6 +533,7 @@ struct Output {
     /// Last encoded sections, including the frame awaiting publication.
     mirror: replication::Mirror,
     refreshed: Instant,
+    interest: replication::interest::Interest,
     water_resent: Instant,
     /// Ping echo over the reliable stream (tags 19 and 20).
     probe: EchoProbe,
@@ -538,11 +655,14 @@ pub struct Session {
     save_path: Option<std::path::PathBuf>,
     /// Friends' profiles beside a hosted single-player world, which saves through its own storage.
     sidecar: Option<std::path::PathBuf>,
+    /// Stored joiner looks by profile key; `None` unless the host passed `--multiplayer-remember-looks`.
+    looks: Option<BTreeMap<String, appearance::Appearance>>,
     /// A departed player's profile changed since the sidecar was last written.
     profiles_dirty: bool,
     saved_revision: u64,
     /// Checksum of the profiles and host body at the last periodic save.
     saved_profiles: u64,
+    keyed_profiles: Option<profiles::ProfileDir>,
     last_save: Instant,
     pub social: social::Social,
     /// This side's player name; the host's own entry in the player list.
@@ -615,6 +735,7 @@ pub fn run_headless() -> Result<bool> {
     let mut slot_phase = 0;
     let trace = args.iter().any(|a| a == "--multiplayer-trace");
     let review = args.iter().any(|a| a == "--multiplayer-review-bases");
+    let review_bin = args.iter().any(|a| a == "--multiplayer-review-bin");
     let review_realms = args.iter().any(|a| a == "--multiplayer-review-realms");
     let mut next_trace = 0.0;
     let mut update_times = Vec::<f32>::with_capacity(256);
@@ -680,7 +801,13 @@ pub fn run_headless() -> Result<bool> {
                     update_times[samples/2], update_times[(samples*95/100).min(samples-1)], update_times[samples-1]);
             }
             update_times.clear();
-            if review && session.ready() { base_review::report(&world); }
+            if review && session.ready() {
+                if review_bin {
+                    let guest = session.authority.actors.values().next().map(|actor| &actor.personal.inventory);
+                    bin_review::report(&world, guest)?;
+                }
+                else { base_review::report(&world); }
+            }
             if review_realms && session.ready() {
                 let stone = world.inventory.count_item(world::inventory::Item::Block(BlockId::Stone));
                 eprintln!("[realm-review] realm={:?} stone={stone}", world.world_type);
@@ -696,7 +823,29 @@ pub fn run_headless() -> Result<bool> {
                         actor.personal.adventure.health,
                         engine_net::transfer::checksum(ron::to_string(&actor.personal.inventory)?.as_bytes()),
                         outputs.get(&id).map_or(0, |output| output.cells.len()), actor.command_sequence);
+                    if let Some(output) = outputs.get(&id) {
+                        let c = output.pace.counters();
+                        eprintln!("[network] player={id} lane=realtime bytes={} messages={} corrections={} rejects={}", c.realtime_bytes, c.realtime_messages, c.corrections, actor.rejects);
+                        eprintln!("[network-json] {{\"player\":{id},\"realtime\":{{\"bytes\":{},\"messages\":{}}},\"image\":{{\"bytes\":{},\"messages\":{},\"deferred\":{}}},\"deltas\":{{\"bytes\":{},\"messages\":{},\"deferred\":{}}},\"bulk\":{{\"bytes\":{},\"messages\":{},\"deferred\":{}}},\"corrections\":{},\"rejects\":{}}}",
+                            c.realtime_bytes, c.realtime_messages,
+                            c.bytes_sent[0], c.messages_sent[0], c.deferred[0],
+                            c.bytes_sent[1], c.messages_sent[1], c.deferred[1],
+                            c.bytes_sent[2], c.messages_sent[2], c.deferred[2],
+                            c.corrections, actor.rejects);
+                        for (name, i) in [("image", 0), ("deltas", 1), ("bulk", 2)] {
+                            eprintln!("[network] player={id} lane={name} bytes={} messages={} deferred={}",
+                                c.bytes_sent[i], c.messages_sent[i], c.deferred[i]);
+                        }
+                    }
                 }
+                let (mut sent, mut msgs) = (0u64, 0u64);
+                pacing::publish_peers(outputs.iter().map(|(id, o)| (format!("{id:?}"), o.pace.counters())).collect());
+                for output in outputs.values() {
+                    let c = output.pace.counters();
+                    sent += c.realtime_bytes + c.bytes_sent.iter().sum::<u64>();
+                    msgs += c.realtime_messages + c.messages_sent.iter().sum::<u64>();
+                }
+                eprintln!("[network] total peers={} bytes={sent} messages={msgs}", outputs.len());
             }
         }
         if session.stopped() { return Ok(true); }
@@ -715,13 +864,41 @@ pub fn run_headless() -> Result<bool> {
             else if review_realms && !hosting && line == "review-gate" {
                 ensure!(session.request_gate(), "Guest is not ready");
             }
+            else if review_bin && hosting && line == "review-bin-upgrade" {
+                bin_review::upgrade(&mut world, &player)?;
+            }
+            else if review_bin && hosting && line == "review-bin-inventory-seed" {
+                ensure!(session.authority.actors.len() == 1, "Bin review needs exactly one guest");
+                let guest = session.authority.actors.values_mut().next().context("Missing bin review guest")?;
+                guest.personal.swap(&mut world);
+                let seeded = crate::bin_review::seed_inventory(&mut world.inventory);
+                world.sync_from_inventory();
+                guest.personal.swap(&mut world);
+                seeded?;
+            }
+            else if review_bin && !hosting && line == "review-bin-pack-augment" {
+                ensure!(session.ready(), "Bin review guest is not synchronized");
+                session.route_ui(crate::egui_ui::UiAction::Gameplay(crate::world_actions::Action::InstallPackAugment));
+            }
+            else if review_bin && !hosting && line == "review-bin-craft-one" {
+                ensure!(session.ready(), "Bin review guest is not synchronized");
+                let id = crate::bin_review::torch_recipe()?;
+                let key = world::inventory::selected_recipe_key(id).context("Missing torch recipe key")?;
+                session.queue_inventory(vec![inventory::Command::CraftRecipeOnceToInventory(id, key)]);
+            }
+            else if review_bin && !hosting && line == "review-bin-slot" {
+                use crate::{egui_ui::UiAction, world::factory::Action};
+                ensure!(session.ready(), "Bin review guest is not synchronized");
+                ensure!(matches!(session.route_ui(UiAction::factory(Action::BinSlot(bin_review::BIN, false))),
+                    UiAction::None), "bin guest action refused");
+            }
             else if review && !hosting && world::factory::assembler::review_fixture::network_enabled()
                 && matches!(line, "review-assembler-batch" | "review-assembler-start") {
                 let at = world::factory::assembler::review_fixture::machine(&world);
                 let action = if line == "review-assembler-batch" {
                     world::factory::Action::SetRecipe(at, world::factory::assembler::SINGLE_BATCH)
                 } else { world::factory::Action::Toggle(at) };
-                ensure!(matches!(session.route_ui(crate::egui_ui::UiAction::Factory(action)), crate::egui_ui::UiAction::None), "assembler client action refused");
+                ensure!(matches!(session.route_ui(crate::egui_ui::UiAction::factory(action)), crate::egui_ui::UiAction::None), "assembler client action refused");
             }
             else if review && hosting && line == "review-blast" {
                 let cell = base_review::blast_cell(&world);
@@ -927,6 +1104,8 @@ fn world_for_join(params: engine_net::lobby::wire::WorldParams, generator: u32) 
         || params.kind == 4 && (generator == engine_voxel::CUSTOM_PLANET_VERSION
             || multiplayer_planet_generator(generator)
             || generator == 137)
+        || params.kind == engine_voxel::RealmKind::Lightless.code()
+            && engine_worldgen::lightless::has_arrival_gallery(generator)
         || params.kind == 3 && matches!(generator, engine_voxel::HELL_PORTAL_GENERATOR | engine_voxel::HELL_ECOLOGY_GENERATOR | engine_voxel::HELL_RUINS_GENERATOR | engine_voxel::HELL_SURVEYED_RUINS_GENERATOR | engine_voxel::HELL_MIRROR_GENERATOR | engine_voxel::HELL_BIOME_GENERATOR), "host generator {generator} is not supported");
     let mut world = World::with_seed(kind_from_code(params.kind)?, scale_from_code(params.scale)?, params.seed);
     world.generator_version = generator;
@@ -935,7 +1114,10 @@ fn world_for_join(params: engine_net::lobby::wire::WorldParams, generator: u32) 
 
 fn multiplayer_general_generator(generator: u32) -> bool {
     (37..=engine_voxel::WORKSHOP_SUPPLY_GENERATOR).contains(&generator)
-        || (engine_voxel::SHARED_SURFACE_GENERATOR..=engine_voxel::CURRENT_GENERATOR_VERSION).contains(&generator)
+        || (engine_voxel::SHARED_SURFACE_GENERATOR..=engine_voxel::SETTINGS_TRUTH_GENERATOR).contains(&generator)
+        || matches!(generator, engine_voxel::PALM_FRONDS_GENERATOR | engine_voxel::PALM_SPECIES_GENERATOR)
+        || (engine_voxel::MULTISCALE_SURFACE_GENERATOR..=engine_voxel::FINE_TREE_BRANCHES_GENERATOR).contains(&generator)
+        || engine_voxel::is_integrated(generator)
 }
 
 fn multiplayer_planet_generator(generator: u32) -> bool {
@@ -953,7 +1135,15 @@ fn multiplayer_planet_generator(generator: u32) -> bool {
         || generator == engine_voxel::DIKE_SWARM_GENERATOR
         || generator == engine_voxel::CARVED_SURFACE_GENERATOR
         || generator == engine_voxel::ROCK_RELIEF_GENERATOR
+        || generator == engine_worldgen::planetary::PLATE_LOCKED_RELIEF_GENERATOR
+        || generator == engine_worldgen::planetary::RIVER_VALLEY_GENERATOR
+        || generator == engine_worldgen::planetary::VALLEY_ROUTING_GENERATOR
+        || generator == engine_voxel::PLANET_VALLEY_ROUTING_GENERATOR
+        || generator == engine_voxel::FORKED_BARE_TREES_GENERATOR
+        || engine_voxel::uses_watershed_habitats(generator)
         || generator == engine_voxel::DUNGEON_MECHANISMS_GENERATOR
+        || generator == engine_worldgen::dungeon::v2::climb::VERSION
+            || generator == engine_voxel::RAINFOREST_BRANCHING_GENERATOR
         || matches!(generator, engine_worldgen::planetary::EVOLVING_DELTA_GENERATOR
             | engine_worldgen::planetary::LANDSCAPE_HISTORY_GENERATOR
             | engine_worldgen::planetary::MAPPED_CANYON_GENERATOR
@@ -981,7 +1171,96 @@ fn define_objectives(board: &mut BoardWriter) -> Result<()> {
     Ok(())
 }
 
-fn encode<T: Serialize>(tag: u8, value: &T) -> Result<Vec<u8>> {
+/// Registry of application message tags (first byte of a reliable message).
+/// Wire values are fixed; `AppTag::ALL` is checked for uniqueness at compile time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub(crate) enum AppTag {
+    Controls = 3,
+    PoseBroadcast = 6,
+    Roster = 7,
+    JoinProfile = 10,
+    Snapshot = 16,
+    Correction = 17,
+    EchoProbe = 19,
+    EchoReply = 20,
+    Pings = 22,
+    AudioBatch = 25,
+    AudioContacts = 26,
+    Deltas = 28,
+    ControlsBin = 30,
+    PoseBin = 31,
+}
+/// Chunked-transfer frame tags (first byte); wire values fixed and distinct from `AppTag`.
+const REALM_FIRST: u8 = 1;
+const REALM_NEXT: u8 = 2;
+const REPLICA_FIRST: u8 = 11;
+const REPLICA_NEXT: u8 = 12;
+/// Client command transfer frames: tag = realm-style frame tag + offset.
+const COMMAND_FIRST: u8 = REALM_FIRST + COMMAND_OFFSET;
+const COMMAND_NEXT: u8 = REALM_NEXT + COMMAND_OFFSET;
+const COMMAND_OFFSET: u8 = 12;
+/// Client chat line tag; wire value fixed, distinct from `AppTag`.
+const CHAT_LINE: u8 = 18;
+const _: () = {
+    let mut i = 0;
+    while i < AppTag::ALL.len() {
+        assert!(AppTag::ALL[i].byte() != CHAT_LINE, "chat tag collides");
+        i += 1;
+    }
+};
+const _: () = assert!(COMMAND_FIRST == 13 && COMMAND_NEXT == 14);
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TagDirection { ClientToHost, HostToClient }
+impl AppTag {
+    pub(crate) const ALL: [AppTag; 14] = [
+        AppTag::ControlsBin, AppTag::PoseBin,
+        AppTag::EchoProbe, AppTag::EchoReply,
+        AppTag::Controls, AppTag::PoseBroadcast, AppTag::Roster, AppTag::JoinProfile, AppTag::Snapshot,
+        AppTag::Correction, AppTag::Pings, AppTag::AudioBatch, AppTag::AudioContacts, AppTag::Deltas,
+    ];
+    pub(crate) const fn byte(self) -> u8 { self as u8 }
+    #[allow(dead_code)]
+    pub(crate) const fn direction(self) -> TagDirection {
+        match self {
+            AppTag::Controls | AppTag::ControlsBin | AppTag::JoinProfile => TagDirection::ClientToHost,
+            _ => TagDirection::HostToClient,
+        }
+    }
+}
+impl From<AppTag> for u8 {
+    fn from(tag: AppTag) -> u8 { tag.byte() }
+}
+const _: () = {
+    let mut i = 0;
+    while i < AppTag::ALL.len() {
+        let mut j = i + 1;
+        while j < AppTag::ALL.len() {
+            assert!(AppTag::ALL[i].byte() != AppTag::ALL[j].byte(), "duplicate application tag");
+            j += 1;
+        }
+        i += 1;
+    }
+    let transfer = [REALM_FIRST, REALM_NEXT, REPLICA_FIRST, REPLICA_NEXT];
+    let mut k = 0;
+    while k < transfer.len() {
+        let mut a = 0;
+        while a < AppTag::ALL.len() {
+            assert!(AppTag::ALL[a].byte() != transfer[k], "transfer tag collides with application tag");
+            a += 1;
+        }
+        let mut b = k + 1;
+        while b < transfer.len() {
+            assert!(transfer[k] != transfer[b], "duplicate transfer tag");
+            b += 1;
+        }
+        k += 1;
+    }
+};
+
+fn encode<T: Serialize>(tag: impl Into<u8>, value: &T) -> Result<Vec<u8>> {
+    let tag: u8 = tag.into();
     let mut bytes = vec![tag];
     bytes.extend_from_slice(ron::to_string(value)?.as_bytes());
     ensure!(
@@ -1047,6 +1326,14 @@ impl Session {
                 "travel review requires an ephemeral arena");
         }
         let review_bases = args.iter().any(|arg| arg == "--multiplayer-review-bases");
+        let review_bin = args.iter().any(|arg| arg == "--multiplayer-review-bin");
+        if review_bin {
+            ensure!(
+                review_bases && lobby.ip().is_loopback() && matches!(&target, Target::Lobby { .. })
+                    && args.iter().any(|arg| arg == "--multiplayer-headless"),
+                "bin review requires a headless base review and a local relay"
+            );
+        }
         if review_bases && hosting {
             ensure!(args.iter().any(|arg| arg == "--multiplayer-ephemeral")
                 && args.iter().any(|arg| arg == "--multiplayer-headless")
@@ -1064,6 +1351,9 @@ impl Session {
         };
         // A lobby join learns the host's world before any world exists, so it builds that world.
         let joined = match &target {
+            Target::Lobby { lobby, code } if review_bin && joining => {
+                Some(bin_review::join(*lobby, code, executable_digest()?)?)
+            }
             Target::Lobby { lobby, code } if !hosting => {
                 Some(Client::join(*lobby, code, executable_digest()?, Instant::now()).map_err(|e| anyhow::anyhow!(e.to_string()))?)
             }
@@ -1248,7 +1538,8 @@ impl Session {
         }
         let signature = identity(&world)?;
         if review_bases && hosting {
-            base_review::setup(&mut world, &mut player);
+            if review_bin { bin_review::setup(&mut world, &mut player)?; }
+            else { base_review::setup(&mut world, &mut player); }
         }
         if args.iter().any(|arg|arg=="--multiplayer-review-arena") {
             ensure!(hosting&&args.iter().any(|arg|arg=="--multiplayer-ephemeral"), "review arena requires an ephemeral host");
@@ -1284,6 +1575,11 @@ impl Session {
         };
         // Renderer creation can take longer than the handshake timeout. Open the
         // connection on the first live update, after startup has completed.
+        let review_socket = if review_bin && hosting {
+            Some(bin_review::host(lobby, signature, &setup)?)
+        } else {
+            None
+        };
         let role = match joined {
             // The joiner already learned the host's world; it sends its identity now, before the
             // renderer starts, so the host's handshake timer is not spent on startup.
@@ -1296,6 +1592,7 @@ impl Session {
                     started: Instant::now(),
                 }
             }
+            None if review_socket.is_some() => Role::Closed,
             None => Role::Pending {
                 host: hosting,
                 target,
@@ -1310,6 +1607,10 @@ impl Session {
             name: gameplay::player_name(), key, code,
         };
         let mut session = Self::assemble(parts, &world);
+        if let Some(mut socket) = review_socket {
+            session.install_host(&mut socket, &mut world)?;
+            session.role = Role::Host { socket };
+        }
         session.prime();
         Ok(Some((session, world, player, day)))
     }
@@ -1632,7 +1933,7 @@ impl Session {
                         continue;
                     };
                     match bytes.first() {
-                        Some(1 | 2) if !*ready || bytes[0] == 1 => {
+                        Some(&(REALM_FIRST | REALM_NEXT)) if !*ready || bytes[0] == REALM_FIRST => {
                             ensure!(self.incoming_realm.is_none(), "overlapping realm baselines");
                             if *ready {
                                 *ready = false;
@@ -1662,8 +1963,8 @@ impl Session {
                                 self.incoming_realm = Some(realm::prepare_client(bytes, current)?);
                             }
                         }
-                        Some(11|12) if *ready => {
-                            if bytes[0] == 11 { self.replica_edits.begin_receive(now)?; }
+                        Some(&(REPLICA_FIRST | REPLICA_NEXT)) if *ready => {
+                            if bytes[0] == REPLICA_FIRST { self.replica_edits.begin_receive(now)?; }
                             let mut payload = bytes; payload[0] -= 10;
                             if let Some(bytes) = receiver.receive(&payload)? {
                                 let prepared = replication::prepare(&bytes, world)?;
@@ -1671,8 +1972,8 @@ impl Session {
                                 self.replica_edits.stage(prepared, now, self.command_sequence)?;
                             }
                         }
-                        Some(6) if *ready => {
-                            let pose: Pose = decode(&bytes[1..])?;
+                        Some(&tag) if (tag == AppTag::PoseBroadcast.byte() || tag == AppTag::PoseBin.byte()) && *ready => {
+                            let pose: Pose = if tag == AppTag::PoseBin.byte() { Pose::from_bytes(&bytes)? } else { decode(&bytes[1..])? };
                             pose.validate()?;
                             // This side moves its own body; the host corrects it with message 17.
                             if Some(pose.id) != socket.player() {
@@ -1686,9 +1987,9 @@ impl Session {
                                     .or_insert_with(|| Remote::new(pose));
                             }
                         }
-                        Some(25) if *ready => audio_events::receive(world, &bytes[1..])?,
-                        Some(26) if *ready => audio_events::receive_contacts(&mut self.contacts, &bytes[1..])?,
-                        Some(7) if *ready => {
+                        Some(&t) if t == AppTag::AudioBatch.byte() && *ready => audio_events::receive(world, &bytes[1..])?,
+                        Some(&t) if t == AppTag::AudioContacts.byte() && *ready => audio_events::receive_contacts(&mut self.contacts, &bytes[1..])?,
+                        Some(&t) if t == AppTag::Roster.byte() && *ready => {
                             let roster: Roster = decode(&bytes[1..])?;
                             ensure!(
                                 roster.ids.len() <= 17 && roster.time.is_finite(),
@@ -1714,9 +2015,9 @@ impl Session {
                             }
                             self.social.set_roster(rows);
                         }
-                        Some(19) if *ready && bytes.len() == 5 => {
+                        Some(&t) if t == AppTag::EchoProbe.byte() && *ready && bytes.len() == 5 => {
                             let mut echo = bytes.clone();
-                            echo[0] = 20;
+                            echo[0] = AppTag::EchoReply.byte();
                             let _ = socket.send_data(echo).map_err(|e| anyhow::anyhow!(e.to_string()))?;
                         }
                         // Assigned, not `set_rules`: the host's rules file is never written here.
@@ -1756,12 +2057,20 @@ impl Session {
                     self.introduced = socket.introduce(&self.name, key).map_err(|e| anyhow::anyhow!(e.to_string()))?;
                 }
                 if self.introduced && !self.join_sent {
-                    if socket.send_data(encode(10,&self.profile)?).map_err(|e|anyhow::anyhow!(e.to_string()))? {self.join_sent=true;}
+                    if socket.send_data(encode(AppTag::JoinProfile,&self.profile)?).map_err(|e|anyhow::anyhow!(e.to_string()))? {self.join_sent=true;}
                 }
                 if *ready {
                     if let Some(applied) = self.replica_edits.drain(world, player, day, blocks, chunks, now)? {
                         self.unack.retain(|(sequence, _)| *sequence > applied.command_ack);
-                        if applied.water_mismatch {
+                        // Section repairs are throttled to one request per 2 s so a section that
+                        // keeps differing cannot make the host resend every frame.
+                        thread_local!(static LAST_REPAIR: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+                        let repair_due = applied.mismatched != 0 && LAST_REPAIR.with(|l| {
+                            let due = l.get().is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(2));
+                            if due { l.set(Some(std::time::Instant::now())); }
+                            due
+                        });
+                        if applied.water_mismatch || repair_due {
                             eprintln!("[multiplayer] water digest mismatch; requesting a full list");
                             socket.send_data(vec![replication::RESEND_WATER]).map_err(|e| anyhow::anyhow!(e.to_string()))?;
                         }
@@ -1811,7 +2120,7 @@ impl Session {
                         self.replica_edits.receipt_sent();
                     }
                     for line in self.social.take_outbox() {
-                        let mut bytes = vec![18];
+                        let mut bytes = vec![CHAT_LINE];
                         bytes.extend_from_slice(line.as_bytes());
                         if line.len() > engine_net::protocol::MAX_TEXT_BYTES {
                             self.social.push_text(engine_net::protocol::ChatKind::System, "message too long".into());
@@ -1847,8 +2156,13 @@ impl Session {
                     controls.body = Some((player.pos.to_array(), player.vel.to_array()));
                     controls.ack = self.correction_ack;
                     controls.damage = self.pending_damage.min(1000.0);
+                    let wire = if std::env::args().any(|a| a == "--net-binary-controls") {
+                        gameplay::controls_to_bytes(&controls)
+                    } else {
+                        encode(AppTag::Controls, &controls)?
+                    };
                     if socket
-                        .send_data(encode(3, &controls)?)
+                        .send_data(wire)
                         .map_err(|e| anyhow::anyhow!(e.to_string()))?
                     {
                         *sequence = next;
@@ -1932,8 +2246,12 @@ impl Session {
                         let terrain = output.coherence.acknowledge(coherence::read_ack(&bytes)?, output.image.is_none())?;
                         if terrain { output.terrain.acknowledge()?; }
                     }
-                    Some(3) if outputs.get(&id).is_some_and(|o| o.ready) => {
-                        let mut controls: Controls = decode(&bytes[1..])?;
+                    Some(&tag) if (tag == AppTag::Controls.byte() || tag == AppTag::ControlsBin.byte()) && outputs.get(&id).is_some_and(|o| o.ready) => {
+                        let mut controls: Controls = if tag == AppTag::ControlsBin.byte() {
+                            gameplay::controls_from_bytes(&bytes).map_err(|e| anyhow::anyhow!(e.0))?
+                        } else {
+                            decode(&bytes[1..])?
+                        };
                         controls.validate()?;
                         let actor = actors.get_mut(&id).context("missing player")?;
                         ensure!(
@@ -1942,9 +2260,29 @@ impl Session {
                         );
                         actor.last_sequence = controls.seq;
                         let elapsed = now.duration_since(actor.last_input).as_secs_f32().clamp(1.0 / 30.0, 1.0);
-                        if controls.damage > 0.0 && !actor.creative {
-                            let health = &mut actor.personal.adventure.health;
-                            *health = (*health - controls.damage).max(0.0);
+                        // The reported `damage` is ignored: the host derives fall damage
+                        // from the admitted vertical velocity.
+                        if let Some((reported, velocity)) = controls.body {
+                            let metres = world.voxel_scale.meters();
+                            // A client reporting zero velocity still falls: also use the
+                            // drop since the last admitted position (not during a correction).
+                            let derived = if actor.awaiting || actor.personal.ride.is_some() || world.world_type == WorldType::Manyfold { 0.0 } else {
+                                ((actor.player.pos.y - reported[1]) * metres / elapsed).clamp(0.0, 80.0)
+                            };
+                            let down = (-velocity[1] * metres).max(derived).max(0.0);
+                            if down > 0.0 {
+                                actor.fall_peak = actor.fall_peak.max(down);
+                            } else if actor.fall_peak > 0.0 {
+                                let amount = crate::player::hazards::fall_damage(actor.fall_peak);
+                                actor.fall_peak = 0.0;
+                                // Landing in water cancels the fall, as in the single-player step.
+                                let feet = Vec3::from_array(reported).floor().as_ivec3();
+                                let wet = world.water_fill(feet) > 0.0 || world.water_fill(feet + IVec3::Y) > 0.0;
+                                if amount > 0.0 && !actor.creative && !wet {
+                                    let health = &mut actor.personal.adventure.health;
+                                    *health = (*health - amount).max(0.0);
+                                }
+                            }
                         }
                         if let Some((position, velocity)) = controls.body {
                             if actor.awaiting && !actor.correction_pending && controls.ack == actor.correction {
@@ -1952,10 +2290,34 @@ impl Session {
                             }
                             if !actor.awaiting && actor.personal.ride.is_none() {
                                 let position = Vec3::from_array(position);
-                                if let Some(movement) = admit_owner_move(world, &actor.player, position, elapsed, actor.creative) {
+                                // Per-actor distance bucket: refilled by real elapsed time, so
+                                // message rate no longer multiplies the per-message allowance.
+                                let real = now.duration_since(actor.last_input).as_secs_f32().clamp(0.0, 1.0);
+                                let (cap, rate) = move_bucket_limits();
+                                actor.move_budget = (actor.move_budget + rate * real).min(cap);
+                                let run = ((position - actor.player.pos) * world.voxel_scale.meters()).with_y(0.0).length();
+                                // Upward travel is bucketed too (not in Manyfold, where "up" varies).
+                                actor.rise_budget = (actor.rise_budget + rate * real).min(cap);
+                                let rise = ((position.y - actor.player.pos.y) * world.voxel_scale.meters()).max(0.0);
+                                let rise_checked = world.world_type != WorldType::Manyfold;
+                                // Gravity-consistent: a large rise needs upward reported velocity.
+                                let unpowered_rise = rise_checked && rise > 1.3 && velocity[1] <= 0.0 && !actor.player.flying;
+                                let over = !actor.creative && (run > actor.move_budget || unpowered_rise || (rise_checked && rise > actor.rise_budget));
+                                if let Some(movement) = admit_owner_move(world, &actor.player, position, elapsed, actor.creative).filter(|m| !over || !matches!(m, OwnerMove::Continuous)) {
+                                    if !actor.creative { actor.move_budget = (actor.move_budget - run).max(0.0); actor.rise_budget = (actor.rise_budget - rise).max(0.0); }
                                     actor.player.pos = position;
                                     actor.player.precise_pos = position.as_dvec3();
                                     actor.player.vel = Vec3::from_array(velocity);
+                                    // Host-derived contact harm (fire, lava) at the admitted position.
+                                    if !actor.creative {
+                                        actor.player.flying = false;
+                                        crate::player::hazards::contact(&mut actor.player, world, IVec3::ZERO, elapsed);
+                                        crate::player::hazards::drown(&mut actor.player, world, elapsed, actor.personal.adventure.discoveries & (1 << 9) != 0);
+                                        if let Some((amount, _)) = actor.player.take_pending_harm() {
+                                            let health = &mut actor.personal.adventure.health;
+                                            *health = (*health - amount).max(0.0);
+                                        }
+                                    }
                                     if world.world_type == WorldType::Manyfold
                                         && !engine_worldgen::manyfold::flat_maze(world.generator_version)
                                     {
@@ -1980,7 +2342,7 @@ impl Session {
                     Some(&realm::CROSS_GATE) if bytes.len() == 1 && outputs.get(&id).is_some_and(|o| o.ready) => {
                         self.crossings.entry(id).or_insert(false);
                     }
-                    Some(18) if actors.contains_key(&id) => {
+                    Some(&CHAT_LINE) if actors.contains_key(&id) => {
                         let text = std::str::from_utf8(&bytes[1..])?;
                         ensure!(text.len() <= engine_net::protocol::MAX_TEXT_BYTES, "chat line too long");
                         if self.typed.len() < 64 {
@@ -1997,12 +2359,33 @@ impl Session {
                         ensure!(self.profiles.contains_key(&profile) || self.profiles.len() + actors.len() + self.join_profiles.len() < profiles::MAX_PROFILES, "player registry is full");
                         self.join_profiles.insert(id,profile);
                     }
-                    Some(13|14) if outputs.get(&id).is_some_and(|o|o.ready) => {
+                    Some(&t) if (t==COMMAND_FIRST||t==COMMAND_NEXT) && outputs.get(&id).is_some_and(|o|o.ready) => {
                         let actor=actors.get_mut(&id).context("missing command actor")?;
-                        let mut payload=bytes.clone();payload[0]-=12;
-                        if payload[0]==1 {ensure!(payload.len()==13 && u32::from_le_bytes(payload[1..5].try_into()?)<=65536,"command transfer budget");}
+                        let mut payload=bytes.clone();payload[0]-=COMMAND_OFFSET;
+                        if payload[0]==REALM_FIRST {ensure!(payload.len()==13 && u32::from_le_bytes(payload[1..5].try_into()?)<=65536,"command transfer budget");}
                         if let Some(bytes)=actor.request_rx.receive(&payload)? {
+                            // Cost limit: reassembled payload bytes per second, not message count.
+                            if actor.command_cost.0.is_none_or(|t|now.duration_since(t)>=Duration::from_secs(1)) {actor.command_cost=(Some(now),0);}
+                            actor.command_cost.1+=bytes.len() as u64;
+                            ensure!(actor.command_cost.1<=COMMAND_BYTES_PER_SECOND,"command byte budget exceeded");
                             let request:actions::Request=gameplay::unpack_limit(&bytes,65536)?;
+                            // Cells a box claim touches cost as bytes (1 byte per 16 cells), so a tiny message with a huge box still hits the budget.
+                            if let actions::Command::Claim(a,b)=&request.command {
+                                let d=(*b-*a).abs().as_i64vec3()+glam::I64Vec3::ONE;
+                                let cells=d.x.saturating_mul(d.y).saturating_mul(d.z).unsigned_abs();
+                                actor.command_cost.1=actor.command_cost.1.saturating_add(cells/16);
+                                ensure!(actor.command_cost.1<=COMMAND_BYTES_PER_SECOND,"command cell budget exceeded");
+                            }
+                            // A tool's per-stroke cell limit costs 1 byte per 16 cells, like claim boxes.
+                            if let actions::Command::Tools(t)=&request.command {
+                                actor.command_cost.1=actor.command_cost.1.saturating_add((t.limit as u64)/16);
+                                ensure!(actor.command_cost.1<=COMMAND_BYTES_PER_SECOND,"command tool budget exceeded");
+                            }
+                            // Rollback and history steps replay many journalled cells from a tiny message: flat surcharge.
+                            if matches!(request.command,actions::Command::Rollback(_)|actions::Command::EditHistory(_)) {
+                                actor.command_cost.1=actor.command_cost.1.saturating_add(64*1024);
+                                ensure!(actor.command_cost.1<=COMMAND_BYTES_PER_SECOND,"command replay budget exceeded");
+                            }
                             if !actions::admit_sequence(actor.command_sequence, request.sequence)? { return Ok(()); }
                             actor.personal.swap(world);
                             let respawn=matches!(request.command,actions::Command::Respawn);
@@ -2023,10 +2406,11 @@ impl Session {
                             && now.duration_since(output.water_resent) >= replication::REFRESH
                         {
                             output.mirror.resend_water();
+                            if replication::repair_enabled() { output.mirror.resend_inventory(); }
                             output.water_resent = now;
                         }
                     }
-                    Some(20) if bytes.len() == 5 => {
+                    Some(&t) if t == AppTag::EchoReply.byte() && bytes.len() == 5 => {
                         // Late or unknown echoes are normal after a stall and are ignored.
                         let micros = now.duration_since(self.epoch).as_micros() as u64;
                         if let Some(output) = outputs.get_mut(&id) {
@@ -2073,6 +2457,7 @@ impl Session {
                 self.profiles.insert(actor.profile.clone(),gameplay::save_player(&actor.player,&actor.personal)?);
                 self.profiles_dirty = true;
             }
+            Self::remember_look(&mut self.looks, self.sidecar.as_deref(), &actor.profile, actor.look);
         }}
         self.join_profiles.retain(|id,_|connected_peer(id));
         self.joined_at.retain(|id,_|connected_peer(id));
@@ -2103,6 +2488,8 @@ impl Session {
             let fresh=restored.is_none();
             let mut actor=if let Some(saved)=restored {let mut a=Actor::new(saved.player,now);a.personal=saved.personal;a} else {Actor::new(Player::new(),now)};
             actor.profile=profile;
+            actor.look=self.looks.as_ref().and_then(|looks|looks.get(&actor.profile).copied());
+            actor.personal.inventory.loot_mark=world::containers::player_mark(&actor.profile);
             actor.restored = !fresh;
             actor.creative=self.creative;
             let mut remote = actor.player;
@@ -2163,6 +2550,7 @@ impl Session {
                     started: now,
                     mirror: replication::Mirror::default(),
                     refreshed: now,
+                    interest: Default::default(),
                     water_resent: now,
                     probe: EchoProbe::default(),
                 },
@@ -2213,7 +2601,8 @@ impl Session {
             for (&id,actor) in actors.iter() {if outputs.get(&id).is_some_and(|o|o.ready){target(id,&actor.player,!actor.personal.adventure.is_dead());}}
             *creature_tick = creature_tick.wrapping_add(1);
             world.multiplayer=Some(gameplay::ContextFrame{actor:HOST,players:targets,shared_tick:true,damage:Vec::new(),contacts:Vec::new(),creature_tick:*creature_tick});
-            world::factory::tick_power(world, STEP);
+            // Same gate as the single-player fixed step: a magic-only world (machines off) runs no factory or power tick.
+            if world.rules.systems.automation() {world::factory::tick_power(world, STEP);}
             let mut first=true;
             if self.headless {
                 authority::blast_step(world, local_spell_edits, simulation, &mut blast_cells_left, blocks, chunks);
@@ -2240,6 +2629,9 @@ impl Session {
                 controls.flying &= actor.creative;
                 // Joiners move their own bodies; the host runs only their actions.
                 authority::step(world,&mut actor.player,&controls,&actor.tools,actor.creative,true,&mut actor.edit_cooldown,&mut actor.mining,&mut actor.history,STEP,&mut changes,blocks,chunks,simulation,&mut actor.edits);
+                // The frame loop evaluates only the host's own track; a guest's is decided here, while its bundle is mounted.
+                world::goals::update(world,STEP,world::bed::is_night(day.time_of_day()));
+                world::goals::visit(world,actor.player.pos*world.voxel_scale.meters());
                 world.travel.track_rider(id);
                 authority::blast_step(world, &mut actor.spell_edits, simulation, &mut blast_cells_left, blocks, chunks);
                 audio_events::collect(world, actor.player.pos, &mut sound_events);
@@ -2249,13 +2641,38 @@ impl Session {
             }
             // One world pass, independent of player count. The simulation's
             // active chunk set includes every connected player's vicinity.
-            let anchor=if self.headless {actors.values().next().map(|a|&a.player).unwrap_or(&*player)} else {&*player};
+            let anchor=if anchor_rotation_enabled() {
+                // Simulation step count (deterministic, advances with the world), not a process-local counter.
+                let tick=world.environment.fixed_steps;
+                let stable=crate::dev_switches::is_set("VOXEL_STABLE_ANCHOR");
+                let ids=anchor_ids(actors.keys().map(|k|*k as u64)
+                    .filter(|id|!stable||outputs.get(&(*id as _)).is_some_and(|o|o.ready)));
+                // Slot 0 is the local player; the rest follow in actor-id order.
+                let slots=vec![0u64;ids.len()+1];
+                match rotate_anchor(&slots,tick).checked_sub(1).and_then(|i|ids.get(i)) {
+                    Some(id) => actors.iter().find(|(k,_)|**k as u64==*id).map(|(_,a)|&a.player).unwrap_or(&*player),
+                    None => &*player,
+                }
+            } else if self.headless && crate::dev_switches::is_set("VOXEL_STABLE_ANCHOR") {
+                let ready:Vec<u64>=actors.keys().map(|k|*k as u64).filter(|id|outputs.get(&(*id as _)).is_some_and(|o|o.ready)).collect();
+                let chosen=stable_anchor_id(&ready);
+                static LAST_ANCHOR:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(u64::MAX);
+                let code=chosen.unwrap_or(u64::MAX-1);
+                if LAST_ANCHOR.swap(code,std::sync::atomic::Ordering::Relaxed)!=code {
+                    match chosen {Some(id)=>eprintln!("world anchor -> player {id}"),None=>eprintln!("world anchor -> host")}
+                }
+                match chosen {
+                    Some(id) => actors.iter().find(|(k,_)|**k as u64==id).map(|(_,a)|&a.player).unwrap_or(&*player),
+                    None => &*player,
+                }
+            } else if self.headless {actors.values().next().map(|a|&a.player).unwrap_or(&*player)} else {&*player};
             crate::simulation::fixed::finish(simulation,world,anchor,day,blocks,chunks,
-                *budget.get_or_insert_with(||crate::simulation::WorldSimulation::live_budget(world)),false,true);
+                *budget.get_or_insert_with(||crate::simulation::residency::frame_budget(world)),false,true);
             if let Some(error)=&simulation.authority_error {anyhow::bail!("world simulation stopped: {error}");}
             // World-step cues (weather, machines, workshop milestones)
             // also exist on dedicated hosts, outside any mounted actor.
-            audio_events::collect(world, anchor.pos, &mut sound_events);
+            let audio_pos=if anchor_rotation_enabled() {player.pos} else {anchor.pos};
+            audio_events::collect(world, audio_pos, &mut sound_events);
             let context=world.multiplayer.take();
             let (hits,contacts)=context.map(|context|(context.damage,context.contacts)).unwrap_or_default();
             audio_events::contacts(world,player,actors,outputs,self.headless,contacts,&mut self.contacts);
@@ -2301,6 +2718,11 @@ impl Session {
             factory_image.refresh(world, now)?;
             let Some(mut actor)=actors.remove(&id) else {continue;};
             let Some(output)=outputs.get_mut(&id) else {actors.insert(id,actor);continue;};
+            {
+                let mut held: std::collections::HashMap<[i32; 3], u32> = std::mem::take(&mut output.cells).into_iter().collect();
+                output.interest.filter(&mut held, actor.player.pos);
+                output.cells = held.into_iter().collect();
+            }
             let terrain = replication::terrain::Frame {
                 chunk: output.terrain.take(&mut output.cells),
                 cells: std::mem::take(&mut output.cells).into_iter().collect(),
@@ -2352,10 +2774,15 @@ impl Session {
                 {
                     anyhow::bail!("synchronization budget exceeded");
                 }
-                if output.ready && let Some(actor) = actors.get_mut(&id)
-                    && !actor.flush_correction(socket, id)?
-                {
-                    return Ok(());
+                if output.ready && let Some(actor) = actors.get_mut(&id) {
+                    let was_pending = actor.correction_pending;
+                    if !actor.flush_correction(socket, id)? {
+                        return Ok(());
+                    }
+                    if was_pending {
+                        output.pace.note_correction();
+                        output.pace.note_reject();
+                    }
                 }
                 // Realtime first, so a loaded link delays bulk data and never poses or the clock.
                 if output.ready && let Some(sent) = sent_at {
@@ -2369,7 +2796,9 @@ impl Session {
                         day: day.day_index(),
                     };
                     // Roster entries can include players still loading; their pose is stable at spawn.
-                    let _ = socket.send_data(id, encode(7, &roster)?).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                    let roster_bytes = encode(AppTag::Roster, &roster)?;
+                    output.pace.note_realtime(roster_bytes.len());
+                    let _ = socket.send_data(id, roster_bytes).map_err(|e| anyhow::anyhow!(e.to_string()))?;
                     {
                         let host = host_pose.iter().filter(|_| near(player.pos));
                         let peers = actors.iter()
@@ -2380,9 +2809,15 @@ impl Session {
                             let packet = match pose_packets.entry(pose.id) {
                                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                                 std::collections::btree_map::Entry::Vacant(entry) => {
-                                    entry.insert(encode(6, &Pose { sent, ..pose.clone() })?)
+                                    let stamped = Pose { sent, ..pose.clone() };
+                                    entry.insert(if std::env::args().any(|a| a == "--net-binary-poses") {
+                                        stamped.to_bytes()
+                                    } else {
+                                        encode(AppTag::PoseBroadcast, &stamped)?
+                                    })
                                 }
                             };
+                            output.pace.note_realtime(packet.len());
                             socket.send_pose(id, packet.clone()).map_err(|e| anyhow::anyhow!(e.to_string()))?;
                         }
                     }
@@ -2533,7 +2968,7 @@ impl Session {
                 rows.retain(|r| r.id == HOST || outputs.get(&r.id).is_some_and(|o| o.ready));
                 let wire: Vec<(PlayerId, String, u8)> =
                     rows.iter().map(|r| (r.id, r.name.clone(), u8::from(r.op) | u8::from(r.creative) << 1)).collect();
-                let bytes = encode(16, &wire)?;
+                let bytes = encode(AppTag::Snapshot, &wire)?;
                 for (&id, output) in outputs.iter() {
                     if output.ready {
                         let _ = socket.send_data(id, bytes.clone());
@@ -2543,13 +2978,13 @@ impl Session {
                 let micros = now.duration_since(self.epoch).as_micros() as u64;
                 let mut pings = Vec::new();
                 for (&id, output) in outputs.iter_mut().filter(|(_, o)| o.ready) {
-                    let mut probe = vec![19];
+                    let mut probe = vec![AppTag::EchoProbe.byte()];
                     probe.extend(output.probe.probe(micros).to_le_bytes());
                     let _ = socket.send_data(id, probe);
                     pings.push((id, output.probe.quality(micros).encode()));
                 }
                 self.social.quality = pings.iter().filter_map(|&(id, q)| Some((id, Quality::decode(q)?))).collect();
-                let ping_bytes = encode(22, &pings)?;
+                let ping_bytes = encode(AppTag::Pings, &pings)?;
                 if self.board.board().shown(Slot::List).is_none() {
                     define_objectives(&mut self.board)?;
                 }
@@ -2607,6 +3042,55 @@ enum OwnerMove {
     Portal,
 }
 
+/// Host rule `environment_anchor_rotation` (env AXIOM_ENV_ANCHOR_ROTATION=1); default off.
+pub(crate) fn anchor_rotation_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| all_anchors() || std::env::var_os("AXIOM_ENV_ANCHOR_ROTATION").is_some_and(|v| v == "1"))
+}
+/// Dev switch: the host's water and weather pass visits the host and every joiner in turn (1/N of the steps each).
+pub fn all_anchors() -> bool {
+    std::env::var_os("VOXEL_MP_ALL_ANCHORS").is_some_and(|v| v != "0")
+}
+
+#[allow(dead_code)]
+/// Index of the anchor for a fixed tick; 0 when the list is empty.
+pub(crate) fn rotate_anchor(ids: &[u64], tick: u64) -> usize {
+    if ids.is_empty() { 0 } else { (tick % ids.len() as u64) as usize }
+}
+
+/// Joiner anchor ids in fixed order with no duplicates.
+pub(crate) fn anchor_ids(ids: impl IntoIterator<Item = u64>) -> Vec<u64> {
+    let mut ids: Vec<u64> = ids.into_iter().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Lowest ready actor id, so a dedicated host steps the world from the same player every run.
+pub(crate) fn stable_anchor_id(ready: &[u64]) -> Option<u64> {
+    ready.iter().copied().min()
+}
+
+#[cfg(test)]
+mod rotate_anchor_tests {
+    use super::{anchor_ids, rotate_anchor, stable_anchor_id};
+    #[test]
+    fn ids_sorted_unique() {
+        assert_eq!(anchor_ids([5, 2, 5, 9, 2]), vec![2, 5, 9]);
+    }
+    #[test]
+    fn stable_min() {
+        assert_eq!(stable_anchor_id(&[]), None);
+        assert_eq!(stable_anchor_id(&[7]), Some(7));
+        assert_eq!(stable_anchor_id(&[9, 3, 5]), Some(3));
+    }
+    #[test]
+    fn rotates() {
+        assert_eq!(rotate_anchor(&[], 5), 0);
+        assert_eq!(rotate_anchor(&[1, 2, 3], 4), 1);
+    }
+}
+
 #[cfg(test)]
 fn owner_move(world: &World, body: &Player, to: Vec3, elapsed: f32, free: bool) -> bool {
     admit_owner_move(world, body, to, elapsed, free).is_some()
@@ -2636,6 +3120,9 @@ fn admit_owner_move(world: &World, body: &Player, to: Vec3, elapsed: f32, free: 
     let run = delta.with_y(0.0).length();
     // Metres. A quarter over the hardest cap plus one dash absorbs packet bunching.
     let reach = MOMENTUM_SPEED_CAP * 1.25 * elapsed + DASH_SPEED * DASH_TIME + 1.0;
+    if world::portals::traverse::admit_astral(world, body, to, if free { 64.0 } else { reach }) {
+        return Some(OwnerMove::Portal);
+    }
     if !free && (run > reach || delta.y > 20.0 * elapsed + 2.0) {
         return None;
     }
@@ -2657,6 +3144,32 @@ fn validate_cell(p: [i32; 3], b: u32) -> Result<()> {
     );
     Ok(())
 }
+const MAX_JOIN_EDITED_CHUNKS: usize = 262_144;
+const MAX_JOIN_BASELINE: usize = engine_net::transfer::MAX_TRANSFER;
+/// Read-only view of the host-side limits for the headless multiplayer probe.
+pub(crate) fn host_limits() -> [(&'static str, usize); 5] {
+    [("max_join_edited_chunks", MAX_JOIN_EDITED_CHUNKS), ("max_join_baseline_bytes", MAX_JOIN_BASELINE),
+        ("max_outstanding_commands", MAX_OUTSTANDING_COMMANDS), ("max_edits", MAX_EDITS), ("max_chunks", MAX_CHUNKS)]
+}
+/// Refusal text the join path produces for these sizes, or None when accepted.
+pub(crate) fn join_refusal_text(edited_chunks: usize, baseline_bytes: usize) -> Option<String> {
+    if edited_chunks > MAX_JOIN_EDITED_CHUNKS { return Some(JoinRefusal::TooManyEditedChunks { count: edited_chunks }.to_string()); }
+    (baseline_bytes > MAX_JOIN_BASELINE).then(|| JoinRefusal::BaselineTooLarge { bytes: baseline_bytes }.to_string())
+}
+#[derive(Debug)]
+enum JoinRefusal {
+    TooManyEditedChunks { count: usize },
+    BaselineTooLarge { bytes: usize },
+}
+impl std::fmt::Display for JoinRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooManyEditedChunks { count } => write!(f, "Join refused: {count} edited chunks exceeds {MAX_JOIN_EDITED_CHUNKS}"),
+            Self::BaselineTooLarge { bytes } => write!(f, "Join refused: world baseline of {bytes} bytes exceeds {MAX_JOIN_BASELINE}"),
+        }
+    }
+}
+impl std::error::Error for JoinRefusal {}
 fn make_snapshot(
     world: &mut World,
     player: &Player,
@@ -2675,17 +3188,21 @@ fn make_snapshot(
     })?;
     snapshot.realm = Some((kind_code(world.world_type), scale_code(world.voxel_scale), world.seed, world.generator_version));
     snapshot.hell_gates = world.portals.hell.clone();
-    ensure!(deferred.len() <= 262_144, "World terrain index exceeds transfer limit");
+    if deferred.len() + snapshot.chunks.len() > MAX_JOIN_EDITED_CHUNKS {
+        return Err(JoinRefusal::TooManyEditedChunks { count: deferred.len() + snapshot.chunks.len() }.into());
+    }
     snapshot.deferred_terrain = deferred.iter().copied().collect();
     let bytes=gameplay::pack(&snapshot)?;
-    ensure!(bytes.len()<=engine_net::transfer::MAX_TRANSFER,"world snapshot exceeds transfer limit");
+    if bytes.len() > MAX_JOIN_BASELINE {
+        return Err(JoinRefusal::BaselineTooLarge { bytes: bytes.len() }.into());
+    }
     Ok(realm::Baseline { sender: Sender::new(bytes)?, deferred })
 }
 fn snapshot_state(world:&mut World,player:&Player,day:&DayNightCycle,id:PlayerId)->Result<Snapshot> {
     snapshot_filtered(world, player, day, id, |_| true)
 }
 fn snapshot_filtered(world: &mut World, player: &Player, day: &DayNightCycle, id: PlayerId, mut include: impl FnMut(IVec3) -> bool) -> Result<Snapshot> {
-    let snapshot = world.snapshot();
+    let snapshot = world.chunk_pin();
     let mut coords: Vec<_> = snapshot
         .chunks
         .keys()

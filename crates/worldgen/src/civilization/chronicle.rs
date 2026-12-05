@@ -129,7 +129,8 @@ impl Chronicle {
             landscape_checksum: crate::geo::planet_for(cfg).checksum,
             model_revision: MODEL_REVISION,
             region: [key.x, key.y],
-            deep_time_myr: crate::planetary::DRIFT_MYR,
+            // The history this world actually ran (slider, dev override or full), not the legacy 240 Myr drift.
+            deep_time_myr: crate::planetary::history_duration_myr(cfg),
             end_year: YEARS,
             step_years: STEP_YEARS,
         };

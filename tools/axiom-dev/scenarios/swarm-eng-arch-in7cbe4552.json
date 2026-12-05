@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in7cbe4552",
+ "parity": [
+  "ENG-ARCH-IN7CBE4552"
+ ],
+ "note": "Half-rate gather: verdict counts the flag; telemetry pacer_half_rate.gpu pairs run skips with gather GPU ms est. Default off. View-64 GPU ms NOT measured",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "indirect_cadence.pacer_half_rate.enabled": false,
+    "indirect_cadence.pacer_half_rate.gpu.run_skipped": 0,
+    "indirect_cadence.verdict": "flag_off"
+   }
+  }
+ ]
+}

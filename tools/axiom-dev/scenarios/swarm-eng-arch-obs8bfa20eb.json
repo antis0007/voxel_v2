@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs8bfa20eb",
+ "parity": [
+  "ENG-ARCH-OBS8BFA20EB"
+ ],
+ "note": "plane_probe adds selftest_bricks_with_counts (bricks_with counts per plane after ensure). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "plane_probe",
+   "expect": {
+    "selftest_bricks_with_counts": true
+   }
+  }
+ ]
+}

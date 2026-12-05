@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-ind455b485",
+ "parity": [
+  "ENG-ARCH-IND455B485"
+ ],
+ "note": "Default-off ice_thaw rule (bit 63, offered) enables ambient sweep, edit enrol, melt front per world; water_probe reports it. Owner: measure 25C melt off/on in play; NOT measured.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "ice_thaw": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_thaw": true,
+    "ice_thaw_rule.enabled": true,
+    "ice_thaw_rule.off_melted": 0,
+    "ice_thaw_rule.deterministic": true,
+    "ice_thaw_rule.on_melted": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "ice_thaw": false
+   }
+  },
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_thaw": false
+   }
+  }
+ ]
+}

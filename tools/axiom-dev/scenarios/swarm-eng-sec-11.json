@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-sec-11",
+ "parity": [
+  "ENG-SEC-11"
+ ],
+ "note": "wire_probe runs 300 seeded mutated and garbage scoreboard flushes. Checks that none panic and that ok plus err equals the case count.",
+ "steps": [
+  {
+   "op": "wire_probe",
+   "seed": 7,
+   "cases": 300,
+   "expect": {
+    "flush_cases": 300,
+    "flush_panics": 0,
+    "sum:flush_ok+flush_err": {
+     "eq": 300
+    }
+   }
+  }
+ ]
+}

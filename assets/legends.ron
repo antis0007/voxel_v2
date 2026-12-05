@@ -1,0 +1,4 @@
+(
+    eras: ["Early age", "Middle age", "Late age"],
+    events: ["A settlement was founded", "A trade route opened", "A flood struck the lowlands", "A mine was dug", "A bridge was built", "A harvest failed"],
+)

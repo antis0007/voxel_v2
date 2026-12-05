@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in52651b29",
+ "parity": [
+  "ENG-ARCH-IN52651B29"
+ ],
+ "note": "Added fine_bricks_probe op: seeded column falls in one FineStore block; replies steps, cells_moved, occupied before/after, FNV digest. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "fine_bricks_probe",
+   "seed": 1,
+   "steps": 120,
+   "expect": {
+    "steps": 120
+   }
+  },
+  {
+   "op": "fine_bricks_probe",
+   "seed": 1,
+   "steps": 5000,
+   "expect": {
+    "steps": 2048
+   }
+  }
+ ]
+}

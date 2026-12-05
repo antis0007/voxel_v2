@@ -56,6 +56,12 @@ impl State {
         {
             return;
         }
+        // A chunk that drops out while the window stays put is being replaced (remesh swap, residency churn), not
+        // gone: rebuilding now would mark its cells unknown and every gem in it would flash back to the block look
+        // for a frame. Keep the last upload until the replacement is published (it then differs by revision).
+        if self.origin == Some(origin) && self.sources.iter().any(|old| sources.iter().all(|new| new.0 != old.0)) {
+            return;
+        }
         // 15 is unknown, distinct from known air (0) and solid exit material (8). A missing chunk is never
         // mistaken for a measured exit face of a transparent material.
         let started = std::time::Instant::now();

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in9ac9c2d2",
+ "parity": [
+  "ENG-ARCH-IN9AC9C2D2"
+ ],
+ "note": "Shell pipeline uses disk PipelineCache under lazy globe flags (default cache:None); lazy first-use+timing already existed; report adds cache_backed. Startup ms A/B NOT measured.",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "globe_shell_compile.cache_backed": false
+   }
+  }
+ ]
+}

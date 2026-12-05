@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in7a417955",
+ "parity": [
+  "ENG-ARCH-IN7A417955"
+ ],
+ "note": "explain_recall_probe: with no env/file set, gate is off by default (pref_on false, env_set false, file_set false, recall_active false).",
+ "steps": [
+  {
+   "op": "explain_recall_probe",
+   "expect": {
+    "pref_on": false,
+    "env_set": false,
+    "file_set": false,
+    "recall_active": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-inacad8323",
+ "parity": [
+  "ENG-ARCH-INACAD8323"
+ ],
+ "note": "Sets wand draw budget via wand_draw op and checks it reads back (7, then 0 unlimited).",
+ "steps": [
+  {
+   "op": "wand_draw",
+   "budget": 7,
+   "expect": {
+    "budget": 7,
+    "simulated": false
+   }
+  },
+  {
+   "op": "wand_draw",
+   "budget": 0,
+   "expect": {
+    "budget": 0
+   }
+  }
+ ]
+}

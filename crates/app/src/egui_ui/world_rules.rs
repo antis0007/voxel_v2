@@ -28,8 +28,26 @@ pub(super) fn draw(ui: &mut egui::Ui, current: Rules, action: &mut UiAction) {
             .text("Spawn Protection")
             .suffix(" m"),
     );
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        let budget = &crate::world::adventure::wands::WAND_DRAW_BUDGET;
+        let mut v = budget.load(Relaxed);
+        if ui
+            .add(egui::Slider::new(&mut v, 0..=64).text("Wand Draw Limit"))
+            .on_hover_text("Most cards one cast may draw, including nested payloads. 0 means no limit.")
+            .changed()
+        {
+            crate::world::adventure::wands::set_wand_draw_budget(v);
+        }
+    }
+    if let Some(d) = crate::world::systems::def("warp_stones") {
+        let mut on = next.systems.enabled(&d.id);
+        if ui.checkbox(&mut on, d.label.as_str()).changed() {
+            next.systems.set(&d.id, on);
+        }
+    }
     let off: Vec<&str> = crate::world::systems::catalog().iter()
-        .filter(|d| !current.systems.enabled(&d.id)).map(|d| d.label.as_str()).collect();
+        .filter(|d| d.id != "warp_stones" && !current.systems.enabled(&d.id)).map(|d| d.label.as_str()).collect();
     if !off.is_empty() {
         ui.label(egui::RichText::new(format!("Systems Off · {}", off.join(" · "))).small())
             .on_hover_text("Chosen when the world was created");

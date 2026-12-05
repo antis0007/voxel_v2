@@ -107,7 +107,19 @@ pub(super) fn boundary(
     if cells.is_empty() {
         return Vec::new();
     }
-    if matches!(c.tool, ToolKind::BuildersWand | ToolKind::DestructorWand) {
+    if c.tool == ToolKind::BuildersWand {
+        let (min, max) = cells.iter().fold((cells[0], cells[0]), |(min, max), &cell| {
+            (min.min(cell), max.max(cell))
+        });
+        let size = max - min + IVec3::ONE;
+        // Builder plans contain unique cells. A filled box needs only 12 edges,
+        // even when a fine-scale wall covers thousands of destination cells.
+        if i64::from(size.x) * i64::from(size.y) * i64::from(size.z) == cells.len() as i64 {
+            return box_edges(min.as_vec3(), max.as_vec3() + Vec3::ONE);
+        }
+        return contour(cells);
+    }
+    if c.tool == ToolKind::DestructorWand {
         return contour(cells);
     }
     if c.tool == ToolKind::ExplosiveWand
@@ -155,7 +167,11 @@ pub(super) fn boundary(
         }
     let min = cells.iter().fold(cells[0], |a, &b| a.min(b)).as_vec3();
     let max = cells.iter().fold(cells[0], |a, &b| a.max(b)).as_vec3() + Vec3::ONE;
-    let mut out = Vec::new();
+    box_edges(min, max)
+}
+
+fn box_edges(min: Vec3, max: Vec3) -> Vec<[Vec3; 2]> {
+    let mut out = Vec::with_capacity(12);
     for axis in 0..3 {
         for u in 0..2 {
             for v in 0..2 {

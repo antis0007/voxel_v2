@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-ren-pf043",
+ "parity": [
+  "ENG-REN-PF043"
+ ],
+ "note": "Lean cloud march now also grows mid/cirrus step spacing with distance (<=2x); default path identical. GPU delta NOT measured: bench hills-orbit with AXIOM_CLOUD_LEAN_MARCH=1 vs 1.91 ms.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "all_nonempty": true,
+    "all_have_entry": true,
+    "render_have_fragment": true
+   }
+  }
+ ]
+}

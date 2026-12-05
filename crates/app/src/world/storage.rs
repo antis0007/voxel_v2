@@ -26,6 +26,11 @@ const fn save_magic(version: u8) -> [u8; 8] {
     }
 }
 
+/// Eight-byte header label of the current save version, as text (read-only observation).
+pub fn current_magic_text() -> String {
+    String::from_utf8_lossy(&save_magic(SAVE_VERSION)).into_owned()
+}
+
 #[cfg(test)]
 #[path = "storage/format_tests.rs"]
 mod format_tests;
@@ -114,12 +119,78 @@ mod boiler_tests;
 /// Version 76 appends the Highfold and Gloaming gates and the Gloaming moss, log and leaves, and
 /// world type codes 9 and 10 (the Highfold and the Gloaming). Record layout is unchanged.
 /// Version 77 appends mechanical button and pressure plate states.
-pub(crate) const SAVE_VERSION: u8 = 77;
+/// Version 78 appends charcoal and cordwood to resource buffers and inventory remainders.
+/// Version 84 retains Pack Augment rows in player inventories.
+/// Version 85 appends accessory slot contents, keyed by slot ID, to player inventories,
+/// and one painted-facade word per factory assembly (factory format 27).
+/// Version 85 also appends the mob grinder block. Record layout is unchanged.
+/// Version 85 also appends the station hull panel and light strip blocks. Record layout is unchanged.
+/// Version 85 also widens resource buffers by brine, hydrogen, chlorine, lithium, tree sap and rubber (factory format 28).
+/// Version 86 appends the opened dimension gate flags (W08) after the site chest shares.
+/// Version 87 appends the programmable display records to the factory (factory format 29, V03).
+/// Version 88 appends the assembled bodies (B09) after the access roster.
+/// Version 89 appends each assembled body's goal (tag and value) to its record.
+/// Version 90 appends the access log (X02: total as two words, count, then label, role code
+/// and outcome per event) after the assembled bodies.
+/// Version 91 appends the active crafting job to the factory (factory format 30, M19).
+/// Version 92 appends how the last crafting job ended to the factory (factory format 31, M19).
+/// Version 93 appends eleven soil horizon blocks (black loam through alluvial silt) placed by
+/// generator 715. Record layout is unchanged; older saves load as before.
+/// Version 94 appends the Coconut block and food kind (generator 716 palms). Layout unchanged.
+pub(crate) const SAVE_VERSION: u8 = COCONUT_VERSION;
+const COCONUT_VERSION: u8 = 94;
+const SOIL_BLOCKS_VERSION: u8 = 93;
+const _: () = assert!(COCONUT_VERSION > SOIL_BLOCKS_VERSION);
+const CRAFT_OUTCOME_VERSION: u8 = 92;
+const CRAFT_JOB_VERSION: u8 = 91;
+const ACCESS_LOG_VERSION: u8 = 90;
+const MAX_ACCESS_LABEL_BYTES: usize = 64;
+const BODY_GOALS_VERSION: u8 = 89;
+const BODIES_VERSION: u8 = 88;
+pub(super) const VM_DISPLAY_VERSION: u8 = 87;
+pub(super) const DIMENSION_FLAGS_VERSION: u8 = 86;
+/// Version 86 also appends the warp stone registry (M10) after the dimension gate flags.
+pub(super) const WARP_REGISTRY_VERSION: u8 = DIMENSION_FLAGS_VERSION;
+/// Version 86 also appends the access roster (X02: count, then key and role code per entry) after the warp stone registry.
+const ACCESS_ROSTER_VERSION: u8 = DIMENSION_FLAGS_VERSION;
+const MAX_DIMENSION_FLAGS: usize = 64;
+const MAX_DIMENSION_FLAG_BYTES: usize = 64;
+pub(super) const PACK_AUGMENT_VERSION: u8 = 84;
+pub(super) const ACCESSORY_SLOT_VERSION: u8 = 85;
+/// Version 85 also appends the planet's deposit weights after its history length.
+pub(super) const DEPOSIT_PROFILE_VERSION: u8 = ACCESSORY_SLOT_VERSION;
+/// Version 85 also appends the death grave stacks at the very end of the session footer.
+pub(super) const GRAVE_VERSION: u8 = ACCESSORY_SLOT_VERSION;
+/// Version 85 also appends site chest shares (loot copy and per-player ledger) after the graves.
+pub(super) const LOOT_SHARE_VERSION: u8 = ACCESSORY_SLOT_VERSION;
 // V1-V9 used a single decimal digit. V10+ keeps the fixed eight-byte header
 // and uses two digits; discovery and reclamation share this parser.
+/// Versions from 100 cannot use two digits: the tag is followed by a little-endian u32 version.
+const EXT_TAG: &[u8; 8] = b"VXWSAVXX";
+const HEADER_EXT_LEN: usize = 12;
+
+fn header_len(version: u8) -> usize {
+    if version < 100 { 8 } else { HEADER_EXT_LEN }
+}
+
+/// Header bytes for `version`: the legacy eight bytes below 100, the extended form from 100.
+fn save_header(version: u8) -> Vec<u8> {
+    if version < 100 {
+        return save_magic(version).to_vec();
+    }
+    let mut bytes = EXT_TAG.to_vec();
+    bytes.extend_from_slice(&u32::from(version).to_le_bytes());
+    bytes
+}
+
 fn save_version(bytes: &[u8]) -> Result<u8> {
     let header = bytes.get(..8).context("Truncated save header")?;
-    let version = if &header[..7] == b"VXWSAVE" && header[7].is_ascii_digit() {
+    let version = if header == EXT_TAG {
+        let word = bytes.get(8..HEADER_EXT_LEN).context("Truncated save header")?;
+        let wide = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+        ensure!(wide >= 100, "Unsupported save version");
+        u8::try_from(wide).context("Unsupported save version")?
+    } else if &header[..7] == b"VXWSAVE" && header[7].is_ascii_digit() {
         header[7] - b'0'
     } else if &header[..6] == b"VXWSAV" && header[6].is_ascii_digit() && header[7].is_ascii_digit()
     {
@@ -161,11 +232,14 @@ struct Decoder<'a> {
 }
 /// Offset of the region identity, shared by the library and region collector.
 fn identity_offset(prefix: &[u8], version: u8) -> Result<usize> {
+    // Offsets below assume the eight-byte header; the extended header shifts everything after it.
+    let extra = header_len(version) - 8;
     let word = |offset: usize| -> Result<u32> {
-        Ok(u32::from_le_bytes(prefix.get(offset..offset + 4).context("Truncated world header")?.try_into()?))
+        let at = offset + extra;
+        Ok(u32::from_le_bytes(prefix.get(at..at + 4).context("Truncated world header")?.try_into()?))
     };
     let kind = word(16)?;
-    let mut offset = if version >= 12 { 176 } else { 164 };
+    let mut offset = extra + if version >= 12 { 176 } else { 164 };
     if kind == 5 { offset += 40; }
     if version >= 49 { offset += 8; }
     if version >= 55 && kind == 3 && engine_voxel::WorldSampleConfig::is_hell_generator(word(8)?) {
@@ -199,14 +273,18 @@ impl<'a> Decoder<'a> {
 
 mod paths;
 pub(crate) use paths::preference_read_path;
-pub use paths::save_directory;
+pub use paths::{output_directory, review_directory, review_prints, save_directory};
+pub(crate) use paths::begin_review;
 mod background;
 pub(crate) mod session;
 mod planet_actor;
+pub(crate) mod region_transfer;
 mod library;
 pub use background::{
     SaveService, autosave_enabled, autosave_seconds, set_autosave_enabled, set_autosave_seconds,
 };
+pub(crate) use background::atomic_write;
+pub use background::read_only;
 pub use library::{WorldEntry, WorldLibrary, load_named, name_world};
 
 fn session_header(world: &World, player: &Player, day: &DayNightCycle) -> Result<Vec<u8>> {
@@ -239,7 +317,7 @@ fn session_identity(world: &World, player: &Player, day: &DayNightCycle, version
         (1.0..=86400.0).contains(&day.day_length_seconds),
         "Invalid day length"
     );
-    let mut bytes = save_magic(version).to_vec();
+    let mut bytes = save_header(version);
     push(&mut bytes, world.generator_version);
     push(&mut bytes, world.seed);
     push(
@@ -363,7 +441,16 @@ fn session_footer(world: &World, save_version: u8) -> Vec<u8> {
     world.factory.encode_format(
         &mut bytes,
         match save_version {
-            67.. => super::factory::FACTORY_FORMAT,
+            CRAFT_OUTCOME_VERSION.. => super::factory::FACTORY_FORMAT,
+            CRAFT_JOB_VERSION.. => 30,
+            VM_DISPLAY_VERSION.. => 29,
+            ACCESSORY_SLOT_VERSION.. => 28,
+            83..=84 => 26,
+            81..=82 => 25,
+            80 => 24,
+            79 => 23,
+            78 => 22,
+            67..=77 => 21,
             66 => 20,
             64..=65 => 19,
             63 => 18,
@@ -398,7 +485,14 @@ fn session_footer(world: &World, save_version: u8) -> Vec<u8> {
     if save_version >= 31 { world.environment.encode(&mut bytes); }
     if save_version >= 32 { world.adventure.resonance.encode(&mut bytes); }
     world.inventory.encode_versioned(&mut bytes, save_version);
-    if save_version >= 44 { super::tool_workshop::encode(&world.adventure.tool_bank, &mut bytes).expect("validated tool records"); }
+    if save_version >= 44 {
+        let mut tool_bytes = Vec::new();
+        if super::tool_workshop::encode(&world.adventure.tool_bank, &mut tool_bytes).is_err() {
+            tool_bytes.clear();
+            tool_bytes.extend_from_slice(&0u32.to_le_bytes());
+        }
+        bytes.extend_from_slice(&tool_bytes);
+    }
     push(&mut bytes, world.inventory.dropped.len() as u32);
     for drop in &world.inventory.dropped {
         for v in drop.pos.to_array() {
@@ -430,6 +524,9 @@ fn session_footer(world: &World, save_version: u8) -> Vec<u8> {
             for value in settings.values { push(&mut bytes, u32::from(value)); }
             if save_version >= 69 { push(&mut bytes, settings.civilization.code()); }
             if save_version >= 73 { push(&mut bytes, u32::from(settings.history_myr)); }
+            if save_version >= DEPOSIT_PROFILE_VERSION {
+                for weight in settings.deposit_weights { push(&mut bytes, u32::from(weight)); }
+            }
         }
     }
     if save_version >= 52 { world.industry.encode_versioned(&mut bytes, save_version >= 67); }
@@ -450,7 +547,7 @@ fn session_footer(world: &World, save_version: u8) -> Vec<u8> {
         bytes.extend_from_slice(&block_data);
     }
     if save_version >= 68 {
-        let mill = world.mill.map(|state| ron::to_string(&state).expect("serializable mill"));
+        let mill = world.mill.and_then(|state| ron::to_string(&state).ok());
         push(&mut bytes, mill.as_ref().map_or(0, |text| text.len() as u32));
         if let Some(text) = mill { bytes.extend_from_slice(text.as_bytes()); }
     }
@@ -458,6 +555,55 @@ fn session_footer(world: &World, save_version: u8) -> Vec<u8> {
         for state in [super::farming::sidecar::encode(world), super::travel::sidecar::encode(&world.travel)] {
             push(&mut bytes, state.len() as u32);
             bytes.extend_from_slice(&state);
+        }
+    }
+    if save_version >= GRAVE_VERSION {
+        push(&mut bytes, world.inventory.grave.len() as u32);
+        for drop in &world.inventory.grave {
+            for v in drop.pos.to_array() { push(&mut bytes, v.to_bits()); }
+            let (kind, payload) = drop.stack.item.encode_u32();
+            for v in [kind, payload, drop.stack.count] { push(&mut bytes, v); }
+        }
+    }
+    if save_version >= LOOT_SHARE_VERSION { super::containers::encode_shares(&world.caches, &mut bytes); }
+    if save_version >= DIMENSION_FLAGS_VERSION {
+        // Sorted set order; flags outside the decode bounds are never written.
+        let flags: Vec<&String> = world.dimensions.flags.iter()
+            .filter(|flag| !flag.is_empty() && flag.len() <= MAX_DIMENSION_FLAG_BYTES)
+            .take(MAX_DIMENSION_FLAGS)
+            .collect();
+        push(&mut bytes, flags.len() as u32);
+        for flag in flags {
+            push(&mut bytes, flag.len() as u32);
+            bytes.extend_from_slice(flag.as_bytes());
+        }
+    }
+    if save_version >= WARP_REGISTRY_VERSION { world.factory.warps.encode(&mut bytes); }
+    if save_version >= ACCESS_ROSTER_VERSION {
+        let entries = world.access_roster.entries();
+        let count = entries.len().min(engine_net::security::Roster::CAPACITY);
+        push(&mut bytes, count as u32);
+        for (peer, role) in &entries[..count] {
+            bytes.extend_from_slice(peer);
+            push(&mut bytes, role.code());
+        }
+    }
+    if save_version >= BODIES_VERSION { world.bodies.encode(&mut bytes, save_version >= BODY_GOALS_VERSION); }
+    if save_version >= ACCESS_LOG_VERSION {
+        // Events whose label is outside the decode bounds are never written.
+        let log = &world.access_log;
+        let events: Vec<_> = log.events()
+            .filter(|e| !e.rule.is_empty() && e.rule.len() <= MAX_ACCESS_LABEL_BYTES)
+            .take(engine_net::security::AccessLog::CAPACITY)
+            .collect();
+        push(&mut bytes, log.total() as u32);
+        push(&mut bytes, (log.total() >> 32) as u32);
+        push(&mut bytes, events.len() as u32);
+        for event in events {
+            push(&mut bytes, event.rule.len() as u32);
+            bytes.extend_from_slice(event.rule.as_bytes());
+            push(&mut bytes, event.role.code());
+            push(&mut bytes, u32::from(event.admitted));
         }
     }
     bytes
@@ -477,6 +623,7 @@ fn manifest(
     bytes.extend_from_slice(name);
     push(&mut bytes, view.records.len() as u32);
     for c in view.records.keys() {
+        let r = view.records.get(c).ok_or_else(|| anyhow::anyhow!("Missing region record"))?;
         ensure!(
             c.to_array().iter().all(|v| v.unsigned_abs() <= 32_000),
             "Chunk exceeds save range"
@@ -484,7 +631,6 @@ fn manifest(
         for v in c.to_array() {
             push(&mut bytes, v as u32);
         }
-        let r = &view.records[c];
         bytes.extend_from_slice(&r.offset.to_le_bytes());
         push(&mut bytes, r.len);
         bytes.extend_from_slice(&r.checksum.to_le_bytes());
@@ -499,7 +645,33 @@ fn manifest(
         "Save manifest exceeds size limit"
     );
     bytes.extend_from_slice(&checksum(&bytes).to_le_bytes());
+    if strong_digest_enabled() {
+        let digest = engine_worldgen::sha256_digest(&bytes);
+        bytes.extend_from_slice(&digest);
+        bytes.extend_from_slice(DIGEST_MAGIC);
+    }
     Ok(bytes)
+}
+
+/// Optional trailer `digest[32] | "SD32"` after the legacy checksum. Off unless
+/// the environment variable AXIOM_STRONG_SAVE_DIGEST is set to 1.
+const DIGEST_MAGIC: &[u8; 4] = b"SD32";
+pub(crate) fn strong_digest_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("AXIOM_STRONG_SAVE_DIGEST").is_ok_and(|v| v == "1"))
+}
+
+/// Verifies and strips the optional SHA-256 trailer; files without it pass unchanged.
+fn strip_digest(bytes: &[u8]) -> Result<&[u8]> {
+    if bytes.len() < 16 + 36 || !bytes.ends_with(DIGEST_MAGIC) {
+        return Ok(bytes);
+    }
+    let body = &bytes[..bytes.len() - 36];
+    ensure!(
+        engine_worldgen::sha256_digest(body)[..] == bytes[body.len()..body.len() + 32],
+        "Save digest mismatch"
+    );
+    Ok(body)
 }
 
 fn load_exact(path: &Path, slot: &Path) -> Result<SavedSession> {
@@ -514,6 +686,7 @@ fn load_exact(path: &Path, slot: &Path) -> Result<SavedSession> {
 }
 
 fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
+    let bytes = strip_digest(bytes)?;
     ensure!(
         bytes.len() >= 16 && bytes.len() as u64 <= MAX_FILE_BYTES,
         "Invalid save size"
@@ -542,12 +715,23 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
     );
     let mut input = Decoder {
         bytes: &bytes[..end],
-        offset: 8,
+        offset: header_len(version),
     };
     let generator_version = if version_two { input.u32()? } else { 1 };
+    let seed = input.u32()?;
+    let kind = u8::try_from(input.u32()?).ok().and_then(WorldType::from_code).context("Invalid terrain type")?;
     ensure!(
-        (1..=engine_voxel::WORKSHOP_SUPPLY_GENERATOR).contains(&generator_version)
-            || (engine_voxel::SHARED_SURFACE_GENERATOR..=engine_voxel::CURRENT_GENERATOR_VERSION).contains(&generator_version)
+        (engine_voxel::is_realm_landscape_generator(generator_version)
+            && matches!(kind.realm(), Some(engine_voxel::RealmKind::Highfold | engine_voxel::RealmKind::Gloaming)))
+            || (kind.realm() == Some(engine_voxel::RealmKind::Lightless)
+                && engine_worldgen::lightless::has_arrival_gallery(generator_version))
+            || (1..=engine_voxel::WORKSHOP_SUPPLY_GENERATOR).contains(&generator_version)
+            || (engine_voxel::SHARED_SURFACE_GENERATOR..=engine_voxel::SETTINGS_TRUTH_GENERATOR).contains(&generator_version)
+            || matches!(generator_version, engine_voxel::PALM_FRONDS_GENERATOR | engine_voxel::PALM_SPECIES_GENERATOR)
+            || (engine_voxel::MULTISCALE_SURFACE_GENERATOR..=engine_voxel::FINE_TREE_BRANCHES_GENERATOR).contains(&generator_version)
+            || (kind == WorldType::Planet && generator_version == engine_voxel::PLANET_VALLEY_ROUTING_GENERATOR)
+            || generator_version == engine_voxel::FORKED_BARE_TREES_GENERATOR
+            || engine_voxel::uses_watershed_habitats(generator_version)
             || (engine_voxel::COASTAL_PLANET_GENERATOR..=engine_voxel::MOBILE_RIVERBED_GENERATOR).contains(&generator_version)
             || generator_version == engine_voxel::CUSTOM_PLANET_VERSION
             || generator_version == 137
@@ -557,6 +741,8 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
             || generator_version == engine_voxel::HELL_SURVEYED_RUINS_GENERATOR
             || generator_version == engine_voxel::HELL_MIRROR_GENERATOR
             || generator_version == engine_voxel::HELL_BIOME_GENERATOR
+            || generator_version == engine_voxel::HELL_VERTICAL_GENERATOR
+            || generator_version == engine_voxel::ROMANTIC_REALMS_GENERATOR
             || (engine_voxel::PLANET_FREIGHT_GENERATOR..=engine_voxel::PLANET_FREIGHT_DETOUR_GENERATOR).contains(&generator_version)
             || (engine_voxel::WATERSHED_EROSION_GENERATOR..=engine_voxel::BRANCHING_WATERSHEDS_GENERATOR).contains(&generator_version)
             || generator_version == engine_voxel::LANDSCAPE_CYCLES_GENERATOR
@@ -571,16 +757,20 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
             || generator_version == engine_voxel::DIKE_SWARM_GENERATOR
             || generator_version == engine_voxel::CARVED_SURFACE_GENERATOR
             || generator_version == engine_voxel::ROCK_RELIEF_GENERATOR
+            || generator_version == engine_worldgen::planetary::PLATE_LOCKED_RELIEF_GENERATOR
+            || generator_version == engine_worldgen::planetary::RIVER_VALLEY_GENERATOR
+            || generator_version == engine_worldgen::planetary::VALLEY_ROUTING_GENERATOR
             || generator_version == engine_voxel::DUNGEON_MECHANISMS_GENERATOR
+            || generator_version == engine_worldgen::dungeon::v2::climb::VERSION
+            || generator_version == engine_voxel::RAINFOREST_BRANCHING_GENERATOR
             || generator_version == engine_voxel::FLOODPLAIN_MEANDER_GENERATOR
             || generator_version == engine_worldgen::planetary::reference_relief::VERSION
             || generator_version == engine_worldgen::manyfold::maze::TWISTED
+            || generator_version == engine_worldgen::manyfold::belfry::VERSION
             // First tree-detail planet release stays readable as defaults advance.
             || generator_version == 137,
         "Unsupported terrain generator version"
     );
-    let seed = input.u32()?;
-    let kind = u8::try_from(input.u32()?).ok().and_then(WorldType::from_code).context("Invalid terrain type")?;
     let scale = match input.u32()? {
         0 => VoxelScalePreset::OneMeter,
         1 => VoxelScalePreset::HalfMeter,
@@ -784,8 +974,26 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
             world.factory = super::factory::Factory::decode(
                 &mut || input.u32(),
                 size,
-                if version >= 67 {
+                if version >= CRAFT_OUTCOME_VERSION {
                     super::factory::FACTORY_FORMAT
+                } else if version >= CRAFT_JOB_VERSION {
+                    30
+                } else if version >= VM_DISPLAY_VERSION {
+                    29
+                } else if version >= ACCESSORY_SLOT_VERSION {
+                    28
+                } else if version >= 83 {
+                    26
+                } else if version >= 81 {
+                    25
+                } else if version >= 80 {
+                    24
+                } else if version >= 79 {
+                    23
+                } else if version >= 78 {
+                    22
+                } else if version >= 67 {
+                    21
                 } else if version >= 66 {
                     20
                 } else if version >= 64 {
@@ -818,12 +1026,20 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
                     6
                 },
             )?;
+            // Glowing facade skins feed block light again after load (resident chunks only).
+            let glowing: Vec<IVec3> = world.factory.nodes.iter()
+                .filter(|(_, n)| n.skin.is_some_and(|b| b.is_light_source() && !b.is_torch()))
+                .map(|(p, _)| *p).collect();
+            for p in glowing {
+                super::block_light::relight_bounds(&mut world, p, p);
+            }
         }
         if version_seven {
-            world.adventure = super::adventure::Adventure::decode(
+            world.adventure = super::adventure::Adventure::decode_for_world(
                 &mut || input.u32(),
                 version_eleven,
                 version >= 16,
+                kind == WorldType::Nether,
             )?;
             if version >= 18 {
                 world.adventure.companion =
@@ -922,7 +1138,7 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
                 let present = input.u32()?;
                 ensure!(present <= 1, "Invalid planet recipe flag");
                 if present != 0 {
-                    ensure!((kind == WorldType::Planet && generator_version >= engine_voxel::CUSTOM_PLANET_VERSION) || (kind == WorldType::Nether && matches!(generator_version, engine_voxel::HELL_MIRROR_GENERATOR | engine_voxel::HELL_BIOME_GENERATOR)), "Planet recipe on incompatible world");
+                    ensure!((kind == WorldType::Planet && generator_version >= engine_voxel::CUSTOM_PLANET_VERSION) || (kind == WorldType::Nether && matches!(generator_version, engine_voxel::HELL_MIRROR_GENERATOR | engine_voxel::HELL_BIOME_GENERATOR | engine_voxel::HELL_VERTICAL_GENERATOR | engine_voxel::ROMANTIC_REALMS_GENERATOR)), "Planet recipe on incompatible world");
                     let mut settings = engine_voxel::PlanetSettings::default();
                     for value in &mut settings.values {
                         let raw = input.u32()?;
@@ -937,6 +1153,13 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
                         settings.history_myr = u16::try_from(input.u32()?).ok()
                             .filter(|myr| engine_voxel::PlanetSettings::valid_history(*myr))
                             .context("Planet history length out of range")?;
+                    }
+                    if version >= DEPOSIT_PROFILE_VERSION {
+                        for weight in &mut settings.deposit_weights {
+                            let raw = input.u32()?;
+                            ensure!(raw <= 100, "Planet deposit weight out of range");
+                            *weight = raw as u8;
+                        }
                     }
                     world.planet_settings = Some(settings);
                 }
@@ -981,6 +1204,72 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
                 ensure!(length <= 8 * 1024 * 1024, "Oversized travel checkpoint");
                 world.travel = super::travel::sidecar::decode(input.take(length)?)?;
             }
+            if version >= GRAVE_VERSION {
+                let count = input.u32()?;
+                ensure!(count <= 1024, "Too many grave stacks");
+                for _ in 0..count {
+                    let pos = Vec3::new(input.float()?, input.float()?, input.float()?);
+                    ensure!(pos.abs().max_element() <= 1_000_000.0, "Grave out of range");
+                    let item = super::inventory::Item::decode_u32(input.u32()?, input.u32()?)?;
+                    let count = input.u32()?;
+                    ensure!(count > 0 && count <= world.inventory.stack_limit(item), "Invalid grave stack");
+                    world.inventory.grave.push(super::inventory::DroppedStack {
+                        pos,
+                        stack: super::inventory::ItemStack { item, count },
+                    });
+                }
+            }
+            if version >= LOOT_SHARE_VERSION {
+                super::containers::decode_shares(&mut || input.u32(), &mut world.caches)?;
+            }
+            if version >= DIMENSION_FLAGS_VERSION {
+                let count = input.u32()? as usize;
+                ensure!(count <= MAX_DIMENSION_FLAGS, "Too many dimension flags");
+                for _ in 0..count {
+                    let length = input.u32()? as usize;
+                    ensure!((1..=MAX_DIMENSION_FLAG_BYTES).contains(&length), "Invalid dimension flag length");
+                    let flag = std::str::from_utf8(input.take(length)?).context("Invalid dimension flag text")?;
+                    world.dimensions.flags.insert(flag.to_owned());
+                }
+                // Reopen every gate whose flag was saved; no boss event is replayed.
+                engine_sim::dimension_tick(&mut world.dimensions, &[], &super::adventure::dimension_gates());
+            }
+            if version >= WARP_REGISTRY_VERSION {
+                world.factory.warps = super::factory::transmission::WarpTable::decode(&mut || input.u32().ok())
+                    .context("Invalid warp stone registry")?;
+            }
+            if version >= ACCESS_ROSTER_VERSION {
+                let count = input.u32()? as usize;
+                ensure!(count <= engine_net::security::Roster::CAPACITY, "Too many access roster entries");
+                for _ in 0..count {
+                    let peer: engine_net::security::PeerId =
+                        input.take(32)?.try_into().context("Invalid access roster key")?;
+                    let role = engine_net::security::Role::from_code(input.u32()?)
+                        .context("Invalid access roster role")?;
+                    world.access_roster.set(peer, role);
+                }
+            }
+            if version >= BODIES_VERSION {
+                world.bodies = super::body::BodyWorld::decode(&mut || input.u32().ok(), version >= BODY_GOALS_VERSION)
+                    .map_err(|reason| anyhow::anyhow!(reason))?;
+            }
+            if version >= ACCESS_LOG_VERSION {
+                let total = u64::from(input.u32()?) | (u64::from(input.u32()?) << 32);
+                let count = input.u32()? as usize;
+                ensure!(count <= engine_net::security::AccessLog::CAPACITY, "Too many access log events");
+                let mut rows = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let length = input.u32()? as usize;
+                    ensure!((1..=MAX_ACCESS_LABEL_BYTES).contains(&length), "Invalid access log label length");
+                    let label = std::str::from_utf8(input.take(length)?).context("Invalid access log label")?;
+                    let role = engine_net::security::Role::from_code(input.u32()?)
+                        .context("Invalid access log role")?;
+                    let admitted = input.u32()?;
+                    ensure!(admitted <= 1, "Invalid access log outcome");
+                    rows.push((label.to_owned(), role, admitted != 0));
+                }
+                world.access_log = engine_net::security::AccessLog::restore(total, rows);
+            }
             let bank = world.adventure.wand_bank.len();
             let inv = &world.inventory;
             ensure!(
@@ -988,7 +1277,7 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
                     .chain(world.caches.iter().flat_map(|c| c.slots.iter().flatten().map(|s| s.item)))
                     .chain(world.orbital.habitats.cargo.stations.iter().filter_map(|s| s.shipment.as_ref())
                         .flat_map(|q| q.items.iter().map(|s| s.item)))
-                    .chain(inv.dropped.iter().map(|d| d.stack.item))
+                    .chain(inv.dropped.iter().chain(inv.grave.iter()).map(|d| d.stack.item))
                     .all(|item| !matches!(item, super::inventory::Item::Wand { id, .. } if id as usize >= bank)),
                 "Wand item without a wand record"
             );
@@ -1035,9 +1324,13 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
         super::progression::sidecar::load(&mut world, &root);
         super::stats::sidecar::load(&mut world, &root);
         super::goals::sidecar::load(&mut world.goals, &root);
+        super::city_trade::load(&mut world, &root);
         super::portals::sidecar::load(&mut world, &root);
+        { let stats = &mut world.factory.stats; super::factory::industry::failure::load(&mut stats.ledger, &mut stats.cooling, &root); }
+        { let state = &mut world.industry; super::industry::radiation::load_with(&mut state.radiation, &mut state.nuclear, &root); }
         super::lightless_life::load(&mut world, &root);
-        world.regions = super::regions::RegionStream::open(root, records);
+        world.factory.scripts = super::factory::script::load(&root);
+        world.regions =super::regions::RegionStream::open(root, records);
         world.regions.view.ensure_owner()?;
         background::validate_extents(&world.regions.view)?;
         // Inventories and physical assemblies must belong to the same checkpoint.
@@ -1129,7 +1422,7 @@ fn load_bytes(bytes: &[u8], slot: &Path) -> Result<SavedSession> {
                     .into_boxed_slice()
                     .try_into()
                     .map_err(|_| anyhow::anyhow!("Invalid chunk length"))?,
-                light: Box::new([0; VOXELS]),
+                light: Default::default(),
                 torches,
             }),
         );
@@ -1405,6 +1698,28 @@ mod tests {
         let old = load_exact(&legacy, &legacy).unwrap();
         assert_eq!(old.world.adventure.spell_log, SpellLog::all());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn version_93_keeps_soil_blocks_and_a_v92_layout_still_decodes() {
+        let dir = std::env::temp_dir().join(format!("voxel_v93_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut world = World::new(WorldType::Superflat, VoxelScalePreset::OneMeter);
+        world.adventure.begin_journey();
+        world.inventory.pack[3] = Some(ItemStack::new(Item::Block(BlockId::MollicLoam), 12));
+        world.inventory.pack[4] = Some(ItemStack::new(Item::Block(BlockId::AlluvialSilt), 5));
+        let current = synth_save(&world, SAVE_VERSION, &dir, "world_v93.dat");
+        let loaded = load_exact(&current, &current).unwrap();
+        assert_eq!(loaded.world.inventory.count_item(Item::Block(BlockId::MollicLoam)), 12);
+        assert_eq!(loaded.world.inventory.count_item(Item::Block(BlockId::AlluvialSilt)), 5);
+        let mut old_world = World::new(WorldType::Superflat, VoxelScalePreset::OneMeter);
+        old_world.adventure.begin_journey();
+        old_world.inventory.pack[3] = Some(ItemStack::new(Item::Block(BlockId::Dirt), 7));
+        let legacy = synth_save(&old_world, CRAFT_OUTCOME_VERSION, &dir, "world_v92.dat");
+        let old = load_exact(&legacy, &legacy).unwrap();
+        assert_eq!(old.world.inventory.count_item(Item::Block(BlockId::Dirt)), 7);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

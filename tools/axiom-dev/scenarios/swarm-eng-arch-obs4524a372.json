@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs4524a372",
+ "parity": [
+  "ENG-ARCH-OBS4524A372"
+ ],
+ "note": "New read-only op session_probe{tick?} -> entries,tick,packets,packet_count,verify_ok,verified_checkpoints,unsorted_matches,tamper_detected. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "session_probe",
+   "tick": 3,
+   "expect": {
+    "packet_count": 3,
+    "verify_ok": true,
+    "unsorted_matches": true,
+    "tamper_detected": true
+   }
+  }
+ ]
+}

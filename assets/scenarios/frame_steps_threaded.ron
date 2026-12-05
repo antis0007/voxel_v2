@@ -1,0 +1,24 @@
+// Threaded replay check: the frame_steps_one.ron actions at one step per frame.
+// Run with VOXEL_SIM_THREAD=1 to drive it from the simulation thread; the
+// reference .ron always runs on the inline driver, so the [sim-thread] line's
+// first_diverge_tick / first_diverge_section is threaded vs single-thread
+// (target: none). Without the variable it is inline vs inline.
+Scenario(
+    name: "frame_steps_threaded",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one.ron")),
+    ],
+)

@@ -1,0 +1,18 @@
+{
+ "id": "swarm-l088",
+ "parity": [
+  "L088"
+ ],
+ "note": "rune_preview with invalid text replies ok:false and echoes wand; does not reach for_caster (no valid rune text found), so coverage is weak",
+ "steps": [
+  {
+   "op": "rune_preview",
+   "text": "zzzz",
+   "wand": 0,
+   "expect": {
+    "ok": false,
+    "wand": 0
+   }
+  }
+ ]
+}

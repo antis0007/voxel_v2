@@ -1,5 +1,5 @@
 // Camera framing for the Blender Wayfarer rig; distances are metres.
-(scale:0.84, fov_degrees:72.0, left_handed:false, rest:(offset:(0.255,-0.267,0.45),axis:(-0.20,0.68,0.70),roll:-0.14),
+(scale:0.84, fov_degrees:72.0, left_handed:false, sprint_lower:0.06, sprint_tilt:0.18,rest:(offset:(0.255,-0.267,0.45),axis:(-0.20,0.68,0.70),roll:-0.14),
 aim:(offset:(0.17,-0.225,0.53),axis:(-0.12,0.55,0.82),roll:0.02),
 inspect:(offset:(0.13,-0.18,0.53),axis:(-0.70,0.69,0.18),roll:0.55),
 interact:(offset:(0.25,-0.30,0.60),axis:(-0.25,0.58,0.77),roll:-0.22),
@@ -11,4 +11,9 @@ bones:(
 (pivot:(0.030,0.016,-0.010),axis:(0.0,1.0,0.0),angle:-0.20),
 (pivot:(0.030,-0.006,-0.010),axis:(0.0,1.0,0.0),angle:-0.18),
 (pivot:(0.030,-0.025,-0.010),axis:(0.0,1.0,0.0),angle:-0.16),
-(pivot:(0.050,0.052,0.018),axis:(0.0,0.0,1.0),angle:-0.18)))
+(pivot:(0.050,0.052,0.018),axis:(0.0,0.0,1.0),angle:-0.18)),
+recoil_by_cost:(enabled:false,light_below:10,heavy_above:40,light_scale:0.6,heavy_scale:1.6),
+failed_cast:(ticks:22,dip_m:0.012,roll_deg:4.0),
+deck_on_family_muzzle:true, head_glow:false,
+heat_push:(enabled:false,push_m:0.006,max_m:0.012,light_gain:1.2,light_max:2.0),
+head_glows:[(size_m:0.008,emission:1.6,pulse_hz:0.0),(size_m:0.006,emission:2.2,pulse_hz:3.0),(size_m:0.011,emission:1.2,pulse_hz:1.5)])

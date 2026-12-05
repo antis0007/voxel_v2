@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs9027beb8",
+ "parity": [
+  "ENG-ARCH-OBS9027BEB8"
+ ],
+ "note": "genetics op reply gains has_homozygous (homozygous_count>0). Compiles; NOT run or measured.",
+ "steps": [
+  {
+   "op": "genetics",
+   "seed": 1,
+   "temp_c": 20,
+   "humidity": 500,
+   "light": 15,
+   "flower": false,
+   "expect": {
+    "trait_count": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-ina224d5d2",
+ "parity": [
+  "ENG-ARCH-INA224D5D2"
+ ],
+ "note": "terrain_cost_split reply exposes ring_budget.horizon_adaptive.upload_throttle: launch false by default and retries_deferred counter 0 at start.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "ring_budget.horizon_adaptive.upload_throttle.launch": false,
+    "ring_budget.horizon_adaptive.upload_throttle.retries_deferred": 0
+   }
+  }
+ ]
+}

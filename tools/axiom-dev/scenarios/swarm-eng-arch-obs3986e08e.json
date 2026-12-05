@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-obs3986e08e",
+ "parity": [
+  "ENG-ARCH-OBS3986E08E"
+ ],
+ "note": "New read-only op frame_rules {solid?,tags?,split?,face?} -> deny_tags,deny_count,face_count,faces,can_camouflage,face_slot from frames RULES. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "frame_rules",
+   "solid": true,
+   "tags": [
+    "liquid"
+   ],
+   "split": "Sides",
+   "face": 4,
+   "expect": {
+    "deny_count": 3,
+    "face_count": 3,
+    "can_camouflage": false,
+    "face_slot": 1
+   }
+  },
+  {
+   "op": "frame_rules",
+   "solid": true,
+   "tags": [
+    "stone"
+   ],
+   "expect": {
+    "can_camouflage": true
+   }
+  }
+ ]
+}

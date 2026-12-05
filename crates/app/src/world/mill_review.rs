@@ -34,7 +34,7 @@ pub(crate) fn run() -> Result<()> {
     let height = (x..=x + 13)
         .map(|x| world.terrain_height_at(x, z))
         .max()
-        .unwrap();
+        .context("empty terrain range")?;
     let mut home = Vec3::new(
         x as f32 + 0.5,
         (height as f32 + 5.0).max(spawn.y + 5.0),

@@ -22,21 +22,6 @@ const MINING_HEADER: &str = "\
 // `cargo test mining_ron_round_trips` checks the format.
 ";
 
-/// Seconds per tool strike while mining: the viewmodel chop clip's length.
-pub fn strike_seconds() -> f32 { crate::player::viewmodel::clips::Name::Chop.clip().duration }
-/// Fraction of each strike period at which the chop lands and the hit sounds.
-pub fn strike_phase() -> f32 { crate::player::viewmodel::clips::Name::Chop.clip().impact_fraction() }
-
-/// Phase within the current tool stroke, 0..1, for a break `elapsed` of `needed` seconds.
-/// Strokes stretch from `strike_seconds` so the last one lands exactly when the cell breaks.
-pub fn stroke_phase(elapsed: f32, needed: f32) -> f32 {
-    let (seconds, phase) = (strike_seconds(), strike_phase());
-    let strokes = (needed / seconds + 1.0 - phase).round().max(1.0);
-    let period = needed / (strokes - 1.0 + phase);
-    if !(period.is_finite() && period > 0.0) { return 0.0; }
-    (elapsed / period).rem_euclid(1.0)
-}
-
 pub use engine_tools::capabilities::MiningClass as ToolClass;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -84,11 +69,13 @@ pub struct Tool {
     pub heavy: bool,
     sword: bool,
     fells_trees: bool,
+    /// Lucky ranks on an assembled tool: extra ore drops.
+    fortune: u8,
 }
 
 impl Tool {
     pub fn hand() -> Self {
-        Self { class: None, tier: 0, speed: TABLE.hand_speed, heavy: false, sword: false, fells_trees: false }
+        Self { class: None, tier: 0, speed: TABLE.hand_speed, heavy: false, sword: false, fells_trees: false, fortune: 0 }
     }
 
     pub fn of(item: Item) -> Option<Self> {
@@ -99,6 +86,7 @@ impl Tool {
             heavy: false,
             sword: matches!(item, Item::Weapon(1..=4)),
             fells_trees: matches!(item, Item::Tool(12..=14)),
+            fortune: 0,
         })
     }
 }
@@ -130,9 +118,7 @@ pub struct Break {
     pub required_tier: u8,
 }
 
-/// Seconds a survival player holds the break button for one cell.
-///
-/// No voxel-scale input: one break action costs the same time at every scale.
+/// Base break time for one metre voxels, with the harvest class and tier.
 pub fn survival_break(block: BlockId, tool: Tool) -> Break {
     if engine_content::thin::is_crop(block)
         || matches!(block, BlockId::Sapling | BlockId::Sugarcane | BlockId::SugarcaneShoot
@@ -159,6 +145,15 @@ pub fn survival_break(block: BlockId, tool: Tool) -> Break {
     let penalty = if drops { 1.0 } else { TABLE.under_tier_factor };
     let seconds = hardness * TABLE.seconds_per_hardness / speed.max(f32::EPSILON) * penalty;
     Break { seconds: seconds.max(TABLE.min_seconds), drops, required_tier }
+}
+
+/// Smaller voxels take less work per cell, with a floor for very soft materials.
+pub fn survival_break_in(world: &World, block: BlockId, tool: Tool) -> Break {
+    let mut result = survival_break(block, tool);
+    if result.seconds > 0.0 {
+        result.seconds = (result.seconds * world.voxel_scale.meters().sqrt()).max(TABLE.min_seconds);
+    }
+    result
 }
 
 /// Creative removes a cell on the click; survival follows [`survival_break`].
@@ -195,11 +190,6 @@ impl Progress {
             return true;
         }
         false
-    }
-
-    /// Seconds worked and seconds needed, while a break is in progress.
-    pub fn timing(&self) -> Option<(f32, f32)> {
-        (self.target.is_some() && self.needed > 0.0 && self.elapsed > 0.0).then_some((self.elapsed, self.needed))
     }
 
     /// Share of the current break done, while one is in progress.
@@ -259,9 +249,27 @@ fn harvest_cell(
     if changed && world.get(p) != block && tool.is_some() {
         let drops = tool.is_some_and(|tool| survival_break(block, tool).drops);
         super::progression::on_harvest(world, if drops && !placed_crystal { block } else { BlockId::Air });
+        if let Some(tool) = tool.filter(|t| drops && t.fortune > 0 && !world.adventure.creative) {
+            fortune_bonus(world, p, block, tool.fortune);
+        }
         world.stats.add(super::stats::Stat::Mined, 1);
     }
     changed
+}
+
+/// Lucky: 0..=ranks extra ore from a positional hash, so a cell always rolls the same.
+fn fortune_bonus(world: &mut World, p: IVec3, block: BlockId, ranks: u8) {
+    if !world.rules.systems.enabled("forging") { return; }
+    let Some(i) = super::expedition::resource(block) else { return };
+    let mut h = (p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77) ^ (p.z as u32).wrapping_mul(0xC2B2_AE3D);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 13;
+    let extra = h % (u32::from(ranks) + 1);
+    if extra == 0 { return; }
+    let item = super::inventory::Item::Resource(i as u8);
+    let (_, rem) = world.inventory.try_insert(super::inventory::ItemStack { item, count: extra });
+    if rem < extra { world.sync_from_inventory(); }
 }
 
 /// Resolve persistent tools without falling back to a legacy bore when broken.
@@ -285,6 +293,7 @@ fn base_tool_for_world(world:&World,held:Option<Item>)->Tool {
             heavy: mining.charged,
             sword: mining.cuts_bamboo,
             fells_trees: mining.fells_trees,
+            fortune: engine_tools::modifiers::stat(tool, "fortune", 0.0).clamp(0.0, 8.0) as u8,
         };
     }
     tool_for(held,world.expedition.tool_tier)
@@ -293,8 +302,90 @@ fn base_tool_for_world(world:&World,held:Option<Item>)->Tool {
 /// Tooltip stat lines for an item with a tool row.
 pub fn stat_lines(item: Item) -> Vec<String> {
     Tool::of(item).map_or_else(Vec::new, |tool| {
-        vec![format!("Tier: {}", tool.tier), format!("Mining Speed: {:.1}×", tool.speed)]
+        let mut lines = vec![format!("Tier: {}", tool.tier), format!("Mining Speed: {:.1}×", tool.speed)];
+        if item == Item::Tool(7) {
+            lines.push(format!("Iron veins: up to {VEIN_CAP} voxels · 1 wear per voxel"));
+        }
+        lines
     })
+}
+
+const VEIN_CAP: usize = 8;
+
+/// Extends an already admitted Survival hand break, using the same per-cell
+/// admission and harvest as ordinary mining. A refused cell ends the prefix.
+pub(crate) fn harvest_iron_vein(
+    world: &mut World,
+    simulation: &mut crate::simulation::WorldSimulation,
+    seed: IVec3,
+    tool: Option<Tool>,
+    blocks: &mut HashSet<IVec3>,
+    chunks: &mut HashSet<IVec3>,
+    direction: Vec3,
+    mut on_break: impl FnMut(&mut World, IVec3, &mut HashSet<IVec3>, &mut HashSet<IVec3>),
+) -> Option<bool> {
+    let tool = tool?;
+    let slot = super::progression::Slot::Hotbar(world.adventure.hand_slot as u8);
+    if world.rules.mode != super::rules::GameMode::Survival
+        || world.adventure.creative
+        || world.inventory.hotbar.get(world.adventure.hand_slot).copied().flatten().map(|stack| stack.item)
+            != Some(Item::Tool(7))
+        || world.resident_block(seed) != Some(BlockId::IronOre)
+        || !survival_break_in(world, BlockId::IronOre, tool).drops
+    {
+        return None;
+    }
+    let (remaining, _) = world.progression.wear.durability(&world.inventory, slot)?;
+    let remaining = remaining as usize;
+
+    // Discover first. Removing a bridge never changes the selected prefix.
+    // At most eight frontier cells are expanded, with six resident reads each.
+    let mut cells = Vec::with_capacity(VEIN_CAP + 1);
+    let mut seen = HashSet::from([seed]);
+    cells.push(seed);
+    'frontier: for index in 0..VEIN_CAP {
+        let Some(&cell) = cells.get(index) else { break };
+        for offset in [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z] {
+            let next = cell + offset;
+            if seen.insert(next) && world.resident_block(next) == Some(BlockId::IronOre) {
+                cells.push(next);
+                if cells.len() > VEIN_CAP {
+                    break 'frontier;
+                }
+            }
+        }
+    }
+
+    // Snapshot the original stack's remaining wear. A hotbar refill caused by
+    // the final charge cannot fund another removal in this action.
+    let limit = VEIN_CAP.min(remaining).min(cells.len());
+    let mut broken = 0;
+    for &cell in &cells[..limit] {
+        if (cell != seed && !simulation.prepare_follow_on_edit(world, cell))
+            || world.resident_block(cell) != Some(BlockId::IronOre)
+            || !harvest(world, cell, Some(tool), blocks, chunks, None, direction)
+            || world.get(cell) == BlockId::IronOre
+        {
+            break;
+        }
+        broken += 1;
+        on_break(world, cell, blocks, chunks);
+    }
+    let stop = if broken < limit {
+        "edit stopped"
+    } else if cells.len() <= broken {
+        "vein cleared"
+    } else if remaining <= broken && remaining < VEIN_CAP {
+        "tool wear limit"
+    } else {
+        "voxel cap reached"
+    };
+    if broken > 0 || remaining == 0 {
+        world.expedition.say(format!(
+            "Iron vein · {broken}/{VEIN_CAP} voxels · {broken} wear spent · {stop}"
+        ));
+    }
+    Some(broken > 0)
 }
 
 pub mod charge;

@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-in1e20b64f",
+ "parity": [
+  "ENG-ARCH-IN1E20B64F"
+ ],
+ "note": "inspect culling adds drawn_per_resident and rejected_per_tested. Compiles; not run. Owner: compare drawn_per_resident per cull switch at long view with frame-compare p95 (not measured)",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.drawn_per_resident": {
+     "ge": 0
+    },
+    "culling.rejected_per_tested": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

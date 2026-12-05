@@ -1,0 +1,16 @@
+// Checkpoint round trip: write the production checkpoint to a scratch folder,
+// load it into a second session and fail if any per-section hash differs.
+Scenario(
+    name: "checkpoint_roundtrip",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Advance(ticks: 600),
+        MeasureCheckpoint(expect_equal: true),
+        Expect(Finite),
+    ],
+)

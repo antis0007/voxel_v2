@@ -1,0 +1,50 @@
+{
+ "id": "swarm-a10-05",
+ "parity": [
+  "A10-05"
+ ],
+ "note": "train_probe: collapse on first tick derails a travelling train; without collapse it does not derail; rerail clears the derailed state.",
+ "steps": [
+  {
+   "op": "train_probe",
+   "stops": [
+    1,
+    2
+   ],
+   "dwell": 2,
+   "ticks": 3,
+   "collapse": true,
+   "expect": {
+    "derailed": true,
+    "phase": "Derailed"
+   }
+  },
+  {
+   "op": "train_probe",
+   "stops": [
+    1,
+    2
+   ],
+   "dwell": 2,
+   "ticks": 3,
+   "collapse": false,
+   "expect": {
+    "derailed": false
+   }
+  },
+  {
+   "op": "train_probe",
+   "stops": [
+    1,
+    2
+   ],
+   "dwell": 2,
+   "ticks": 3,
+   "collapse": true,
+   "rerail": true,
+   "expect": {
+    "derailed": false
+   }
+  }
+ ]
+}

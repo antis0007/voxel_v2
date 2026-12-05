@@ -1,0 +1,9 @@
+// Regional aura dials (chunk-aura model only). Integer units, fixed steps.
+(
+    region_chunks: 4,
+    base_cap: 400,
+    regen_interval_ticks: 200,
+    regen_per_interval: 1,
+    draw_floor: 0,
+    max_regions: 4096,
+)

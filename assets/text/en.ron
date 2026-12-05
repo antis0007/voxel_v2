@@ -1,0 +1,19 @@
+// Keys are domain.id.field and are never renamed once shipped.
+[
+    (key: "item.bucket.name", text: "Bucket"),
+    (key: "item.lava_bucket.name", text: "Lava Bucket"),
+    (key: "item.acid_bucket.name", text: "Sulfuric Acid Bucket"),
+    (key: "item.fuel_cell.name", text: "Jetpack Fuel Cell"),
+    (key: "item.soul_vial.name", text: "Soul Vial"),
+    (key: "item.suit_tank.name", text: "Suit Oxygen Tank"),
+    (key: "item.water_bucket.name", text: "Water Bucket"),
+    (key: "item.ingot_mold.name", text: "Ingot Mold"),
+    (key: "ui.common.done", text: "Done"),
+    (key: "ui.common.sort", text: "Sort"),
+    (key: "ui.common.close", text: "Close"),
+    (key: "ui.common.back", text: "Back"),
+    (key: "ui.common.load", text: "Load"),
+    (key: "ui.common.cancel", text: "Cancel"),
+    (key: "ui.common.reset", text: "Reset"),
+    (key: "ui.storage.recover", text: "Recover · {0} stacks"),
+]

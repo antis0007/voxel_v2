@@ -1,0 +1,32 @@
+{
+ "id": "swarm-l146",
+ "parity": [
+  "L146"
+ ],
+ "note": "Perks op: set big xp, buy perk 0 (true, bit set in mask), rebuy refused (false). No RON row uses exclusive_group, so the group refusal itself is untested.",
+ "steps": [
+  {
+   "op": "perks",
+   "xp": 100000,
+   "expect": {
+    "mask": 0
+   }
+  },
+  {
+   "op": "perks",
+   "buy": 0,
+   "expect": {
+    "bought": true,
+    "mask": 1
+   }
+  },
+  {
+   "op": "perks",
+   "buy": 0,
+   "expect": {
+    "bought": false,
+    "mask": 1
+   }
+  }
+ ]
+}

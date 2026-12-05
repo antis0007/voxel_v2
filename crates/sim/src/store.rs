@@ -9,6 +9,7 @@ use glam::IVec3;
 mod access;
 mod activity;
 mod checkpoint;
+mod ring;
 
 const INACTIVE: usize = usize::MAX;
 
@@ -212,11 +213,33 @@ impl BrickStore {
                 self.pool.resize(self.pool.len() + BRICK_CELLS, Cell::EMPTY);
                 (self.pool.len() / BRICK_CELLS - 1) as u32
             }
-            None => return Err(PoolFull),
+            None => self.reclaim_empty_brick().ok_or(PoolFull)?,
         };
         self.pool[slot as usize * BRICK_CELLS..][..BRICK_CELLS].fill(Cell::EMPTY);
         self.entry_mut(chunk).slots[brick as usize] = slot;
         Ok(slot)
+    }
+
+    /// Pool full: free one asleep (not dirty) stored brick whose cells are all empty. Lossless, since an
+    /// absent brick reads as empty. Returns its slot, now unowned. Scans in chunk key order so it is
+    /// deterministic.
+    fn reclaim_empty_brick(&mut self) -> Option<u32> {
+        let mut keys: Vec<IVec3> = self.chunks.keys().copied().collect();
+        keys.sort_by_key(|c| (c.z, c.y, c.x));
+        for key in keys {
+            let Some(entry) = self.chunks.get(&key) else { continue };
+            for brick in 0..BRICKS_PER_CHUNK {
+                let slot = entry.slots[brick];
+                if slot == NO_SLOT || entry.dirty & (1 << brick) != 0 {
+                    continue;
+                }
+                if self.pool[slot as usize * BRICK_CELLS..][..BRICK_CELLS].iter().all(|c| *c == Cell::EMPTY) {
+                    self.entry_mut(key).slots[brick] = NO_SLOT;
+                    return Some(slot);
+                }
+            }
+        }
+        None
     }
 
     /// Panics if the pool bookkeeping is inconsistent. For tests.

@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in5e164fde",
+ "parity": [
+  "ENG-ARCH-IN5E164FDE"
+ ],
+ "note": "Checks the item ledger reply after reset: chain verifies and the text codec round-trips. LedgerAllow is a headless scenario-file step with no engine op, so the allow list itself is not exercised.",
+ "steps": [
+  {
+   "op": "item_ledger",
+   "limit": 8,
+   "expect": {
+    "chain_ok": true,
+    "codec_round_trip": true
+   }
+  }
+ ]
+}

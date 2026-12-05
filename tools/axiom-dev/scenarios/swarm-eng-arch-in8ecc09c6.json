@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in8ecc09c6",
+ "parity": [
+  "ENG-ARCH-IN8ECC09C6"
+ ],
+ "note": "terrain_cost_split adds detail_range_ab: previous run's detail range, full/vertex ms, triangles, bytes/mesh vs this run, with drops. Owner view-64 A/B not measured here.",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 4,
+   "detail_range_m": 48,
+   "expect": {
+    "detail_range_ab.range_m": 48,
+    "detail_range_ab.baseline": false,
+    "detail_range.range_m": 48
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "frames": 4,
+   "detail_range_m": -1,
+   "expect": {
+    "detail_range_ab.range_m": 0,
+    "detail_range.live": false
+   }
+  }
+ ]
+}

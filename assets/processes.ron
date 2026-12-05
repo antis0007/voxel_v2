@@ -19,17 +19,19 @@
     // Raw ore straight into the furnace: no yield bonus, and slower.
     (machine: Furnace, recipe: 0, inputs: [(0, 64)], output: (6, 64), ticks: 20, power: 6),
     (machine: Furnace, recipe: 1, inputs: [(1, 64)], output: (7, 64), ticks: 20, power: 6),
-    (machine: Furnace, recipe: 2, inputs: [(2, 64)], output: (8, 64), ticks: 20, power: 6),
+    // Roasting raw iron ore drives off its sulfur as slag: an eighth of an item per batch (parity L029).
+    // Nothing turns sulfur back into ore, metal or dust, so no loop forms (C-MC1, C-MC4).
+    (machine: Furnace, recipe: 2, inputs: [(2, 64)], output: (8, 64), byproduct: Some((36, 8)), ticks: 20, power: 6),
     (machine: Furnace, recipe: 9, inputs: [(9, 64)], output: (6, 64), ticks: 12, power: 6),
     (machine: Furnace, recipe: 10, inputs: [(10, 64)], output: (7, 64), ticks: 12, power: 6),
     (machine: Furnace, recipe: 11, inputs: [(11, 64)], output: (8, 64), ticks: 12, power: 6),
     (machine: Furnace, recipe: 22, inputs: [(22, 1024)], output: (23, 64), ticks: 12, power: 6),
     // Arc mode (3): electricity in place of the crusher. Raw ore gives one and a
     // half ingots at a high draw; iron with a quarter coke becomes steel.
-    (machine: Furnace, recipe: 12, inputs: [(0, 64)], output: (6, 96), ticks: 16, power: 32),
-    (machine: Furnace, recipe: 13, inputs: [(1, 64)], output: (7, 96), ticks: 16, power: 32),
-    (machine: Furnace, recipe: 14, inputs: [(2, 64)], output: (8, 96), ticks: 16, power: 32),
-    (machine: Furnace, recipe: 15, inputs: [(8, 64), (19, 16)], output: (15, 64), ticks: 24, power: 32),
+    (machine: Furnace, recipe: 12, inputs: [(0, 64)], output: (6, 96), ticks: 16, power: 32, tier: 1),
+    (machine: Furnace, recipe: 13, inputs: [(1, 64)], output: (7, 96), ticks: 16, power: 32, tier: 1),
+    (machine: Furnace, recipe: 14, inputs: [(2, 64)], output: (8, 96), ticks: 16, power: 32, tier: 1),
+    (machine: Furnace, recipe: 15, inputs: [(8, 64), (19, 16)], output: (15, 64), ticks: 24, power: 32, tier: 1),
     (machine: AlloyKiln, recipe: 1, inputs: [(8, 128), (3, 64)], output: (15, 128), ticks: 32, power: 12),
     (machine: Cultivator, recipe: 0, inputs: [(13, 64), (4, 16)], output: (13, 128), ticks: 32, power: 8),
     // Lumen mode returns less fibre than biomass mode spends (parity C-MC1: no profitable loop).
@@ -37,10 +39,90 @@
     (machine: Cultivator, recipe: 2, inputs: [(13, 128), (4, 16)], output: (21, 64), ticks: 40, power: 6),
     // Creosote is a quarter item per coal coked.
     (machine: CokeOven, recipe: 0, inputs: [(3, 64)], output: (19, 64), byproduct: Some((20, 16)), ticks: 40, power: 0),
+    (machine: CokeOven, recipe: 1, inputs: [(26, 64)], output: (25, 64), byproduct: Some((20, 8)), ticks: 32, power: 0),
+    // Oil processing (parity A10-11, C-MC1): every batch's units in equal units out.
+    // Distillation: 4 crude → 3 heavy oil + 1 sulfur.
+    (machine: CokeOven, recipe: 2, inputs: [(33, 256)], output: (34, 192), byproduct: Some((36, 64)), ticks: 40, power: 0),
+    // Cracking: 2 heavy oil + 1 hydrogen → 3 light oil.
+    (machine: CokeOven, recipe: 3, inputs: [(34, 128), (28, 64)], output: (35, 192), ticks: 32, power: 0),
+    // Polymerising: 2 light oil + 1 coal → 3 plastic.
+    (machine: CokeOven, recipe: 4, inputs: [(35, 128), (3, 64)], output: (37, 192), ticks: 32, power: 0),
     (machine: BlastFurnace, recipe: 0, inputs: [(2, 128), (19, 32)], output: (8, 192), ticks: 64, power: 0),
     (machine: BlastFurnace, recipe: 1, inputs: [(8, 128), (19, 32)], output: (15, 128), ticks: 48, power: 0),
     // Pulverizing: an ingot grinds back to one dust, so scrap recycles through the dust furnace at no profit (parity L029, C-MC1).
     (machine: Crusher, recipe: 4, inputs: [(6, 64)], output: (9, 64), ticks: 12, power: 8),
     (machine: Crusher, recipe: 5, inputs: [(7, 64)], output: (10, 64), ticks: 12, power: 8),
     (machine: Crusher, recipe: 6, inputs: [(8, 64)], output: (11, 64), ticks: 12, power: 8),
+    // Screen mode (1): the same dust as grinding, plus half the trace gold the
+    // washer recovers, at a longer batch and higher draw (parity A09-01).
+    // Steel grinding media (parity A03-08): when loaded, a sixteenth of a steel
+    // ingot per batch doubles the trace gold. Without it the batch runs as before.
+    (machine: Crusher, recipe: 7, inputs: [(0, 64)], output: (9, 128), byproduct: Some((22, 8)), media: Some((15, 4)), ticks: 24, power: 12),
+    // Efficiency mode (2): a quarter more dust per ore, at a much longer batch and draw (parity A09-01).
+    (machine: Crusher, recipe: 8, inputs: [(0, 64)], output: (9, 160), ticks: 32, power: 16),
+    // Dust washing (parity A13-01): crush then wash is a third stage. Dust washes to the same
+    // 1.5 dust per dust the one-step ore wash yields, so the route is a choice, not a profit.
+    (machine: Washer, recipe: 4, inputs: [(9, 64)], output: (9, 96), byproduct: Some((22, 4)), ticks: 20, power: 12),
+    (machine: Washer, recipe: 5, inputs: [(10, 64)], output: (10, 96), ticks: 20, power: 12),
+    (machine: Washer, recipe: 6, inputs: [(11, 64)], output: (11, 96), ticks: 20, power: 12),
+    // Combine mode (3, parity L026): two dust and a cubic metre of stone press back into one ore,
+    // so grind-then-combine costs stone and power and never multiplies ore (C-MC1).
+    (machine: Crusher, recipe: 9, inputs: [(9, 128)], block: Some("Stone"), output: (0, 64), ticks: 20, power: 10),
+    (machine: Crusher, recipe: 10, inputs: [(10, 128)], block: Some("Stone"), output: (1, 64), ticks: 20, power: 10),
+    (machine: Crusher, recipe: 11, inputs: [(11, 128)], block: Some("Stone"), output: (2, 64), ticks: 20, power: 10),
+    // Mix mode (4, parity L018): two different dusts blend into dust of the third kind, count conserved (C-MC4).
+    (machine: Crusher, recipe: 12, inputs: [(9, 64), (10, 64)], output: (11, 128), ticks: 20, power: 10),
+    // Press mode (5, parity L018): two iron dust compact straight into one iron ingot; half the yield of the dust furnace, so no profit.
+    (machine: Crusher, recipe: 13, inputs: [(10, 128)], output: (7, 64), ticks: 24, power: 10),
+    // Steel press (Crusher mode 6, parity L018): two iron ingots press into one steel ingot.
+    (machine: Crusher, recipe: 14, inputs: [(8, 128)], output: (15, 64), ticks: 40, power: 14, tier: 1),
+    // Crystallize mode (2, parity A13-05): two wild essence infused into one copper dust grow one
+    // resonant crystal. Every input unit is consumed, so the crystal stays inside material accounting (C-MC4).
+    (machine: Washer, recipe: 7, inputs: [(18, 128), (9, 64)], output: (5, 64), ticks: 48, power: 16),
+    // Chemical tank modes 4-6 (parity L024): each dissolves one feedstock into its stored chemical.
+    // The output count is the chemical gained; the output resource is never produced (C-MC4).
+    (machine: GasTank, recipe: 4, inputs: [(3, 64)], output: (3, 256), ticks: 20, power: 0),
+    (machine: GasTank, recipe: 5, inputs: [(4, 64)], output: (4, 256), ticks: 20, power: 0),
+    (machine: GasTank, recipe: 6, inputs: [(2, 64)], output: (2, 256), ticks: 20, power: 0),
+    // Pressure chamber (GasTank mode 7, parity MP20-22): two iron ingots press into one steel
+    // ingot, and a batch only runs while the sealed tank holds gas above its pressure threshold.
+    (machine: GasTank, recipe: 7, inputs: [(8, 2)], output: (15, 1), ticks: 40, power: 0),
+    // Kinetic press (GasTank mode 9, parity B-CREATE-05): two iron ingots press into one steel
+    // ingot, spending 16 drive power every step of the 40-step cycle.
+    (machine: GasTank, recipe: 9, inputs: [(8, 2)], output: (15, 1), ticks: 40, power: 16),
+    // Essence reservoir (GasTank mode 8, parity B-BM-03): one wild essence becomes 192 stored
+    // essence; the bounded stock leaks one unit per step while the magic system is on.
+    (machine: GasTank, recipe: 8, inputs: [(18, 64)], output: (18, 192), ticks: 20, power: 0),
+    // Washer chemical modes 3-5 (parity A13-02) run recipe mode + 5. Brine boils down from the
+    // washer's own wash water, so power is its only input. Electrolysis splits two brine into one
+    // chlorine and one hydrogen; the rest leaves as waste water. Lithium settles out of four brine.
+    (machine: Washer, recipe: 8, inputs: [], output: (27, 64), ticks: 48, power: 16),
+    (machine: Washer, recipe: 9, inputs: [(27, 128)], output: (29, 64), byproduct: Some((28, 64)), ticks: 32, power: 24, tier: 1),
+    (machine: Washer, recipe: 10, inputs: [(27, 256)], output: (30, 16), ticks: 64, power: 12),
+    // Solar evaporation (Washer mode 6, parity A13-03): sunlight replaces the 16 kW brine boil. The
+    // batch spends the same wash water and is four times slower; it only advances in daylight under
+    // open sky with at least a quarter of full light, so night and shade pause it without loss.
+    (machine: Washer, recipe: 11, inputs: [], output: (27, 64), ticks: 192, power: 0),
+    // Tree tap (Cultivator mode 7, parity MP20-20): beside a living tree it draws `output` per tick
+    // for `ticks` ticks, then the tree rests for as many ticks. It runs in `sap::step`, never as a batch.
+    (machine: Cultivator, recipe: 7, inputs: [], output: (31, 2), ticks: 240, power: 0),
+    // Curing: four sap set into one rubber; the rest evaporates as water.
+    (machine: Cultivator, recipe: 8, inputs: [(31, 256)], output: (32, 64), ticks: 120, power: 4),
+    // Rendering (Cultivator mode 9, parity A14-030): processes creature drops only. Feathers come
+    // from slain or plucked creatures; the station never spawns, kills or counts creatures itself,
+    // so population and matter stay explicit inputs. 4 feathers → 0.25 fibre, slow.
+    (machine: Cultivator, recipe: 9, inputs: [(24, 256)], output: (4, 16), ticks: 64, power: 6),
+    // Centrifuge (Washer mode 7, parity L040): spins washed copper dust and splits off twice the trace
+    // gold a dust wash recovers. Mass is conserved (56 dust + 8 concentrate per 64 dust), so the
+    // crush, wash, centrifuge, electrolyze chain multiplies nothing (C-MC1, C-MC4).
+    (machine: Washer, recipe: 12, inputs: [(9, 64)], output: (9, 56), byproduct: Some((22, 8)), ticks: 32, power: 20),
+    // Water electrolysis (Washer mode 8, parity A13-04): wash water splits into hydrogen (resource 29,
+    // keeps its fuel-gas ignition risk); the oxygen vents because there is no oxygen resource yet.
+    (machine: Washer, recipe: 13, inputs: [], output: (29, 64), ticks: 48, power: 32, tier: 1),
+    // Polish (Washer mode 9, parity A13-01): final purity stage on dust kind 11; mass conserved (60 + 4 per 64).
+    (machine: Washer, recipe: 14, inputs: [(11, 64)], output: (11, 60), byproduct: Some((22, 4)), ticks: 40, power: 14),
+    // Crucible (GasTank mode 10, parity B-TC-07): two copper dust smelt into one copper ingot while
+    // the tank holds heat 3 (energy 24+). Heat is spent every step. 8/256 of batches backfire and
+    // return only 32 dust instead of the ingot (inputs still spent).
+    (machine: GasTank, recipe: 10, inputs: [(9, 128)], output: (6, 64), ticks: 80, power: 0, heat: 3, risk: Some((8, 9, 32))),
 ]

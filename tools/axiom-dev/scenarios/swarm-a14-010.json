@@ -1,0 +1,43 @@
+{
+ "id": "swarm-a14-010",
+ "parity": [
+  "A14-010"
+ ],
+ "note": "habitat_observe with kind 4 and 12, roll 0 (below every chance), expects a non-null mutation row. The mutation lookup is not gated on creature_mutations in the op.",
+ "steps": [
+  {
+   "op": "habitat_observe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "night": true,
+   "danger": 0,
+   "roll": 0,
+   "kind": 4,
+   "expect": {
+    "mutation": {
+     "ne": null
+    }
+   }
+  },
+  {
+   "op": "habitat_observe",
+   "cell": [
+    0,
+    40,
+    0
+   ],
+   "night": true,
+   "danger": 0,
+   "roll": 0,
+   "kind": 12,
+   "expect": {
+    "mutation": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

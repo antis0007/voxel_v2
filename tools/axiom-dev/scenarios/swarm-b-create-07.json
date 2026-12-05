@@ -1,0 +1,42 @@
+{
+ "id": "swarm-b-create-07",
+ "parity": [
+  "B-CREATE-07"
+ ],
+ "note": "Place Storage machine, set mode 4 (Deployer), read machine report: mode is 4, kind Storage. Empty deployer holds no tool, so stock stays 0.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Storage"
+  },
+  {
+   "op": "set_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "set": {
+    "mode": 4
+   }
+  },
+  {
+   "op": "machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "expect": {
+    "mode": 4,
+    "kind": "Storage",
+    "stock": 0
+   }
+  }
+ ]
+}

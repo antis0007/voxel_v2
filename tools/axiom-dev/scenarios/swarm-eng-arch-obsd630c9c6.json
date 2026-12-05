@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsd630c9c6",
+ "parity": [
+  "ENG-ARCH-OBSD630C9C6"
+ ],
+ "note": "Listed cast_hold_probe in describe operations (op existed). Reply: wand_cast_hold_sway,has_cast_hold,duration,looped,keys,sample_t,offset,offset_len,rotation. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "cast_hold_probe",
+   "sway": true,
+   "expect": {
+    "wand_cast_hold_sway": true,
+    "has_cast_hold": true
+   }
+  }
+ ]
+}

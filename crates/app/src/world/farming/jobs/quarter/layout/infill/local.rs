@@ -29,7 +29,10 @@ impl<'a> Survey<'a> {
                 if bounded(p) {reserved.insert(p);}
             }}
         }
-        for p in s.timber.iter().chain(j.mine.iter().map(|(p,_)|p)) {
+        for p in s.timber.iter() {
+            reserved.insert([p[0]-base.x,p[2]-base.z]);
+        }
+        for (p,_) in j.mine.iter() {
             reserved.insert([p[0]-base.x,p[2]-base.z]);
         }
         for o in s.projects.iter().flat_map(|p|&p.cells).chain(&j.build) {

@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-in60203d3a",
+ "parity": [
+  "ENG-ARCH-IN60203D3A"
+ ],
+ "note": "frame_budget_ab adds reference{ticks,hash,off_hash_matches,on_hash_matches}: end-hash parity of split off/on vs 1-step run. Report only. Owner must measure; NOT measured",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "radius_chunks": 0,
+   "passes": 1,
+   "edits": 4,
+   "edit_radius": 1,
+   "frame_steps": 4,
+   "ticks": 40,
+   "expect": {
+    "frame_budget_ab.ran": true,
+    "frame_budget_ab.reference_ran": true,
+    "frame_budget_ab.reference.ticks": {
+     "gt": 0
+    },
+    "frame_budget_ab.reference.off_hash_matches": {
+     "ne": null
+    },
+    "frame_budget_ab.reference.on_hash_matches": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

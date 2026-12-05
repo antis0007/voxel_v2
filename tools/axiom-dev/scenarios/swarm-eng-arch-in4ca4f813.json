@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in4ca4f813",
+ "parity": [
+  "ENG-ARCH-IN4CA4F813"
+ ],
+ "note": "menu_lazy readout adds startup_sets/startup_ms and first_paint_sets/first_paint_ms timing each menu pipeline set build. Owner must measure startup ms eager vs lazy and zero hits; NOT measured.",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "render_telemetry"
+   ],
+   "expect": {
+    "render_telemetry.menu_lazy.enabled": false,
+    "render_telemetry.menu_lazy.hits": 0,
+    "render_telemetry.menu_lazy.first_paint_sets": 0,
+    "render_telemetry.menu_lazy.first_paint_ms": 0
+   }
+  }
+ ]
+}

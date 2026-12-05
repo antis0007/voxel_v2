@@ -117,6 +117,41 @@ pub fn flavour(name: &str) -> Option<&'static str> {
     CATALOG.flavours.iter().find(|f| f.name == name).map(|f| f.line.as_str())
 }
 
+/// Objects the player has scanned. Kept apart from demonstrated state: scanning
+/// never counts as having shown the behaviour (C-S1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Observed {
+    seen: Vec<String>,
+}
+
+impl Observed {
+    pub const MAX: usize = 256;
+
+    /// Record a scan and return the player-facing receipt.
+    pub fn scan(&mut self, name: &str) -> &'static str {
+        if name.is_empty() {
+            return "Nothing To Scan";
+        }
+        if self.seen.iter().any(|s| s == name) {
+            return "Already Scanned";
+        }
+        if self.seen.len() >= Self::MAX {
+            return "Scan Log Full";
+        }
+        self.seen.push(name.to_string());
+        "Scanned"
+    }
+
+    pub fn has_observed(&self, name: &str) -> bool {
+        self.seen.iter().any(|s| s == name)
+    }
+
+    /// Observation never implies demonstration.
+    pub fn demonstrated(&self, _name: &str) -> bool {
+        false
+    }
+}
+
 /// Hints load on their own: a flawed entry elsewhere in the file must not hide
 /// these lines, so each is checked individually and bad ones are skipped.
 static HINTS: LazyLock<Vec<Hint>> = LazyLock::new(|| {
@@ -138,6 +173,119 @@ pub fn keywords(text: &str) -> impl Iterator<Item = &'static Keyword> + '_ {
     CATALOG.keywords.iter().filter(move |keyword| {
         words(text).any(|word| word == keyword.name)
     })
+}
+
+/// Whether a verb needs a noun object.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Transitivity {
+    Transitive,
+    Intransitive,
+}
+
+#[derive(Deserialize)]
+struct VerbRow {
+    canonical: String,
+    transitivity: Transitivity,
+    function: String,
+    synonyms: Vec<String>,
+}
+
+/// Transitivity of a canonical verb; `None` for unknown verbs.
+pub fn verb_transitivity(canonical: &str) -> Option<Transitivity> {
+    VERBS.iter().find(|r| r.canonical == canonical).map(|r| r.transitivity)
+}
+
+/// One-line function of a canonical verb; `None` for unknown verbs.
+pub fn verb_function(canonical: &str) -> Option<&'static str> {
+    VERBS.iter().find(|r| r.canonical == canonical).map(|r| r.function.as_str())
+}
+
+static VERBS: LazyLock<Vec<VerbRow>> = LazyLock::new(|| {
+    ron::from_str(include_str!("../../../assets/verbs.ron")).unwrap_or_default()
+});
+
+/// A small ruin or settlement landmark template from `assets/ruins.ron`.
+#[derive(Deserialize, Clone, Debug)]
+pub struct LandmarkTemplate {
+    pub name: String,
+    pub history: String,
+    pub function: String,
+}
+
+static LANDMARKS: LazyLock<Vec<LandmarkTemplate>> = LazyLock::new(|| {
+    ron::from_str(include_str!("../../../assets/ruins.ron")).unwrap_or_default()
+});
+
+/// Picks a landmark template from a seeded roll in `[0, 1)`.
+pub fn landmark_template(roll: f32) -> Option<&'static LandmarkTemplate> {
+    let n = LANDMARKS.len();
+    if n == 0 {
+        return None;
+    }
+    let i = ((roll.clamp(0.0, 0.999_999) * n as f32) as usize).min(n - 1);
+    LANDMARKS.get(i)
+}
+
+/// Number of landmark templates loaded.
+pub fn landmark_count() -> usize {
+    LANDMARKS.len()
+}
+
+/// One-line description: name, history and resource function.
+pub fn landmark_text(roll: f32) -> Option<String> {
+    landmark_template(roll).map(|t| format!("{}: {}; holds {}", t.name, t.history, t.function))
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// Leeway: none for words under 4 letters, one edit up to 7, two beyond.
+fn fuzzy_eq(word: &str, target: &str) -> bool {
+    let limit = match target.chars().count() {
+        0..=3 => 0,
+        4..=7 => 1,
+        _ => 2,
+    };
+    edit_distance(word, target) <= limit
+}
+
+/// Canonical verb for a typed word, matching synonyms and small typos.
+pub fn canonical_verb(word: &str) -> Option<&'static str> {
+    let word = word.to_lowercase();
+    VERBS.iter().find(|row| {
+        word == row.canonical
+            || row.synonyms.iter().any(|s| word == *s)
+    }).or_else(|| VERBS.iter().find(|row| {
+        fuzzy_eq(&word, &row.canonical) || row.synonyms.iter().any(|s| fuzzy_eq(&word, s))
+    })).map(|row| row.canonical.as_str())
+}
+
+/// Parse "verb noun" against known nouns. The noun is the remaining words
+/// joined by spaces, matched exactly or within spelling leeway; unknown
+/// nouns and unknown verbs are rejected.
+pub fn parse_command<'a>(text: &str, nouns: &[&'a str]) -> Option<(&'static str, &'a str)> {
+    let mut it = words(text);
+    let verb = canonical_verb(it.next()?)?;
+    let rest: Vec<String> = it.filter(|w| !matches!(*w, "the" | "a" | "an")).map(str::to_lowercase).collect();
+    if rest.is_empty() {
+        return None;
+    }
+    let noun = rest.join(" ");
+    nouns.iter().copied().find(|n| n.eq_ignore_ascii_case(&noun))
+        .or_else(|| nouns.iter().copied().find(|n| fuzzy_eq(&noun, &n.to_lowercase())))
+        .map(|n| (verb, n))
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {

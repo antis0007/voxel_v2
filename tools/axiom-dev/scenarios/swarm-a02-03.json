@@ -1,0 +1,17 @@
+{
+ "id": "swarm-a02-03",
+ "parity": [
+  "A02-03"
+ ],
+ "note": "Probes tool_workshop_probe with tool 0 on a fresh reset. Checks the reply shape (tools count, tool null). It cannot reach the new flammability, burns and floats fields because the tool bank is empty.",
+ "steps": [
+  {
+   "op": "tool_workshop_probe",
+   "tool": 0,
+   "expect": {
+    "tools": 0,
+    "tool": null
+   }
+  }
+ ]
+}

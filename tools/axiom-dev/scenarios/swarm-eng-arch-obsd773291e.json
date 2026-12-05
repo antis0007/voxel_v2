@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsd773291e",
+ "parity": [
+  "ENG-ARCH-OBSD773291E"
+ ],
+ "note": "reliquary_probe reply gains boss_encounter_present (boss_encounter sequence has rows). Compiles; not measured. Owner: check fresh-world reply shows it true and truncated false.",
+ "steps": [
+  {
+   "op": "reliquary_probe",
+   "expect": {
+    "boss_encounter_present": true,
+    "truncated": false
+   }
+  }
+ ]
+}

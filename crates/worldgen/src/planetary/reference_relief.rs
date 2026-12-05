@@ -23,7 +23,8 @@ fn heightfield() -> &'static Heightfield {
     FIELD.get_or_init(|| {
         assert_eq!(DATA.len(), SIDE * SIDE * 4);
         let heights: Vec<_> = DATA.chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap())).collect();
+            .filter_map(|bytes| <[u8; 4]>::try_from(bytes).ok())
+            .map(f32::from_le_bytes).collect();
         assert!(heights.iter().all(|h| h.is_finite()));
         let low = heights.iter().copied().fold(f32::INFINITY, f32::min);
         let high = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);

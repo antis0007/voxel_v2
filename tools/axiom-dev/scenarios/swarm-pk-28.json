@@ -1,0 +1,27 @@
+{
+ "id": "swarm-pk-28",
+ "parity": [
+  "PK-28"
+ ],
+ "note": "Dev-op set.water now clamps to water_capacity(kind, upgrade) (8192 for an unupgraded Tank). extraction mod made pub(crate). Compiles; scenario not run in engine.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Tank",
+   "set": {
+    "water": 20000
+   },
+   "ticks": 60,
+   "expect": {
+    "end.water": {
+     "le": 8192
+    }
+   }
+  }
+ ]
+}

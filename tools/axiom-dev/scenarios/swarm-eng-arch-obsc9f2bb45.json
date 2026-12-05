@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-obsc9f2bb45",
+ "parity": [
+  "ENG-ARCH-OBSC9F2BB45"
+ ],
+ "note": "Added read-only boiling_probe {celsius?,pressure_pa?}: replies rules from vacuum_boiling.ron, vapour_pressure_pa and fate (ice/vented/liquid). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "boiling_probe",
+   "celsius": 120,
+   "pressure_pa": 100,
+   "expect": {
+    "fate": "vented"
+   }
+  },
+  {
+   "op": "boiling_probe",
+   "celsius": -10,
+   "expect": {
+    "fate": "ice"
+   }
+  }
+ ]
+}

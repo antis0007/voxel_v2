@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-incb0eb859",
+ "parity": [
+  "ENG-ARCH-INCB0EB859"
+ ],
+ "note": "planet_terrain_probe with explicit seed (no world needed) runs detachment_core_ab; checks applies true and the off and on digests are present.",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 16,
+   "detachment_core_ab": true,
+   "expect": {
+    "detachment_core_ab.applies": true,
+    "detachment_core_ab.off.high_digest": {
+     "ne": ""
+    },
+    "detachment_core_ab.on.high_digest": {
+     "ne": ""
+    }
+   }
+  }
+ ]
+}

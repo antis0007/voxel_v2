@@ -1,0 +1,37 @@
+{
+ "id": "swarm-eng-arch-inf07898b8",
+ "parity": [
+  "ENG-ARCH-INF07898B8"
+ ],
+ "note": "terrain_cost_split gains opt-in split_prepass phase (prepass_ms_avg/p95, color_ms_avg). Default output unchanged. Compile only; owner must measure view-64 prepass vs color split in a window, NOT measu",
+ "steps": [
+  {
+   "op": "terrain_cost_split",
+   "frames": 30,
+   "expect": {
+    "started": true,
+    "split_prepass": {
+     "absent": true
+    }
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "frames": 30,
+   "split_prepass": true,
+   "expect": {
+    "started": true,
+    "split_prepass": true,
+    "prepass_samples": 0,
+    "prepass_missing": false
+   }
+  },
+  {
+   "op": "terrain_cost_split",
+   "expect": {
+    "started": false,
+    "split_prepass": true
+   }
+  }
+ ]
+}

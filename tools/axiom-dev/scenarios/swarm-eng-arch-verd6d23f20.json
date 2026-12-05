@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-verd6d23f20",
+ "parity": [
+  "ENG-ARCH-VERD6D23F20"
+ ],
+ "note": "headless_observe checkpoint at player_tick=0 (MeasureCheckpoint before Advance) succeeds and reports sections_total=5",
+ "steps": [
+  {
+   "op": "headless_observe",
+   "checkpoint": true,
+   "expect": {
+    "ticks": 2,
+    "checkpoint.sections_total": 5
+   }
+  }
+ ]
+}

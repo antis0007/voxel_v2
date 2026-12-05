@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-obs3f510c90",
+ "parity": [
+  "ENG-ARCH-OBS3F510C90"
+ ],
+ "note": "plot_probe reply adds growth, moisture, tilled (from agronomy::read). Compiles; NOT measured. Owner: check greenhouse override clears stalled under crop_climate (L124).",
+ "steps": [
+  {
+   "op": "plot_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "plant": 0,
+   "expect": {
+    "found": true
+   }
+  }
+ ]
+}

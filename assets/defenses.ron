@@ -1,0 +1,6 @@
+// Defense rows: range, ammo, cooldown, heat. Used by factory/turret.rs `step`.
+[
+    (id: "turret", range: 16, min_range: 0, ammo_per_shot: 1, cooldown_ticks: 20, heat_per_shot: 10, heat_max: 100, cool_per_tick: 1, damage: 4, arc: false),
+    (id: "flame_thrower", range: 8, min_range: 0, ammo_per_shot: 2, cooldown_ticks: 5, heat_per_shot: 15, heat_max: 120, cool_per_tick: 1, damage: 2, arc: false),
+    (id: "artillery", range: 48, min_range: 10, ammo_per_shot: 5, cooldown_ticks: 90, heat_per_shot: 40, heat_max: 120, cool_per_tick: 1, damage: 20, arc: true),
+]

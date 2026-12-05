@@ -15,7 +15,8 @@ pub(in super::super) fn run(root:&Path)->Result<()> {
     for profile in 0..3 {for seed in [7,424242,8675309] {
         for complexity in 1..=3 {
             let candidate=generate(seed,profile,profile as usize,complexity,&scene::height).map_err(anyhow::Error::msg)?;
-            let lot=candidate.parcels[0].lot(IVec3::ZERO,true);
+            let first=candidate.parcels.first().ok_or_else(||anyhow::anyhow!("Layout has no parcels"))?;
+            let lot=first.lot(IVec3::ZERO,true);
             ensure!(geometry::plan(&lot,&styles[lot.tradition]).iter().all(|&(p,_)|
                 (geometry::at(&lot,p)-STOCKPILE).as_vec3().length_squared() <= super::super::super::RANGE.powi(2)),
                 "Project exceeds the stockpile service radius");
@@ -85,8 +86,8 @@ pub(in super::super) fn native(w:&World,p:&mut Player)->Result<()> {
         p.pos=base.as_vec3()+super::super::Vec3::new(0.5,1.0,0.5);p.precise_pos=p.pos.as_dvec3();
         p.vel=super::super::Vec3::ZERO;p.flying=false;
         let mut points:Vec<_>=road.iter().rev().map(|&[x,z]|(base+IVec3::new(x,1+scene::height([x,z]).unwrap_or(0),z)).as_vec3()+super::super::Vec3::new(0.5,0.0,0.5)).collect();
-        if i>0 {
-            let lot=plan.parcels[i].lot(base,false);
+        if let Some(parcel)=plan.parcels.get(i).filter(|_|i>0) {
+            let lot=parcel.lot(base,false);
             for z in [-2,3] {points.push(geometry::at(&lot,IVec3::new(4,1,z)).as_vec3()+super::super::Vec3::new(0.5,0.0,0.5));}
         }
         distance+=super::super::walk::route(w,p,points)?;
@@ -104,7 +105,8 @@ pub(in super::super) fn native_matrix(root:&Path)->Result<()> {
         let base=IVec3::new(0,engine_worldgen::terrain_height(&w.sample_config(),0,0)+1,0);
         let plan=generate(seed,profile,profile as usize,1,&scene::height).map_err(anyhow::Error::msg)?;
         w.set_many(&scene::edits(&plan,base).map_err(anyhow::Error::msg)?);
-        w.farming.jobs.quarter=Some(super::super::State {frontier:None,lots:vec![plan.parcels[0].lot(base,true)],layout:Some(plan),housing_demand:4,residents:20,paused:true,completed:0,origin:base.to_array(),status:String::new()});
+        let first_lot=plan.parcels.first().ok_or_else(||anyhow::anyhow!("Layout has no parcels"))?.lot(base,true);
+        w.farming.jobs.quarter=Some(super::super::State {frontier:None,lots:vec![first_lot],layout:Some(plan),housing_demand:4,residents:20,paused:true,completed:0,origin:base.to_array(),status:String::new()});
         native(&w,&mut Player::new())?;
     }}
     Ok(())

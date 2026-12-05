@@ -19,6 +19,16 @@ impl Cells for GeneratedChunk {
     }
 }
 
+/// A resident source reads packed blocks in place, without unpacking.
+impl Cells for crate::render::ResidentChunk {
+    #[inline]
+    fn class_at(&self, local: IVec3) -> Occupancy {
+        let pad = PADDED_CHUNK_SIZE as usize;
+        let p = (local + IVec3::ONE).as_uvec3();
+        class_lut()[self.block_at_index((p.y as usize * pad + p.z as usize) * pad + p.x as usize) as usize]
+    }
+}
+
 /// A chunk at `scale` voxels per cell. A cell holding a full voxel layer's worth
 /// of solid is solid, so one-voxel roofs and walls still block the sky; failing
 /// that, one with a layer's worth of solid and leaves is porous foliage.

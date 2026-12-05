@@ -21,6 +21,12 @@ pub(super) fn draw(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
             ui.separator();
             receiver_section(ui, view, action);
             ephemeris(ui, view);
+            if let Some(line) = &view.station_status {
+                ui.small(line);
+                if ui.small_button("Seal Leaking Module").clicked() {
+                    *action = UiAction::orbital_receiver(Action::SealStationLeaks);
+                }
+            }
         });
 }
 
@@ -53,7 +59,7 @@ pub(super) fn salvage_manifest(ui: &mut egui::Ui) {
 fn cargo_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
     let v = &view.cargo;
     if v.can_collect && ui.button("Collect Cargo").clicked() {
-        *action = UiAction::OrbitalReceiver(Action::CollectLoot);
+        *action = UiAction::orbital_receiver(Action::CollectLoot);
     }
     if !v.at_station { return; }
     ui.heading("Station Freight");
@@ -74,7 +80,7 @@ fn cargo_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
     ui.strong("Salvage Freight");
     for stack in &v.items { ui.label(format!("{} × {}", stack.item.name(), stack.count)); }
     if ui.add_enabled(v.can_dispatch, egui::Button::new("Ship Locker Salvage")).clicked() {
-        *action = UiAction::OrbitalReceiver(Action::DispatchCargo { receiver });
+        *action = UiAction::orbital_receiver(Action::DispatchCargo { receiver });
     }
     ui.strong("Mithril Cell Order");
     ui.horizontal_wrapped(|ui| {
@@ -83,7 +89,7 @@ fn cargo_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
             if ui.add_enabled(enabled, egui::Button::new(format!("Trade {} ×{}", cost.item.name(), cost.count)))
                 .on_hover_text("Mithril Cell ×1 · Ground Pickup").clicked()
             {
-                *action = UiAction::OrbitalReceiver(Action::OrderCell { supply, receiver });
+                *action = UiAction::orbital_receiver(Action::OrderCell { supply, receiver });
             }
         }
     });
@@ -96,16 +102,17 @@ fn radio_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
     let r = &view.radio;
     ui.heading("Radio");
     ui.label(format!("Level {} · {}", r.level, radio::NAMES[r.level as usize]));
+    if let Some(step) = radio::next_step(r.level) { ui.weak(step); }
     ui.label(r.status);
     ui.horizontal_wrapped(|ui| {
         if r.level>=4 && r.knowledge&4!=0 && r.near_dish && ui.button("Track derelict relay").clicked() {
-            *action=UiAction::OrbitalRadio(RadioAction::TrackRelay);
+            *action=UiAction::orbital_radio(RadioAction::TrackRelay);
         }
-        if r.level < 5 && r.level != 3 {
+        if r.level < 5 && (r.level != 3 || crate::dev_switches::is("VOXEL_ORBITAL_LIVE_STATUS", "1")) {
             let next = r.level as usize + 1;
             let label = format!("Build {} · {}", radio::NAMES[next], radio::COST_TEXT[next]);
             if ui.add_enabled(r.can_upgrade, egui::Button::new(label)).clicked() {
-                *action = UiAction::OrbitalRadio(RadioAction::Upgrade);
+                *action = UiAction::orbital_radio(RadioAction::Upgrade);
             }
         }
         for (enabled, label, request) in [
@@ -115,7 +122,7 @@ fn radio_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
             (r.can_repair, "Restore dish · 2 iron", RadioAction::RepairDish),
         ] {
             if enabled && ui.button(label).clicked() {
-                *action = UiAction::OrbitalRadio(request);
+                *action = UiAction::orbital_radio(request);
             }
         }
     });
@@ -147,17 +154,21 @@ fn corridors(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
                 ui.small("Radio upgrade required.");
             }
             if s.requested {
-                ui.label("Requested");
+                let line = view
+                    .booking_status
+                    .filter(|(cell, _)| *cell == s.site.cell)
+                    .map_or("Requested", |(_, line)| line);
+                ui.label(line);
             }
             ui.horizontal_wrapped(|ui| {
                 if c.can_request && link.transmit && ui.button("Radio return").clicked() {
-                    *action = UiAction::RequestOrbital(s.site.cell, Channel::Radio);
+                    *action = UiAction::request_orbital(s.site.cell, Channel::Radio);
                 }
                 if view.radio.near_dish && ui.button("Point dish").clicked() {
-                    *action = UiAction::OrbitalRadio(RadioAction::Aim(s.site.cell));
+                    *action = UiAction::orbital_radio(RadioAction::Aim(s.site.cell));
                 }
                 if c.can_request && ui.button("Resonant return").clicked() {
-                    *action = UiAction::RequestOrbital(s.site.cell, Channel::Resonance);
+                    *action = UiAction::request_orbital(s.site.cell, Channel::Resonance);
                 }
             });
         });
@@ -177,21 +188,36 @@ fn receiver_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
     if receiver.minutes > 0 {
         ui.label(format!("Delivery {}min", receiver.minutes));
     }
-    ui.small("ML-C01: 4 copper + 1 crystal for 8 steel + 4 circuits. Once per world.");
+    let mark_spent = std::env::var("VOXEL_MARK_SPENT_RECEIVER").is_ok_and(|v| v == "1");
+    if mark_spent && receiver.shipment_spent {
+        ui.weak("Commissioning shipment delivered.");
+    } else if crate::dev_switches::is("VOXEL_ORBITAL_LIVE_STATUS", "1") {
+        ui.small(if receiver.cargo_ready { "Cargo ready" } else { "No cargo waiting" });
+    } else {
+        ui.small("ML-C01: 4 copper + 1 crystal for 8 steel + 4 circuits. Once per world.");
+    }
     ui.strong("Relay recovery");
     ui.small(receiver.recovery_status);
-    ui.small("2 steel + 1 circuit for 6 circuits + 2 crystals. One recovery per world. Place the dish near the receiver and choose Track derelict relay.");
+    if mark_spent && receiver.recovery_spent {
+        ui.weak("Relay recovery used.");
+    } else if crate::dev_switches::is("VOXEL_ORBITAL_LIVE_STATUS", "1") {
+        if let Some((_, line)) = view.booking_status {
+            ui.small(line);
+        }
+    } else {
+        ui.small("2 steel + 1 circuit for 6 circuits + 2 crystals. One recovery per world. Place the dish near the receiver and choose Track derelict relay.");
+    }
     ui.horizontal_wrapped(|ui| {
         for (enabled, label, request) in [
             (receiver.can_deploy, "Build receiver", Action::Deploy),
-            (receiver.can_order, "Order shipment", Action::Order),
+            (receiver.can_order && !(mark_spent && receiver.shipment_spent), "Order shipment", Action::Order),
             (receiver.can_collect, "Collect cargo", Action::Collect),
             (receiver.can_restore, "Restore console · 2 iron", Action::Restore),
-            (receiver.can_recover, "Survey relay & order recovery", Action::RecoverRelay),
+            (receiver.can_recover && !(mark_spent && receiver.recovery_spent), "Survey relay & order recovery", Action::RecoverRelay),
             (receiver.can_board, "Board express lift", Action::Board),
         ] {
             if enabled && ui.button(label).clicked() {
-                *action = UiAction::OrbitalReceiver(request);
+                *action = UiAction::orbital_receiver(request);
             }
         }
     });
@@ -207,7 +233,7 @@ fn receiver_section(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
                     (receiver.can_lower,format!("Lower Iron · {}",crate::world::orbital::dynamics::IRON_PER_CRATE),Action::LowerIron),
                     (receiver.can_collect_iron,"Collect Iron".into(),Action::CollectIron),
                 ] {
-                    if ui.add_enabled(enabled,egui::Button::new(label)).clicked() {*action=UiAction::OrbitalReceiver(request);}
+                    if ui.add_enabled(enabled,egui::Button::new(label)).clicked() {*action=UiAction::orbital_receiver(request);}
                 }
             });
         });

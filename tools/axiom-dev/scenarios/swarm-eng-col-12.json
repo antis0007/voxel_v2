@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-col-12",
+ "parity": [
+  "ENG-COL-12"
+ ],
+ "note": "Checks politics_state replies with loss_score at 0 on fresh world (cap 64 not reachable headlessly).",
+ "steps": [
+  {
+   "op": "politics_state",
+   "expect": {
+    "loss_score": {
+     "le": 64
+    }
+   }
+  }
+ ]
+}

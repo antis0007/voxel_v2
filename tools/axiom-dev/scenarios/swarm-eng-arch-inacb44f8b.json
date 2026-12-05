@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inacb44f8b",
+ "parity": [
+  "ENG-ARCH-INACB44F8B"
+ ],
+ "note": "water_probe adds ice_melt_front_2: row's 8-cell 2x2x2 cube @25C, melt-front off/on/on ticks, enrolled, deterministic. Compiles only; melt ticks NOT measured (owner: off vs on).",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "ice_melt_front_2.cells": 8,
+    "ice_melt_front_2.deterministic": true,
+    "ice_melt_front_4.deterministic": true
+   }
+  }
+ ]
+}

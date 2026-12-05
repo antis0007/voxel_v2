@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-in9fe7bb91",
+ "parity": [
+  "ENG-ARCH-IN9FE7BB91"
+ ],
+ "note": "Far-sleep gate on: >64 m settling bodies keep calm count inside 2x wake band (hysteresis); rigid_probe far_sleep.hysteresis_holds. Owner A/Bs solver cost; NOT measured.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "far_sleep": true,
+   "expect": {
+    "far_sleep.enabled": true,
+    "far_sleep.hysteresis_holds.total": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "far_sleep": false,
+   "expect": {
+    "far_sleep.enabled": false
+   }
+  }
+ ]
+}

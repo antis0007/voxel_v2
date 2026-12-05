@@ -1,0 +1,31 @@
+{
+ "id": "swarm-eng-arch-in007dc2b8",
+ "parity": [
+  "ENG-ARCH-IN007DC2B8"
+ ],
+ "note": "footstep_probe walks a fresh Tracker 10 m, so the footstep path still works after Stride was removed. It expects steps > 0 and a positive first_gain.",
+ "steps": [
+  {
+   "op": "footstep_probe",
+   "metres": 10,
+   "expect": {
+    "steps": {
+     "gt": 0
+    },
+    "first_gain": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "footstep_probe",
+   "metres": 10,
+   "crouch": true,
+   "expect": {
+    "steps": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+// Environment step quota, reference run: frame_steps_one_fixed_env.ron with
+// EnvSimQuota at 256 cells per 120 Hz step (cells beyond 64 m only on even steps,
+// overflow carried to the next step). Save this summary and point the TraceMatches
+// path in frame_steps_four_env_sim_quota.ron at it. The quota is put back when the run ends.
+Scenario(
+    name: "frame_steps_one_env_sim_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        EnvSimQuota(cells: 256),
+        StepCountedResidency(on: true),
+        FrameSteps(steps: 1),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        MeasureCheckpoint(expect_equal: false),
+        Expect(Finite),
+    ],
+)

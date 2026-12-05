@@ -305,12 +305,10 @@ pub(crate) fn sync(world: &World, origin: Vec3, hand_slot: usize) -> Option<Ques
                 s.save();
                 return s.marker(origin);
             }
-            let index = s
-                .book
-                .records
-                .iter()
-                .position(|r| r.id == entry.id)
-                .unwrap();
+            let Some(index) = s.book.records.iter().position(|r| r.id == entry.id) else {
+                s.current = None;
+                return None;
+            };
             let key = config_key(&cfg);
             let attempt = (
                 entry.id,
@@ -475,7 +473,7 @@ pub(super) fn draw(ui: &mut egui::Ui, recipe_links: bool) {
                     (progress.delivery, "Supply Delivered"),
                 ] {
                     let mark = if done { "✓" } else { "○" };
-                    ui.colored_label(if done { style::JADE } else { style::MUTED }, format!("{mark} {label}"));
+                    ui.colored_label(if done { crate::comfort::success_colour(style::JADE) } else { style::MUTED }, format!("{mark} {label}"));
                 }
             });
         }

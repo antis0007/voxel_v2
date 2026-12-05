@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-in22c93236",
+ "parity": [
+  "ENG-ARCH-IN22C93236"
+ ],
+ "note": "profile_probe now round-trips host look file (store/reload/clamp); no joiner look message yet, needs design; MP rejoin restore not measured",
+ "steps": [
+  {
+   "op": "profile_probe",
+   "count": 3,
+   "expect": {
+    "error": "",
+    "looks_stored": 3,
+    "looks_restored": 3,
+    "looks_clamped": true,
+    "looks_file": true
+   }
+  }
+ ]
+}

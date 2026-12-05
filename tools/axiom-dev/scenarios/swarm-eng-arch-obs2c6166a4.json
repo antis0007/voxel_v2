@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-obs2c6166a4",
+ "parity": [
+  "ENG-ARCH-OBS2C6166A4"
+ ],
+ "note": "transmission_state reply gains self_loop_edges (pairs with same pos). Op reads own_endpoint_count, paired_edges, orb, modem. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "transmission_state",
+   "owner": 1,
+   "frequency": 1,
+   "transmitters": [
+    [
+     0,
+     40,
+     0
+    ]
+   ],
+   "receivers": [
+    [
+     0,
+     40,
+     0
+    ]
+   ],
+   "expect": {
+    "self_loop_edges": 1,
+    "paired_edges": 1
+   }
+  }
+ ]
+}

@@ -69,6 +69,16 @@ impl Pending {
                         } else { false }
                     } else {
                         let tool = stroke.tool.map(|_| world::mining::tool_for_world(w, stroke.held));
+                        if world::mining::harvest_iron_vein(
+                            w, sim, cell, tool, blocks, chunks, stroke.forward,
+                            |world, edited, blocks, chunks| {
+                                crate::cleanup_detached_torches(world, edited, blocks, chunks, None);
+                                audio_events::block(world, edited, BlockId::IronOre, crate::audio::Contact::Break);
+                            },
+                        ).is_some() {
+                            w.environment.player_edit = false;
+                            continue;
+                        }
                         world::mining::harvest(w, cell, tool, blocks, chunks, None, stroke.forward)
                     };
                     if changed { audio_events::block(w, cell, old, crate::audio::Contact::Break); }

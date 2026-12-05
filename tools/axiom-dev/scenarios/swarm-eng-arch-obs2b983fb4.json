@@ -1,0 +1,19 @@
+{
+ "id": "swarm-eng-arch-obs2b983fb4",
+ "parity": [
+  "ENG-ARCH-OBS2B983FB4"
+ ],
+ "note": "New op world_context_probe{seed?,count?} -> registry_len,seed_present,cap,inserted; 64-cap oldest-first eviction registry. Compiles; not run; not measured.",
+ "steps": [
+  {
+   "op": "world_context_probe",
+   "seed": 1,
+   "count": 100,
+   "expect": {
+    "registry_len": 64,
+    "cap": 64,
+    "seed_present": true
+   }
+  }
+ ]
+}

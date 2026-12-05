@@ -1,0 +1,9 @@
+{
+  "taint": { "ok": true, "why": "host-centred; tainted blocks arrive as terrain (read 2026-11-18)" },
+  "city_trade": { "ok": true, "why": "host chat command only, reply is text (read 2026-11-18)" },
+  "chests": { "ok": false, "why": "a carried chest follows the host anchor, not the joiner who lifted it; lids are fine" },
+  "mining_fractures": { "ok": false, "why": "cosmetic: joiners get no crack overlay and host cracks never decay in a session" },
+  "ripples": { "ok": false, "why": "cosmetic: joiners upload an empty ripple field" },
+  "lightless": { "ok": false, "why": "cosmetic in the Lightless realm: Hush are ticked for the host anchor only" },
+  "bodies": { "ok": false, "why": "not reviewed" }
+}

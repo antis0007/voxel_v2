@@ -144,8 +144,8 @@ fn forge_links_service_inspection_never_replaces_parts_and_normal_click_still_do
     h.release(egui::Key::R);
     h.frame(vec![egui::Event::PointerMoved(at), pointer(true)]);
     h.frame(vec![egui::Event::PointerMoved(at), pointer(false)]);
-    assert!(matches!(h.action, UiAction::Factory(crate::world::factory::Action::ToolWorkshop(
-        Action::Replace(0, 0, m))) if m == replacement));
+    assert!(matches!(h.action, UiAction::Gameplay(crate::world_actions::Action::Factory(
+        crate::world::factory::Action::ToolWorkshop(Action::Replace(0, 0, m)))) if m == replacement));
     // The UI only emits the existing authoritative command; it never spends stock.
     assert_eq!(h.inv, before);
 }
@@ -184,7 +184,8 @@ fn forge_links_mold_buttons_inspect_without_crafting_even_away_from_workbench() 
     h.release(egui::Key::R);
     h.frame(vec![egui::Event::PointerMoved(at), pointer(true)]);
     h.frame(vec![egui::Event::PointerMoved(at), pointer(false)]);
-    assert!(matches!(h.action, UiAction::Factory(crate::world::factory::Action::ToolWorkshop(Action::Mold(255)))));
+    assert!(matches!(h.action, UiAction::Gameplay(crate::world_actions::Action::Factory(
+        crate::world::factory::Action::ToolWorkshop(Action::Mold(255))))));
     h.bench = false; h.frame(vec![]); h.frame(vec![]);
     h.hover_key(item, egui::Key::R); h.request(item, false);
     h.release(egui::Key::R);

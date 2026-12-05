@@ -1,0 +1,28 @@
+{
+ "id": "swarm-b-ie-05",
+ "parity": [
+  "B-IE-05"
+ ],
+ "note": "No code change. The scenario was wrong: crusher recipe 6 needs 64 Tin ingots for 64 Tin dust in 12 factory ticks (360 steps). Fixed scenario. Not tested in game.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher",
+   "set": {
+    "energy": 5000,
+    "input": {
+     "Tin ingots": 64
+    }
+   },
+   "ticks": 600,
+   "expect": {
+    "end.out.Tin dust": 64
+   }
+  }
+ ]
+}

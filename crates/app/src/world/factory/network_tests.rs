@@ -8,7 +8,7 @@ struct Gases(#[serde(deserialize_with = "read_gas_counts")] [u32; SPECIES]);
 
 #[test]
 fn machine_counts_keep_tuple_shape_and_round_trip_every_slot() {
-    let counts = KindCounts(std::array::from_fn(|i| i as u32 * 101));
+    let counts = KindCounts(std::array::from_fn(|i| i as u32 * 92));
     let values: Vec<_> = counts.iter().copied().collect();
     let json = serde_json::to_string(&counts).unwrap();
     assert_eq!(json, serde_json::to_string(&values).unwrap());
@@ -26,19 +26,19 @@ fn machine_counts_keep_tuple_shape_and_round_trip_every_slot() {
 }
 
 #[test]
-fn machine_counts_require_exact_width_and_bound_every_slot() {
-    assert_eq!(Kind::COUNT, 40);
-    for len in 0..=41 {
+fn machine_counts_require_supported_width_and_bound_every_slot() {
+    assert_eq!(Kind::COUNT, 45);
+    for len in 0..=46 {
         let json = serde_json::to_string(&vec![4096_u32; len]).unwrap();
         assert_eq!(
             serde_json::from_str::<KindCounts>(&json).is_ok(),
-            len == 40,
+            matches!(len, 40 | 41 | 43 | 45),
             "width {len}"
         );
     }
-    for slot in 0..40 {
+    for slot in 0..Kind::COUNT {
         for value in [4097, 65536, u32::MAX] {
-            let mut values = vec![0_u32; 40];
+            let mut values = vec![0_u32; Kind::COUNT];
             values[slot] = value;
             let error =
                 serde_json::from_str::<KindCounts>(&serde_json::to_string(&values).unwrap())
@@ -55,7 +55,7 @@ fn machine_counts_require_exact_width_and_bound_every_slot() {
 fn other_network_arrays_keep_legacy_widths_and_full_u32_values() {
     assert_eq!(
         (RESOURCE_COUNT, SPECIES, blocks::Material::COUNT),
-        (25, 6, 35)
+        (25, 6, 36)
     );
     for len in 0..=26 {
         let json = serde_json::to_string(&vec![u32::MAX; len]).unwrap();
@@ -79,11 +79,11 @@ fn other_network_arrays_keep_legacy_widths_and_full_u32_values() {
             assert!(result.is_err(), "gas width {len}");
         }
     }
-    for len in 0..=36 {
+    for len in 0..=37 {
         let counts = vec![u32::MAX; len];
         let json = serde_json::json!({"input": counts, "output": counts}).to_string();
         let result = serde_json::from_str::<blocks::Buffers>(&json);
-        if [7, 27, 30, 35].contains(&len) {
+        if [7, 27, 30, 35, 36].contains(&len) {
             let buffers = result.unwrap();
             for values in [&buffers.input, &buffers.output] {
                 assert!(values[..len].iter().all(|&count| count == u32::MAX));
@@ -98,7 +98,7 @@ fn other_network_arrays_keep_legacy_widths_and_full_u32_values() {
 #[test]
 fn count_arrays_reject_malformed_values_at_both_ends() {
     for invalid in ["null", "-1", "1.5", "\"4\"", "4294967296"] {
-        for len in [6, 25, 35, 40] {
+        for len in [6, 25, 36, Kind::COUNT] {
             for slot in [0, len - 1] {
                 let mut values = vec!["0"; len];
                 values[slot] = invalid;
@@ -106,11 +106,11 @@ fn count_arrays_reject_malformed_values_at_both_ends() {
                 let accepted = match len {
                     6 => serde_json::from_str::<Gases>(&json).is_ok(),
                     25 => serde_json::from_str::<Resources>(&json).is_ok(),
-                    35 => serde_json::from_str::<blocks::Buffers>(&format!(
+                    36 => serde_json::from_str::<blocks::Buffers>(&format!(
                         "{{\"input\":{json},\"output\":{json}}}"
                     ))
                     .is_ok(),
-                    40 => serde_json::from_str::<KindCounts>(&json).is_ok(),
+                    Kind::COUNT => serde_json::from_str::<KindCounts>(&json).is_ok(),
                     _ => unreachable!(),
                 };
                 assert!(!accepted, "width {len}, slot {slot}, value {invalid}");

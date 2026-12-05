@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obs9ee5d420",
+ "parity": [
+  "ENG-ARCH-OBS9EE5D420"
+ ],
+ "note": "Op realm_probe (no fields) replies pinned_chunks, has_chunks, water_levels_empty, ca_view from World::chunk_pin. Compiles; not run.",
+ "steps": [
+  {
+   "op": "realm_probe",
+   "expect": {
+    "ca_view": false
+   }
+  }
+ ]
+}

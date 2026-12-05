@@ -12,6 +12,7 @@ pub mod tiles;
 pub mod waypoints;
 
 use crate::creative::CreativeState;
+#[cfg(test)]
 use crate::mesh::GeneratedChunk;
 use engine_core::Budget;
 use glam::{IVec2, IVec3, Vec3};
@@ -233,7 +234,7 @@ pub(crate) fn note_chunk(coord: IVec3) {
 pub(crate) fn absorb<'a>(
     world: &Arc<PathBuf>,
     voxel_m: f32,
-    source: impl Fn(IVec3) -> Option<&'a GeneratedChunk>,
+    source: impl Fn(IVec3) -> Option<&'a crate::render::ResidentChunk>,
     budget: Budget,
 ) {
     with(|s| {
@@ -246,7 +247,7 @@ pub(crate) fn absorb<'a>(
             if !budget.has_time() {break;}
             let Some(coord)=s.pending.pop_front() else {break;};
             if let Some(chunk)=source(coord) {
-                s.tiles.apply(IVec2::new(coord.x,coord.z),coord.y,&columns::scan(chunk));
+                s.tiles.apply(IVec2::new(coord.x,coord.z),coord.y,&chunk.with_dense(columns::scan));
             } else {s.pending.push_back(coord);}
         }
         if let Some(cell) = s.player_cell() {
@@ -326,7 +327,7 @@ pub(super) fn outpost_name(cell: IVec3) -> Option<String> {
 }
 
 pub(super) fn pin_outpost(cell: IVec3, name: String) {
-    with(|s| s.pin(waypoints::Waypoint { name, pos: cell, colour: 0, kind: waypoints::Kind::Marker }));
+    with(|s| s.pin(waypoints::Waypoint { name, pos: cell, colour: 0, dim: 0, kind: waypoints::Kind::Marker }));
 }
 
 pub(super) fn pin_lead(root: &Arc<PathBuf>, cfg: engine_worldgen::WorldSampleConfig, pos: Vec3, name: &str) {
@@ -338,6 +339,7 @@ pub(super) fn pin_lead(root: &Arc<PathBuf>, cfg: engine_worldgen::WorldSampleCon
             name: name.into(),
             pos: (pos / cfg.voxel_meters()).floor().as_ivec3(),
             colour: 0,
+            dim: 0,
             kind: waypoints::Kind::Marker,
         });
         if s.waypoints_unsaved {
@@ -371,7 +373,7 @@ pub(super) fn pump(ctx: &egui::Context, pos: Vec3, yaw: f32, draw_minimap: bool,
         s.delivery_stock = stock;
         s.delivery = receiver.position.filter(|_| ready).map(|pos| waypoints::Waypoint {
             name: "Receiver · Cargo Ready".into(), pos: (pos / voxel_m).floor().as_ivec3(),
-            colour: 0, kind: waypoints::Kind::Marker,
+            colour: 0, dim: 0, kind: waypoints::Kind::Marker,
         });
         if ready && now < s.delivery_notice_until && draw_minimap {
             let slot = super::hud_layout::place(ctx, "receiver_notice");
@@ -391,7 +393,7 @@ pub(super) fn pump(ctx: &egui::Context, pos: Vec3, yaw: f32, draw_minimap: bool,
                 if current.name != q.label { current.name.clear(); current.name.push_str(q.label); }
             } else {
                 s.objective = Some(waypoints::Waypoint {
-                    name: q.label.into(), pos, colour: 0, kind: waypoints::Kind::Marker,
+                    name: q.label.into(), pos, colour: 0, dim: 0, kind: waypoints::Kind::Marker,
                 });
             }
         } else { s.objective = None; }
@@ -455,7 +457,7 @@ pub fn show_destination(creative: &mut CreativeState, cfg: engine_worldgen::Worl
     with(|s| {
         let pos = (pos_m / cfg.voxel_meters()).floor().as_ivec3();
         s.config = Some(cfg);
-        s.pin(waypoints::Waypoint { pos, name: waypoints::clip_name(name), colour: 4, kind: waypoints::Kind::Marker });
+        s.pin(waypoints::Waypoint { pos, name: waypoints::clip_name(name), colour: 4, dim: 0, kind: waypoints::Kind::Marker });
         if s.knowledge.legacy { s.view.focus(pos); }
         else { s.view.focus_chart(s.knowledge.project(pos.as_vec3() * s.voxel_m, false)); }
     });
@@ -473,7 +475,7 @@ pub(crate) fn show_workshop(
         s.workshop_marker = target.map(|(pos, name)| {
             if s.knowledge.legacy { s.view.focus(pos); }
             else { s.view.focus_chart(s.knowledge.project(pos.as_vec3() * cfg.voxel_meters(), false)); }
-            waypoints::Waypoint { pos, name: name.into(), colour: 4, kind: waypoints::Kind::Marker }
+            waypoints::Waypoint { pos, name: name.into(), colour: 4, dim: 0, kind: waypoints::Kind::Marker }
         });
         if target.is_none() { s.view.follow = true; }
     });
@@ -499,13 +501,13 @@ mod tests {
         let p = PADDED_CHUNK_SIZE as usize;
         let mut blocks = vec![BlockId::Air; p * p * p];
         blocks[..p * p * 4].fill(BlockId::Stone);
-        let chunk = GeneratedChunk::new(IVec3::new(-3, 0, 5), blocks);
+        let chunk = crate::render::ResidentChunk::detached(GeneratedChunk::new(IVec3::new(-3, 0, 5), blocks));
         // Directories that do not exist: nothing is read or written.
         let first = Arc::new(std::env::temp_dir().join("voxel-map-test-missing-a"));
         let second = Arc::new(std::env::temp_dir().join("voxel-map-test-missing-b"));
         note_chunk(IVec3::new(-3, 0, 5));
         note_chunk(IVec3::new(9, 0, 9));
-        absorb(&first, 1.0, |c| (c == chunk.chunk).then_some(&chunk), Budget::UNBOUNDED);
+        absorb(&first, 1.0, |c| (c == chunk.meta_without_blocks().chunk).then_some(&chunk), Budget::UNBOUNDED);
         with(|s| {
             assert!(s.tiles.is_mapped(IVec2::new(-3, 5)));
             assert_eq!(s.tiles.len(), 1);
@@ -519,7 +521,7 @@ mod tests {
         let third = Arc::new(std::env::temp_dir().join(format!("voxel-map-test-flush-{}", std::process::id())));
         std::fs::create_dir_all(third.as_path()).unwrap();
         note_chunk(IVec3::new(-3, 0, 5));
-        absorb(&third, 1.0, |c| (c == chunk.chunk).then_some(&chunk), Budget::UNBOUNDED);
+        absorb(&third, 1.0, |c| (c == chunk.meta_without_blocks().chunk).then_some(&chunk), Budget::UNBOUNDED);
         with(|s| {
             s.tiles.insert_saved(IVec2::new(-3, 5), vec![egui::Color32::GRAY; columns::COLUMNS]);
             s.tiles.unsaved = true;

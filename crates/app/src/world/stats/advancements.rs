@@ -42,6 +42,9 @@ pub struct Advancement {
     #[serde(default)]
     pub parent: Option<String>,
     pub trigger: Trigger,
+    /// Experience paid once on first completion.
+    #[serde(default)]
+    pub reward_xp: u32,
 }
 
 const ADVANCEMENTS_RON: &str = include_str!("../../../../../assets/advancements.ron");

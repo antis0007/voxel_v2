@@ -18,6 +18,10 @@ struct Link {
     manyfold: String,
     seed: u32,
     generator: u32,
+    /// Existing charts default to their shared version. Only a newly created
+    /// Manyfold destination records its independent expedition generator.
+    #[serde(default)]
+    manyfold_generator: u32,
 }
 
 fn id_ok(s: &str) -> bool {
@@ -25,6 +29,15 @@ fn id_ok(s: &str) -> bool {
 }
 
 impl Link {
+    fn read(world: &World) -> Result<Option<Self>> {
+        let path = world.regions.view.root.join(FILE);
+        if !path.exists() { return Ok(None); }
+        ensure!(fs::metadata(&path)?.len() <= 4096, "Chart link is oversized");
+        let link: Self = ron::from_str(&fs::read_to_string(path)?)?;
+        link.validate(world)?;
+        Ok(Some(link))
+    }
+
     fn slot(&self, kind: WorldType) -> &str {
         match kind {
             WorldType::Hall => &self.hall,
@@ -42,10 +55,14 @@ impl Link {
         }
     }
     fn validate(&self, w: &World) -> Result<()> {
-        ensure!(self.seed == w.seed && self.generator == w.generator_version, "Chart world mismatch");
+        ensure!(self.seed == w.seed && self.generator_for(w.world_type) == w.generator_version, "Chart world mismatch");
         let here = self.slot(w.world_type);
         ensure!(id_ok(here) && !here.is_empty() && here == w.regions.view.session_name(), "Chart realm mismatch");
         Ok(())
+    }
+    fn generator_for(&self, kind: WorldType) -> u32 {
+        if kind == WorldType::Manyfold && self.manyfold_generator != 0 { self.manyfold_generator }
+        else { self.generator }
     }
     fn publish(&self, root: &Path) -> Result<()> {
         let path = root.join(FILE);
@@ -53,6 +70,7 @@ impl Link {
             ensure!(fs::metadata(&path)?.len() <= 4096, "Chart link is oversized");
             let old: Link = ron::from_str(&fs::read_to_string(&path)?)?;
             ensure!(old.seed == self.seed && old.generator == self.generator, "Chart link changed");
+            ensure!(old.manyfold.is_empty() || old.generator_for(WorldType::Manyfold) == self.generator_for(WorldType::Manyfold), "Chart destination generator changed");
             for (was, now) in [(&old.parent, &self.parent), (&old.hall, &self.hall), (&old.nether, &self.nether), (&old.manyfold, &self.manyfold)] {
                 ensure!(was.is_empty() || was == now, "Chart link changed");
             }
@@ -65,6 +83,8 @@ impl Link {
         f.sync_all()?;
         drop(f);
         fs::rename(tmp, path)?;
+        #[cfg(unix)]
+        fs::File::open(root)?.sync_all()?;
         Ok(())
     }
 }
@@ -90,6 +110,7 @@ struct Destination {
     saves: SaveService,
     previous: Vec3,
     previous_precise: DVec3,
+    previous_view: (f32, f32),
 }
 
 #[derive(Default)]
@@ -97,7 +118,7 @@ pub struct Travel { requested: bool, destination: Option<Destination> }
 
 fn charts_open(w: &World) -> bool {
     let down = |site| w.adventure.records.get(&site).is_some_and(|r| r & 1 != 0);
-    down(hall::FURNACE_SITE) && down(hall::ASTRONOMER_SITE)
+    w.rules.mode.creative_tools() || (down(hall::FURNACE_SITE) && down(hall::ASTRONOMER_SITE))
 }
 
 fn seal(w: &World) -> &'static str {
@@ -113,9 +134,26 @@ pub fn standing(w: &World, player: &Player) -> Option<Chart> {
     hall::standing(&w.sample_config(), player.pos * w.voxel_scale.meters())
 }
 
+pub(super) fn has_return_arch(w: &World) -> bool {
+    Link::read(w).is_ok_and(|link| link.is_some_and(|link| {
+        let destination = if w.world_type == WorldType::Hall { &link.parent } else { &link.hall };
+        !destination.is_empty() && id_ok(destination)
+    }))
+}
+
+fn on_return_shaft(w: &World, player: &Player) -> bool {
+    matches!(w.world_type, WorldType::Manyfold | WorldType::Nether)
+        && super::lightless_gate::realm_under(w, player) == Some(engine_voxel::RealmKind::Lightless)
+        && (has_return_arch(w) || w.world_type == WorldType::Manyfold
+            && engine_worldgen::manyfold::belfry::enabled(w.generator_version))
+}
+
 pub fn usable(w: &World, player: &Player) -> bool {
     if super::lightless_gate::standing(w, player).is_some() {
         return super::lightless_gate::usable(w, player);
+    }
+    if on_return_shaft(w, player) {
+        return player.anchor.is_none() && w.adventure.health > 0.0;
     }
     match standing(w, player) {
         Some(Chart::Nether | Chart::Manyfold) => charts_open(w) && w.adventure.health > 0.0,
@@ -127,6 +165,13 @@ pub fn usable(w: &World, player: &Player) -> bool {
 pub fn prompt(w: &World, player: &Player, network: bool) -> Option<super::interaction::Prompt> {
     if let Some(prompt) = super::lightless_gate::prompt(w, player, network) {
         return Some(prompt);
+    }
+    if on_return_shaft(w, player) {
+        return Some(super::interaction::Prompt {
+            title: "Hall return shaft",
+            action: if network { "Realm crossing requires local play" }
+                else { "F  Return to the Hall" },
+        });
     }
     let chart = standing(w, player)?;
     let open = !matches!(chart, Chart::Nether | Chart::Manyfold) || charts_open(w);
@@ -179,6 +224,7 @@ impl Travel {
                 exchange_actor(source, &mut dest.world);
                 player.pos = dest.previous;
                 player.precise_pos = dest.previous_precise;
+                (player.yaw, player.pitch) = dest.previous_view;
                 player.vel = Vec3::ZERO;
                 anyhow::bail!("Destination checkpoint failed; chart crossing cancelled");
             }
@@ -187,6 +233,7 @@ impl Travel {
                 exchange_actor(source, &mut dest.world);
                 player.pos = dest.previous;
                 player.precise_pos = dest.previous_precise;
+                (player.yaw, player.pitch) = dest.previous_view;
                 return Err(e);
             }
             return Ok(Some(dest.world));
@@ -197,24 +244,34 @@ impl Travel {
         if let Some(shaft) = super::lightless_gate::standing(source, player) {
             return self.begin_shaft(source, player, shaft, prepare);
         }
-        let chart = standing(source, player).context("Outside a charted arch")?;
+        if let Some(shaft) = super::moon_gate::crossing(source, player) {
+            return self.begin_moon(source, player, shaft, prepare);
+        }
+        let returning = on_return_shaft(source, player);
+        if returning {
+            ensure!(player.anchor.is_none() && source.adventure.health > 0.0, "Return shaft unavailable");
+        }
+        let chart = if returning { Chart::Hall } else { standing(source, player).context("Outside a charted arch")? };
         if matches!(chart, Chart::Nether | Chart::Manyfold) { ensure!(charts_open(source), "Chart sealed"); }
         let previous = player.pos;
         let previous_precise = player.precise_pos;
-        let arrival = hall::arrival_voxels(&source.sample_config(), chart);
+        let cfg = source.sample_config();
+        let mut arrival = if returning {
+            hall::spawn(&engine_voxel::WorldSampleConfig { world_type: WorldType::Hall, ..cfg })
+        } else {
+            hall::arrival_voxels(&cfg, chart)
+        };
         player.pos = arrival;
         player.precise_pos = arrival.as_dvec3();
         player.vel = Vec3::ZERO;
         let built = (|| -> Result<(World, Link)> {
-            let path = source.regions.view.root.join(FILE);
-            let mut link = if path.exists() {
-                ensure!(fs::metadata(&path)?.len() <= 4096, "Chart link is oversized");
-                let link: Link = ron::from_str(&fs::read_to_string(&path)?)?;
-                link.validate(source)?;
-                link
-            } else {
-                Link { parent: String::new(), hall: String::new(), nether: String::new(), manyfold: String::new(), seed: source.seed, generator: source.generator_version }
-            };
+            let mut link = Link::read(source)?.unwrap_or_else(|| {
+                let expedition = source.world_type == WorldType::Manyfold
+                    && engine_worldgen::manyfold::belfry::enabled(source.generator_version);
+                Link { parent: String::new(), hall: String::new(), nether: String::new(), manyfold: String::new(), seed: source.seed,
+                    generator: if expedition { World::default_generator(WorldType::Hall) } else { source.generator_version },
+                    manyfold_generator: if expedition { source.generator_version } else { 0 } }
+            });
             {
                 let name = source.regions.view.session_name().to_owned();
                 let here = link.slot_mut(source.world_type);
@@ -222,16 +279,31 @@ impl Travel {
             }
             let kind = match chart { Chart::Hall => WorldType::Hall, Chart::Hills => WorldType::Hills, Chart::Nether => WorldType::Nether, Chart::Manyfold => WorldType::Manyfold };
             let named = link.slot(kind).to_owned();
-            let mut target = if named.is_empty() { fresh(kind, source) } else {
+            if returning {
+                ensure!((!named.is_empty() && id_ok(&named)) || source.world_type == WorldType::Manyfold
+                    && engine_worldgen::manyfold::belfry::enabled(source.generator_version), "No linked Hall");
+            }
+            let mut target = if named.is_empty() {
+                let mut target = fresh(kind, source);
+                if kind == WorldType::Manyfold {
+                    link.manyfold_generator = World::default_generator(kind);
+                }
+                target.generator_version = link.generator_for(kind);
+                target
+            } else {
                 let saved = storage::load_named(&named)?.context("Charted realm checkpoint missing")?;
                 ensure!(saved.world.regions.view.session_name() == named, "Charted realm identity mismatch");
-                ensure!(saved.world.seed == source.seed && saved.world.generator_version == source.generator_version && saved.world.voxel_scale == source.voxel_scale, "Charted realm configuration mismatch");
+                ensure!(saved.world.world_type == kind && saved.world.seed == source.seed && saved.world.generator_version == link.generator_for(kind) && saved.world.voxel_scale == source.voxel_scale, "Charted realm configuration mismatch");
                 saved.world
             };
             if link.slot(kind).is_empty() {
                 let name = target.regions.view.session_name().to_owned();
                 *link.slot_mut(kind) = name;
             }
+            arrival = if returning { hall::spawn(&target.sample_config()) }
+                else { hall::arrival_voxels(&target.sample_config(), chart) };
+            player.pos = arrival;
+            player.precise_pos = arrival.as_dvec3();
             let feet = player.pos * target.voxel_scale.meters();
             if kind == WorldType::Manyfold {
                 let cell = player.pos.floor().as_ivec3();
@@ -268,10 +340,12 @@ impl Travel {
             player.precise_pos = previous_precise;
             return Err(error);
         }
+        let previous_view = (player.yaw, player.pitch);
+        super::spawn::face_arrival(&target, player);
         exchange_actor(source, &mut target);
         let mut target_saves = SaveService::new();
         target_saves.request(true);
-        self.destination = Some(Destination { world: target, link, saves: target_saves, previous, previous_precise });
+        self.destination = Some(Destination { world: target, link, saves: target_saves, previous, previous_precise, previous_view });
         Ok(None)
     }
 
@@ -298,11 +372,17 @@ impl Travel {
             let far_kind = gate::destination(shaft, kind);
             let named = match far_kind { Some(kind) => link.slot(kind).to_owned(), None => link.parent.clone() };
             let mut target = if named.is_empty() {
-                fresh(far_kind.context("Shaft has no parent world")?, source)
+                let kind = far_kind.context("Shaft has no parent world")?;
+                let mut target = fresh(kind, source);
+                if matches!(kind.realm(), Some(engine_voxel::RealmKind::Lightless
+                    | engine_voxel::RealmKind::Highfold | engine_voxel::RealmKind::Gloaming | engine_voxel::RealmKind::Moon)) {
+                    target.generator_version = World::default_generator(kind);
+                }
+                target
             } else {
                 let saved = storage::load_named(&named)?.context("Shaft realm checkpoint missing")?;
                 ensure!(saved.world.regions.view.session_name() == named, "Shaft realm identity mismatch");
-                ensure!(saved.world.seed == source.seed && saved.world.generator_version == source.generator_version
+                ensure!(saved.world.seed == source.seed && link.accepts_generator(&saved.world)
                     && saved.world.voxel_scale == source.voxel_scale, "Shaft realm configuration mismatch");
                 saved.world
             };
@@ -310,7 +390,7 @@ impl Travel {
                 let name = target.regions.view.session_name().to_owned();
                 *link.slot_mut(target.world_type) = name;
             }
-            let arrival = gate::arrival(source, &link, shaft, kind);
+            let arrival = gate::arrival(&target, &link, shaft, kind);
             player.pos = arrival;
             player.precise_pos = arrival.as_dvec3();
             player.vel = Vec3::ZERO;
@@ -332,8 +412,93 @@ impl Travel {
     }
 }
 
+impl Travel {
+    /// Down onto the moon's voxel ground from a landing, or back out to space above it.
+    fn begin_moon(&mut self, source: &mut World, player: &mut Player, shaft: super::lightless_gate::Shaft,
+        prepare: impl FnOnce(&mut World, &Player, Vec3) -> Result<()>) -> Result<Option<World>> {
+        use super::lightless_gate::{self as gate, Shaft};
+        let kind = engine_voxel::RealmKind::Moon;
+        let previous = player.pos;
+        let previous_precise = player.precise_pos;
+        let before = (player.anchor, player.gravity_frame, player.flying);
+        let built = (|| -> Result<(World, gate::Link, Vec3)> {
+            let mut link = gate::Link::read(&source.regions.view.root, kind)?.unwrap_or_else(|| gate::Link::new(source));
+            link.validate(source)?;
+            {
+                let name = source.regions.view.session_name().to_owned();
+                let here = link.slot_mut(source.world_type);
+                if here.is_empty() { *here = name; }
+            }
+            let far_kind = gate::destination(shaft, kind);
+            let named = match far_kind { Some(kind) => link.slot(kind).to_owned(), None => link.parent.clone() };
+            let mut target = if named.is_empty() {
+                let kind = far_kind.context("The moon realm has no parent world")?;
+                let mut target = fresh(kind, source);
+                target.generator_version = World::default_generator(kind);
+                target
+            } else {
+                let saved = storage::load_named(&named)?.context("Moon crossing checkpoint missing")?;
+                ensure!(saved.world.regions.view.session_name() == named, "Moon crossing identity mismatch");
+                ensure!(saved.world.seed == source.seed && link.accepts_generator(&saved.world)
+                    && saved.world.voxel_scale == source.voxel_scale, "Moon crossing configuration mismatch");
+                saved.world
+            };
+            if link.slot(target.world_type).is_empty() {
+                let name = target.regions.view.session_name().to_owned();
+                *link.slot_mut(target.world_type) = name;
+            }
+            let scale = target.voxel_scale.meters();
+            let arrival = match shaft {
+                Shaft::Descend => {
+                    let dir = super::moon_gate::landing(source, player).context("Not standing on the moon")?;
+                    let mut feet = engine_worldgen::moonscape::feet(&target.sample_config(), dir);
+                    // Something built on the landing site: arrive on top of it.
+                    for _ in 0..128 {
+                        if clear_body(&target, player, feet * scale).is_ok() { break; }
+                        feet.y += 1.0;
+                    }
+                    clear_body(&target, player, feet * scale)?;
+                    player.anchor = None;
+                    player.gravity_frame = glam::Quat::IDENTITY;
+                    player.flying = false;
+                    player.pos = feet;
+                    player.precise_pos = feet.as_dvec3();
+                    super::spawn::record_arrival(&mut target, feet * scale, true);
+                    feet
+                }
+                Shaft::Ascend => {
+                    let dir = super::moon_gate::leaving(source, player).context("Not above the moon")?;
+                    crate::planet::bodies::place(&target, player, "moon", dir, f64::from(super::moon_gate::LEAVE_M))
+                        .map_err(anyhow::Error::msg)?;
+                    player.pos
+                }
+            };
+            player.vel = Vec3::ZERO;
+            Ok((target, link, arrival))
+        })();
+        let (target, link, arrival) = match built {
+            Ok(triple) => triple,
+            Err(e) => {
+                player.pos = previous;
+                player.precise_pos = previous_precise;
+                (player.anchor, player.gravity_frame, player.flying) = before;
+                player.vel = Vec3::ZERO;
+                return Err(e);
+            }
+        };
+        self.finish(source, player, target, Chartlink::Shaft(link, kind), previous, previous_precise, arrival, prepare)
+    }
+}
+
 /// The body fits at `feet` (metres) with solid footing and no liquid.
 pub(super) fn clear_stand(target: &World, player: &Player, feet: Vec3) -> Result<()> {
+    clear_body(target, player, feet)?;
+    let support = ((feet - Vec3::Y * 0.1) / target.voxel_scale.meters()).floor().as_ivec3();
+    ensure!(target.get(support).is_solid(), "Chart destination has no footing");
+    Ok(())
+}
+
+pub(super) fn clear_body(target: &World, player: &Player, feet: Vec3) -> Result<()> {
     let scale = target.voxel_scale.meters();
     let radius = (0.45 * player.scale).max(0.45);
     let height = (2.0 * player.scale).max(2.0);
@@ -345,7 +510,5 @@ pub(super) fn clear_stand(target: &World, player: &Player, feet: Vec3) -> Result
         ensure!(!b.is_solid() && b != super::BlockId::Lava && b != super::BlockId::Water,
             "Chart destination obstructed by {b:?} at ({x}, {y}, {z})");
     } } }
-    let support = ((feet - Vec3::Y * 0.1) / scale).floor().as_ivec3();
-    ensure!(target.get(support).is_solid(), "Chart destination has no footing");
     Ok(())
 }

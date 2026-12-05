@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-in94a6d311",
+ "parity": [
+  "ENG-ARCH-IN94A6D311"
+ ],
+ "note": "Added quota-on one-step reference; four-step quota run now TraceMatches it too. Owner must run it and check first_diverge none. Not measured; tree red from peer worldgen error.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "thermal_cell_quota": 512,
+   "expect": {
+    "thermal_cell_quota": 512,
+    "thermal_quota_active": true
+   }
+  },
+  {
+   "op": "water_probe",
+   "thermal_cell_quota": 0,
+   "expect": {
+    "thermal_cell_quota": 0,
+    "thermal_quota_active": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs3acb2d57",
+ "parity": [
+  "ENG-ARCH-OBS3ACB2D57"
+ ],
+ "note": "recipe_probe {pos?} not-found reply gains output_full_nodes count (missing_summary 'output full'). Compiles; not measured in engine.",
+ "steps": [
+  {
+   "op": "recipe_probe",
+   "expect": {
+    "found": false,
+    "output_full_nodes": 0
+   }
+  }
+ ]
+}

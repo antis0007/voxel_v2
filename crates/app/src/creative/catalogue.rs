@@ -10,7 +10,7 @@ pub fn items() -> &'static [Item] {
     static ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| {
         let mut items = Vec::new();
         items.extend((0..crate::world::factory::RESOURCE_COUNT as u8).map(Item::Resource));
-        items.extend((1..=5).map(Item::Weapon));
+        items.extend((1..=crate::world::inventory::LAST_WEAPON).map(Item::Weapon));
         for tier in [ArmorTier::Copper, ArmorTier::Steel] {
             items.extend(
                 EquipSlot::ALL
@@ -23,12 +23,18 @@ pub fn items() -> &'static [Item] {
             Item::Armor(EquipSlot::Head, ArmorTier::Lumen),
             Item::Armor(EquipSlot::Head, ArmorTier::Survey),
             Item::Armor(EquipSlot::Head, ArmorTier::Runesight),
+            Item::Armor(EquipSlot::Head, ArmorTier::Electrician),
             Item::Armor(EquipSlot::Legs, ArmorTier::Kinetic),
             Item::Armor(EquipSlot::Feet, ArmorTier::Kinetic),
             Item::Armor(EquipSlot::Chest, ArmorTier::Ballast),
             Item::Armor(EquipSlot::Chest, ArmorTier::Burner),
             Item::Armor(EquipSlot::Chest, ArmorTier::Induction),
             Item::Armor(EquipSlot::Feet, ArmorTier::Slime),
+            Item::Armor(EquipSlot::Feet, ArmorTier::Magnetic),
+            Item::Armor(EquipSlot::Head, ArmorTier::Hazmat),
+            Item::Armor(EquipSlot::Chest, ArmorTier::Hazmat),
+            Item::Armor(EquipSlot::Legs, ArmorTier::Hazmat),
+            Item::Armor(EquipSlot::Feet, ArmorTier::Hazmat),
             Item::Tool(19),
         ]);
         items.extend([1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 40, 41].map(Item::Tool));

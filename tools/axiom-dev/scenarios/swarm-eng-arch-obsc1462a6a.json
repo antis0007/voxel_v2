@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obsc1462a6a",
+ "parity": [
+  "ENG-ARCH-OBSC1462A6A"
+ ],
+ "note": "shader_sources_probe reply gains render_count (sources with @vertex). Compiles; not measured. Owner: confirm render_count>=1, compute_count>=1, render_have_fragment true.",
+ "steps": [
+  {
+   "op": "shader_sources_probe",
+   "expect": {
+    "render_count": {
+     "ge": 1
+    },
+    "compute_count": {
+     "ge": 1
+    },
+    "render_have_fragment": true,
+    "all_nonempty": true
+   }
+  }
+ ]
+}

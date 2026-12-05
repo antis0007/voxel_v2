@@ -6,6 +6,11 @@ use super::{
 use crate::world::adventure::{self, View, wands};
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, vec2};
 
+/// Seconds until a full mana pool empties at `drain` mana/s; `None` when the deck sustains itself.
+pub(crate) fn mana_sustain(mana_max: f32, drain: f32) -> Option<f32> {
+    (drain > 0.0).then(|| mana_max / drain)
+}
+
 pub(super) mod board;
 mod rune_desk;
 mod rune_glyphs;
@@ -298,6 +303,12 @@ pub(super) fn show_wand_hover_card(ui: &mut egui::Ui, view: &View) {
     if !ui.input(|input| input.modifiers.shift) {
         ui.label(RichText::new(format!("{} Slots · {:.2}s Cast",
             stats.capacity, stats.cast_delay)).size(11.0).color(style::PAPER));
+        if crate::wand_appearance::lineage_line() {
+            let head = crate::world::adventure::wand_items::style(view.loadout.seed, crate::wand_style::current()).head;
+            if let Some(l) = crate::wand_appearance::lineage_for_head(head) {
+                ui.label(RichText::new(format!("Style: {}", l.label())).size(11.0).color(style::PAPER));
+            }
+        }
         super::description_copy::show(ui, engine_content::descriptions::get("wand"),
             &format!("{} mana", adventure::spell_defs::card::amount(eval.mana_cost)), false);
         ui.label(RichText::new("[Shift] Details").size(11.0).color(style::MUTED));
@@ -379,6 +390,14 @@ pub(super) fn show_wand_hover_card(ui: &mut egui::Ui, view: &View) {
             style::AMBER
         },
     );
+
+    // Live estimate from the next cast block: its mana per second against recharge.
+    let drain = eval.mana_cost / eval.cast_delay.max(0.05) - stats.mana_charge_speed;
+    let sustain = match mana_sustain(stats.mana_max, drain) {
+        Some(s) => format!("Empties in {:.1} s", s),
+        None => "Mana holds".to_string(),
+    };
+    clipped_line(ui, &sustain, FontId::proportional(11.0), style::MANA, 16.0);
 
     let always_name = stats
         .always_cast

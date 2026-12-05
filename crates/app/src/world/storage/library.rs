@@ -71,15 +71,23 @@ fn header(path: &Path) -> Result<Header> {
         (176..=MAX_FILE_BYTES).contains(&len),
         "Invalid checkpoint size"
     );
-    let mut prefix = vec![0u8; 168];
+    let mut prefix = vec![0u8; 176]; // 172-byte legacy prefix plus the 4-byte v100+ header growth
     file.read_exact(&mut prefix)?;
     let version = save_version(&prefix)?;
-    let word = |offset| u32::from_le_bytes(prefix[offset..offset + 4].try_into().unwrap());
-    let kind = match u8::try_from(word(16)).ok().and_then(WorldType::from_code) {
+    // Extended headers (v100+) push every field after the magic back by four bytes.
+    let shift = super::header_len(version) - 8;
+    let word = |offset: usize| -> anyhow::Result<u32> {
+        prefix
+            .get(offset + shift..offset + shift + 4)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map(u32::from_le_bytes)
+            .ok_or_else(|| anyhow::anyhow!("Invalid checkpoint header"))
+    };
+    let kind = match u8::try_from(word(16)?).ok().and_then(WorldType::from_code) {
         Some(kind) => kind,
         None => anyhow::bail!("Invalid landscape"),
     };
-    let scale = match word(20) {
+    let scale = match word(20)? {
         0 => VoxelScalePreset::OneMeter,
         1 => VoxelScalePreset::HalfMeter,
         2 => VoxelScalePreset::QuarterMeter,
@@ -95,7 +103,7 @@ fn header(path: &Path) -> Result<Header> {
                     .context("Invalid legacy slot")?
                     .replace('.', "-")
             ),
-            word(164),
+            word(164)?,
         )
     } else {
         file.seek(SeekFrom::Start(super::identity_offset(&prefix, version)? as u64))?;
@@ -127,7 +135,7 @@ fn header(path: &Path) -> Result<Header> {
         id,
         kind,
         scale,
-        seed: word(12),
+        seed: word(12)?,
         saved,
         chunks,
     })
@@ -192,6 +200,7 @@ fn edit_metadata(id: &str, name: Option<String>, favorite: Option<bool>) -> Resu
         !id.starts_with("legacy-"),
         "Save this legacy world once before renaming it"
     );
+    background::ensure_writable("world rename")?;
     super::paths::import_world(id)?;
     let dir = root(id)?;
     fs::create_dir_all(&dir)?;
@@ -233,6 +242,7 @@ fn edit_metadata(id: &str, name: Option<String>, favorite: Option<bool>) -> Resu
 /// worlds found in other library roots (repository review folders, legacy
 /// install paths) are left alone. Returns the number of world folders removed.
 fn delete_all() -> Result<usize> {
+    background::ensure_writable("delete all worlds")?;
     let root = super::paths::save_directory();
     let mut removed = 0;
     if let Ok(dirs) = fs::read_dir(root.join("regions")) {

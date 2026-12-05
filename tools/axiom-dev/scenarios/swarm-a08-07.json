@@ -1,0 +1,30 @@
+{
+ "id": "swarm-a08-07",
+ "parity": [
+  "A08-07"
+ ],
+ "note": "radiation_probe with rtg U5 and lots U3 at 0 steps: rtg_mw_before and after are 15, moved is 0.",
+ "steps": [
+  {
+   "op": "radiation_probe",
+   "rtg": [
+    [
+     "U",
+     5
+    ]
+   ],
+   "lots": [
+    [
+     "U",
+     3
+    ]
+   ],
+   "steps": 0,
+   "expect": {
+    "rtg_mw_before": 15,
+    "rtg_mw_after": 15,
+    "moved": 0
+   }
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+// Chisel variant groups (L138): each group lists up to 24 shapes a block of that
+// material cycles through. The block keeps its material; index 0 is the plain block.
+(
+    shapes: ["Plain", "Bricks", "Small Bricks", "Tiles", "Polished", "Carved", "Pillar", "Slab", "Stairs", "Chiseled Border", "Cracked", "Mossy"],
+    groups: [
+        (material: "Stone", variants: 12),
+        // `material` is the item display name from assets/materials.ron.
+        (material: "Oak planks", variants: 8),
+        (material: "Sandstone", variants: 6),
+    ],
+)

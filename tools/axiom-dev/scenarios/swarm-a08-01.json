@@ -1,0 +1,29 @@
+{
+ "id": "swarm-a08-01",
+ "parity": [
+  "A08-01"
+ ],
+ "note": "moderator_probe maps water amounts to moderator weight: 0 and 7 give 0, 8 and 63 give 1, 64 and 500 give 2.",
+ "steps": [
+  {
+   "op": "moderator_probe",
+   "waters": [
+    0,
+    7,
+    8,
+    63,
+    64,
+    500
+   ],
+   "expect": {
+    "weights.0": 0,
+    "weights.1": 0,
+    "weights.2": 1,
+    "weights.3": 1,
+    "weights.4": 2,
+    "weights.5": 2,
+    "sum": 6
+   }
+  }
+ ]
+}

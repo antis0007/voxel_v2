@@ -115,10 +115,9 @@ impl FineJobs {
             if !budget.has_time() {
                 break;
             }
-            let block = self
-                .queue
-                .pop_front()
-                .expect("bounded by initial queue length");
+            let Some(block) = self.queue.pop_front() else {
+                break;
+            };
             let intent = self.intents[&block];
             stats.attempted += 1;
             let keep = match intent {

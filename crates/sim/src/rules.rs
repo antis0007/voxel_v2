@@ -14,6 +14,27 @@ pub const fn idx(x: usize, y: usize, z: usize) -> usize {
     x + 2 * z + 4 * y
 }
 
+/// One flying cell: position in 1/16 cell units and integer velocity (same units per step).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreeParticle {
+    pub pos: IVec3,
+    pub vel: IVec3,
+}
+
+/// Advance a free particle one fixed step under integer gravity (`gravity` is subtracted
+/// from vel.y). `blocked` tests a whole-cell coordinate. Returns `Ok(particle)` while
+/// flying, or `Err(cell)` with the last empty cell to deposit into on contact. Purely
+/// integer, so repeatable; the caller owns the step budget (max steps) from RON.
+pub fn ballistic_step(p: FreeParticle, gravity: i32, blocked: impl Fn(IVec3) -> bool) -> Result<FreeParticle, IVec3> {
+    let cell = |v: IVec3| IVec3::new(v.x.div_euclid(16), v.y.div_euclid(16), v.z.div_euclid(16));
+    let vel = IVec3::new(p.vel.x, p.vel.y - gravity, p.vel.z);
+    let pos = p.pos + vel;
+    if blocked(cell(pos)) {
+        return Err(cell(p.pos));
+    }
+    Ok(FreeParticle { pos, vel })
+}
+
 /// What a block did: `changed` cells, and `pending` moves that a random gate suppressed this
 /// phase and that therefore must be retried (the brick must stay awake).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,9 +66,12 @@ fn transfer(cells: &mut [Cell; 8], from: usize, to: usize, amount: u8) {
     let src = cells[from];
     let dst = &mut cells[to];
     if dst.volume == 0 {
-        *dst = Cell { volume: amount, pressure: 0, charge: 0, ..src };
+        *dst = Cell { volume: amount, ..src };
     } else {
         let (a, b) = (amount as u32, dst.volume as u32);
+        let mix = |x: i16, y: i16| ((x as i32 * b as i32 + y as i32 * a as i32) / (a + b) as i32) as i16;
+        dst.pressure = mix(dst.pressure, src.pressure);
+        dst.charge = mix(dst.charge, src.charge);
         dst.temperature = ((dst.temperature as u32 * b + src.temperature as u32 * a) / (a + b)) as u16;
         dst.volume += amount;
     }
@@ -65,6 +89,13 @@ fn fall(t: &[SimMaterial], cells: &mut [Cell; 8], lo: usize, up: usize) {
     }
     if u.material == l.material {
         if class(t, &u) == MovementClass::Liquid {
+            // Hydrostatic head: a full cell under liquid carries the weight above it; otherwise none.
+            let head = if l.volume == VOLUME_FULL && u.volume > 0 {
+                (u.pressure as i32 + u.volume as i32).min(i16::MAX as i32) as i16
+            } else {
+                0
+            };
+            cells[lo].pressure = head;
             let amount = u.volume.min(VOLUME_FULL.saturating_sub(l.volume));
             if amount > 0 {
                 transfer(cells, up, lo, amount);
@@ -93,13 +124,39 @@ fn slide(t: &[SimMaterial], cells: &mut [Cell; 8], x: usize, z: usize, dice: &Di
     }
 }
 
+/// Ideal-gas pressure scale: volume times temperature divided by this (100 per full-ish cell at 300 K).
+const GAS_PRESSURE_DIVISOR: u32 = 30;
+/// A gas pressure difference divided by this is the volume pushed toward the lower-pressure cell.
+const GAS_PUSH_DIVISOR: i32 = 64;
+
 /// Two horizontal neighbours: equal liquid or gas levels out, and a liquid or gas spills half into empty
 /// space. A liquid's `flow` gates it; a suppressed move is reported as pending.
 fn level(t: &[SimMaterial], cells: &mut [Cell; 8], a: usize, b: usize, salt: u32, dice: &Dice, pending: &mut bool) {
     let (ca, cb) = (cells[a], cells[b]);
     let (from, to, amount, gate_flow) = if ca.material == cb.material && spreads(t, &ca) {
         let (hi, lo, diff) = if ca.volume >= cb.volume { (a, b, ca.volume - cb.volume) } else { (b, a, cb.volume - ca.volume) };
-        (hi, lo, diff / 2, t[ca.material as usize].flow)
+        let mut amount = diff / 2;
+        if class(t, &ca) == MovementClass::Gas {
+            // Ideal-gas pressure: volume times absolute temperature (tenths of K), in units of 100 at 300 K.
+            for i in [a, b] {
+                let c = cells[i];
+                cells[i].pressure = ((c.volume as u32 * c.temperature as u32) / GAS_PRESSURE_DIVISOR).min(i16::MAX as u32) as i16;
+            }
+            let (ph, pl) = (cells[hi].pressure as i32, cells[lo].pressure as i32);
+            let room = VOLUME_FULL.saturating_sub(cells[lo].volume) as i32;
+            if amount == 0 && ph > pl && room > 0 {
+                amount = ((ph - pl) / GAS_PUSH_DIVISOR).clamp(0, room) as u8;
+            }
+        }
+        // Pressure drive: a full liquid cell under head pushes into a lower-pressure part-filled neighbour.
+        if class(t, &ca) == MovementClass::Liquid && amount == 0 {
+            let (ph, pl) = (cells[hi].pressure.max(0) as i32, cells[lo].pressure.max(0) as i32);
+            let room = VOLUME_FULL.saturating_sub(cells[lo].volume);
+            if cells[hi].volume == VOLUME_FULL && ph > pl && room > 0 {
+                amount = (((ph - pl) / 2).clamp(1, room as i32)) as u8;
+            }
+        }
+        (hi, lo, amount, t[ca.material as usize].flow)
     } else if cb.volume == 0 && spreads(t, &ca) {
         (a, b, ca.volume / 2, t[ca.material as usize].flow)
     } else if ca.volume == 0 && spreads(t, &cb) {

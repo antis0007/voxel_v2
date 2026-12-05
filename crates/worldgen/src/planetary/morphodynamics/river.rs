@@ -29,6 +29,7 @@ pub(in crate::planetary) struct Tile {
     spacing: f64,
     cells: Box<[[f32; 4]]>,
     rock_exposure: Option<Box<[f32]>>,
+    bar_crests: Option<Box<[[f32; 2]]>>,
     pub bank_m3: f64,
     pub headcut_m3: f64,
     pub incision_m3: f64,
@@ -45,12 +46,13 @@ pub(in crate::planetary) struct Surface {
     pub deposited: f64,
     pub blend: f64,
     pub rock_exposure: f64,
+    pub bar: Option<(f64, f64)>,
 }
 
 impl Tile {
     pub fn bake(
         reach: &Reach, terrain: impl Fn(DVec3) -> Ground,
-        strength: Option<&impl Fn(DVec3, f64) -> f64>,
+        strength: Option<&impl Fn(DVec3, f64) -> f64>, expose_bars: bool,
     ) -> Option<Self> {
         let &Reach { origin, downstream, half_width, length, tailwater, runoff, supply } = reach;
         let across = origin.normalize().cross(downstream).normalize();
@@ -60,6 +62,7 @@ impl Tile {
         let mut water = Vec::with_capacity(LENGTH * WIDTH);
         let mut bed = Vec::with_capacity(water.capacity());
         let mut initial = Vec::with_capacity(water.capacity());
+        let mut survey = expose_bars.then(|| Vec::with_capacity(water.capacity()));
         let mut strata = strength.map(|_| Vec::with_capacity(water.capacity()));
         for y in 0..WIDTH {
             for x in 0..LENGTH {
@@ -67,6 +70,7 @@ impl Tile {
                 let g = terrain(p.normalize());
                 let z = f64::from(g.top_m);
                 let depth = g.water_m.map_or(0.0, |h| (f64::from(h) - z).max(0.0));
+                if let Some(survey) = &mut survey { survey.push((z, depth)); }
                 let loose = 0.45 + 3.8 * (1.0 - smooth(0.10, 0.40, f64::from(g.slope)))
                     * smooth(0.08, 0.68, f64::from(g.riparian));
                 // The incoming network already occupies an incised valley.
@@ -262,7 +266,9 @@ impl Tile {
         let rock_exposure = strata.as_ref().map(|_| bed.iter().map(|b| {
             (1.0 - smooth(0.10, 0.65, b.sediment[0])) as f32
         }).collect());
-        Some(Self { origin, downstream, across, spacing, cells, rock_exposure, bank_m3: bank, headcut_m3: headcut,
+        let bar_crests = survey.filter(|_| split_sections >= 4)
+            .map(|survey| exposed_bars(&bed, &water, &survey));
+        Some(Self { origin, downstream, across, spacing, cells, rock_exposure, bar_crests, bank_m3: bank, headcut_m3: headcut,
             incision_m3: incision,
             sediment_error_m3: errors[1], water_error_m3: errors[0], split_sections })
     }
@@ -277,6 +283,11 @@ impl Tile {
         }
         if let Some(exposure) = &self.rock_exposure {
             for &value in exposure {
+                hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x100000001b3);
+            }
+        }
+        if let Some(bars) = &self.bar_crests {
+            for value in bars.iter().flatten() {
                 hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x100000001b3);
             }
         }
@@ -304,6 +315,74 @@ impl Tile {
             let south = f64::from(a[i + LENGTH]) * (1.0 - u) + f64::from(a[i + LENGTH + 1]) * u;
             north * (1.0 - v) + south * v
         });
-        Some(Surface { bed, depth, shift, deposited, blend, rock_exposure })
+        let bar = self.bar_crests.as_ref().and_then(|bars| {
+            let sample = |k| {
+                let north = f64::from(bars[i][k]) * (1.0 - u) + f64::from(bars[i + 1][k]) * u;
+                let south = f64::from(bars[i + LENGTH][k]) * (1.0 - u)
+                    + f64::from(bars[i + LENGTH + 1][k]) * u;
+                north * (1.0 - v) + south * v
+            };
+            let weight = sample(0);
+            (weight > 0.0).then(|| (sample(1) / weight, weight * blend))
+        });
+        Some(Surface { bed, depth, shift, deposited, blend, rock_exposure, bar })
     }
+}
+
+/// Expose the sheltered gravel between flowing threads at recession stage.
+/// Keep the active threads and both ends of the tile open.
+fn exposed_bars(bed: &[Bed], water: &[Water], survey: &[(f64, f64)]) -> Box<[[f32; 2]]> {
+    let mut bars = vec![[0.0; 2]; bed.len()];
+    for x in LENGTH / 8..LENGTH * 7 / 8 {
+        let mut previous: Option<usize> = None;
+        for y in 1..WIDTH - 1 {
+            let i = y * LENGTH + x;
+            if water[i].depth <= WET || water[i].velocity()[0] <= 0.12 {
+                continue;
+            }
+            if let Some(left) = previous {
+                let gap = y - left;
+                if (3..=24).contains(&gap) {
+                    let a = left * LENGTH + x;
+                    let head = (bed[a].height() + water[a].depth)
+                        .max(bed[i].height() + water[i].depth);
+                    for offset in 1..gap {
+                        let at = (left + offset) * LENGTH + x;
+                        let edge = offset.min(gap - offset) as f64;
+                        let weight = smooth(0.0, 2.0, edge);
+                        bars[at] = [weight as f32, (weight * (head + 1.35)) as f32];
+                    }
+                }
+            }
+            previous = Some(y);
+        }
+    }
+    // A single low-flow snapshot understates bar length where a broad reach
+    // backs up. Within the proved mobile tile, keep channel room on both sides
+    // of staggered gravel cores using the pre-flood wetted cross-sections.
+    for x in 12..LENGTH - 12 {
+        let cycle = x as f64 / 30.0;
+        let length = 1.0 - smooth(0.28, 0.47, (cycle.fract() - 0.5).abs());
+        if length == 0.0 { continue; }
+        let start = (1..WIDTH - 1).find(|&y| survey[y * LENGTH + x].1 > 0.75);
+        let end = (1..WIDTH - 1).rev().find(|&y| survey[y * LENGTH + x].1 > 0.75);
+        let Some((start, end)) = start.zip(end) else { continue };
+        let width = (end - start) as f64;
+        if width < 9.0 { continue; }
+        let side = if cycle.floor() as usize % 2 == 0 { -1.0 } else { 1.0 };
+        let bend = 0.10 * side * (cycle.fract() * std::f64::consts::PI).sin();
+        let centre = start as f64 + width * (0.5 + bend);
+        let half = (0.23 * width).min(6.0);
+        for y in start + 3..end - 2 {
+            let i = y * LENGTH + x;
+            let (floor, depth) = survey[i];
+            if depth <= 0.3 { continue; }
+            let lateral = (y as f64 - centre).abs() / half.max(1.0);
+            let weight = length * (1.0 - smooth(0.52, 1.0, lateral));
+            if weight as f32 > bars[i][0] {
+                bars[i] = [weight as f32, (weight * (floor + depth + 1.45)) as f32];
+            }
+        }
+    }
+    bars.into_boxed_slice()
 }

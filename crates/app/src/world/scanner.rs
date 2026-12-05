@@ -49,6 +49,8 @@ pub struct Stock {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Index {
     pub containers: Vec<Container>,
+    /// Known sources excluded from stock and free-slot totals.
+    pub unavailable: Vec<Container>,
     pub stock: Vec<Stock>,
     pub free_slots: usize,
 }
@@ -66,7 +68,8 @@ impl Index {
 
 fn storage_cache(world: &World, cache: &containers::Cache) -> Option<IVec3> {
     let [p] = cache.cells.as_slice() else { return None };
-    (factory::Kind::from_block(world.get(*p)) == Some(factory::Kind::Storage)).then_some(*p)
+    (factory::Kind::from_block(world.get(*p)) == Some(factory::Kind::Storage)
+        && !world.factory.nodes.get(p).is_some_and(factory::bin::is_bin)).then_some(*p)
 }
 
 fn valid(world: &World, source: Source) -> bool {
@@ -89,12 +92,19 @@ fn cache_id(world: &World, pos: IVec3) -> Option<usize> {
 
 /// Containers within `radius_m` of `centre_m`, nearest first; `anchor` is always included.
 pub fn discover(world: &World, centre_m: Vec3, radius_m: f32, anchor: Option<IVec3>) -> Vec<Container> {
+    candidates(world, centre_m, radius_m, anchor).into_iter()
+        .filter(|c| valid(world, c.source))
+        .collect()
+}
+
+/// Known inventories in scanner range, including those that cannot currently be read.
+fn candidates(world: &World, centre_m: Vec3, radius_m: f32, anchor: Option<IVec3>) -> Vec<Container> {
     let m = world.voxel_scale.meters();
     let distance = |p: IVec3| ((p.as_vec3() + Vec3::splat(0.5)) * m).distance(centre_m);
     let mut found: Vec<Container> = Vec::new();
     let mut add = |source, pos: IVec3, force: bool| {
         let d = distance(pos);
-        if (force || d <= radius_m) && valid(world, source) && !found.iter().any(|c| c.source == source) {
+        if (force || d <= radius_m) && !found.iter().any(|c| c.source == source) {
             found.push(Container { source, pos, distance_m: d });
         }
     };
@@ -107,7 +117,10 @@ pub fn discover(world: &World, centre_m: Vec3, radius_m: f32, anchor: Option<IVe
     let high = ((cx + r).ceil() as i32, i32::MAX, i32::MAX);
     for (&(x, y, z), entry) in world.block_data.entries.range(low..=high) {
         let p = IVec3::new(x, y, z);
-        if matches!(entry, block_data::Entry::Chest(_)) && world.get(p).chest_tier().is_some() {
+        if matches!(entry, block_data::Entry::Chest(_))
+            && (!world.chunks.contains_key(&super::chunk_coord_from_world_block(p))
+                || world.get(p).chest_tier().is_some())
+        {
             add(Source::Chest(p), p, false);
         }
     }
@@ -134,12 +147,15 @@ fn slots_of(world: &World, source: Source) -> ops::Inventory {
 }
 
 /// Builds the aggregated view; read-only.
-pub fn index(world: &World, containers: &[Container]) -> Index {
+pub fn index(world: &World, candidates: &[Container]) -> Index {
+    let mut seen = std::collections::HashSet::new();
+    let (containers, unavailable): (Vec<_>, Vec<_>) = candidates.iter().copied()
+        .filter(|c| seen.insert(c.source))
+        .partition(|c| valid(world, c.source));
     let mut stock: Vec<Stock> = Vec::new();
     let mut lookup = std::collections::HashMap::new();
     let mut free_slots = 0;
     for (ci, c) in containers.iter().enumerate() {
-        if !valid(world, c.source) { continue; }
         for slot in slots_of(world, c.source) {
             let Some(s) = slot else {
                 free_slots += 1;
@@ -161,7 +177,7 @@ pub fn index(world: &World, containers: &[Container]) -> Index {
         s.available = s.sources.iter().map(|&(i, n)| u64::from(n.saturating_sub(policy::get(world, containers[i].pos).reserve))).sum();
     }
     stock.sort_by(|a, b| sorting::sort_key(a.item).cmp(&sorting::sort_key(b.item)));
-    Index { containers: containers.to_vec(), stock, free_slots }
+    Index { containers, unavailable, stock, free_slots }
 }
 
 /// Still-valid containers and their slots; commits the open cache view first.

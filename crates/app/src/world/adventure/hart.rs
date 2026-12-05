@@ -87,7 +87,8 @@ pub(super) fn model(e: &Enemy, m: &mut Model, time: f32) {
     let wind = wind.clamp(0.0, 1.0);
     let charging = e.hart.active > 0.0;
     let pose = HartPose {
-        gait: e.phase * 4.8,
+        // Blended with the drawn body position so planted hooves hold between steps.
+        gait: super::enemy_presentation::gait_phase(e) * 4.8,
         moving: e.hart.moving,
         bow: if variant(e) == 0 && matches!(e.hart.crown.phase, hart_crown::Phase::Plant | hart_crown::Phase::Grow | hart_crown::Phase::Warn | hart_crown::Phase::Pulse) {
             if e.hart.crown.phase == hart_crown::Phase::Plant { (1.0-e.hart.crown.clock/1.6).clamp(0.0,1.0) } else { 1.0 }

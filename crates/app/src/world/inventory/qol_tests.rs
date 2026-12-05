@@ -64,7 +64,7 @@ fn world() -> World {
         modified_bounds: None,
         structural_bounds: None,
         blocks: Box::new([BlockId::Air; 32 * 32 * 32]),
-        light: Box::new([0; 32 * 32 * 32]),
+        light: Default::default(),
         torches: std::collections::HashSet::new(),
     }));
     w.inventory = bare();

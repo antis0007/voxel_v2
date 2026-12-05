@@ -29,6 +29,8 @@ put(owner, original);
 put(caller, "// Shipping inventory capacity caller\nfn dispatch() { transfer_inventory(0, 4); }\n");
 put("docs/design/inventory.md", "# Shipping inventory capacity\nA design proposal, not executed verification.\n");
 put("crates/app/src/new_owner.rs", "fn freshness_probe() { /* shipping inventory capacity */ }\n");
+const parallelOwners = ["crates/app/src/parallel_first.rs", "crates/app/src/parallel_second.rs"];
+for (const file of parallelOwners) put(file, "fn capacity_probe() { /* shipping inventory capacity */ }\n");
 const request = { task: "Inspect shipping inventory capacity before consumption", paths: [owner], lane: "engine" };
 
 test("authenticated HTTP routes propose and deduplicate; failed provider never succeeds", async () => {
@@ -97,7 +99,26 @@ test("authenticated HTTP routes propose and deduplicate; failed provider never s
     }
     assert.equal(loop.phase, "Blocked");
     assert.equal(loop.rows.length, 1);
-    assert.equal(loop.rows[0].status, "Failed");
+    assert.equal(loop.rows[0].status, "Failed", loop.rows[0].error);
+    const parallel = await call("/api/improvement", { provider: "codex", model: "",
+      tasks: parallelOwners.map((path, index) => ({ lane: index ? "performance" : "engine", path, task: request.task })) });
+    assert.equal(parallel.concurrency, 2);
+    assert(parallel.rows.every(row => row.status === "Gathering context"));
+    for (let attempt = 0; attempt < 100; attempt++) {
+      queue = await call("/api/improvement");
+      if (queue.phase !== "Running") break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(queue.phase, "Complete");
+    assert.equal(new Set(queue.rows.map(row => row.runId)).size, 2);
+    for (const row of queue.rows) {
+      assert.equal(row.status, "Failed", row.error);
+      const run = await call("/api/agent?run=" + row.runId);
+      assert.match(run.error, /Codex CLI was not found/);
+      assert.equal(run.autoSources[0].path, row.path);
+      assert(run.promptBytes > 0);
+      assert.equal(run.usage.input, 0);
+    }
   } finally {
     child.kill();
     await once(child, "exit");

@@ -7,7 +7,6 @@ use crate::planet::noise_at;
 use engine_core::cube_sphere::atlas;
 use glam::DVec3;
 
-const SURFACE_STEPS: usize = 20;
 const MAX_REROUTES: usize = 3;
 const ROUTE_REFRESH_STEPS: usize = 5;
 const EVENTS_PER_FRAME: usize = 4;
@@ -93,12 +92,20 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
     // All surface operators share the same marine datum for this interval.
     // Relief is accumulated as a difference in this same coordinate system.
     let datum_shift = SEA - field.sea_m;
+    if field.history.is_none() {
+        eprintln!("drift evolve: history columns missing; skipping interval");
+        return Vec::new();
+    }
     if datum_shift != 0.0 { height.iter_mut().for_each(|h| *h += datum_shift); }
     let mut original = height.clone();
     // This is the last read of the post-advance edge snapshot. Source values
     // remain local to this interval; relax_motion below invalidates the edges.
     let sources = sources(field, plates, edges);
-    let records = &mut field.history.as_mut().expect("resolved history columns").records;
+    let Some(history) = field.history.as_mut() else {
+        eprintln!("drift evolve: history columns missing; skipping interval");
+        return Vec::new();
+    };
+    let records = &mut history.records;
     let rain: Vec<_> = weather.iter().map(|w| w[0]).collect();
     for (r, &[_rain, wet, annual, winter]) in records.iter_mut().zip(weather) {
         r.wet = wet;
@@ -108,7 +115,7 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
     }
     let mut soil: Vec<_> = field.crust.iter().map(|c| c.sediment_m).collect();
     let mut flow = hydrology::route(mesh, &height, &rain, SEA);
-    let mut load = vec![0.0; height.len()];
+    let mut load = vec![0.0_f64; height.len()];
     let mut carbonate = vec![0.0; height.len()];
     let mut momentum = vec![DVec3::ZERO; height.len()];
     let mut weathering = Weathering::new(height.len());
@@ -117,12 +124,14 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
     let mut selected = vec![None; EVENTS_PER_FRAME];
     let dt = interval / surface_steps as f64;
     let start = end - interval;
-    let strength = plates.config().planet_settings().map_or(1.0, |s| 0.25 + s.unit(3) * 1.5);
-    let fraction = strength / SURFACE_STEPS as f64;
+    let strength = plates.config().planet_settings().map_or(1.0, engine_voxel::PlanetSettings::erosion_strength);
+    let fraction = strength / clock.surface_steps_per_reference();
+    let valleys = crate::planetary::river_valleys(plates.config().generator_version);
     let mut reroutes = 0;
     let mut displaced = false;
     let eroded_before = budget.eroded_m3;
     let mut glacial_rock_m3 = 0.0;
+    crate::geo::solve_note("e.setup");
     for step in 0..surface_steps {
         let now = start + step as f64 * dt;
         // Same factors as evaluating each exponential per record.
@@ -170,6 +179,7 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
             }
             soil[s.i] = r.mobile(now + dt);
         }
+        crate::geo::solve_note("e.sources");
         // Reuse the DAG; refresh its spill levels after each bed update. Only
         // changed catchment connections need another expensive priority flood.
         if displaced && reroutes < MAX_REROUTES && step % ROUTE_REFRESH_STEPS == 0 {
@@ -177,6 +187,7 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
             reroutes += 1;
             displaced = false;
         }
+        crate::geo::solve_note("e.reroute");
         let track_displacement = reroutes < MAX_REROUTES
             && (step / ROUTE_REFRESH_STEPS + 1) * ROUTE_REFRESH_STEPS < surface_steps;
         for &i in &flow.order {
@@ -188,8 +199,15 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
             let receiver = flow.receiver[i];
             let area = mesh.area[i];
             if height[i] <= SEA || receiver == i {
+                let mixture = carbonate[i] / load[i].max(1e-12);
+                if valleys && load[i] > 0.0 {
+                    // Generator 326: a mouth spreads its load over the
+                    // shelf around it instead of building a spit node by node.
+                    spread(mesh, records, &mut height, &mut soil, i, receiver, load[i], 0.25, mixture, now + dt);
+                    continue;
+                }
                 let deposited = load[i] / area;
-                records[i].deposit(now + dt, deposited, carbonate[i] / load[i].max(1e-12), height[i] > SEA - 0.5);
+                records[i].deposit(now + dt, deposited, mixture, height[i] > SEA - 0.5);
                 height[i] += deposited;
                 soil[i] = records[i].mobile(now + dt);
                 continue;
@@ -222,10 +240,29 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
             let alignment = if load[i] > 1e-9 { momentum[i].normalize_or_zero().dot(direction).max(0.0) } else { 1.0 };
             let reach = (250.0 + 1600.0 * (flow.discharge[i] / 320_000.0).sqrt() * smooth(0.001, 0.03, grade))
                 * (0.35 + 0.65 * alignment);
-            let deposited = moving * -(-distance / reach).exp_m1();
-            records[i].deposit(now + dt, deposited / area, mixture, pond > 0.15 || grade < 0.004);
-            height[i] += deposited / area - scour - cut;
-            soil[i] = records[i].mobile(now + dt);
+            let deposited = if valleys {
+                // Generator 326: only load above the reach's transport
+                // capacity settles, and most of it overbank: the thalweg node
+                // cannot build above its lowest bank, so channels stay in
+                // their plain instead of riding an alluvial ridge.
+                let capacity = 6.0 * (2.0 * power + 0.004 * smooth(0.0005, 0.02, grade)) * fraction * area
+                    * (flow.discharge[i] / 320_000.0).sqrt();
+                let excess = (moving - capacity).max(0.0);
+                let settled = excess * -(-distance / reach).exp_m1();
+                height[i] -= scour + cut;
+                if settled > 0.0 {
+                    spread(mesh, records, &mut height, &mut soil, i, receiver, settled, 0.3, mixture, now + dt);
+                } else {
+                    soil[i] = records[i].mobile(now + dt);
+                }
+                settled
+            } else {
+                let deposited = moving * -(-distance / reach).exp_m1();
+                records[i].deposit(now + dt, deposited / area, mixture, pond > 0.15 || grade < 0.004);
+                height[i] += deposited / area - scour - cut;
+                soil[i] = records[i].mobile(now + dt);
+                deposited
+            };
             let outgoing = moving - deposited;
             load[receiver] += outgoing;
             carbonate[receiver] += outgoing * mixture;
@@ -239,6 +276,7 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
             }
         }
         budget.eroded_m3 += weathering.advance(mesh, records, &field.crust, &mut height, &mut soil, fraction, now + dt);
+        crate::geo::solve_note("e.erode");
         if let Some(ice) = &mut field.ice {
             let eroded = ice.advance(mesh, &flow, records, &field.crust, &mut height, &mut soil, fraction, dt, now + dt);
             budget.eroded_m3 += eroded;
@@ -253,6 +291,7 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
             field.sea_m = sea;
             displaced |= shift.abs() > 0.02 || eroded > 0.0;
         }
+        crate::geo::solve_note("e.ice");
         // Coastal exchange needs the evolving shoreline, but not a new
         // global drainage solve. Four finite-volume sweeps per plate step.
         if step % clock.coast_steps == clock.coast_steps - 1 {
@@ -272,6 +311,7 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
         crust.relief_m += height[i] - original[i];
         crust.sediment_m = soil[i];
     }
+    crate::geo::solve_note("e.tail");
     plates.relax_motion(&torque);
     runoff.clone_from(&hydrology::route(mesh, &height, &rain, SEA).discharge);
     if field.ice.is_some() {
@@ -281,6 +321,44 @@ pub(super) fn evolve(field: &mut Drift, plates: &mut Plates, edges: &[Edge], mut
     let mut events: Vec<_> = selected.into_iter().flatten().collect();
     events.sort_by(|a, b| a.myr.total_cmp(&b.myr));
     events
+}
+
+/// Generator 326 deposition: `volume` m3 settles at node `i`. The node keeps
+/// at most `share` of it and never builds above its lowest bank (a neighbour
+/// other than its receiver) plus half a metre; the rest goes to the lower
+/// neighbours in proportion to how far they sit below that bank line, so
+/// overbank fines fill the floodplain. Mass is conserved exactly.
+#[allow(clippy::too_many_arguments)]
+fn spread(mesh: &super::Mesh, records: &mut [history::Record], height: &mut [f64], soil: &mut [f64],
+    i: usize, receiver: usize, volume: f64, share: f64, mixture: f64, myr: f64)
+{
+    let area = mesh.area[i];
+    let bank = mesh.neighbours[i].iter().filter(|&&(j, _)| j != receiver)
+        .map(|&(j, _)| height[j]).fold(f64::INFINITY, f64::min);
+    let line = if bank.is_finite() { bank.max(height[i]) + 0.5 } else { height[i] + volume / area };
+    let room = ((line - height[i]).max(0.0) * area).min(volume);
+    let mut kept = (volume * share).min(room);
+    let lateral = volume - kept;
+    let total: f64 = mesh.neighbours[i].iter().filter(|&&(j, _)| j != receiver)
+        .map(|&(j, _)| (line - height[j]).max(0.0) * mesh.area[j]).sum();
+    if total > 1e-9 && lateral > 0.0 {
+        for &(j, _) in &mesh.neighbours[i] {
+            if j == receiver { continue; }
+            let part = lateral * (line - height[j]).max(0.0) * mesh.area[j] / total;
+            if part <= 0.0 { continue; }
+            let metres = part / mesh.area[j];
+            records[j].deposit(myr, metres, mixture, true);
+            height[j] += metres;
+            soil[j] = records[j].mobile(myr);
+        }
+    } else {
+        kept = volume;
+    }
+    if kept > 0.0 {
+        records[i].deposit(myr, kept / area, mixture, true);
+        height[i] += kept / area;
+    }
+    soil[i] = records[i].mobile(myr);
 }
 
 /// Scratch is reused across all short surface steps. Remove every source

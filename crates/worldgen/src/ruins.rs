@@ -248,9 +248,14 @@ fn plan(cfg: &WorldSampleConfig, ix: i32, iz: i32) -> Slot {
     let top = datum + plan.parts.iter().map(|p| p.hi.y).fold(0.0, f32::max);
     let outskirts = urban.filter(|u| u.city && outskirts_enabled(cfg)).map(|urban| {
         let ramps: Vec<_> = approaches.iter().map(|ramp| ramp.span()).collect();
-        outskirts::Outskirts::plan(urban, seed, &ramps, |lo, hi| {
+        let built = |lo: Vec2, hi: Vec2| {
             plan.parts.iter().any(|p| p.lo.x < hi.x && p.hi.x > lo.x && p.lo.z < hi.y && p.hi.z > lo.y)
-        })
+        };
+        if cfg.generator_version >= outskirts::SUBURBS_VERSION {
+            outskirts::Outskirts::suburbs(urban, seed, &ramps, built)
+        } else {
+            outskirts::Outskirts::plan(urban, seed, &ramps, built)
+        }
     });
     let corners = [Vec2::new(lo.x, lo.y), Vec2::new(hi.x, lo.y), Vec2::new(lo.x, hi.y), Vec2::new(hi.x, hi.y)];
     let (mut world_lo, mut world_hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));

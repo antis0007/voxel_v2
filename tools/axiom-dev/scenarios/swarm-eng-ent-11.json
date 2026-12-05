@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-ent-11",
+ "parity": [
+  "ENG-ENT-11"
+ ],
+ "note": "nav_observe after clear_enemies reports enemy_count 0 and a positive reach_m.",
+ "steps": [
+  {
+   "op": "clear_enemies"
+  },
+  {
+   "op": "nav_observe",
+   "expect": {
+    "enemy_count": 0,
+    "reach_m": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

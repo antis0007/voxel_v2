@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-in1a8e2468",
+ "parity": [
+  "ENG-ARCH-IN1A8E2468"
+ ],
+ "note": "Thermal quota and last-tick cell count exposed in water_probe; default unlimited unchanged. Pref field and Work totals still missing. Compiles; not measured.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "expect": {
+    "thermal_quota_active": false,
+    "thermal_cell_quota": 0
+   }
+  }
+ ]
+}

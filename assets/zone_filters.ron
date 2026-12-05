@@ -1,0 +1,4 @@
+// Item-name prefixes accepted by each painted stockpile zone, in paint order (slot 0 = first zone).
+// An empty list, or a missing slot, accepts every item.
+[
+]

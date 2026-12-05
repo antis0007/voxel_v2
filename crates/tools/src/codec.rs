@@ -17,6 +17,7 @@ pub enum DecodeError {
     BadFormat(u8),
     BadUtf8,
     StringTooLong(usize),
+    InvalidAssembly(crate::assembly::ToolError),
 }
 
 impl fmt::Display for DecodeError {
@@ -26,6 +27,7 @@ impl fmt::Display for DecodeError {
             Self::BadFormat(v) => write!(f, "tool format {v} unknown"),
             Self::BadUtf8 => write!(f, "tool string is not UTF-8"),
             Self::StringTooLong(n) => write!(f, "tool string of {n} bytes exceeds u16"),
+            Self::InvalidAssembly(error) => fmt::Display::fmt(error, f),
         }
     }
 }
@@ -96,6 +98,17 @@ impl ToolAssembly {
     /// Content is not validated against the tables, so a tool from a removed
     /// schema still loads and reports its error on use.
     pub fn decode(bytes: &[u8]) -> Result<(Self, usize), DecodeError> {
+        Self::decode_inner(bytes, false)
+    }
+
+    /// Reads and resolves a length-delimited save record, including legacy records without a modifier count.
+    pub fn decode_save_record(bytes: &[u8]) -> Result<(Self, usize), DecodeError> {
+        let (tool, used) = Self::decode_inner(bytes, true)?;
+        tool.resolved().map_err(DecodeError::InvalidAssembly)?;
+        Ok((tool, used))
+    }
+
+    fn decode_inner(bytes: &[u8], framed_save_record: bool) -> Result<(Self, usize), DecodeError> {
         let mut r = Reader { bytes, pos: 0 };
         let format = r.u8()?;
         if format != FORMAT {
@@ -109,7 +122,13 @@ impl ToolAssembly {
             let material = MaterialId(r.string()?);
             parts.push((kind, material));
         }
-        let modifier_count = usize::from(r.u8()?);
+        // An older framed record can go directly from parts to XP, level, and durability.
+        const PROGRESSION_BYTES: usize = 2 * std::mem::size_of::<u32>() + std::mem::size_of::<u8>();
+        let modifier_count = if framed_save_record && bytes.len() - r.pos == PROGRESSION_BYTES {
+            0
+        } else {
+            usize::from(r.u8()?)
+        };
         let mut modifiers = Vec::with_capacity(modifier_count);
         for _ in 0..modifier_count {
             modifiers.push(r.string()?);

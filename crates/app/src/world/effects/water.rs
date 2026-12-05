@@ -11,7 +11,9 @@ pub enum WaterDirection {
 pub fn exchange_water_ul(world: &mut World, p: IVec3, buffer: &mut u32,
     capacity: u32, direction: WaterDirection) -> Result<Commit<u64>, Failure> {
     admit(world, p)?;
-    if *buffer > capacity || !matches!(world.get(p), BlockId::Air | BlockId::Water) {
+    let block = world.get(p);
+    let quenching = matches!(direction, WaterDirection::IntoWorld) && block == BlockId::Fire;
+    if *buffer > capacity || (!matches!(block, BlockId::Air | BlockId::Water) && !quenching) {
         return Err(Failure::Rejected);
     }
     let before = world.water_microlitres(p);

@@ -1,0 +1,26 @@
+{
+ "id": "swarm-eng-arch-obs7deeef61",
+ "parity": [
+  "ENG-ARCH-OBS7DEEEF61"
+ ],
+ "note": "New read-only op entity_anim {kind,pos,clip,bone,tick} -> kind,found,clips,variants,variant_index,variant_name,pose. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "entity_anim",
+   "pos": [
+    5,
+    64,
+    -3
+   ],
+   "expect": {
+    "found": true,
+    "variants": {
+     "ge": 1
+    },
+    "variant_name": {
+     "ne": null
+    }
+   }
+  }
+ ]
+}

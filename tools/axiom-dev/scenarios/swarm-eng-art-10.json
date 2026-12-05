@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-art-10",
+ "parity": [
+  "ENG-ART-10"
+ ],
+ "note": "Audit flags same-area palette mismatch and duplicate landmarks. Compiles; not run in engine, findings not measured.",
+ "steps": [
+  {
+   "op": "structure_language_audit",
+   "expect": {
+    "families": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

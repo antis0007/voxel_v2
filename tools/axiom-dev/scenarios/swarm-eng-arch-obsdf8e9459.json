@@ -1,0 +1,40 @@
+{
+ "id": "swarm-eng-arch-obsdf8e9459",
+ "parity": [
+  "ENG-ARCH-OBSDF8E9459"
+ ],
+ "note": "power_probe gains req gauge[strength,max,threshold]; reply gauge{text,lit}, machine_steps_100. Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "power_probe",
+   "gauge": [
+    3,
+    5,
+    2
+   ],
+   "expect": {
+    "gauge.lit": true,
+    "machine_steps_100": 100
+   }
+  },
+  {
+   "op": "power_probe",
+   "cells": [
+    [
+     0,
+     40,
+     0
+    ]
+   ],
+   "set_water": [
+    0,
+    40,
+    0,
+    500000
+   ],
+   "expect": {
+    "cells.0.water_microlitres": 500000
+   }
+  }
+ ]
+}

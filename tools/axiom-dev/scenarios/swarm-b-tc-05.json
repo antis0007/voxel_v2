@@ -1,0 +1,22 @@
+{
+ "id": "swarm-b-tc-05",
+ "parity": [
+  "B-TC-05"
+ ],
+ "note": "Switches the magic system on (gate for aura draw) and asserts the systems reply is valid. Aura depletion itself has no op to observe it.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "magic": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 400
+  }
+ ]
+}

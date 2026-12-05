@@ -20,12 +20,12 @@ fn blade(out: &mut Vec<Part>, root: Vec3, direction: Vec3, shade: f32) {
 fn bunch(out: &mut Vec<Part>, p: IVec3, node: Vec3, salt: u32) {
     let h = hash(p, salt);
     let top = node - Vec3::Y * (0.065 + unit(h, 8) * 0.025);
-    limb(out, node, top - Vec3::Y * 0.025, 0.016);
+    limb(out, node, top - Vec3::Y * 0.145, 0.016);
     // Staggered front and back berries form a bunch with an exposed tapered tip.
-    for (i, (x, y, z)) in [(-0.065, 0.0, 0.0), (0.014, -0.005, 0.015),
-        (0.073, -0.032, -0.035), (-0.025, -0.075, 0.030),
-        (0.048, -0.095, 0.020), (0.003, -0.145, 0.020),
-        (-0.026, -0.040, -0.060), (0.019, -0.106, -0.052)].into_iter().enumerate() {
+    for (i, (x, y, z)) in [(-0.047, 0.0, 0.0), (0.014, -0.005, 0.015),
+        (0.062, -0.032, -0.026), (-0.025, -0.062, 0.030),
+        (0.034, -0.091, 0.020), (0.003, -0.139, 0.020),
+        (-0.026, -0.040, -0.043), (0.019, -0.095, -0.034)].into_iter().enumerate() {
         let pick = hash(p, salt + 1 + i as u32);
         let r = 0.031 + unit(pick, 8) * 0.008;
         let centre = top + Vec3::new(x, y, z);
@@ -58,7 +58,7 @@ pub(super) fn build(out: &mut Vec<Part>, p: IVec3, ripe: bool) {
             blade(out, node, direction, 0.82 + 0.16 * along + 0.10 * unit(pick, 0));
         }
         if ripe {
-            let node = shoulder.lerp(end, 0.64) + Vec3::Y.cross(arm) * (sign * 0.060);
+            let node = (shoulder - Vec3::Y * 0.04).lerp(end, 0.64);
             bunch(out, p, node, 0x6900 + i as u32 * 16);
         }
         let tendril = end + arm * 0.035 - Vec3::Y * 0.065;

@@ -7,13 +7,14 @@ use std::path::Path;
 pub const FILE: &str = "blocks.vxb";
 const MAGIC: &[u8; 7] = b"VXBLOCK";
 /// Version 2 adds brewing stand records; version 1 files still load.
-const VERSION: u8 = 6;
+/// Version 7 appends brewing stand fuel charges.
+const VERSION: u8 = 7;
 const COORD_LIMIT: i32 = 1 << 28;
 /// Dungeon complexes whose keys one save remembers.
 const MAX_DUNGEONS: usize = 4096;
 const MAX_LINES: usize = 16;
 const MAX_LINE_BYTES: usize = 256;
-const MAX_STACK: u32 = 1 << 16;
+pub(super) const MAX_STACK: u32 = 1 << 16;
 
 fn hash(b: &[u8]) -> u64 {
     b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &v| (h ^ v as u64).wrapping_mul(0x0100_0000_01b3))
@@ -32,7 +33,7 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
     fn u8(&mut self) -> Result<u8> {
-        Ok(self.take(1)?[0])
+        self.take(1)?.first().copied().context("Truncated block file")
     }
     fn u16(&mut self) -> Result<u16> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into()?))
@@ -115,7 +116,10 @@ pub fn encode(state: &State) -> Vec<u8> {
         put_key(&mut out, k);
         out.extend_from_slice(&steps.to_le_bytes());
     }
-    let policies = ron::to_string(&state.storage_policies).expect("storage policy serialization");
+    let policies = ron::to_string(&state.storage_policies).unwrap_or_else(|e| {
+        eprintln!("[blocks] Storage policies not saved: {e}");
+        "{}".to_string()
+    });
     out.extend_from_slice(&(policies.len() as u32).to_le_bytes());
     out.extend_from_slice(policies.as_bytes());
     out.extend_from_slice(&(state.placed_sediment.len() as u32).to_le_bytes());
@@ -129,6 +133,12 @@ pub fn encode(state: &State) -> Vec<u8> {
         out.push(ring.small);
         out.push(u8::from(ring.great));
         out.extend_from_slice(&ring.looted.to_le_bytes());
+    }
+    let fuel: Vec<_> = state.stand_fuel.iter().take(MAX_ENTRIES).collect();
+    out.extend_from_slice(&(fuel.len() as u32).to_le_bytes());
+    for (&k, &charges) in fuel {
+        put_key(&mut out, k);
+        out.extend_from_slice(&charges.to_le_bytes());
     }
     let sum = hash(&out);
     out.extend_from_slice(&sum.to_le_bytes());
@@ -206,6 +216,14 @@ pub fn decode(bytes: &[u8]) -> Result<State> {
             let looted = u64::from(r.u32()?) | (u64::from(r.u32()?) << 32);
             let ring = super::KeyRing { small, great, looted };
             ensure!(state.dungeon_keys.insert((x, z), ring).is_none(), "Duplicate dungeon key ring");
+        }
+    }
+    if bytes[7] >= 7 {
+        let count = r.u32()? as usize;
+        ensure!(count <= MAX_ENTRIES, "Too many stand fuel records");
+        for _ in 0..count {
+            let k = r.key()?;
+            ensure!(state.stand_fuel.insert(k, r.u16()?).is_none(), "Duplicate stand fuel record");
         }
     }
     ensure!(r.at == r.bytes.len(), "Trailing bytes in block file");

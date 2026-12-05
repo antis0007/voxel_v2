@@ -7,6 +7,18 @@ use crate::world::travel::{self, ResidentAction, trades};
 const SLOT_PX: f32 = 40.0;
 /// The page closes beyond this distance from the villager, in metres.
 const RANGE_M: f32 = 6.0;
+/// egui temp key: the resident whose post is being chosen in the command view.
+pub const COMMAND_REQUEST: &str = "command_view_request";
+
+/// Takes a pending "Choose Post" request from this frame's trade page.
+pub fn take_command_request(ctx: &egui::Context) -> Option<u32> {
+    ctx.data_mut(|d| {
+        let id = egui::Id::new(COMMAND_REQUEST);
+        let request = d.get_temp::<u32>(id);
+        d.remove::<u32>(id);
+        request
+    })
+}
 
 fn stack(ui: &mut egui::Ui, s: trades::Stack, have: Option<u32>) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(SLOT_PX, SLOT_PX), egui::Sense::hover());
@@ -38,7 +50,7 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
         *open = None;
         return Vec::new();
     }
-    if !network { world.travel.restock(travel::day(world)); }
+    if !network { travel::restock_world(world); }
     let page = trades::page_for(world, villager);
     let (mut chosen, mut done) = (None, false);
     let workplace_issue = trades::workplace_issue(world, villager);
@@ -47,6 +59,7 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
     let mut service=false;
     let mut accompany=false;
     let mut donation = None;
+    let mut hitch: Option<u8> = None;
     let screen_h = ctx.content_rect().height();
     egui::Window::new(trades::name(villager))
         .collapsible(false)
@@ -57,6 +70,9 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
             // Rows scroll within the screen; Done stays pinned below them.
             let scroll_h = (screen_h - 150.0).max(120.0);
             egui::ScrollArea::vertical().id_salt("trade_scroll").max_height(scroll_h).auto_shrink([true, true]).show(ui, |ui| {
+            if page.is_empty() && crate::world::travel::civilization::politics::resident_trade_closed(world, villager) {
+                ui.label("Trade Closed · Settlement Is Unfriendly");
+            }
             egui::Grid::new("trade_rows").spacing(egui::vec2(6.0, 4.0)).show(ui, |ui| {
                 for (row, t) in page.iter().enumerate() {
                     let Some(quote) = trades::quote(world, villager, row, t) else { continue };
@@ -96,6 +112,15 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
                     if freight_active {
                         ui.label(freight::status(world));
                     }
+                    if clerk && world.rules.systems.enabled("automation") {
+                        ui.horizontal(|ui| {
+                            for (code, label) in [(0u8, "Unhitch"), (1, "Loader"), (2, "Battery"), (3, "Seeder"), (4, "Couple"), (5, "Load Seed"), (6, "Plant"), (7, "Unload Seed")] {
+                                if ui.button(label).clicked() {
+                                    hitch = Some(code);
+                                }
+                            }
+                        });
+                    }
                 });
             }
             if clerk && let Some(report) = pantry::report(world) {
@@ -128,14 +153,15 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
                 use crate::world::farming::jobs;
                 let guarding = world.travel.guard_posts.contains_key(&villager);
                 let label = if guarding { "Release Guard" } else { "Post Guard Here" };
-                let hint = if world.travel.following == Some(villager) {
-                    "Station your companion here"
-                } else {
-                    "1 Trailcake to post · Intercepts nearby hostiles"
-                };
-                if ui.button(label).on_hover_text(hint).clicked() {
-                    travel::toggle_guard_post(world, villager);
-                }
+                let hint = format!("Guard Radius: {} m", travel::GUARD_RADIUS_M);
+                ui.horizontal(|ui| {
+                    if ui.button(label).on_hover_text(&hint).clicked() {
+                        travel::toggle_guard_post(world, villager);
+                    }
+                    if ui.button("Choose Post").on_hover_text("[F5] Command View").clicked() {
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new(COMMAND_REQUEST), villager));
+                    }
+                });
                 ui.weak(format!("Guards {}/{}", world.travel.guard_posts.len(), travel::MAX_GUARDS));
                 let assigned = jobs::assigned(world, villager);
                 if ui.button(if assigned { "Release Settler" } else { "Assign Settler" }).clicked() {
@@ -149,6 +175,66 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
                             Ok(count) => world.expedition.say(format!("Constructors Recruited {count}")),
                             Err(reason) => world.expedition.say(reason),
                         }
+                    }
+                    if world.rules.systems.enabled("magic") && ui.small_button("Summon Spirit Workers").clicked() {
+                        match jobs::crew::summon_spirits(world, eye) {
+                            Ok(count) => world.expedition.say(format!("Spirit Workers Summoned {count}")),
+                            Err(reason) => world.expedition.say(reason),
+                        }
+                    }
+                    if world.rules.systems.enabled("magic") && ui.small_button("Dismiss Spirit Workers").clicked() {
+                        let count = jobs::crew::dismiss_spirits(world);
+                        world.expedition.say(format!("Spirit Workers Dismissed {count}"));
+                    }
+                    if world.rules.systems.enabled("magic") {
+                        // Read-only quote of one unit from the loaded exchange table; no stock is committed.
+                        let mut quote = crate::world::factory::transmission::OfferState::default();
+                        let (paid, received) = crate::world::factory::transmission::exchange_offer("mana_for_energy", 1, &mut quote, 0);
+                        if paid > 0 {
+                            let left = crate::world::factory::transmission::exchange_stock_left("mana_for_energy", &quote, 0);
+                            ui.weak(format!("Exchange quote: {paid} for {received} ({left} in stock)"));
+                        }
+                    }
+                    if world.rules.systems.enabled("magic") {
+                        let cell = [(eye.x / 16.0).floor() as i32, (eye.y / 16.0).floor() as i32, (eye.z / 16.0).floor() as i32];
+                        if let Some(s) = crate::world::factory::field_emitter::node_candidate(world.seed as u64, cell, 64) {
+                            ui.weak(format!("Resonance source nearby: strength {s}"));
+                        }
+                        // Surface-cell count of a radius-4 projector shell, bounded by a 512-cell quota.
+                        let mut shell = Vec::new();
+                        let shape = crate::world::factory::field_emitter::FieldShape::Sphere(4.0);
+                        if crate::world::factory::field_emitter::surface_cells(shape, &mut shell, engine_core::time::UnitBudget { quota: 512 }) {
+                            ui.weak(format!("Projector shell, radius 4: {} cells", shell.len()));
+                        }
+                    }
+                    if world.rules.systems.enabled("automation") {
+                        // Read-only quote of a 1000-unit wireless link over 10 blocks from assets/wireless_power.ron.
+                        use crate::world::factory::transmission::{LinkEndpoint, price_transfer};
+                        let a = LinkEndpoint { owner: 0, frequency: 0, pos: glam::IVec3::ZERO };
+                        let b = LinkEndpoint { pos: glam::IVec3::new(10, 0, 0), ..a };
+                        let t = price_transfer(&a, &b, 1000, 1000);
+                        if t.sent > 0 {
+                            ui.weak(format!("Wireless link, 10 m: send {} get {} lost {}", t.sent, t.delivered, t.lost));
+                        }
+                    }
+                    if world.rules.systems.enabled("automation") {
+                        // Read-only probe of the caller's own channel; other owners' endpoints are never read.
+                        use crate::world::factory::transmission::{LinkEndpoint, LinkProbe};
+                        let net = crate::world::factory::transmission::LinkNetwork {
+                            transmitters: vec![
+                                LinkEndpoint { owner: 0, frequency: 0, pos: glam::IVec3::new(10, 0, 0) },
+                                LinkEndpoint { owner: 1, frequency: 0, pos: glam::IVec3::new(100, 0, 0) },
+                            ],
+                            receivers: Vec::new(),
+                        };
+                        let word = |p| match p { LinkProbe::NoChannel => "no channel", LinkProbe::InRange => "in range", LinkProbe::OutOfRange => "out of range" };
+                        ui.weak(format!("Signal probe, 10 m: {} · 100 m: {}",
+                            word(net.probe(0, 0, glam::IVec3::ZERO, 40)),
+                            word(net.probe(0, 0, glam::IVec3::new(100, 0, 0), 40))));
+                        ui.weak(crate::world::factory::power::fmt_signal_gauge(
+                            crate::world::factory::transmission::link_strength(&net, 0, 0, glam::IVec3::ZERO, 40), 15));
+                        ui.weak(format!("Your endpoints on this channel: {} · other owners' stay hidden",
+                            crate::world::factory::transmission::own_endpoint_count(&net, 0, 0)));
                     }
                     ui.weak("Empty hand + Sneak + Use on a chest or terrain block.");
                     let mut priorities = jobs::priorities_for(world, villager);
@@ -278,6 +364,7 @@ pub fn draw(ctx: &egui::Context, open: &mut Option<u32>, world: &mut World, eye:
         donation.map(ResidentAction::Donate),
         service.then_some(ResidentAction::Service),
         accompany.then_some(ResidentAction::Accompany),
+        hitch.map(ResidentAction::Hitch),
     ].into_iter().flatten().filter_map(|action| {
         if network {
             Some((villager, action))

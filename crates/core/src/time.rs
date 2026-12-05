@@ -26,6 +26,18 @@ pub struct Budget {
     deadline: Option<std::time::Instant>,
 }
 
+/// Deterministic per-tick work quota: counted cells and source reads, no clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UnitBudget {
+    pub quota: usize,
+}
+
+impl UnitBudget {
+    pub fn has_units(self, spent: usize) -> bool {
+        spent < self.quota
+    }
+}
+
 impl Budget {
     pub const UNBOUNDED: Budget = Budget { deadline: None };
 
@@ -52,6 +64,11 @@ impl Budget {
                 (a, b) => a.or(b),
             },
         }
+    }
+
+    /// Time left before the deadline (zero once passed), or `None` when unbounded.
+    pub fn remaining(self) -> Option<std::time::Duration> {
+        self.deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()))
     }
 
     pub fn has_time(self) -> bool {

@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-ver870dc6ee",
+ "parity": [
+  "ENG-ARCH-VER870DC6EE"
+ ],
+ "note": "headless_proof with frame_steps 4 runs 120 ticks in memory: failures empty, frame_steps echoed as 4, ticks 120. Does not exercise the .ron TraceMatches reference.",
+ "steps": [
+  {
+   "op": "headless_proof",
+   "frame_steps": 4,
+   "ticks": 120,
+   "expect": {
+    "frame_steps": 4,
+    "ticks": 120,
+    "failures": {
+     "eq": []
+    }
+   }
+  }
+ ]
+}

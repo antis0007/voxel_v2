@@ -1,0 +1,31 @@
+// Far fluid stride counterpart of frame_steps_four_tiered_fluid_diverge.ron: a near pour,
+// a pour 80 m out (stride 4) and a pour 150 m out (stride 8) at four steps per frame with
+// FarFluidStride on. TraceDiverge reruns this script on the inline driver with every
+// FrameSteps forced to 1 and prints first_diverging_tick / diverging_section. The closing
+// FarFluidStride step prints the [far-fluid-stride] line (live decision hash, near visits,
+// near deferred, stepped, deferred tiers, skip share, cost) and fails the run if any cell
+// within 64 m was deferred. Run it twice: equal live_hash values show a repeatable
+// multi-step schedule. Report only; the toggle is cleared at run end.
+Scenario(
+    name: "frame_steps_four_far_fluid_stride_diverge",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        TraceDiverge,
+        FarFluidStride(on: true),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (80, 4, 0), block: "Water"),
+        Place(offset: (81, 4, 0), block: "Water"),
+        Place(offset: (150, 4, 0), block: "Water"),
+        Place(offset: (151, 4, 0), block: "Water"),
+        Advance(ticks: 1200),
+        FarFluidStride(on: true),
+        Expect(Finite),
+    ],
+)

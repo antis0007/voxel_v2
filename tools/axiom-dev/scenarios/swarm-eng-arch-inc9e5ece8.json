@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-inc9e5ece8",
+ "parity": [
+  "ENG-ARCH-INC9E5ECE8"
+ ],
+ "note": "shader_check validates the shader modules, including indirect_gather with the rotated AO taps. Expects unchecked_count 0 and an indirect_dev check. Timing and look are not measured.",
+ "steps": [
+  {
+   "op": "shader_check",
+   "expect": {
+    "unchecked_count": 0,
+    "checks": {
+     "has": "indirect_dev"
+    }
+   }
+  }
+ ]
+}

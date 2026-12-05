@@ -1,0 +1,24 @@
+{
+ "id": "swarm-eng-arch-ind658b27e",
+ "parity": [
+  "ENG-ARCH-IND658B27E"
+ ],
+ "note": "granular_quota trace_ticks also runs the same sand collapse with quota 0; reply adds granular_trace.legacy p95/max/deferred for on/off A/B. Owner: measure p95 on vs off + 1v4 match; not measured",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "trace_ticks": 60,
+   "expect": {
+    "granular_trace.ran": true,
+    "granular_trace.legacy.ran": true,
+    "granular_trace.legacy.deferred": 0,
+    "granular_trace.legacy.collapse_steps": {
+     "gt": 0
+    },
+    "granular_trace.deferred": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

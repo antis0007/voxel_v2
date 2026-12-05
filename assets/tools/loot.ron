@@ -1,0 +1,15 @@
+// Part-built gear dropped by defeated enemies, one row per loot tier (the same
+// 1-3 tiers wand drops roll in wand_items::drop_roll). Read by
+// crates/app/src/world/tool_workshop.rs.
+//
+// tier:      loot tier this row serves.
+// chance:    0-1 chance a gear roll that hit (its own drop_roll) yields gear.
+// materials: tool materials (assets/tools/materials.ron); one is picked per drop.
+// affixes:   modifiers (assets/tools/modifiers.ron) rolled onto the gear, capped
+//            by its free modifier slots and each modifier's rank and level limits.
+// rarity:    word in the pickup message.
+[
+    (tier: 1, chance: 0.35, materials: ["stone", "copper", "bone"], affixes: 1, rarity: "plain"),
+    (tier: 2, chance: 0.5, materials: ["iron", "bronze"], affixes: 2, rarity: "fine"),
+    (tier: 3, chance: 0.6, materials: ["steel", "cobalt"], affixes: 3, rarity: "masterwork"),
+]

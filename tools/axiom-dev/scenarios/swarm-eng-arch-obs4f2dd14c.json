@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs4f2dd14c",
+ "parity": [
+  "ENG-ARCH-OBS4F2DD14C"
+ ],
+ "note": "fixed_pos_probe adds round_trip_err (max axis error of pos round trip). Compiles; NOT measured. Owner: pos [-900000.3,0,0] -> round_trip_err<0.001.",
+ "steps": [
+  {
+   "op": "fixed_pos_probe",
+   "pos": [
+    -900000.3,
+    0,
+    0
+   ],
+   "expect": {
+    "round_trip_err": {
+     "lt": 0.001
+    }
+   }
+  }
+ ]
+}

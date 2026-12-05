@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-arch-in1d50a96b",
+ "parity": [
+  "ENG-ARCH-IN1D50A96B"
+ ],
+ "note": "emote_state reports hand_pose.enabled false by default (env-gated off) and no elapsed ticks",
+ "steps": [
+  {
+   "op": "emote_state",
+   "expect": {
+    "hand_pose.enabled": false,
+    "hand_pose.elapsed_ticks": {
+     "eq": null
+    }
+   }
+  }
+ ]
+}

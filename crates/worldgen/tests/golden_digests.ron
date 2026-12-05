@@ -1,0 +1,7 @@
+// Terrain digest pins read by `gen_golden::golden_pins` (crates/worldgen/src/gen_golden.rs).
+// One row per line: (generator_version, world_type, voxel_scale, (cx, cy, cz), digest).
+// Seed is the default Hills seed 0x051f1002. Rows are append-only; never edit an
+// older generator's rows. Record the current generator with
+// `GEN_GOLDEN_WRITE=1 cargo test -p engine_worldgen golden_pins -- --ignored --nocapture`.
+[
+]

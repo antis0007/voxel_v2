@@ -1,0 +1,9 @@
+// EMP tower disruption (parity A06-06). A Transmission Tower set to `mode`
+// drains stored energy from every other powered machine within `radius`
+// blocks each factory tick and resets its running cycle. Stun lasts only
+// while a tower is in range and enabled; nothing extra is saved.
+(
+    mode: 7,
+    radius: 24,
+    drain_per_tick: 40,
+)

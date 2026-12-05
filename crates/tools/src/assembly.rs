@@ -51,6 +51,8 @@ impl std::error::Error for ToolError {}
 pub struct ToolAssembly {
     pub schema: String,
     pub parts: Vec<(PartKind, MaterialId)>,
+    /// Each occurrence of a stable modifier ID contributes one rank.
+    #[serde(default)]
     pub modifiers: Vec<String>,
     pub xp: u32,
     pub level: u8,
@@ -158,6 +160,32 @@ impl ToolAssembly {
             .or_else(|| schema.parts.iter().zip(&parts).find(|(p, _)| p.weights.mining_level).map(|(_, part)| part))
             .map(|(_, material)| *material)
             .ok_or_else(|| ToolError::UnknownSchema(self.schema.clone()))
+    }
+
+    /// Highest flammability among the handle-role parts: a wooden handle catches
+    /// fire even under a metal head. 0 means the tool does not burn.
+    pub fn handle_flammability(&self) -> Result<f32, ToolError> {
+        Ok(self.resolved()?.iter()
+            .filter(|(kind, _)| kind.role == PartRole::Handle)
+            .map(|(_, material)| material.props.flammability)
+            .fold(0.0, f32::max))
+    }
+
+    /// Burns in fire or lava when a handle is flammable above one half.
+    pub fn burns(&self) -> Result<bool, ToolError> {
+        Ok(self.handle_flammability()? > 0.5)
+    }
+
+    /// Mean part density (g/cm³, equal part volumes). Below water's 1.0 the
+    /// dropped tool floats for the body model.
+    pub fn mean_density(&self) -> Result<f32, ToolError> {
+        let parts = self.resolved()?;
+        let n = parts.len().max(1) as f32;
+        Ok(parts.iter().map(|(_, material)| material.props.density).sum::<f32>() / n)
+    }
+
+    pub fn floats(&self) -> Result<bool, ToolError> {
+        Ok(self.mean_density()? < 1.0)
     }
 
     /// Schema slots plus one per level.

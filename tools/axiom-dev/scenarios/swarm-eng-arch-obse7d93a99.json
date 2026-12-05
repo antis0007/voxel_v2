@@ -1,0 +1,34 @@
+{
+ "id": "swarm-eng-arch-obse7d93a99",
+ "parity": [
+  "ENG-ARCH-OBSE7D93A99"
+ ],
+ "note": "New read-only op wind_scale_probe {speed?} replies speed,bed,force,rows; listed in describe. Compiles; scenario not run.",
+ "steps": [
+  {
+   "op": "wind_scale_probe",
+   "speed": 3,
+   "expect": {
+    "bed": {
+     "gt": 0.48,
+     "lt": 0.49
+    },
+    "force": {
+     "eq": 0
+    }
+   }
+  },
+  {
+   "op": "wind_scale_probe",
+   "speed": 25,
+   "expect": {
+    "bed": {
+     "eq": 1
+    },
+    "rows": {
+     "gt": 1
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "id": "swarm-eng-arch-in3a7735d5",
+ "parity": [
+  "ENG-ARCH-IN3A7735D5"
+ ],
+ "note": "--rigid-far-sleep headless metrics: [rigid-far-sleep] line (active/sleeping/far sleeps/step us), printed only when on. Owner must compare step us on vs off; NOT measured.",
+ "steps": [
+  {
+   "op": "rigid_probe",
+   "far_sleep": true,
+   "expect": {
+    "far_sleep.enabled": true,
+    "far_sleep.sleeping": {
+     "ge": 0
+    },
+    "far_sleep.step_us.peak": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "rigid_probe",
+   "far_sleep": false,
+   "expect": {
+    "far_sleep.enabled": false
+   }
+  }
+ ]
+}

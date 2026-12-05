@@ -1,0 +1,35 @@
+{
+ "id": "swarm-eng-arch-in524d6f9b",
+ "parity": [
+  "ENG-ARCH-IN524D6F9B"
+ ],
+ "note": "planet_terrain_probe bed_thickness_warp_ab flag: same-grid off/on riser_fraction, exposed_bed_variety, digest delta for --tilted-bed-thickness-warp. Default unchanged. Owner must measure 736/737; not ",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 736,
+   "x": 0,
+   "z": 0,
+   "radius_m": 96,
+   "step_m": 8,
+   "bed_thickness_warp_ab": true,
+   "expect": {
+    "bed_thickness_warp_ab.applies": true
+   }
+  },
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 96,
+   "step_m": 8,
+   "bed_thickness_warp_ab": true,
+   "expect": {
+    "bed_thickness_warp_ab.applies": true
+   }
+  }
+ ]
+}

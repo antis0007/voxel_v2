@@ -8,6 +8,7 @@ use crate::world::{World, WorldSampleConfig, player_aabb};
 use std::cell::RefCell;
 
 pub const HOTBAR_SLOTS: usize = 9;
+pub mod builder_wand;
 pub mod catalogue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,16 +19,18 @@ pub enum ToolKind {
     DestructorWand,
     AreaTool,
     ExplosiveWand,
+    Grab,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Hand,
         Self::Brush,
         Self::BuildersWand,
         Self::DestructorWand,
         Self::AreaTool,
         Self::ExplosiveWand,
+        Self::Grab,
     ];
 
     pub fn label(self) -> &'static str {
@@ -38,6 +41,7 @@ impl ToolKind {
             Self::DestructorWand => "Destructor Wand",
             Self::AreaTool => "Area Tool",
             Self::ExplosiveWand => "Explosive Wand",
+            Self::Grab => "Grab Tool",
         }
     }
 }
@@ -107,6 +111,7 @@ pub struct CreativeState {
     pending: Option<EditStroke>,
     blast_preview: Option<(PreviewResult, f32)>,
     preview_cache: RefCell<Option<(PreviewKey, PreviewResult)>>,
+    builder_plan: builder_wand::PlanCache,
     pub show_panel: bool,
     pub show_palette: bool,
     pub show_material_editor: bool,
@@ -122,16 +127,29 @@ pub struct CreativeState {
     pub block_page: Option<IVec3>,
     /// Villager whose trade page is open.
     pub trade_page: Option<u32>,
+    /// Overhead command view; open while `Some`.
+    pub command_view: Option<crate::egui_ui::command_view::View>,
     pub tool: ToolKind,
     pub brush_shape: BrushShape,
     pub brush_radius: i32,
     pub area_tool: AreaToolSettings,
     pub explosion_radius: i32,
+    /// How far in front of the eye the grab tool holds its assembly, in metres.
+    pub grab_distance_m: f32,
+    /// The grab tool took the sandbox grip and must let go of it.
+    grab_holding: bool,
     pub wand_max_blocks: usize,
+    pub builder_wand: builder_wand::Settings,
     pub placement_distance: f32,
     pub preview_cap: usize,
     pub selected_slot: usize,
     pub palette_search: String,
+    /// Ctrl+Shift build: fill dips up to the clicked plane instead of laying a course.
+    pub surface_fill: bool,
+    /// Courses stacked per Ctrl raise click (Ctrl+Alt+wheel), 1..=MAX_SURFACE_COURSES.
+    pub surface_courses: u8,
+    /// Ctrl raise uses only the rim of the patch (Ctrl+H): a ring wall.
+    pub surface_hollow: bool,
     hotbar: [BlockId; HOTBAR_SLOTS],
     /// Set from the world's game mode; see `mode_gate`.
     locked: bool,
@@ -152,6 +170,7 @@ impl Default for CreativeState {
             pending: None,
             blast_preview: None,
             preview_cache: RefCell::new(None),
+            builder_plan: builder_wand::PlanCache::default(),
             show_panel: false,
             show_palette: false,
             show_material_editor: false,
@@ -164,12 +183,19 @@ impl Default for CreativeState {
             show_planet_map: false,
             block_page: None,
             trade_page: None,
+            command_view: None,
             tool: ToolKind::Hand,
             brush_shape: BrushShape::Cube,
             brush_radius: 0,
             area_tool: AreaToolSettings::default(),
             explosion_radius: 4,
-            wand_max_blocks: 4,
+            grab_distance_m: 4.0,
+            grab_holding: false,
+            wand_max_blocks: 64,
+            surface_fill: false,
+            surface_courses: 1,
+            surface_hollow: false,
+            builder_wand: builder_wand::Settings::default(),
             placement_distance: 5.0,
             preview_cap: 512,
             selected_slot: 0,
@@ -183,6 +209,8 @@ impl Default for CreativeState {
 // Largest supported 8 m brush at 0.25 m: 65^3 cells. Never truncate a stroke.
 const MAX_TOOL_CELLS: usize = 524288;
 pub mod blueprint;
+mod grab;
+pub use grab::{GRAB_FAR_M, GRAB_NEAR_M, GrabInput};
 mod mode_gate;
 mod preview;
 #[derive(Clone, Debug)]
@@ -192,6 +220,11 @@ struct EditStroke {
     mode: BrushMode,
     block: BlockId,
     cells: VecDeque<IVec3>,
+    surface_material: Option<BlockId>,
+    surface_slot: Option<usize>,
+    surface_mining_tool: Option<crate::world::mining::Tool>,
+    /// Ctrl flatten cut: mixed materials, no ore-vein chaining below the plane.
+    surface_flatten: bool,
     explosive: bool,
     /// Spell craters skip the mining/harvest pipeline; the player explosive
     /// wand keeps its recoverable rubble path.
@@ -207,6 +240,7 @@ struct PreviewKey {
     revision: u64,
     target: RaycastTarget,
     settings: [u64; 12],
+    builder_wand: builder_wand::Settings,
 }
 impl CreativeState {
     pub fn sync_world_scale(&mut self, metres: f32) {
@@ -332,6 +366,10 @@ impl CreativeState {
                 mode,
                 block,
                 cells: cells.into(),
+                surface_material: None,
+                surface_slot: None,
+                surface_mining_tool: None,
+                surface_flatten: false,
                 explosive: false,
                 spell_blast: false,
                 blast_radius_m: 0.0,
@@ -346,6 +384,38 @@ impl CreativeState {
             self.pending = None;
         }
         self.pending.as_ref()?.cells.front().copied()
+    }
+
+    pub fn queue_surface_edit(
+        &mut self,
+        world: &World,
+        mode: BrushMode,
+        block: BlockId,
+        cells: Vec<IVec3>,
+        _source: BlockId,
+        mining_tool: Option<crate::world::mining::Tool>,
+    ) -> bool {
+        if self.pending_cells() != 0 || cells.is_empty() || !world.rules.mode.edits_blocks() {
+            return false;
+        }
+        self.enqueue_edit(world, mode, block, cells);
+        if let Some(stroke) = &mut self.pending {
+            // Erase is the flatten cut: it spans every material proud of the plane.
+            stroke.surface_material = None;
+            stroke.surface_flatten = mode == BrushMode::Erase;
+            stroke.surface_slot = (mode == BrushMode::Place && self.locked).then_some(self.selected_slot);
+            stroke.surface_mining_tool = mining_tool;
+        }
+        true
+    }
+
+    pub fn surface_flatten(&self) -> bool {
+        self.pending.as_ref().is_some_and(|s| s.surface_flatten)
+    }
+
+    pub fn surface_edit(&self) -> Option<(Option<BlockId>, Option<usize>, Option<crate::world::mining::Tool>)> {
+        let stroke = self.pending.as_ref()?;
+        Some((stroke.surface_material, stroke.surface_slot, stroke.surface_mining_tool))
     }
     pub fn spell_blast_cell(&mut self, world: &mut World, cell: IVec3,
         blocks: &mut std::collections::HashSet<IVec3>,
@@ -411,11 +481,13 @@ impl CreativeState {
         self.show_planet_map = false;
         self.block_page = None;
         self.trade_page = None;
+        self.command_view = None;
     }
     pub fn cancel_edits(&mut self) {
         self.pending = None;
         self.blast_preview = None;
         *self.preview_cache.borrow_mut() = None;
+        self.builder_plan.clear();
     }
 
     pub fn pick_block(&mut self, block: BlockId) -> BlockId {
@@ -483,6 +555,7 @@ impl CreativeState {
             || self.show_planet_map
             || self.block_page.is_some()
             || self.trade_page.is_some()
+            || self.command_view.is_some()
     }
 
     pub fn reach_distance_blocks(&self, voxel_scale: VoxelScalePreset) -> f32 {
@@ -520,14 +593,13 @@ impl CreativeState {
                     (self.area_tool.radius + delta).clamp(0, self.radius_limit());
             }
             ToolKind::BuildersWand | ToolKind::DestructorWand => {
-                self.wand_max_blocks = (self.wand_max_blocks as i32
-                    + delta * if self.wand_max_blocks <= 16 { 1 } else { 8 })
-                .clamp(1, 512) as usize;
+                self.adjust_wand_size(delta);
             }
             ToolKind::ExplosiveWand => {
                 self.explosion_radius =
                     (self.explosion_radius + delta).clamp(1, self.radius_limit());
             }
+            ToolKind::Grab => self.adjust_grab_distance(delta),
         }
     }
 
@@ -535,14 +607,22 @@ impl CreativeState {
         self.placement_distance = (self.placement_distance + delta as f32 * 0.5).clamp(2.0, 24.0);
     }
 
+    pub fn adjust_wand_size(&mut self, delta: i32) {
+        let step = if self.wand_max_blocks <= 16 { 1 } else { 8 };
+        self.wand_max_blocks = (self.wand_max_blocks as i32 + delta * step).clamp(1, 512) as usize;
+    }
+
     pub fn edit_repeat_interval_seconds(&self) -> f32 {
         match self.tool {
             ToolKind::Hand => 0.22,
             ToolKind::Brush => 0.16,
             ToolKind::AreaTool => 0.14,
-            ToolKind::BuildersWand | ToolKind::DestructorWand => 0.12,
+            ToolKind::DestructorWand => 0.12,
+            ToolKind::BuildersWand => f32::INFINITY,
             // Explosions are deliberate clicks, never an automatic held-button stream.
             ToolKind::ExplosiveWand => 3600.0,
+            // The grab tool reads the buttons itself and never queues edits.
+            ToolKind::Grab => f32::INFINITY,
         }
     }
 
@@ -574,8 +654,13 @@ impl CreativeState {
                 self.placement_distance
             ),
             ToolKind::BuildersWand | ToolKind::DestructorWand => {
+                let brush = if self.tool == ToolKind::BuildersWand {
+                    format!("{} · {} layers", self.builder_wand.spread.label(), self.builder_wand.layers)
+                } else {
+                    "Wand".to_owned()
+                };
                 format!(
-                    "Wand area {} {} | reach {:.1}m",
+                    "{brush} · {} {} | reach {:.1}m",
                     self.wand_max_blocks,
                     if self.size_in_metres { "m²" } else { "faces" },
                     self.placement_distance
@@ -585,6 +670,11 @@ impl CreativeState {
                 "Blast radius {} {} | reach {:.1}m",
                 self.explosion_radius,
                 self.size_unit(),
+                self.placement_distance
+            ),
+            ToolKind::Grab => format!(
+                "Hold {:.1}m | reach {:.1}m",
+                self.grab_distance_m,
                 self.placement_distance
             ),
         }
@@ -619,8 +709,35 @@ pub struct PreviewResult {
     pub center_block: Option<IVec3>,
 }
 
+impl PreviewResult {
+    pub fn line_vertices(&self, eye: Vec3, voxel_m: f32) -> Vec<crate::mesh::LineVertex> {
+        self.segments.iter().flatten().map(|&p| {
+            let p = p + (eye - p).normalize_or_zero() * (0.003 / voxel_m);
+            crate::mesh::LineVertex { pos: p.to_array(), color: self.color }
+        }).collect()
+    }
+}
+
 pub fn get_preview(
     creative: &CreativeState,
+    world: &World,
+    raycast: RaycastTarget,
+    place_pressed: bool,
+    break_pressed: bool,
+    preview_pressed: bool,
+    is_executing: bool,
+) -> PreviewResult {
+    preview_for_tool(creative, creative.tool, world, raycast, place_pressed, break_pressed, preview_pressed, is_executing)
+}
+
+pub fn surface_preview(creative: &CreativeState, world: &World, raycast: RaycastTarget, mode: BrushMode) -> PreviewResult {
+    let tool = if mode == BrushMode::Place { ToolKind::BuildersWand } else { ToolKind::DestructorWand };
+    preview_for_tool(creative, tool, world, raycast, false, false, false, false)
+}
+
+fn preview_for_tool(
+    creative: &CreativeState,
+    tool: ToolKind,
     world: &World,
     raycast: RaycastTarget,
     place_pressed: bool,
@@ -632,10 +749,16 @@ pub fn get_preview(
         && let Some((preview, _)) = &creative.blast_preview {
             return preview.clone();
         }
+    let input_flags = if tool == ToolKind::BuildersWand {
+        0
+    } else {
+        ((place_pressed as u64) << 1) | ((break_pressed as u64) << 2)
+            | ((preview_pressed as u64) << 3) | ((is_executing as u64) << 4)
+    };
     let key = PreviewKey {
         cfg: world.sample_config(),
         revision: if matches!(
-            creative.tool,
+            tool,
             ToolKind::BuildersWand | ToolKind::DestructorWand | ToolKind::Hand
         ) {
             world.revision()
@@ -643,8 +766,9 @@ pub fn get_preview(
             0
         },
         target: raycast,
+        builder_wand: creative.builder_wand,
         settings: [
-            creative.tool as u64,
+            tool as u64,
             creative.brush_shape as u64,
             creative.brush_radius as u64,
             creative.area_tool.radius as u64,
@@ -655,27 +779,27 @@ pub fn get_preview(
             creative.hand_size_m.to_bits() as u64,
             creative.preview_cap as u64,
             creative.selected_block().as_u32() as u64,
-            (creative.size_in_metres as u64)
-                | ((place_pressed as u64) << 1)
-                | ((break_pressed as u64) << 2)
-                | ((preview_pressed as u64) << 3)
-                | ((is_executing as u64) << 4),
+            (creative.size_in_metres as u64) | input_flags | ((creative.surface_fill as u64) << 5)
+                | ((creative.surface_courses as u64) << 6) | ((creative.surface_hollow as u64) << 14),
         ],
     };
     if let Some((cached, result)) = creative.preview_cache.borrow().as_ref()
         && *cached == key {
             return result.clone();
         }
-    let result = generate_preview(
-        creative,
-        world,
-        raycast,
-        place_pressed,
-        break_pressed,
-        preview_pressed,
-        is_executing,
-        true,
-    );
+    let result = if tool != creative.tool {
+        let build = tool == ToolKind::BuildersWand;
+        let mut blocks = surface_targets(creative, world, raycast, build);
+        let total_cells = blocks.len();
+        let segments = preview::contour(&blocks);
+        blocks = cap_blocks(blocks, creative.preview_cap);
+        PreviewResult {
+            blocks, total_cells, segments, center_block: raycast.hit, invert_blend: false,
+            color: if build { [0.1, 0.5, 1.0, 1.0] } else { [1.0, 0.05, 0.05, 1.0] },
+        }
+    } else {
+        generate_preview(creative, world, raycast, place_pressed, break_pressed, preview_pressed, is_executing, true)
+    };
     *creative.preview_cache.borrow_mut() = Some((key, result.clone()));
     result
 }
@@ -715,8 +839,9 @@ fn generate_preview(
             };
             let mut blocks = Vec::new();
             if let Some(target) = target {
-                let object = world.get(target).is_model()
-                    || world.get(target).is_torch()
+                let target_block = world.get(target);
+                let object = target_block.is_model()
+                    || target_block.is_torch()
                     || (mode == BrushMode::Place
                         && (creative.selected_block().is_model()
                             || creative.selected_block().is_torch()));
@@ -730,17 +855,24 @@ fn generate_preview(
                     target.y.div_euclid(side),
                     target.z.div_euclid(side),
                 ) * side;
-                if mode == BrushMode::Place && side > 1
+                if side > 1
                     && let (Some(hit), Some(place)) = (raycast.hit, raycast.place) {
                         let normal = place - hit;
                         for axis in 0..3 {
                             if normal[axis] > 0 {
-                                origin[axis] = hit[axis] + 1;
+                                origin[axis] = if mode == BrushMode::Place {
+                                    hit[axis] + 1
+                                } else { hit[axis] + 1 - side };
                             } else if normal[axis] < 0 {
-                                origin[axis] = hit[axis] - side;
+                                origin[axis] = if mode == BrushMode::Place {
+                                    hit[axis] - side
+                                } else { hit[axis] };
                             }
                         }
                     }
+                // Both operations start at the aimed face, including a group
+                // placed flush against a surface between metre grid lines.
+                blocks.reserve((side * side * side) as usize);
                 for z in 0..side {
                     for y in 0..side {
                         for x in 0..side {
@@ -766,16 +898,13 @@ fn generate_preview(
             if let Some(center) = center {
                 actual_center = Some(center);
                 let radius = creative.radius_cells(creative.brush_radius, world.voxel_scale);
-                for dz in -radius..=radius {
-                    for dy in -radius..=radius {
-                        for dx in -radius..=radius {
-                            let include = match creative.brush_shape {
-                                BrushShape::Cube => true,
-                                BrushShape::Sphere => {
-                                    dx * dx + dy * dy + dz * dz <= radius * radius
-                                }
-                            };
-                            if include {
+                if creative.brush_shape == BrushShape::Sphere {
+                    blocks = sphere_cells(center, radius);
+                } else {
+                    blocks.reserve((2 * radius + 1).pow(3) as usize);
+                    for dz in -radius..=radius {
+                        for dy in -radius..=radius {
+                            for dx in -radius..=radius {
                                 blocks.push(center + IVec3::new(dx, dy, dz));
                             }
                         }
@@ -831,14 +960,19 @@ fn generate_preview(
             (blocks, [1.0, 1.0, 1.0, 1.0], true, actual_center)
         }
         ToolKind::BuildersWand => {
-            let blocks = wand_targets(creative, world, raycast, true);
+            let blocks = creative.builder_plan.cells(world, raycast, creative.builder_wand, wand_face_limit(creative, world)).to_vec();
             let center = raycast.hit;
-            (blocks, [0.1, 0.5, 1.0, 1.0], false, center)
+            (blocks, [0.28, 0.85, 1.0, 1.0], false, center)
         }
         ToolKind::DestructorWand => {
-            let blocks = wand_targets(creative, world, raycast, false);
+            let blocks = destructor_targets(creative, world, raycast);
             let center = raycast.hit;
             (blocks, [1.0, 0.05, 0.05, 1.0], false, center)
+        }
+        ToolKind::Grab => {
+            // The held voxel while carrying, otherwise the aimed block.
+            let center = world.sandbox.grip.map(|grip| grip.cell).or(raycast.hit);
+            (center.into_iter().collect(), [0.45, 0.9, 1.0, 1.0], false, center)
         }
         ToolKind::ExplosiveWand => {
             let center = raycast.hit;
@@ -847,16 +981,7 @@ fn generate_preview(
                 let radius = creative
                     .radius_cells(creative.explosion_radius, world.voxel_scale)
                     .max(1);
-                for z in -radius..=radius {
-                    for y in -radius..=radius {
-                        for x in -radius..=radius {
-                            if x * x + y * y + z * z <= radius * radius {
-                                let p = center + IVec3::new(x, y, z);
-                                blocks.push(p);
-                            }
-                        }
-                    }
-                }
+                blocks = sphere_cells(center, radius);
             }
             (blocks, [1.0, 0.38, 0.08, 1.0], false, center)
         }
@@ -889,19 +1014,32 @@ pub fn blast_targets(c: &CreativeState, w: &World, ray: RaycastTarget) -> Vec<IV
     cells
 }
 
-pub fn spell_blast_targets(scale: f32, point: Vec3, radius: f32) -> Vec<IVec3> {
-    let center = (point / scale).floor().as_ivec3();
-    let radius = (radius / scale).ceil().clamp(1.0, 32.0) as i32;
-    let mut cells = Vec::new();
+/// Enumerate only occupied scanlines, retaining the original z/y/x order.
+/// Allocate the exact payload once instead of repeatedly growing fine brushes.
+fn sphere_cells(center: IVec3, radius: i32) -> Vec<IVec3> {
+    let mut rows = Vec::with_capacity((2 * radius + 1).pow(2) as usize);
+    let mut count = 0;
     for z in -radius..=radius {
         for y in -radius..=radius {
-            for x in -radius..=radius {
-                if x * x + y * y + z * z <= radius * radius {
-                    cells.push(center + IVec3::new(x, y, z));
-                }
+            let remaining = radius * radius - y * y - z * z;
+            if remaining >= 0 {
+                let half = (remaining as f64).sqrt() as i32;
+                rows.push((y, z, half));
+                count += (2 * half + 1) as usize;
             }
         }
     }
+    let mut cells = Vec::with_capacity(count);
+    for (y, z, half) in rows {
+        cells.extend((-half..=half).map(|x| center + IVec3::new(x, y, z)));
+    }
+    cells
+}
+
+pub fn spell_blast_targets(scale: f32, point: Vec3, radius: f32) -> Vec<IVec3> {
+    let center = (point / scale).floor().as_ivec3();
+    let radius = (radius / scale).ceil().clamp(1.0, 32.0) as i32;
+    let mut cells = sphere_cells(center, radius);
     cells.sort_unstable_by_key(|p| (*p - center).length_squared());
     cells
 }
@@ -909,7 +1047,7 @@ pub fn spell_blast_targets(scale: f32, point: Vec3, radius: f32) -> Vec<IVec3> {
 pub fn edit_blocks(
     creative: &CreativeState,
     world: &World,
-    player: &Player,
+    _player: &Player,
     raycast: RaycastTarget,
     place_pressed: bool,
     break_pressed: bool,
@@ -930,6 +1068,10 @@ pub fn edit_blocks(
         _ => None,
     }?;
 
+    if creative.tool == ToolKind::BuildersWand {
+        let cells = creative.builder_plan.cells(world, raycast, creative.builder_wand, wand_face_limit(creative, world));
+        return Some((mode, cells.to_vec()));
+    }
     let preview = generate_preview(
         creative,
         world,
@@ -943,8 +1085,11 @@ pub fn edit_blocks(
     let mut targets = preview.blocks;
     if mode == BrushMode::Place {
         targets.retain(|&cell| {
-            let b = world.get(cell);
-            b.is_empty() || b.is_liquid()
+            // Unloaded targets enter the existing budgeted admission queue.
+            // Sampling all of them here stalls a fine-scale brush before its
+            // first edit. Occupancy is checked again after admission, before
+            // any inventory consumption or special placement side effects.
+            world.resident_block(cell).is_none_or(|b| b.is_empty() || b.is_liquid())
         });
         // Body overlap is checked per block in `placement_traps_body` at commit,
         // where the block kind is known (torches may sit inside the body).
@@ -960,23 +1105,218 @@ fn cap_blocks(mut blocks: Vec<IVec3>, cap: usize) -> Vec<IVec3> {
     blocks
 }
 
-fn wand_targets(c: &CreativeState, world: &World, ray: RaycastTarget, build: bool) -> Vec<IVec3> {
-    let thickness = c.thickness_cells(1, world.voxel_scale);
-    let area_scale = if c.size_in_metres {
-        world.voxel_scale.meters().recip().powi(2)
-    } else {
-        1.0
+pub fn surface_targets(c: &CreativeState, world: &World, ray: RaycastTarget, build: bool) -> Vec<IVec3> {
+    let area = wand_face_limit(c, world).min(MAX_TOOL_CELLS);
+    // With metre sizing a course is a metre and the reach is in metres too,
+    // so the brush builds the same structure at every voxel scale.
+    let per_metre = if c.size_in_metres { world.voxel_scale.meters().recip().round().max(1.0) as i32 } else { 1 };
+    let reach = FLATTEN_MAX_HEIGHT * per_metre;
+    match (build, c.surface_fill) {
+        (true, true) => level_fill(world, ray, area, MAX_TOOL_CELLS, reach),
+        (true, false) => surface_raise(world, ray, area, i32::from(c.surface_courses) * per_metre, c.surface_hollow, MAX_TOOL_CELLS),
+        (false, _) => flatten_cut(world, ray, area, MAX_TOOL_CELLS, reach),
+    }
+}
+
+/// In-plane axes perpendicular to a unit face normal.
+fn plane_axes(normal: IVec3) -> (IVec3, IVec3) {
+    if normal.x != 0 { (IVec3::Y, IVec3::Z) } else if normal.y != 0 { (IVec3::X, IVec3::Z) } else { (IVec3::X, IVec3::Y) }
+}
+
+/// Ctrl+Shift build: fill a round footprint up to the clicked face's plane.
+/// Each column fills the air run below the plane down to the first solid
+/// block, deepest first so every block lands on support. Columns with no
+/// floor within `FLATTEN_MAX_HEIGHT` (cliff drops, caves) are skipped
+/// rather than hung in mid-air.
+fn level_fill(world: &World, ray: RaycastTarget, max_columns: usize, max_cells: usize, reach: i32) -> Vec<IVec3> {
+    let (Some(hit), Some(place)) = (ray.hit, ray.place) else { return Vec::new() };
+    let normal = place - hit;
+    if max_columns == 0 || normal.abs().element_sum() != 1 {
+        return Vec::new();
+    }
+    let (u, v) = plane_axes(normal);
+    let open = |b: BlockId| b.is_empty() || b.is_liquid();
+    let radius = ((max_columns as f32) / std::f32::consts::PI).sqrt().ceil() as i32;
+    let mut ring: Vec<(i32, i32)> = (-radius..=radius)
+        .flat_map(|a| (-radius..=radius).map(move |b| (a, b)))
+        .collect();
+    ring.sort_by_key(|&(a, b)| (a * a + b * b, a, b));
+    ring.truncate(max_columns);
+    let mut out = Vec::new();
+    let mut column = Vec::new();
+    for (a, b) in ring {
+        let top = hit + u * a + v * b;
+        column.clear();
+        let mut floor = false;
+        for k in 0..reach {
+            let cell = top - normal * k;
+            if !open(world.get(cell)) {
+                floor = true;
+                break;
+            }
+            column.push(cell);
+        }
+        if !floor || out.len() + column.len() > max_cells {
+            continue;
+        }
+        out.extend(column.iter().rev());
+    }
+    out
+}
+
+pub const MAX_SURFACE_COURSES: u8 = 16;
+
+impl CreativeState {
+    pub fn adjust_surface_courses(&mut self, dir: i32) {
+        self.surface_courses = (i32::from(self.surface_courses) + dir).clamp(1, i32::from(MAX_SURFACE_COURSES)) as u8;
+    }
+}
+
+/// Ctrl raise: stack `courses` layers on the matching-material patch, one
+/// whole course before the next so each block lands on the one below. A
+/// column stops at its first occupied cell. `hollow` keeps only the patch
+/// rim, so a round patch becomes a ring wall.
+fn surface_raise(world: &World, ray: RaycastTarget, area: usize, courses: i32, hollow: bool, max_cells: usize) -> Vec<IVec3> {
+    let (Some(hit), Some(place)) = (ray.hit, ray.place) else { return Vec::new() };
+    let normal = place - hit;
+    let mut base = surface_patch(world, ray, false, area);
+    if hollow && base.len() > 1 {
+        let set: HashSet<IVec3> = base.iter().copied().collect();
+        let (u, v) = plane_axes(normal);
+        let inside = |q: IVec3| set.contains(&q) || set.contains(&(q + normal)) || set.contains(&(q - normal));
+        base.retain(|&p| [u, -u, v, -v].iter().any(|&d| !inside(p + d)));
+    }
+    let open = |b: BlockId| b.is_empty() || b.is_liquid();
+    let mut alive = vec![true; base.len()];
+    let mut out = Vec::new();
+    for k in 1..=courses.max(1) {
+        for (p, live) in base.iter().zip(alive.iter_mut()) {
+            if !*live || out.len() >= max_cells {
+                continue;
+            }
+            let cell = *p + normal * k;
+            if open(world.get(cell)) { out.push(cell); } else { *live = false; }
+        }
+    }
+    out
+}
+
+/// Tallest run a flatten cut removes above one footprint column.
+const FLATTEN_MAX_HEIGHT: i32 = 32;
+
+/// Ctrl erase: level a round footprint to the clicked face's plane. Each
+/// column loses the solid run standing directly on the plane (hills, walls,
+/// trunks); material behind an air gap, like a ceiling, is left alone. The
+/// footprint spreads only over columns whose plane cell is solid, nearest
+/// first, up to `max_columns`, so it stops at cliff edges and holes.
+fn flatten_cut(world: &World, ray: RaycastTarget, max_columns: usize, max_cells: usize, reach: i32) -> Vec<IVec3> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let (Some(hit), Some(place)) = (ray.hit, ray.place) else { return Vec::new() };
+    let normal = place - hit;
+    if max_columns == 0 || normal.abs().element_sum() != 1 {
+        return Vec::new();
+    }
+    // Two in-plane axes perpendicular to the face normal.
+    let (u, v) = plane_axes(normal);
+    let solid = |b: BlockId| !b.is_empty() && !b.is_liquid();
+    let mut visited = HashSet::new();
+    let mut heap = BinaryHeap::new();
+    let mut out = Vec::new();
+    let mut columns = 0usize;
+    visited.insert((0i32, 0i32));
+    heap.push(Reverse((0i32, 0i32, 0i32)));
+    while let Some(Reverse((_, a, b))) = heap.pop() {
+        if columns >= max_columns || out.len() >= max_cells {
+            break;
+        }
+        columns += 1;
+        let base = hit + u * a + v * b;
+        for k in 1..=reach {
+            let cell = base + normal * k;
+            if !solid(world.get(cell)) || out.len() >= max_cells {
+                break;
+            }
+            out.push(cell);
+        }
+        for db in -1..=1 {
+            for da in -1..=1 {
+                let (na, nb) = (a + da, b + db);
+                if visited.insert((na, nb)) && solid(world.get(hit + u * na + v * nb)) {
+                    heap.push(Reverse((na * na + nb * nb, na, nb)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Ctrl build brush: a round patch nearest-first around the hit that follows
+/// the exposed surface over steps and slopes, instead of one flat plane.
+/// It rests only on the clicked material, so clicking the top of a laid
+/// outline raises that outline one course without spilling onto the ground.
+fn surface_patch(world: &World, ray: RaycastTarget, build: bool, max_blocks: usize) -> Vec<IVec3> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let (Some(hit), Some(place)) = (ray.hit, ray.place) else { return Vec::new() };
+    let normal = place - hit;
+    if max_blocks == 0 || normal.abs().element_sum() != 1 {
+        return Vec::new();
+    }
+    let source = world.get(hit);
+    if source.is_empty() || source.is_liquid() {
+        return Vec::new();
+    }
+    let accepts = |b: BlockId| b == source;
+    let exposed = |p: IVec3| {
+        let front = world.get(p + normal);
+        front.is_empty() || front.is_liquid()
     };
-    let count =
-        ((c.wand_max_blocks as f32 * area_scale) as usize).min(MAX_TOOL_CELLS / thickness as usize);
+    let search_budget = max_blocks.saturating_mul(8);
+    let mut visited = HashSet::new();
+    let mut heap = BinaryHeap::new();
+    let mut out = Vec::with_capacity(max_blocks);
+    visited.insert(hit);
+    heap.push(Reverse((0i32, hit.x, hit.y, hit.z)));
+    while let Some(Reverse((_, x, y, z))) = heap.pop() {
+        if out.len() >= max_blocks {
+            break;
+        }
+        let p = IVec3::new(x, y, z);
+        out.push(if build { p + normal } else { p });
+        if visited.len() > search_budget {
+            continue;
+        }
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let next = p + IVec3::new(dx, dy, dz);
+                    if visited.insert(next) && accepts(world.get(next)) && exposed(next) {
+                        heap.push(Reverse(((next - hit).length_squared(), next.x, next.y, next.z)));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn wand_face_limit(c: &CreativeState, world: &World) -> usize {
+    let area_scale = if c.size_in_metres { world.voxel_scale.meters().recip().powi(2) } else { 1.0 };
+    (c.wand_max_blocks as f32 * area_scale) as usize
+}
+
+fn destructor_targets(c: &CreativeState, world: &World, ray: RaycastTarget) -> Vec<IVec3> {
+    let thickness = c.thickness_cells(1, world.voxel_scale);
+    let count = wand_face_limit(c, world).min(MAX_TOOL_CELLS / thickness as usize);
     let normal = match (ray.hit, ray.place) {
         (Some(h), Some(p)) => p - h,
         _ => return Vec::new(),
     };
     let mut out = Vec::new();
-    for p in preview_wand_blocks(world, ray, build, count) {
+    for p in preview_wand_blocks(world, ray, false, count) {
         for depth in 0..thickness {
-            out.push(p + normal * depth * if build { 1 } else { -1 });
+            out.push(p - normal * depth);
         }
     }
     out
@@ -1020,18 +1360,19 @@ fn preview_wand_blocks(
     // Cap traversal separately from output count so blocked faces cannot flood-fill
     // across an effectively unbounded support plane.
     let search_budget = max_blocks.saturating_mul(16).max(max_blocks);
+    let mut supports = 1;
     queue.push_back(hit);
     visited.insert(hit);
 
     while let Some(p) = queue.pop_front() {
-        if out.len() >= max_blocks || visited.len() > search_budget {
+        if out.len() >= max_blocks || supports > search_budget {
             break;
         }
 
         let target = if build_mode { p + normal } else { p };
-        let target_block = world.get(target);
-        let exposed = world.get(p + normal).is_empty() || world.get(p + normal).is_liquid();
-        if exposed && (!build_mode || target_block.is_empty() || target_block.is_liquid())
+        let front = world.get(p + normal);
+        let exposed = front.is_empty() || front.is_liquid();
+        if exposed
         {
             out.push(target);
         }
@@ -1048,10 +1389,10 @@ fn preview_wand_blocks(
                 continue;
             }
             let next = p + dir;
-            if visited.contains(&next) || world.get(next) != source_mat {
+            if !visited.insert(next) || world.get(next) != source_mat {
                 continue;
             }
-            visited.insert(next);
+            supports += 1;
             queue.push_back(next);
         }
     }

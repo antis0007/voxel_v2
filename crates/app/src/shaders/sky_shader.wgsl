@@ -165,7 +165,11 @@ fn star_field(view: vec3<f32>, night: f32, cloud_cover: f32, horizon: f32, vacuu
 // Disc radiance relative to the terrain's direct-sun irradiance scale. The
 // disc covers ~1e-4 sr, so it must be far brighter than the sky to read as the
 // source; tone mapping then holds a pale-gold core with a coloured limb.
-const SUN_DISC_GAIN: f32 = 24.0;
+// Atmospheric refraction in arcminutes at apparent elevation `h_deg`.
+fn bennett_refraction(h_deg: f32) -> f32 {
+    let h = max(h_deg, -1.5);
+    return 1.02 / tan(radians(h + 10.3 / (h + 5.11)));
+}
 
 // The visible sun: one disc and one tight glare skirt. Its colour and
 // brightness are the source times the same transmittance that lights the
@@ -175,28 +179,37 @@ const SUN_DISC_GAIN: f32 = 24.0;
 fn sun_disk(dir: vec3<f32>, sun_dir: vec3<f32>,
             sun_color: vec3<f32>, sun_intensity: f32) -> vec3<f32> {
     let cos_angle = clamp(dot(dir, sun_dir), -1.0, 1.0);
-    // Small-angle separation in radians; exact enough below a few degrees.
-    let theta = sqrt(max(2.0 * (1.0 - cos_angle), 0.0));
     let radius = sqrt(max(2.0 * (1.0 - light.sky_art[0].x), 1e-8));
+    // Small-angle separation in radians, split into elevation and azimuth so
+    // refraction can squash the disc: the lower limb is lifted more than the
+    // upper one near the horizon (Bennett 1982, R in arcminutes).
+    let chord = sqrt(max(2.0 * (1.0 - cos_angle), 0.0));
+    let d_el = asin(clamp(dir.y, -1.0, 1.0)) - asin(clamp(sun_dir.y, -1.0, 1.0));
+    let d_az = sqrt(max(chord * chord - d_el * d_el, 0.0));
+    let h_deg = clamp(degrees(asin(clamp(sun_dir.y, -1.0, 1.0))), -1.0, 89.0);
+    let r_deg = degrees(radius);
+    let flatten = clamp(1.0 - (bennett_refraction(h_deg - r_deg) - bennett_refraction(h_deg + r_deg)) / (120.0 * r_deg), 0.75, 1.0);
+    let theta = sqrt(d_az * d_az + (d_el / flatten) * (d_el / flatten));
     // One-pixel antialiased limb at any resolution or field of view.
     let aa = max(fwidth(theta), radius * 0.03);
     let disk = 1.0 - smoothstep(radius - aa, radius + aa, theta);
     let x = saturate1(theta / radius);
     let mu = sqrt(max(1.0 - x * x, 0.0));
-    // Limb darkening u ~ 0.6; the limb also loses blue faster than the core.
+    // Limb darkening u ~ 0.6.
     let limb_dark = 1.0 - 0.6 * (1.0 - mu);
 
-    let trans = sky_transmittance_to_sun_at_altitude(sun_dir.y, max(cam.camera_pos.y, 0.0));
-    let source = max(sun_color, vec3<f32>(0.0)) * trans * sun_intensity;
-    // Photographic core: the centre saturates toward pale gold before the
-    // limb does, so a low sun reads as a luminous gold point in amber air.
-    let hue = radiance_chroma(max(source, vec3<f32>(1e-6)));
-    let core_hue = mix(hue, vec3<f32>(1.0, 0.93, 0.78) * 1.06, 0.55 * mu);
-    let disc = core_hue * sky_luma(source) * limb_dark * SUN_DISC_GAIN;
-    // Forward-scatter glare: falls by e every 1.3 radii outside the limb.
-    let skirt = exp(-max(theta - radius, 0.0) / (radius * 1.3)) * (1.0 - disk);
-    let glare = source * light.sky_art[0].y * SUN_DISC_GAIN * 0.25 * skirt;
-    return disc * disk + glare;
+    // Colour is the source times the air along this pixel's own ray, so the
+    // lower limb is redder than the upper and a ray that meets the planet is
+    // dark: a setting sun reddens and is cut by the horizon with no painted hue.
+    let trans = sky_transmittance_to_sun_at_altitude(dir.y, max(cam.camera_pos.y, 0.0));
+    // Radiance of the disc is the irradiance the sky is solved for, over the
+    // disc's solid angle. That keeps the sun brighter than its own glow all the
+    // way down: a fixed gain left a horizon sun dimmer than the haze around it.
+    let solid_angle = 6.2831853 * max(1.0 - light.sky_art[0].x, 1e-7);
+    let lit = select(0.0, 1.0, sun_intensity > 0.0);
+    let radiance = max(sun_color, vec3<f32>(0.0)) * trans * (ATMOSPHERE_SUN_IRRADIANCE / solid_angle) * lit;
+    // The glow around the disc is the sky table's aerosol scattering.
+    return radiance * limb_dark * disk * atmosphere_adaptation_gain();
 }
 
 // Stars appear only where the sky behind them is dark at this exposure, so a
@@ -206,8 +219,14 @@ fn star_visibility(background: vec3<f32>) -> f32 {
     return 1.0 - smoothstep(0.02, 0.07, sky_luma(background) * exposure);
 }
 
-// Moon angular radius: 2.2 degrees, planet.rs MIN_MOON_RADIUS.
-const MOON_COS_RADIUS: f32 = 0.999263;
+// Flat-world moon: sine of a 2.2 degree angular radius.
+const MOON_SIN_RADIUS: f32 = 0.038391;
+// The disc was only ~3x the twilight sky behind it, so once the air column
+// dimmed a rising moon it sank into the horizon glow as brown mud. A real moon
+// outshines the sky by orders of magnitude; 2x keeps a high moon unclipped
+// (3x clipped its maria) and a low one a readable amber. Halo and ground moonlight
+// are unchanged.
+const MOON_DISC_GAIN: f32 = 2.0;
 
 // The moon as a lit sphere plus its aerosol halo; a is the sky it hides.
 fn moon_disk(dir: vec3<f32>, moon_dir: vec3<f32>, sun_dir: vec3<f32>,
@@ -216,14 +235,21 @@ fn moon_disk(dir: vec3<f32>, moon_dir: vec3<f32>, sun_dir: vec3<f32>,
     let cos_angle = dot(dir, moon_dir);
     // Moon is slightly cooler / bluer than pure white.
     let moon_tint = mix(moon_color, vec3<f32>(0.76, 0.82, 0.98), 0.35);
-    let body = cel_moon(dir, moon_dir, MOON_COS_RADIUS, sun_dir, moon_tint, 0.0);
+    let body = cel_moon(dir, moon_dir, MOON_SIN_RADIUS, sun_dir, moon_tint, 0.0);
     // Halo scales with the lit fraction, so a crescent glows less than a full moon.
     let lit_fraction = 0.5 + 0.5 * dot(sun_dir, -moon_dir);
     let halo  = pow(max(cos_angle, 0.0), 280.0) * 0.12 * (1.0 - body.a);
     let corona = pow(max(cos_angle, 0.0), 18.0)  * 0.022 * (1.0 - cloud_cover * 0.55);
     let glow = moon_tint * (halo + corona) * lit_fraction;
-    let scale = moon_intensity * night * (1.0 - cloud_cover * 0.58);
-    return vec4<f32>((body.rgb + glow) * scale, body.a);
+    // Same air column as the sun disc and the planet-world moon: a low moon
+    // rises dim and amber through the long horizon path, white once high.
+    let trans = sky_transmittance_to_sun_at_altitude(dir.y, max(cam.camera_pos.y, 0.0));
+    // world.rs fades moon_intensity toward the horizon as a stand-in for the
+    // ground's moonlight. The disc takes that dimming from `trans`, so divide the
+    // stand-in out here (realm skies set their own constant and keep it).
+    let cpu_fade = select(1.0, max(smoothstep(-0.16, 0.26, moon_dir.y), 0.05), light.realm[11].w == 0.0);
+    let scale = moon_intensity / cpu_fade * night * (1.0 - cloud_cover * 0.58);
+    return vec4<f32>((body.rgb * MOON_DISC_GAIN + glow) * scale * trans, body.a);
 }
 
 // ============================================================
@@ -232,12 +258,11 @@ fn moon_disk(dir: vec3<f32>, moon_dir: vec3<f32>, sun_dir: vec3<f32>,
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let cave = clamp(light.sky_art[1].w, 0.0, 1.0);
+    let cave = mood_cave_darkness();
     if cave >= 0.999 { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
     let dir = camera_ray(in.ndc);
     if uw_active() {
-        let jitter = fract(dot(floor(in.pos.xy), vec2<f32>(0.754877666, 0.569840296)));
-        return vec4<f32>(uw_backdrop(dir, jitter), 1.0);
+        return vec4<f32>(uw_backdrop_pixel(dir, uw_ray_pixel_span(dir), in.pos.xy), 1.0);
     }
 
     if lava_eye_active() { return vec4<f32>(lava_backdrop(dir), 1.0); }
@@ -247,7 +272,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let t = light.torch_meta.y;
         var realm: vec3<f32>;
         if cam.planet[0].w > 1.5 {
-            realm = cel_hell_sky(dir, t);
+            realm = cel_hell_sky(dir, t, in.pos.xy);
         } else {
             realm = cel_realm_sky(dir, t);
             realm += star_field(dir, 1.0, 0.0, 0.0, 0.0) * vec3<f32>(0.55, 0.85, 1.0) * 0.45;
@@ -266,9 +291,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let sun = normalize(select(light.sun_dir_intensity.xyz, cam.planet[5].xyz, mesh_planet));
         let moon = normalize(select(light.moon_dir_intensity.xyz, cam.planet[6].xyz, mesh_planet));
         let giant = normalize(cam.planet[7].xyz);
-        let day = smoothstep(-0.12, 0.15, sun.y);
+        let day = select(smoothstep(-0.12, 0.15, sun.y),
+            saturate1(light.sun_color_daylight.w), mesh_planet);
         let vacuum = 1.0 - air;
         var color = atmosphere_color(dir) * air;
+        if mesh_planet && light.sky_art[0].z > 0.0 {
+            // Authored (sky grade on only): surface skies use the same cool blue as the distant terrain air.
+            // Keep the horizon and the orbital limb on their shared scattering model.
+            let clear_air = 1.0 - smoothstep(0.18, 0.72, light.weather_clip_summaries[0].y);
+            let ground_view = 1.0 - smoothstep(180.0, 1000.0, altitude);
+            let upper_sky = smoothstep(0.015, 0.31, dir.y);
+            let daylight_blue = radiance_chroma(vec3<f32>(0.095, 0.31, 0.91)) * sky_luma(color);
+            let strength = clear_air * ground_view * upper_sky * smoothstep(0.08, 0.38, sun.y);
+            color = mix(color, daylight_blue, strength * 0.84);
+        }
         let t = light.torch_meta.y;
         let dark = max(vacuum, 1.0 - day);
         let cosmos_view = i32(light.torch_meta.w);
@@ -282,7 +318,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let ecliptic = vec3<f32>(cam.planet[2].w, cam.planet[3].w, cam.planet[4].w);
         let pole = select(vec3<f32>(0.0, 1.0, 0.0), normalize(ecliptic), dot(ecliptic, ecliptic) > 0.25);
         // Extinction through the air column: bodies redden and dim toward the horizon.
-        let extinction = mix(vec3<f32>(1.0), exp(-vec3<f32>(0.02, 0.05, 0.11) / max(dir.y + 0.06, 0.03)), air);
+        let extinction = mix(vec3<f32>(1.0), sky_transmittance_to_sun_at_altitude(dir.y, max(cam.camera_pos.y, 0.0)), air);
         let giant_px = cel_giant(dir, giant, cam.planet[7].w, normalize(cam.planet[5].xyz), pole, t);
         back = back * (1.0 - giant_px.a) + giant_px.rgb * extinction * (1.0 - day * air * 0.8);
         // Earthshine: the planet's lit face, as seen from the moon, fills its night side.
@@ -346,6 +382,44 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // --- Base sky from the shared atmosphere path (analytic fallback or runtime LUT mode) ---
     let background = atmosphere_color(dir);
     var sky = background;
+    // Keep the low horizon on the shared air palette. Above it, give clear
+    // twilight a blue upper sky and leave the sun's warm rim visible.
+    // Authored blue upper sky: only with the sky grade switched on.
+    if light.realm[11].w == 0.0 && light.sky_art[0].z > 0.0 {
+        let open_air = (1.0 - cloud_cover) * (1.0 - smoothstep(400.0, 2400.0, cam.camera_pos.y));
+        let twilight_open = photographic_twilight(sun_dir.y);
+        let day_open = smoothstep(0.06, 0.36, sun_dir.y);
+        let upper_sky = smoothstep(0.025, 0.33, dir.y);
+        let sunward = pow(max(dot(dir, sun_dir), 0.0), 4.0);
+        let blue = radiance_chroma(mix(vec3<f32>(0.29, 0.42, 0.69), vec3<f32>(0.11, 0.35, 0.92), day_open))
+            * sky_luma(background);
+        let strength = max(twilight_open * 0.48, day_open * 0.74);
+        sky = mix(sky, blue, strength * open_air * upper_sky * (1.0 - sunward));
+    }
+    if light.realm[11].w > 0.0 && light.realm[11].y < 0.5 {
+        // Long, slowly drifting cloud bands catch the last light at the rim.
+        let drift = light.torch_meta.y * 0.009;
+        let cloud = mood_fbm(dir * vec3<f32>(4.0, 12.0, 4.0) + vec3<f32>(drift, 2.1, -drift));
+        let band = smoothstep(0.025, 0.14, dir.y) * (1.0 - smoothstep(0.27, 0.56, dir.y));
+        let cover = smoothstep(0.46, 0.66, cloud) * band;
+        let sunset = pow(max(dot(dir, sun_dir), 0.0), 5.0);
+        let tint = mix(vec3<f32>(0.038, 0.047, 0.075), vec3<f32>(0.42, 0.24, 0.12), sunset);
+        sky = mix(sky, tint, cover * 0.75);
+    } else if light.realm[11].w > 0.0 {
+        // Distant cirrus follows the wind above the islands. Keep the lowest
+        // horizon clear so it still meets the fogged terrain and cloud sea.
+        let drift = light.torch_meta.y * 0.012;
+        let masses = mood_fbm(dir * vec3<f32>(3.0, 7.0, 3.0) + vec3<f32>(drift*0.4, 3.6, -drift * 0.2));
+        let streaks = mood_fbm(dir * vec3<f32>(7.0, 25.0, 7.0) + vec3<f32>(drift, 7.5, -drift * 0.6));
+        let horizon = smoothstep(-0.085, 0.055, dir.y);
+        let veil = (1.0 - smoothstep(0.40, 0.84, dir.y)) * horizon;
+        let cover = smoothstep(0.40, 0.65, masses * 0.72 + streaks * 0.28) * veil;
+        let sunward = pow(max(dot(dir, sun_dir), 0.0), 5.0);
+        let shade = mix(vec3<f32>(0.035, 0.043, 0.071), vec3<f32>(0.30, 0.38, 0.47), daylight);
+        let lit = mix(vec3<f32>(0.060, 0.065, 0.095), vec3<f32>(0.91, 0.85, 0.70), daylight);
+        let sculpt = smoothstep(0.43, 0.66, streaks + sunward * 0.15);
+        sky = mix(sky, mix(shade, lit, sculpt) + sunward * daylight * vec3<f32>(0.16, 0.12, 0.06), cover * 0.78);
+    }
 
     // --- Sun disk (with limb darkening) ---
     sky += sun_disk(dir, sun_dir, light.sun_color_daylight.rgb, light.sun_dir_intensity.w);
@@ -389,14 +463,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Celestial disks cannot shine through the planet. The horizon dips with
     // altitude; use a smooth angular coverage to avoid a crawling hard line.
     let altitude = max(cam.camera_pos.y, 1.0);
-    let radius = 6360000.0;
+    let radius = atmosphere_planet_radius();
     let horizon_y = -sqrt(altitude * (2.0 * radius + altitude)) / (radius + altitude);
     let sky_visibility = smoothstep(horizon_y - 0.001, horizon_y + 0.001, dir.y);
     sky = mix(background, sky, sky_visibility);
     let mist = local_mist(dir, MIST_RANGE_M + MIST_NEAR_CLEARANCE_M, 1.0, background);
     sky = sky*mist.a+mist.rgb;
-    if light.mood.x > 0.001 {
-        sky = mix(sky, mood_cosmos_backdrop(dir, event_time), clamp(light.mood.x, 0.0, 1.0));
+    let chamber = mood_chamber();
+    if chamber > 0.001 {
+        sky = mix(sky, mood_cosmos_backdrop(dir, event_time), chamber);
     }
 
     return vec4<f32>(max(sky, vec3<f32>(0.0)) * (1.0-cave), 1.0);

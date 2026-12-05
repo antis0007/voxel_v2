@@ -5,19 +5,20 @@ import { toolBehaviorCommand } from "./tool-behavior.mjs";
 import { portalCommand } from "./portal-service.mjs";
 import { serveFoundryAsset, serveFoundryApi } from "./foundry-service.mjs";
 import { serveNormalLab } from "./normal-lab-server.mjs";
-import { FAMILIES, STATUSES, brief, loadLedger, writeStatus } from "./parity-data.mjs";
+import { FAMILIES, STATUSES, autoMatrixPath, brief, loadLedger, writeStatus } from "./parity-data.mjs";
 import { parityEvidence, parityVerification, parityWorkChecks, parityWorkProgress, parityWorkStatus, startParityRefreshScheduler, startParityWork, stopParityWork, recordParityWork } from "./parity-work.mjs";
 import http from "node:http";
 import { renderToolArt } from "./native-art.mjs";
 import { renderSavedToolArt } from "./saved-tool-art.mjs";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { agentLane, createAgentLane } from "./agent-lane.mjs";
 import path from "node:path";
-import { files, read, save, history, preview, modelBytes, usages, maxAsset, readNavigation, writeNavigation, state, ensureDirectory } from "./workspace.mjs";
-import { engineRequest, enginePreset, engineSample, startEngineSession } from "./engine-service.mjs";
+import { files, read, save, history, preview, modelBytes, usages, maxAsset, readNavigation, writeNavigation, state, ensureDirectory, root } from "./workspace.mjs";
+import { engineRequest, engineFrame, enginePreset, engineSample, startEngineSession } from "./engine-service.mjs";
 import { readWorkbench, writeWorkbench, writeSpriteDraft } from "./workspace.mjs";
 import * as game from "./game.mjs";
+import { submitInitiativeRow } from "./swarm-feeder.mjs";
 import { sparkPreview, spellPath } from "./forge-spark.mjs";
 import { searchProject, notesIndex, createNote, invalidateKnowledge } from "./project-knowledge.mjs";
 import { buildGameGraph } from "./game-graph.mjs";
@@ -51,6 +52,10 @@ const agentBytes = 6 * (maxTaskLength + maxSources * maxExcerpt + maxPackReferen
 const token = process.argv.includes("--check-ui-imports") ? "" : appToken();
 const staticFiles = {
   "/swarm-frame.css": ["swarm-frame.css", "text/css"],
+  "/swarm-panel.css": ["swarm-panel.css", "text/css"],
+  "/swarm-panel.mjs": ["swarm-panel.mjs", "text/javascript"],
+  "/edit-view.mjs": ["edit-view.mjs", "text/javascript"],
+  "/edit-view.css": ["edit-view.css", "text/css"],
   "/app-updates.mjs": ["app-updates.mjs", "text/javascript"],
   "/workflow-panel.mjs": ["workflow-panel.mjs", "text/javascript"],
   "/tool-capabilities.mjs": ["tool-capabilities.mjs", "text/javascript"],
@@ -432,6 +437,13 @@ const server = http.createServer(async (request, response) => {
           return send(response, 200, image.bytes, image.mime);
         }
         case "/api/game": return send(response, 200, game.status());
+        // Editor viewport: the newest live frame as a PNG, long-polled on its sequence number.
+        case "/api/frame": {
+          const frame = await engineFrame(Number(url.searchParams.get("after") ?? -1), Number(url.searchParams.get("width") ?? 640));
+          response.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer", "X-Frame-Seq": String(frame.seq) });
+          return response.end(frame.bytes);
+        }
         case "/api/wand-lab/spells": return send(response, 200, await wandSpells(url.searchParams.get("tier")));
         case "/api/wand-lab/builds": return send(response, 200, listBuilds());
         case "/api/wand-lab/draft": return send(response, 200, draftStatus());
@@ -600,6 +612,8 @@ const server = http.createServer(async (request, response) => {
         throw new Error("Wait for the local design review to finish.");
       }
       if (url.pathname === "/api/engine") return send(response, 200, await engineRequest(await body(request, 32000)));
+      // New swarm row from the panel. The refusal reasons are the feeder's own, so a refused row says why.
+      if (url.pathname === "/api/swarm/row") return send(response, 200, submitInitiativeRow(root, await body(request, 8192)));
       if (url.pathname === "/api/engine/close") return send(response, 200, await game.closeExperiment());
       if (url.pathname === "/api/engine/preset") return send(response, 200, await enginePreset(await body(request, 2048)));
       if (url.pathname === "/api/engine/sample") return send(response, 200, await engineSample(await body(request, 2048)));

@@ -1,0 +1,58 @@
+{
+ "id": "swarm-a06-01",
+ "parity": [
+  "A06-01"
+ ],
+ "note": "Fills a StoneBricks cube with TNT at its centre, ignites it, steps the fuse, then expects queued blast cells or debris bodies. Cannot tell StoneBricks debris from other debris.",
+ "steps": [
+  {
+   "op": "fill",
+   "min": [
+    0,
+    40,
+    0
+   ],
+   "max": [
+    6,
+    46,
+    6
+   ],
+   "block": "StoneBricks"
+  },
+  {
+   "op": "fill",
+   "min": [
+    3,
+    43,
+    3
+   ],
+   "max": [
+    3,
+    43,
+    3
+   ],
+   "block": "Tnt"
+  },
+  {
+   "op": "tnt_probe",
+   "ignite": [
+    3,
+    43,
+    3
+   ],
+   "steps": 1,
+   "expect": {
+    "ignited": true
+   }
+  },
+  {
+   "op": "tnt_probe",
+   "steps": 600,
+   "expect": {
+    "debris_bodies": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

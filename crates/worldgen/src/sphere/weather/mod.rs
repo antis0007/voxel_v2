@@ -11,9 +11,11 @@
 //! converges, rises over relief or cools. Time is in units of 1/Omega of an
 //! Earth-like spin; nothing here reads a clock.
 
+pub mod belts;
 mod dynamics;
 pub mod clouds;
 mod forcing;
+mod index;
 mod moisture;
 mod ops;
 pub mod storms;

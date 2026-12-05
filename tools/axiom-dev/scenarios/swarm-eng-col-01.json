@@ -1,0 +1,18 @@
+{
+ "id": "swarm-eng-col-01",
+ "parity": [
+  "ENG-COL-01"
+ ],
+ "note": "Residents op replies with no error (RON parse can't be observed directly); checks scope string and guards=0. Weak proof: mood values aren't exposed by any op.",
+ "steps": [
+  {
+   "op": "residents",
+   "expect": {
+    "guards": 0,
+    "scope": {
+     "has": "Live roster"
+    }
+   }
+  }
+ ]
+}

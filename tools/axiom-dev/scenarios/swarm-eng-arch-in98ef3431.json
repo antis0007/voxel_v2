@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in98ef3431",
+ "parity": [
+  "ENG-ARCH-IN98EF3431"
+ ],
+ "note": "scarp_contrast_notches_ab probe adds contrast tally deepened/shallowed/unchanged/unsampled of gate-737 notches. Default off. Owner: measure riser/bed delta + deepened>shallowed; NOT measured",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 12345,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 96,
+   "step_m": 4,
+   "scarp_contrast_notches_ab": true,
+   "expect": {
+    "scarp_contrast_notches_ab.applies": true,
+    "scarp_contrast_notches_ab.notched": {
+     "ge": 0
+    },
+    "sum:scarp_contrast_notches_ab.contrast.deepened+scarp_contrast_notches_ab.contrast.shallowed+scarp_contrast_notches_ab.contrast.unchanged+scarp_contrast_notches_ab.contrast.unsampled": {
+     "ge": 0
+    }
+   }
+  }
+ ]
+}

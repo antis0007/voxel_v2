@@ -1,0 +1,38 @@
+{
+ "id": "swarm-eng-arch-obs28990f43",
+ "parity": [
+  "ENG-ARCH-OBS28990F43"
+ ],
+ "note": "chip_action_probe {inputs,threshold} reply adds inputs_used and threshold (with fired, level, mana_level). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "chip_action_probe",
+   "inputs": [
+    [
+     1,
+     5
+    ]
+   ],
+   "threshold": 3,
+   "expect": {
+    "inputs_used": 1,
+    "threshold": 3,
+    "fired": true,
+    "level": 5
+   }
+  },
+  {
+   "op": "chip_action_probe",
+   "inputs": [
+    [
+     1,
+     2
+    ]
+   ],
+   "threshold": 3,
+   "expect": {
+    "fired": false
+   }
+  }
+ ]
+}

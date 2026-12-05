@@ -1,0 +1,29 @@
+{
+ "id": "swarm-b-bot-08",
+ "parity": [
+  "B-BOT-08"
+ ],
+ "note": "exchange_probe: 4 units of mana_for_energy pay 40, give 32, leave 60 in stock; 65 units is refused with 64 left.",
+ "steps": [
+  {
+   "op": "exchange_probe",
+   "offer": "mana_for_energy",
+   "units": 4,
+   "expect": {
+    "paid": 40,
+    "received": 32,
+    "left_in_stock": 60
+   }
+  },
+  {
+   "op": "exchange_probe",
+   "offer": "mana_for_energy",
+   "units": 65,
+   "expect": {
+    "paid": 0,
+    "received": 0,
+    "left_in_stock": 64
+   }
+  }
+ ]
+}

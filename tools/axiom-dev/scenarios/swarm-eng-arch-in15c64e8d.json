@@ -1,0 +1,32 @@
+{
+ "id": "swarm-eng-arch-in15c64e8d",
+ "parity": [
+  "ENG-ARCH-IN15C64E8D"
+ ],
+ "note": "Added runtime set_granular_slope_skip toggle and slope_skip field on granular_quota (default off, env preserved). NOT measured here; owner must bench settled-grain skips & chunk requests.",
+ "steps": [
+  {
+   "op": "granular_quota",
+   "expect": {
+    "granular_slope_skip": false,
+    "granular_slope_skips": {
+     "ge": 0
+    }
+   }
+  },
+  {
+   "op": "granular_quota",
+   "slope_skip": true,
+   "expect": {
+    "granular_slope_skip": true
+   }
+  },
+  {
+   "op": "granular_quota",
+   "slope_skip": false,
+   "expect": {
+    "granular_slope_skip": false
+   }
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in7708ede4",
+ "parity": [
+  "ENG-ARCH-IN7708EDE4"
+ ],
+ "note": "Thermal tick counts warm-air boosted steps; water_probe reports total + off/on boosted steps for 1m ice@25C. Default off. Melt ticks on/off NOT measured; owner must compare.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_warm_air_single.off_boosted_steps": 0,
+    "ice_melt_warm_air_single.on_boosted_steps": {
+     "gt": 0
+    },
+    "ice_melt_warm_air_single.deterministic": true,
+    "warm_air_melt": false
+   }
+  }
+ ]
+}

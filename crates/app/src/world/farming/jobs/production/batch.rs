@@ -66,7 +66,8 @@ fn credit(w: &World, slots: &mut Slots, mut output: ItemStack) -> bool {
             output.count -= n;
         }
     }
-    for slot in slots.iter_mut().filter(|s| s.is_none()) {
+    for slot in slots.iter_mut() {
+        if slot.is_some() { continue; }
         let n = output.count.min(limit);
         if n != 0 { *slot = Some(ItemStack::new(output.item, n)); output.count -= n; }
     }
@@ -114,7 +115,7 @@ fn advance(w: &mut World, j: &mut Jobs, station: IVec3, index: u8) -> bool {
     j.status = if batch.smelt { "Smelting" } else { "Crafting" };
     j.work = j.work.max(batch.progress);
     let complete = super::super::activity::work(w,j,WORK,station);
-    let batch = j.batch.as_mut().expect("accepted batch");
+    let Some(batch) = j.batch.as_mut() else { return true; };
     batch.retain_progress(j.work);
     if !complete { return false; }
     let pile = IVec3::from(batch.source);
@@ -130,7 +131,7 @@ fn advance(w: &mut World, j: &mut Jobs, station: IVec3, index: u8) -> bool {
         return false;
     }
     w.block_data.set_chest(pile, stock);
-    let batch = j.batch.take().expect("accepted batch");
+    let Some(batch) = j.batch.take() else { return true; };
     if let Some(s) = &mut j.production {
         if batch.smelt || s.bills.iter().any(|bill| bill.recipe == batch.recipe) {
             let made = s.made.entry(batch.recipe).or_default();

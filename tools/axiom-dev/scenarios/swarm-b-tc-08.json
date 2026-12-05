@@ -1,0 +1,24 @@
+{
+ "id": "swarm-b-tc-08",
+ "parity": [
+  "B-TC-08"
+ ],
+ "note": "Switches magic system on (gate for taint flux spread) and steps ticks; checks systems reply source. Spread chance not directly observable.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "magic": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "systems",
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

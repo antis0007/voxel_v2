@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obsa9ba8fdc",
+ "parity": [
+  "ENG-ARCH-OBSA9BA8FDC"
+ ],
+ "note": "bases_probe {base_id?} now also returns members (<=32) and base_ids (<=64). Compiles; NOT measured here. covers A15-08.",
+ "steps": [
+  {
+   "op": "bases_probe",
+   "expect": {
+    "subworld_count": 0
+   }
+  }
+ ]
+}

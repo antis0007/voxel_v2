@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-in7f1f6bba",
+ "parity": [
+  "ENG-ARCH-IN7F1F6BBA"
+ ],
+ "note": "Wind redraw stride for cascades 1+ via VOXEL_SHADOW_WIND_STRIDE (default 1 = old path), staggered by frame index. Owner must compare stride 1 vs 2 frame captures; not measured here.",
+ "steps": [
+  {
+   "op": "low_spec_probe",
+   "expect": {
+    "wind_shadow_interval": 1
+   }
+  }
+ ]
+}

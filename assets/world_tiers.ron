@@ -1,0 +1,10 @@
+// World tier loot scaling for guardian discovery drops
+// (crates/app/src/world/adventure/discovery.rs drop_roll).
+// menace: guardian menace level the row applies to (0-3).
+// bonus:  percentage points added on top of the base drop chance.
+[
+    (menace: 0, bonus: 0),
+    (menace: 1, bonus: 0),
+    (menace: 2, bonus: 5),
+    (menace: 3, bonus: 10),
+]

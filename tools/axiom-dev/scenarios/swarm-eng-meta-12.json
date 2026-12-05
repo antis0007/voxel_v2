@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-meta-12",
+ "parity": [
+  "ENG-META-12"
+ ],
+ "note": "interest_probe: config from multiplayer_interest.ron (disabled, radius 12, hysteresis 2, cap 65536); a disabled filter passes the far cell and defers none.",
+ "steps": [
+  {
+   "op": "interest_probe",
+   "expect": {
+    "enabled": false,
+    "radius_chunks": 12,
+    "hysteresis": 2,
+    "max_deferred": 65536,
+    "far_cell_deferred": 0,
+    "far_cell_passed": 1
+   }
+  }
+ ]
+}

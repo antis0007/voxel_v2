@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-in09c85aa2",
+ "parity": [
+  "ENG-ARCH-IN09C85AA2"
+ ],
+ "note": "Reverts the radiation table and checks live.built_in is true, then checks the world inspect shows radiation_table_built_in true. The edit-to-reload (false) leg isn't covered.",
+ "steps": [
+  {
+   "op": "reload_table",
+   "name": "radiation",
+   "revert": true,
+   "expect": {
+    "accepted": true,
+    "live.built_in": true
+   }
+  },
+  {
+   "op": "inspect",
+   "sections": [
+    "world"
+   ],
+   "expect": {
+    "world.radiation.radiation_table_built_in": true
+   }
+  }
+ ]
+}

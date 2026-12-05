@@ -1,0 +1,2 @@
+// Shared named pools: (name, entries). Referenced by `Named` entries in bestiary.ron / chest_loot.ron.
+[]

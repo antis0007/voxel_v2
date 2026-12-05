@@ -7,7 +7,7 @@
 //! each fixed step, so an outside observer, the panel and the physics all read
 //! one state. Nothing here enters the save: a ride is transient, and a world
 //! loaded mid-ride starts docked at the terminal.
-use super::{CELL_M, State as Orbital, crown_position, footing_height, hold_height, site};
+use super::{CELL_M, State as Orbital, crown_position, footing_height, hold_height, site_for};
 use crate::player::{Input, Player};
 use crate::simulation::STEP_SECONDS;
 use crate::world::{CHUNK_SIZE, World, chunk_coord_from_world_block, collision::collides_world_local};
@@ -32,7 +32,7 @@ pub const GALLERY_LEN_M: f32 = 26.0;
 pub const GALLERY_HALF_M: f32 = 4.0;
 const DECK_MARGIN_M: f32 = 0.35;
 const DOOR_TRANSFER_X_M: f32 = HALF_WIDTH_M + 0.25;
-/// Pressure rim spin holds this at the ring radius (architecture.rs).
+/// Pressure rim's nominal design gravity.
 pub const RIM_G: f64 = 0.3;
 /// The guide and its shoe sit outside the cabin's rear wall.
 pub const GUIDE_OFFSET_M: f32 = HALF_WIDTH_M + 0.9;
@@ -49,6 +49,41 @@ pub fn sway_m(bow: Vec3, along: f64, length: f64) -> Vec3 {
     let s = (along / length.max(1.0)).clamp(0.0, 1.0) as f32;
     let scale = (length as f32 / BOW_SPAN_M).powi(2);
     Vec3::new(bow.x, 0.0, bow.z) * scale * (std::f32::consts::PI * s).sin()
+}
+
+/// The anchor monument's braid runs behind the passenger guide, clear of the
+/// cabin's rear wall and shoe; the cabin's rear clamp rides it.
+pub const TETHER_OFFSET_M: f32 = GUIDE_OFFSET_M + GUIDE_SHOE_HALF_M + 3.0;
+/// Monument braid width. Its steel collars reach 0.56 of it from the centreline.
+pub const TETHER_WIDTH_M: f32 = 4.8;
+
+/// Monument tether centreline at height `y`. It bows with the passenger guide,
+/// so the braid and the climbing cabin stay parallel the whole route.
+pub fn tether_at(axis_x: f32, axis_z: f32, floor_y: f64, length: f64, bow: Vec3, y: f32) -> Vec3 {
+    Vec3::new(axis_x, y, axis_z - TETHER_OFFSET_M) + sway_m(bow, f64::from(y) - floor_y, length)
+}
+
+/// Sideways spacing of the freight cable from the cabin's cable. It clears the
+/// cabin's side wall and the clamp collars' reach, so the cabin never meets the
+/// freight carriage or its cable at any height.
+pub const FREIGHT_CABLE_X_M: f32 = HALF_WIDTH_M + TETHER_WIDTH_M + 2.0;
+
+/// Freight cable centreline at height `y`: the cabin's cable moved aside in -x,
+/// bowing with it so the two stay parallel.
+pub fn freight_cable_at(axis_x: f32, axis_z: f32, floor_y: f64, length: f64, bow: Vec3, y: f32) -> Vec3 {
+    tether_at(axis_x, axis_z, floor_y, length, bow, y) - Vec3::X * FREIGHT_CABLE_X_M
+}
+
+/// Whether this ride climbs the anchor monument, whose braid shares its axis.
+pub fn monument_ride(world: &World, ride: &Ride) -> bool {
+    let cfg = world.sample_config();
+    if !engine_worldgen::meridian_terminal::enabled(&cfg)
+        || cfg.generator_version < engine_worldgen::meridian_terminal::monument::VERSION
+    {
+        return false;
+    }
+    site_for(cfg, IVec2::ZERO)
+        .is_some_and(|s| (ride.berth_m.x - s.x as f64).hypot(ride.berth_m.z - s.z as f64) < 2.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +148,11 @@ pub struct State {
     checked_revision: Option<u64>,
 }
 
+impl State {
+    /// The lift path is obstructed; terminal signage reads this as a held lane.
+    pub fn is_blocked(&self) -> bool { self.blocked }
+}
+
 /// Panel readings and the actions available now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct View {
@@ -128,6 +168,8 @@ pub struct View {
     /// Passenger on the station deck: the cabin panel is out of view.
     pub on_deck: bool,
     pub board: Option<Board>,
+    /// Inside a station: current room and the way back to the lift.
+    pub wayfinding: Option<super::habitat::Wayfinding>,
 }
 
 /// Anchorage board readings shown on the station deck.
@@ -165,7 +207,7 @@ fn board_readings(world: &World, day: &crate::world::DayNightCycle, ride: &Ride)
     // Nearest corridor site: cell boundaries do not always contain their site.
     let centre = IVec2::new((crown.x / CELL_M as f64).floor() as i32, (crown.z / CELL_M as f64).floor() as i32);
     let here = (-1..=1).flat_map(|z| (-1..=1).map(move |x| IVec2::new(x, z)))
-        .filter_map(|d| site(world.seed, centre + d))
+        .filter_map(|d| site_for(world.sample_config(), centre + d))
         .min_by(|a, b| {
             let da = (a.x as f64 - crown.x).hypot(a.z as f64 - crown.z);
             let db = (b.x as f64 - crown.x).hypot(b.z as f64 - crown.z);
@@ -175,7 +217,7 @@ fn board_readings(world: &World, day: &crate::world::DayNightCycle, ride: &Ride)
         .unwrap_or(("Anchorage", 220.0));
     let t = day.time_of_day() as f64;
     let (next, sunrise) = next_light(t);
-    let braids = super::visual_contacts(world.seed, day, &world.orbital, crown.as_vec3())
+    let braids = super::visual_contacts(world.sample_config(), day, &world.orbital, crown.as_vec3())
         .iter().filter(|c| c.distance_m <= super::SIGHT_RANGE_M).count();
     Board {
         class,
@@ -232,7 +274,7 @@ impl Ride {
 /// world's single freight receiver. The ground terminal has a fixed landing;
 /// elsewhere the local floor can be far below the freight clearance datum.
 fn boarding_route(world: &World, player: &Player) -> Option<(DVec3, f64, f32, IVec2)> {
-    if world.ca_view.is_some() || !world.rules.mode.interacts() || world.adventure.is_dead()
+    if world.world_type.realm().is_some() || world.ca_view.is_some() || !world.rules.mode.interacts() || world.adventure.is_dead()
         || !player.on_ground || player.flying || player.swimming
     {
         return None;
@@ -243,7 +285,7 @@ fn boarding_route(world: &World, player: &Player) -> Option<(DVec3, f64, f32, IV
     let cfg = world.sample_config();
     for z in -1..=1 {
         for x in -1..=1 {
-            let Some(s) = site(world.seed, centre + IVec2::new(x, z)) else { continue };
+            let Some(s) = site_for(world.sample_config(), centre + IVec2::new(x, z)) else { continue };
             let distance = (feet.x - s.x as f64).hypot(feet.z - s.z as f64);
             // Keep existing receiver berths usable out to their 96 m alignment
             // limit, without requiring a receiver at any other elevator.
@@ -451,7 +493,7 @@ pub fn interact(world: &mut World, player: &Player) -> bool {
 pub fn view(world: &World, player: &Player, day: &crate::world::DayNightCycle) -> View {
     let pressure = super::habitat::readings(world, player);
     let Some(ride) = world.orbital.express.ride else {
-        if pressure.is_some() { return View { pressure, on_deck: true, ..View::default() }; }
+        if pressure.is_some() { return View { pressure, on_deck: true, wayfinding: super::habitat::wayfinding(world, player), ..View::default() }; }
         return match boarding_route(world, player) {
             Some((_, length, _, _)) => {
                 let p = Profile::express(length);
@@ -479,6 +521,7 @@ pub fn view(world: &World, player: &Player, day: &crate::world::DayNightCycle) -
         can_descend: ride.ascending && ride.docked() && !ride.deck,
         on_deck: ride.deck,
         board: ride.deck.then(|| board_readings(world, day, &ride)),
+        wayfinding: ride.deck.then(|| super::habitat::wayfinding(world, player)).flatten(),
     }
 }
 
@@ -563,6 +606,7 @@ pub fn step(world: &mut World, player: &mut Player, input: &Input, steer: bool) 
         }
     }
     let dt = STEP_SECONDS;
+    let cabin_before = ride.cabin_m();
     if !ride.docked() {
         let mut next = ride;
         next.ticks += 1;
@@ -624,7 +668,9 @@ pub fn step(world: &mut World, player: &mut Player, input: &Input, steer: bool) 
     let feet = ride.cabin_m() + ride.local_m.as_dvec3();
     player.precise_pos = feet / scale;
     player.pos = player.precise_pos.as_vec3();
-    player.vel = if ride.deck { ride.local_vel / scale as f32 } else { Vec3::ZERO };
+    // The cabin's own motion counts: the camera blend bounds its offset by velocity.
+    let cabin_vel = ((ride.cabin_m() - cabin_before) / f64::from(dt)).as_vec3();
+    player.vel = if ride.deck { ride.local_vel / scale as f32 } else { (cabin_vel + ride.local_vel) / scale as f32 };
     player.on_ground = ride.local_m.y <= 0.0;
     player.flying = false;
     player.swimming = false;

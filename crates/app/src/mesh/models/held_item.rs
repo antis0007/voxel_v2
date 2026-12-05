@@ -4,6 +4,7 @@
 use super::{Model, Vertex3};
 use crate::egui_ui::held_art::{self, Art, FACE};
 use crate::egui_ui::icons::Icon;
+use crate::player::viewmodel::clips::MeleeStyle;
 use crate::world::inventory::Item;
 use crate::world::{BlockId, World};
 use glam::{Mat3, Quat, Vec3};
@@ -15,6 +16,7 @@ mod solid;
 mod tests;
 
 use super::fingers::Grip;
+use super::melee_arm::Placement;
 use geometry::{Out, cube, pan, sprite, torch};
 use review::REVIEW;
 pub(crate) use review::{pinned, review_bank};
@@ -33,6 +35,13 @@ const SPRITE_TEXEL: f32 = 0.016;
 /// Placed standing torch, scaled into the hand. The fist closes on the upper leather wrap.
 const HELD_TORCH_SCALE: f32 = 0.42;
 const HELD_GRIP_Y: f32 = 0.43;
+
+/// Hand skinning and the held torch share the final grip frame, including strike motion.
+pub(super) fn clear_torch_grip(point: Vec3) -> Vec3 {
+    let torch_point = point / HELD_TORCH_SCALE + Vec3::Y * HELD_GRIP_Y;
+    let corrected = crate::mesh::torch_flame::clear_grip(torch_point);
+    point + (corrected - torch_point) * HELD_TORCH_SCALE
+}
 /// Flame centre height above the fist along the torch, in metres.
 const TORCH_FLAME: f32 = (0.80 - HELD_GRIP_Y) * HELD_TORCH_SCALE;
 /// Hold point in camera space: right, up, forward (metres).
@@ -43,8 +52,8 @@ const BARE_PITCH: f32 = -0.4;
 const BARE_ROLL: f32 = 0.5;
 /// Camera-space nudge that seats the torch shaft in the rig's closed fist (captured 2026-10-30).
 const TORCH_SEAT: Vec3 = Vec3::new(0.03, 0.012, 0.0);
-/// Shift the shaft across the fist without moving the hand's grip socket.
-const TORCH_GRIP_SIDE: f32 = 0.012;
+/// Shift the shaft across the fist in the moving grip frame.
+const TORCH_GRIP_SIDE: f32 = 0.0;
 
 pub struct View {
     pub eye: Vec3,
@@ -98,6 +107,16 @@ pub(crate) fn main_hand_torch(world: &World, player: &crate::player::Player) -> 
         && held(world, player).is_some_and(|item| item.placeable_block().is_some_and(|b| b.is_torch()))
 }
 
+pub(crate) fn visible(world: &World, player: &crate::player::Player) -> bool {
+    pinned() || world.adventure.swing() > 0.0
+        || world.adventure.wand == 0 && player.viewmodel.equip <= 0.01
+}
+
+pub(crate) fn displayed(world: &World, player: &crate::player::Player) -> Option<Item> {
+    let held = held(world, player);
+    if world.adventure.swing() > 0.0 { swung(world, held) } else { held }
+}
+
 /// Viewmodel sway spring rate: low for heavy blocks, soft for torches, quick for legacy blades.
 pub(crate) fn sway_rate(item: Option<Item>) -> f32 {
     let Some(item) = item else { return 16.0 };
@@ -136,16 +155,21 @@ fn solid_texels(item: Item) -> Option<(usize, usize, Vec<Option<(u8, [u8; 3])>>)
     }
 }
 
-fn torch_frame(v: &View) -> (Vec3, Quat) {
+/// Hand socket, torch orientation and shaft centre.
+fn torch_frame(v: &View) -> (Vec3, Quat, Vec3) {
     let (centre, camera) = frame(v);
     let rotation = camera * torch_tilt();
-    (centre + camera * TORCH_SEAT + rotation * Vec3::new(0.0, -0.085, 0.0), rotation)
+    let grip = centre + camera * TORCH_SEAT + rotation * Vec3::new(0.0, -0.085, 0.0);
+    (grip, rotation, grip + camera * (Vec3::X * TORCH_GRIP_SIDE))
 }
 
 /// Where the flame starts on a held torch, in the viewmodel's camera-relative space.
 pub(super) fn torch_base(v: &View) -> Vec3 {
-    let (centre, rotation) = torch_frame(v);
-    centre + v.right * TORCH_GRIP_SIDE + rotation * Vec3::Y * TORCH_FLAME
+    let (grip, rotation, shaft) = torch_frame(v);
+    let placement = solve_grip(v, grip, rotation, true);
+    let flame = shaft + rotation * Vec3::Y * TORCH_FLAME;
+    if placement.arm.is_none() { return flame; }
+    placement.grip + (placement.turn * rotation.inverse()) * (flame - grip)
 }
 
 /// Camera-space flame position of a held torch (right, up, forward), in metres.
@@ -164,10 +188,21 @@ fn frame(v: &View) -> (Vec3, Quat) {
     let walk = (v.speed / 4.0).clamp(0.0, 1.0) * crate::comfort::camera_motion();
     // One smooth dip per step at mid-sway, in phase with the wand (`wand_pose::offset`).
     let bob = Vec3::new(v.gait.sin() * 0.007, -v.gait.cos().powi(2) * 0.011, 0.0) * walk;
-    let local = REST + v.sway.extend(0.0) + bob + v.clip.offset - Vec3::Y * v.lowered.clamp(0.0, 1.0) * 0.35;
+    let rig = &super::wand_pose::RIG;
+    let sprint = super::wand_pose::smooth((v.speed - 5.5) / 2.0) * crate::comfort::camera_motion();
+    let local = REST + v.sway.extend(0.0) + bob + v.clip.offset - Vec3::Y * v.lowered.clamp(0.0, 1.0) * 0.35
+        - Vec3::Y * rig.sprint_lower * sprint;
     let centre = v.eye + v.right * local.x + v.up * local.y + v.forward * local.z;
     let camera = Quat::from_mat3(&Mat3::from_cols(v.right, v.up, -v.forward));
-    (centre, camera * v.clip.rotation)
+    (centre, camera * v.clip.rotation * Quat::from_rotation_z(rig.sprint_tilt * sprint))
+}
+
+fn solve_grip(v: &View, grip: Vec3, turn: Quat, shafted: bool) -> Placement {
+    let placement = Placement::carry(grip, turn);
+    if v.clip.strike <= 0.0 { return placement; }
+    let shoulder = v.eye + v.right * 0.32 - v.up * 0.46 + v.forward * 0.12;
+    let pole = v.right * 0.27 - v.up * 0.92 - v.forward * 0.13;
+    placement.reach(shoulder, pole, super::wand_pose::RIG.scale, v.clip.strike, shafted)
 }
 
 /// A ready blade leans its tip forward, away from the eye.
@@ -191,7 +226,8 @@ struct SpriteGrip {
 }
 
 /// Turn of a long tool's blade plane about the wrist's up axis, in radians.
-const LONG_TOOL_YAW: f32 = -0.9;
+/// -1.57 keeps the head readable at rest and drives it into the block on the chop (captured 2026-11-18).
+const LONG_TOOL_YAW: f32 = -1.57;
 
 fn long_tool_grip(icon: Icon) -> Option<SpriteGrip> {
     // Head tipped toward the eye and the blade plane turned off the view axis, so the
@@ -266,12 +302,32 @@ fn pan_placement(centre: Vec3, camera: Quat) -> (Vec3, Quat) {
     (centre, camera * Quat::from_rotation_x(0.28) * Quat::from_rotation_z(0.20))
 }
 
-/// What the hand shows on a melee swing: the held blade, else an owned legacy blade, else the held item.
+/// Keep held blades and assembled hammers in hand when the swing takes over the viewmodel.
 pub(crate) fn swung(world: &World, held: Option<Item>) -> Option<Item> {
-    if held.is_some_and(is_blade) { return held; }
+    if pinned() || held.is_some_and(is_blade) { return held; }
+    if let Some(Item::Assembled { id, .. }) = held
+        && world.adventure.tool_bank.get(usize::from(id)).is_some_and(|tool| tool.schema == "hammer")
+    {
+        return held;
+    }
     let tier = world.adventure.weapon;
-    (1..=5).contains(&tier).then_some(Item::Weapon(tier as u8))
+    (1..=u32::from(crate::world::inventory::LAST_WEAPON)).contains(&tier).then_some(Item::Weapon(tier as u8))
         .or(held.filter(|&item| !matches!(held_art::art(item), Art::Wand(_))))
+}
+
+pub(super) fn melee_style(item: Option<Item>) -> MeleeStyle {
+    if matches!(item, Some(Item::Weapon(_)))
+        || matches!(item, Some(Item::Assembled { schema, .. }) if engine_tools::PARTS.schemas
+            .get(schema as usize).is_some_and(|def| matches!(def.id.as_str(), "sword" | "hammer")))
+    {
+        return MeleeStyle::Weapon;
+    }
+    match item.map(held_art::art) {
+        None => MeleeStyle::Bare,
+        Some(Art::Icon(Icon::Torch)) => MeleeStyle::Hafted,
+        Some(Art::Icon(icon)) if icon_grip(icon) == Grip::Shaft => MeleeStyle::Hafted,
+        _ => MeleeStyle::Close,
+    }
 }
 
 /// How the hand holds `item` (`None` is the empty hand); presets live in `grips.ron`.
@@ -283,17 +339,25 @@ pub(crate) fn grip(item: Option<Item>) -> Grip {
     match held_art::art(item) {
         Art::Block(_) => Grip::Block,
         Art::Wand(_) => Grip::Shaft,
-        Art::Icon(Icon::Pan | Icon::Bucket(_)) => Grip::Handle,
-        Art::Icon(icon) if long_tool_grip(icon).is_some() || matches!(icon, Icon::Rod | Icon::ClaimStake) => Grip::Shaft,
-        Art::Icon(_) => Grip::Sprite,
+        Art::Icon(icon) => icon_grip(icon),
     }
 }
 
-pub(super) fn bare_placement(v: &View) -> (Vec3, Quat) {
+fn icon_grip(icon: Icon) -> Grip {
+    match icon {
+        Icon::Pan | Icon::Bucket(_) => Grip::Handle,
+        Icon::Rod | Icon::ClaimStake => Grip::Shaft,
+        _ if long_tool_grip(icon).is_some() => Grip::Shaft,
+        _ => Grip::Sprite,
+    }
+}
+
+pub(super) fn bare_placement(v: &View) -> Placement {
     let (centre, camera) = frame(v);
-    (
-        centre + camera * BARE_SEAT,
+    solve_grip(
+        v, centre + camera * BARE_SEAT,
         camera * Quat::from_rotation_x(BARE_PITCH) * Quat::from_rotation_z(BARE_ROLL),
+        false,
     )
 }
 
@@ -308,23 +372,40 @@ fn assembled_sword(item: Item) -> Option<super::sword_art::Parts> {
 pub(super) fn is_blade(item: Item) -> bool { matches!(item, Item::Weapon(_)) || assembled_sword(item).is_some() }
 
 /// Draws a blade item with its grip at `frame`'s origin.
-pub(super) fn draw_blade(m: &mut Model, item: Item, frame: glam::Mat4) {
+pub(super) fn draw_blade(m: &mut Model, item: Item, frame: glam::Mat4, time: f32) {
     match (item, assembled_sword(item)) {
         (_, Some(parts)) => super::sword_art::draw_assembled(m, frame, &parts),
-        (Item::Weapon(tier), _) => super::sword_art::draw(m, frame, tier),
+        (Item::Weapon(tier), _) => super::sword_art::draw(m, frame, tier, time),
         _ => {}
     }
 }
 
 /// Appends the held item and returns the matching hand pose.
 /// Wands draw through `wand::draw`.
-pub(super) fn draw(m: &mut Model, item: Item, v: &View) -> (Vec3, Quat) {
+pub(super) fn draw(m: &mut Model, item: Item, v: &View) -> Placement {
+    let start = m.vertices.len();
+    let (grip, turn) = draw_at_grip(m, item, v);
+    let shafted = v.clip.strike > 0.0 && melee_style(Some(item)) != MeleeStyle::Close;
+    let placement = solve_grip(v, grip, turn, shafted);
+    if placement.arm.is_some() {
+        let correction = placement.turn * turn.inverse();
+        let before = grip / m.scale;
+        let after = placement.grip / m.scale;
+        for vertex in &mut m.vertices[start..] {
+            vertex.pos = (after + correction * (Vec3::from_array(vertex.pos) - before)).to_array();
+            vertex.normal = (correction * Vec3::from_array(vertex.normal)).to_array();
+        }
+    }
+    placement
+}
+
+fn draw_at_grip(m: &mut Model, item: Item, v: &View) -> (Vec3, Quat) {
     let (centre, camera) = frame(v);
     if is_blade(item) {
         let (turn, seat) = blade_rest();
         let rotation = camera * turn;
         let centre = centre + camera * seat;
-        draw_blade(m, item, glam::Mat4::from_rotation_translation(rotation, centre));
+        draw_blade(m, item, glam::Mat4::from_rotation_translation(rotation, centre), v.time);
         return (centre, rotation);
     }
     if let Some(texels) = solid_texels(item) {
@@ -348,8 +429,8 @@ pub(super) fn draw(m: &mut Model, item: Item, v: &View) -> (Vec3, Quat) {
             (centre + rotation * contact, wrist)
         }
         Art::Icon(Icon::Torch) => {
-            let (centre, rotation) = torch_frame(v);
-            torch(&mut Out { m, centre: centre + v.right * TORCH_GRIP_SIDE, rotation }, v.torch_lit);
+            let (centre, rotation, shaft) = torch_frame(v);
+            torch(&mut Out { m, centre: shaft, rotation }, v.torch_lit, item.placeable_block().and_then(|b|b.torch_tier()).unwrap_or(0));
             (centre, rotation)
         }
         Art::Icon(Icon::Pan) => {

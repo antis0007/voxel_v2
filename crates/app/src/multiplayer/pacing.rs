@@ -26,7 +26,37 @@ pub enum Lane {
     Bulk,
 }
 
+/// Readable per-lane outbound totals, indexed by `Lane as usize` (image, deltas, bulk).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct LaneCounters {
+    pub bytes_sent: [u64; 3],
+    pub messages_sent: [u64; 3],
+    /// Drain calls that ended with the lane still open (budget or link room exhausted).
+    pub deferred: [u64; 3],
+    /// Realtime sends (roster, poses) that bypass the lanes above.
+    pub realtime_bytes: u64,
+    pub realtime_messages: u64,
+    /// Position corrections sent to this peer after the host rejected its movement.
+    pub corrections: u64,
+    /// Inbound messages from this peer the host refused.
+    pub rejects: u64,
+}
+
+static PEER_SNAPSHOT: std::sync::Mutex<Vec<(String, LaneCounters)>> = std::sync::Mutex::new(Vec::new());
+
+/// Stores the latest per-peer counters (hosts publish on the periodic network report).
+pub fn publish_peers(mut peers: Vec<(String, LaneCounters)>) {
+    peers.truncate(256);
+    if let Ok(mut s) = PEER_SNAPSHOT.lock() { *s = peers; }
+}
+
+/// Latest published per-peer counters; empty when no host has reported.
+pub fn peer_snapshot() -> Vec<(String, LaneCounters)> {
+    PEER_SNAPSHOT.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
 pub struct Pacer {
+    counters: LaneCounters,
     rate: f64,
     tokens: f64,
     last: Option<Instant>,
@@ -36,7 +66,25 @@ pub struct Pacer {
 
 impl Pacer {
     pub fn new(rate: f64) -> Self {
-        Self { rate, tokens: rate * BURST_SECONDS, last: None, service: [0; 3] }
+        Self { counters: LaneCounters::default(), rate, tokens: rate * BURST_SECONDS, last: None, service: [0; 3] }
+    }
+
+    pub fn counters(&self) -> LaneCounters {
+        self.counters
+    }
+
+    /// Records one realtime message sent outside the paced lanes.
+    pub fn note_realtime(&mut self, bytes: usize) {
+        self.counters.realtime_bytes += bytes as u64;
+        self.counters.realtime_messages += 1;
+    }
+
+    pub fn note_reject(&mut self) {
+        self.counters.rejects += 1;
+    }
+
+    pub fn note_correction(&mut self) {
+        self.counters.corrections += 1;
     }
 
     pub fn set_rate(&mut self, rate: f64) {
@@ -82,11 +130,17 @@ impl Pacer {
                     *room -= 1;
                     let weight = if lane == Lane::Image { 1 } else { 2 };
                     self.service[lane as usize] += bytes as u64 * weight;
+                    self.counters.bytes_sent[lane as usize] += bytes as u64;
+                    self.counters.messages_sent[lane as usize] += 1;
                 }
                 None => {
                     open[lane as usize] = false;
                 }
             }
+        }
+        // Lanes still holding data when the budget or link room ran out were deferred.
+        for (index, still_open) in open.iter().enumerate() {
+            if *still_open { self.counters.deferred[index] += 1; }
         }
         // Idle or backpressured lanes bank no credit for a later burst.
         self.normalize(open);
@@ -139,6 +193,17 @@ mod tests {
         // Alone, either lane takes the whole budget.
         let [image, ..] = run(&mut Pacer::new(BULK_BYTES_PER_SECOND), 5.0, 144.0, [true, false, false]);
         assert!(image as f64 > BULK_BYTES_PER_SECOND * 4.9);
+    }
+
+    #[test]
+    fn counters_track_bytes_and_deferral() {
+        let mut pacer = Pacer::new(1000.0);
+        let mut room = usize::MAX;
+        pacer.drain(Instant::now(), &mut room, |lane| Ok((lane == Lane::Deltas).then_some(400))).expect("drain");
+        let c = pacer.counters();
+        assert_eq!(c.bytes_sent, [0, 1000, 0]);
+        assert_eq!(c.messages_sent[1], 3);
+        assert_eq!(c.deferred[1], 1);
     }
 
     #[test]

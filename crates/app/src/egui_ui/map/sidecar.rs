@@ -84,7 +84,9 @@ pub fn encode_waypoints(w: &Waypoints) -> Vec<u8> {
             out.extend_from_slice(&v.to_le_bytes());
         }
         let name = super::waypoints::clip_name(&p.name);
-        out.extend_from_slice(&[p.colour, matches!(p.kind, Kind::Death) as u8, name.len() as u8]);
+        // Kind byte: bit 0 death flag, upper bits dimension id (old files read as dimension 0).
+        let kind_byte = matches!(p.kind, Kind::Death) as u8 | (p.dim.min(127) << 1);
+        out.extend_from_slice(&[p.colour, kind_byte, name.len() as u8]);
         out.extend_from_slice(name.as_bytes());
     }
     seal(out)
@@ -101,15 +103,16 @@ pub fn decode_waypoints(bytes: &[u8]) -> Result<Waypoints> {
         ensure!(pos.to_array().iter().all(|&v| v > -COORD_LIMIT && v < COORD_LIMIT), "Waypoint out of range");
         let colour = r.u8()?;
         ensure!((colour as usize) < PALETTE.len(), "Invalid waypoint colour");
-        let kind = match r.u8()? {
+        let kind_byte = r.u8()?;
+        let dim = kind_byte >> 1;
+        let kind = match kind_byte & 1 {
             0 => Kind::Marker,
-            1 => Kind::Death,
-            _ => bail!("Invalid waypoint kind"),
+            _ => Kind::Death,
         };
         let len = r.u8()? as usize;
         ensure!(len <= MAX_NAME, "Waypoint name too long");
         let name = std::str::from_utf8(r.take(len)?)?.to_owned();
-        list.push(Waypoint { name, pos, colour, kind });
+        list.push(Waypoint { name, pos, colour, kind, dim });
     }
     r.done()?;
     Ok(Waypoints { list })

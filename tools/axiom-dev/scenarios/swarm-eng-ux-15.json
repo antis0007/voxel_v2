@@ -1,0 +1,35 @@
+{
+ "id": "swarm-eng-ux-15",
+ "parity": [
+  "ENG-UX-15"
+ ],
+ "note": "keyed_version op: version 99 text is newer than supported; version 1 is not; default to_keyed round-trips as supported version.",
+ "steps": [
+  {
+   "op": "keyed_version",
+   "text": "version = 99\nmaster_volume = 0.5\n",
+   "expect": {
+    "newer": true,
+    "found": 99,
+    "supported": 1
+   }
+  },
+  {
+   "op": "keyed_version",
+   "text": "version = 1\n",
+   "expect": {
+    "newer": false,
+    "found": 1
+   }
+  },
+  {
+   "op": "keyed_version",
+   "text": "",
+   "expect": {
+    "newer": false,
+    "found": 0,
+    "round_trip_found": 1
+   }
+  }
+ ]
+}

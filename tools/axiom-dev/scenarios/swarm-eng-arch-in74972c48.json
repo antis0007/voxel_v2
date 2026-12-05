@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-in74972c48",
+ "parity": [
+  "ENG-ARCH-IN74972C48"
+ ],
+ "note": "--lazy-secondary-pipelines (off by default): portal composite + far-voxel pipelines build on first active draw; startup op reports counts. Owner: A/B pipelines before frame 1/startup ms; not measured",
+ "steps": [
+  {
+   "op": "startup",
+   "expect": {
+    "lazy_secondary_pipelines": false,
+    "lazy_secondary_deferred": 0,
+    "lazy_secondary_built": 0
+   }
+  }
+ ]
+}

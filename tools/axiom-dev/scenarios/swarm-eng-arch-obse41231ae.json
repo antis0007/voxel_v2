@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obse41231ae",
+ "parity": [
+  "ENG-ARCH-OBSE41231AE"
+ ],
+ "note": "Added read-only op item_ledger {limit?} -> enabled,seq,head,chain_ok,tail_len,balance_keys,codec_round_trip,tail[]. Compiles; NOT measured. Owner: run scenario.",
+ "steps": [
+  {
+   "op": "item_ledger",
+   "expect": {
+    "chain_ok": true,
+    "codec_round_trip": true
+   }
+  }
+ ]
+}

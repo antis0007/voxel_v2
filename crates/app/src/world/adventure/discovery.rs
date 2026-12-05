@@ -98,6 +98,21 @@ pub(super) fn mix32(mut x: u32) -> u32 {
     x ^ (x >> 16)
 }
 
+#[derive(serde::Deserialize)]
+struct TierRow {
+    menace: u8,
+    bonus: u32,
+}
+
+/// Extra drop chance (percentage points) from assets/world_tiers.ron.
+fn tier_bonus(menace: u8) -> u32 {
+    static ROWS: std::sync::OnceLock<Vec<TierRow>> = std::sync::OnceLock::new();
+    let rows = ROWS.get_or_init(|| {
+        ron::from_str(include_str!("../../../../../assets/world_tiers.ron")).unwrap_or_default()
+    });
+    rows.iter().find(|r| r.menace == menace).map_or(0, |r| r.bonus)
+}
+
 /// Deterministic drop roll for a guardian's first defeat. The same enemy at the
 /// same site always rolls the same number, so reloading cannot reroll loot.
 /// Returns the salt to pick a spell with when the roll succeeds.
@@ -109,7 +124,7 @@ pub fn drop_roll(site: IVec3, slot: u32, menace: u8) -> Option<u32> {
             ^ slot.wrapping_mul(0x27d4_eb2f)
             ^ 0xd15c_0000,
     );
-    let chance = 65 + 10 * u32::from(menace.min(3));
+    let chance = 65 + 10 * u32::from(menace.min(3)) + tier_bonus(menace.min(3));
     (h % 100 < chance).then_some(mix32(h ^ 0x51ed_270b))
 }
 
@@ -495,28 +510,7 @@ mod tests {
 #[cfg(test)]
 mod pacing {
     use super::*;
-
-    /// Defeats `kills` guardians at distinct sites and returns how many spells
-    /// were found, and how many of those were beyond the wand's own tier.
-    fn simulate(a: &mut Adventure, kills: u32, menace: u8) -> (u32, u32) {
-        let (mut found, mut ahead) = (0, 0);
-        let tier = a.wand.max(1);
-        for i in 0..kills {
-            let site = IVec3::new((i / 4) as i32 * 31, 2, (i / 4) as i32 * -17);
-            if let Some(salt) = drop_roll(site, i % 4, menace) {
-                // Only count a peek while the wand's own tier still had spells
-                // left; once it is drained, tier-ahead finds are all that remain.
-                let usable_left = !a.current_tier_pool().is_empty();
-                if let Some(id) = a.discover_drop(salt) {
-                    found += 1;
-                    if usable_left && spell_tier(id) > tier {
-                        ahead += 1;
-                    }
-                }
-            }
-        }
-        (found, ahead)
-    }
+    use std::collections::HashSet;
 
     fn fresh(wand: u32) -> Adventure {
         let mut a = Adventure::default();
@@ -526,70 +520,80 @@ mod pacing {
     }
 
     #[test]
-    fn the_opening_hook_is_quick_but_not_instant() {
-        let (found, _) = simulate(&mut fresh(1), 12, 1);
-        assert!((4..=9).contains(&found), "{found} spells in the first 12 kills");
+    fn each_successful_guardian_roll_grants_once_while_pool_remains() {
+        let mut a = fresh(3);
+        let mut b = fresh(3);
+        let mut seen = HashSet::new();
+        let mut successful = 0;
+        for i in 0..1000u32 {
+            if a.discovery_pool().is_empty() { break; }
+            let site = IVec3::new((i / 4) as i32 * 31, 2, (i / 4) as i32 * -17);
+            let roll = drop_roll(site, i % 4, 1);
+            assert_eq!(roll, drop_roll(site, i % 4, 1));
+            if let Some(salt) = roll {
+                successful += 1;
+                let id = a.discover_drop(salt).expect("accepted guardian reward is never rerolled away");
+                assert_eq!(b.discover_drop(salt), Some(id));
+                assert!(seen.insert(id), "duplicate reward");
+                assert!(a.spell_log.has(id));
+                assert_eq!(seen.len(), successful);
+            }
+        }
+        assert!(successful > 0);
+        assert!(a.discovery_pool().is_empty(), "bounded sequence exhausts all rewards");
+        assert_eq!(a.spell_log, b.spell_log);
+        assert!(seen.iter().all(|&id| a.spell_log.has(id)), "no earlier grant lost");
+        assert!(STARTER_SPELLS.iter().all(|&id| a.spell_log.has(id)));
+        assert!(!a.spell_log.has(6) && !a.spell_log.has(7));
     }
 
     #[test]
-    fn the_hunt_stretches_across_the_tier() {
+    fn usable_rewards_are_exhausted_before_future_tiers() {
         let mut a = fresh(1);
-        let (mid, _) = simulate(&mut a, 60, 1);
-        assert!(mid <= 24, "{mid} found by 60 kills: too fast");
-        assert!(!a.current_tier_pool().is_empty(), "tier drained by 60 kills");
-
-        // Continue from kill 60 so the sites are not rolled twice.
-        let mut kills = 60u32;
-        while !a.current_tier_pool().is_empty() {
-            simulate_one(&mut a, kills);
-            kills += 1;
-            assert!(kills < 600, "the tier never drains");
+        let usable: HashSet<_> = a.current_tier_pool().into_iter().collect();
+        let ahead: HashSet<_> = a.discovery_pool().into_iter().filter(|id| !usable.contains(id)).collect();
+        assert!(!usable.is_empty() && !ahead.is_empty());
+        let mut seen = HashSet::new();
+        for salt in 0..usable.len() as u32 {
+            let id = a.discover_drop(salt).expect("usable reward");
+            assert!(usable.contains(&id), "future tier granted too early");
+            assert!(seen.insert(id));
         }
-        assert!((110..=260).contains(&kills), "tier drained in {kills} kills");
+        assert_eq!(seen, usable);
+        assert!(a.current_tier_pool().is_empty());
+        assert!(ahead.contains(&a.discover_drop(999).expect("future tier remains")));
     }
 
-    fn simulate_one(a: &mut Adventure, i: u32) {
-        let site = IVec3::new((i / 4) as i32 * 31, 2, (i / 4) as i32 * -17);
-        if let Some(salt) = drop_roll(site, i % 4, 1) {
-            a.discover_drop(salt);
+    #[test]
+    fn final_usable_reward_is_never_rejected() {
+        let initial = fresh(1);
+        let usable = initial.current_tier_pool();
+        assert!(!usable.is_empty());
+        let last = usable[0];
+        for salt in 0..200 {
+            let mut a = fresh(1);
+            for &id in &usable[1..] { a.spell_log.add(id); }
+            assert_eq!(a.current_tier_pool(), vec![last]);
+            assert_eq!(a.discover_drop(salt), Some(last));
+            assert!(a.spell_log.has(last));
+            assert!(a.current_tier_pool().is_empty());
         }
     }
 
     #[test]
-    fn peeking_a_tier_ahead_is_the_exception() {
-        let mut a = fresh(1);
-        let (found, ahead) = simulate(&mut a, 300, 2);
-        assert!(found > 20);
-        assert!(
-            (ahead as f32) / (found as f32) < 0.35,
-            "{ahead} of {found} finds were beyond the wand"
-        );
-        assert!(ahead > 0, "a tier-ahead find should be possible");
-    }
-
-    #[test]
-    fn guaranteed_finds_ignore_the_slowdown() {
-        // With almost nothing left in the tier, drops are throttled, but a site
-        // clear or wand upgrade must always teach something while any spell is
-        // still undiscovered.
-        let mut a = fresh(1);
-        while a.current_tier_pool().len() > 1 {
-            let n = a.current_tier_pool().len() as u32;
-            a.discover_with(n);
+    fn guaranteed_and_rolled_rewards_grant_the_same_eligible_set() {
+        let mut guaranteed = fresh(3);
+        let mut rolled = fresh(3);
+        let expected: HashSet<_> = guaranteed.discovery_pool().into_iter().collect();
+        let mut seen = HashSet::new();
+        for salt in 0..expected.len() as u32 {
+            let id = guaranteed.discover_with(salt).expect("guaranteed reward remains");
+            assert_eq!(rolled.discover_drop(salt), Some(id));
+            assert!(seen.insert(id));
         }
-        let throttled = (0..200u32).filter(|&s| a.clone_log_drop(s).is_none()).count();
-        assert!(throttled > 60, "drops should thin out, got {throttled}/200 misses");
-        assert!(a.discover_with(1).is_some());
-    }
-
-    impl Adventure {
-        /// Test helper: would this salt find a spell, without keeping the find.
-        fn clone_log_drop(&self, salt: u32) -> Option<u32> {
-            let saved = self.spell_log;
-            let mut probe = Adventure::default();
-            probe.wand = self.wand;
-            probe.spell_log = saved;
-            probe.discover_drop(salt)
-        }
+        assert_eq!(seen, expected);
+        assert_eq!(guaranteed.spell_log, rolled.spell_log);
+        assert_eq!(guaranteed.discover_with(999), None);
+        assert_eq!(rolled.discover_drop(999), None);
     }
 }

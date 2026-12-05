@@ -1,0 +1,10 @@
+// Connected textures and multiblock face grids (opt-in; empty = unchanged art).
+// One row per block. `span` is the grid size (1 = edge only, 2, 3 or 4);
+// `variants` lists span*span procedural texture families (texture_kind values
+// from assets/materials.ron), row-major in the face plane, aligned to world
+// coordinates. `edge` (optional) replaces the family on cells where a
+// neighbour in the face plane is a different block.
+// Example:
+//   (block: Stone, span: 2, variants: [3, 3, 3, 3], edge: Some(3)),
+[
+]

@@ -1,0 +1,61 @@
+{
+ "id": "swarm-l035",
+ "parity": [
+  "L035"
+ ],
+ "note": "Places a SmelteryController, then guide_probe must report found, missing>0 and a status containing 'of 56'; an absent pos reports found false.",
+ "steps": [
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "SmelteryController"
+  },
+  {
+   "op": "guide_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "size": 3,
+   "expect": {
+    "found": true,
+    "missing": {
+     "gt": 0
+    },
+    "status": {
+     "has": "Bricks missing: "
+    }
+   }
+  },
+  {
+   "op": "guide_probe",
+   "pos": [
+    0,
+    40,
+    0
+   ],
+   "size": 3,
+   "expect": {
+    "status": {
+     "has": " of 56"
+    }
+   }
+  },
+  {
+   "op": "guide_probe",
+   "pos": [
+    9,
+    40,
+    9
+   ],
+   "expect": {
+    "found": false
+   }
+  }
+ ]
+}

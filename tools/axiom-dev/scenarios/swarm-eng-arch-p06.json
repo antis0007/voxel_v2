@@ -1,0 +1,27 @@
+{
+ "id": "swarm-eng-arch-p06",
+ "parity": [
+  "ENG-ARCH-P06"
+ ],
+ "note": "Added mesh_lane_sharing switch: normal workers check edits first, idle edit helpers take normal jobs, skip shrink_to_fit. Targets 118 queued/54 in flight (24->120 fps); GPU perf not measured.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "mesh_lane_sharing": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  },
+  {
+   "op": "systems",
+   "set": {
+    "mesh_lane_sharing": false
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

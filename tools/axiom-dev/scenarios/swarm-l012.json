@@ -1,0 +1,29 @@
+{
+ "id": "swarm-l012",
+ "parity": [
+  "L012"
+ ],
+ "note": "site_probe for buried_vault: row loaded with gate 690, min_depth_m 120, one room, no spawner.",
+ "steps": [
+  {
+   "op": "site_probe",
+   "site": "buried_vault",
+   "seed": 1,
+   "cells": [
+    [
+     0,
+     0
+    ]
+   ],
+   "expect": {
+    "sites.0.id": "buried_vault",
+    "sites.0.gate": 690,
+    "sites.0.min_depth_m": 120,
+    "sites.0.rooms": {
+     "ge": 1
+    },
+    "sites.0.spawner_rooms": 0
+   }
+  }
+ ]
+}

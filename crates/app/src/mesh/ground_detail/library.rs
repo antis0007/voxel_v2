@@ -32,10 +32,15 @@ struct Library {
 fn library() -> &'static Library {
     static LIBRARY: OnceLock<Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
-        ron::from_str(include_str!(
+        match ron::from_str(include_str!(
             "../../../../../assets/groundcover/library.ron"
-        ))
-        .expect("embedded Blender groundcover library must be valid")
+        )) {
+            Ok(library) => library,
+            Err(error) => {
+                eprintln!("groundcover library is invalid, using none: {error}");
+                Library { assets: Vec::new() }
+            }
+        }
     })
 }
 
@@ -43,13 +48,24 @@ impl Mesh {
     pub(super) fn vertices(&self) -> usize {
         self.vertices.len()
     }
-    pub(super) fn indices(&self) -> usize {
-        self.indices.len() * if self.two_sided { 2 } else { 1 }
+    /// Indices `append` writes for `species`: tuft-family plants store one
+    /// winding (drawn without cull); mushrooms keep both.
+    pub(super) fn indices_for(&self, species: Species) -> usize {
+        let doubled = self.two_sided && species == Species::Mushroom;
+        self.indices.len() * if doubled { 2 } else { 1 }
     }
 }
 
 pub(super) fn mesh(species: Species, variant: usize, lod: u8) -> &'static Mesh {
-    &library().assets[species as usize * 4 + variant * 2 + usize::from(lod.min(1))]
+    static EMPTY: Mesh = Mesh {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+        two_sided: false,
+    };
+    library()
+        .assets
+        .get(species as usize * 4 + variant * 2 + usize::from(lod.min(1)))
+        .unwrap_or(&EMPTY)
 }
 
 pub(super) fn append(out: &mut ChunkMesh, d: &Detail, scale: f32, lod: u8) {
@@ -79,10 +95,15 @@ pub(super) fn append(out: &mut ChunkMesh, d: &Detail, scale: f32, lod: u8) {
             ao_strength: 0.76 + (height / 0.16).clamp(0.0, 1.0) * 0.20,
         });
     }
+    let count = source.vertices.len() as u32;
     for t in source.indices.chunks_exact(3) {
+        if t.iter().any(|&i| i >= count) {
+            continue;
+        }
         // Opaque folded leaves, two faces. No alpha overdraw or extra draw call.
         out.indices.extend([base + t[0], base + t[1], base + t[2]]);
-        if source.two_sided {
+        // Tuft-family plants draw in the no-cull two-sided run: one copy.
+        if source.two_sided && !plant {
             out.indices.extend([base + t[2], base + t[1], base + t[0]]);
         }
     }

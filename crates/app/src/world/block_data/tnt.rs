@@ -59,13 +59,16 @@ pub fn blast_cells(centre: IVec3, metres: f32) -> Vec<IVec3> {
     cells
 }
 
-/// Advances fuses one fixed step, then clears queued blast cells while `budget` lasts.
+/// Blast cells cleared per fixed step.
+const CLEARS_PER_STEP: u32 = 2048;
+
+/// Advances fuses one fixed step, then clears up to `CLEARS_PER_STEP` queued blast cells.
 pub fn tick(
     world: &mut World,
     eye_m: Vec3,
     blocks: &mut HashSet<IVec3>,
     chunks: &mut HashSet<IVec3>,
-    budget: Budget,
+    _budget: Budget,
 ) {
     let mut fired = Vec::new();
     for (&k, steps) in world.block_data.fuses.iter_mut() {
@@ -78,23 +81,32 @@ pub fn tick(
     for centre in fired {
         world.block_data.fuses.remove(&key(centre));
         if world.get(centre) != BlockId::Tnt { continue; }
-        let centre_m = (centre.as_vec3() + Vec3::splat(0.5)) * metres;
-        crate::world::factory::industry::rupture(world,centre_m,RADIUS_M);
-        world.adventure.blast_damage(centre_m, RADIUS_M, eye_m);
-        world.sandbox.apply_radial_impulse(centre_m, RADIUS_M * 1.6, 9.0, metres);
-        let room = MAX_QUEUED.saturating_sub(world.block_data.blasts.len());
-        let cells = blast_cells(centre, metres);
-        world.block_data.blasts.extend(cells.into_iter().take(room).map(|c| (c, centre)));
+        detonate(world, centre, eye_m, metres);
     }
     let mut done = 0u32;
     while let Some(&(cell, centre)) = world.block_data.blasts.front() {
-        if done.is_multiple_of(32) && done > 0 && !budget.has_time() {
+        // Deterministic per-step cell quota instead of a wall-clock deadline.
+        if done >= CLEARS_PER_STEP {
             break;
         }
         world.block_data.blasts.pop_front();
         done += 1;
         clear(world, cell, centre, blocks, chunks);
     }
+}
+
+/// One explosion event: pressure impulse, component rupture (heat/leak), damage
+/// and queued crater cells whose rubble becomes moving fragment bodies.
+pub fn detonate(world: &mut World, centre: IVec3, eye_m: Vec3, metres: f32) {
+    let centre_m = (centre.as_vec3() + Vec3::splat(0.5)) * metres;
+    if world.rules.systems.enabled("automation") {
+        crate::world::factory::industry::rupture(world, centre_m, RADIUS_M);
+    }
+    world.adventure.blast_damage(centre_m, RADIUS_M, eye_m);
+    world.sandbox.apply_radial_impulse(centre_m, RADIUS_M * 1.6, 9.0, metres);
+    let room = MAX_QUEUED.saturating_sub(world.block_data.blasts.len());
+    let cells = blast_cells(centre, metres);
+    world.block_data.blasts.extend(cells.into_iter().take(room).map(|c| (c, centre)));
 }
 
 fn clear(world: &mut World, cell: IVec3, centre: IVec3, blocks: &mut HashSet<IVec3>, chunks: &mut HashSet<IVec3>) {
@@ -108,10 +120,31 @@ fn clear(world: &mut World, cell: IVec3, centre: IVec3, blocks: &mut HashSet<IVe
         arm(&mut world.block_data, cell, 30 + (cell_hash(cell, 7) % 60) as u16);
         return;
     }
+    // Opt-in volume bodies: the cell leaves the grid and flies as a 1-cell brick.
+    if world.sandbox.volume_bodies_enabled
+        && block != BlockId::Air
+        && cell_hash(cell, 19).is_multiple_of(16)
+        && world.sandbox.volume_bodies.len() < crate::simulation::sandbox::MAX_VOLUME_BODIES
+        && effects::admit(world, cell).is_ok()
+    {
+        let scale = world.voxel_scale.meters();
+        let delta = (cell - centre).as_vec3() * scale;
+        let falloff = (1.0 - delta.length() / RADIUS_M).clamp(0.15, 1.0);
+        let density = (block.material().physics.density / 1000.0).max(0.25);
+        let velocity = (delta.normalize_or_zero() + Vec3::Y * 0.8).normalize_or_zero()
+            * ((4.0 + 10.0 * falloff) / density.sqrt() / scale);
+        if world.sandbox.add_volume_body(cell, vec![block], [1, 1, 1], velocity) {
+            if let Ok(commit) = effects::replace(world, cell, block, BlockId::Air) {
+                commit.publish(world, blocks, chunks);
+            }
+            world.activity.wake(cell);
+            return;
+        }
+    }
     // Keep a sparse share of ordinary rubble as actual moving world voxels.
     // Reserve slots for player assemblies; saturated blasts use normal clearing.
     // No loot is minted for ejected cells: their material still exists.
-    if matches!(block, BlockId::Stone | BlockId::Dirt | BlockId::Sand | BlockId::Gravel | BlockId::Planks)
+    if matches!(block, BlockId::Stone | BlockId::Dirt | BlockId::Sand | BlockId::Gravel | BlockId::Planks | BlockId::Sandstone | BlockId::Clay | BlockId::Cobblestone | BlockId::StoneBricks)
         && cell_hash(cell, 19).is_multiple_of(16)
         && world.sandbox.bodies.len() < crate::simulation::sandbox::MAX_BODIES - 16
         && effects::admit(world, cell).is_ok()
@@ -134,9 +167,12 @@ fn clear(world: &mut World, cell: IVec3, centre: IVec3, blocks: &mut HashSet<IVe
             return;
         }
     }
-    let Ok(commit) = effects::replace(world, cell, block, BlockId::Air) else { return };
+    // Blast heat: some wooden rubble is left burning instead of cleared.
+    let burns = matches!(block, BlockId::Planks | BlockId::Log) && cell_hash(cell, 31) % 3 == 0;
+    let left = if burns { BlockId::Fire } else { BlockId::Air };
+    let Ok(commit) = effects::replace(world, cell, block, left) else { return };
     commit.publish(world, blocks, chunks);
-    if block == BlockId::Log {
+    if block == BlockId::Log && !burns {
         let first_body = world.sandbox.bodies.len();
         if crate::world::expedition::fell_tree(world, cell, (cell - centre).as_vec3()) {
             let scale = world.voxel_scale.meters();

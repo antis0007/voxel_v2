@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-inf75b6aa4",
+ "parity": [
+  "ENG-ARCH-INF75B6AA4"
+ ],
+ "note": "water_probe with probe_ice_melt: ice_melt_keep_awake_single is deterministic and the 1m ice at 25C melts with keep-awake on.",
+ "steps": [
+  {
+   "op": "water_probe",
+   "probe_ice_melt": true,
+   "expect": {
+    "ice_melt_keep_awake_single.deterministic": true,
+    "ice_melt_keep_awake_single.on_melted": true
+   }
+  }
+ ]
+}

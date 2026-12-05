@@ -1,0 +1,52 @@
+{
+ "id": "swarm-eng-arch-inb43e9ab4",
+ "parity": [
+  "ENG-ARCH-INB43E9AB4"
+ ],
+ "note": "capture op gets optional cloud_cover (0..1), so overcast_shadow_tint can be judged headless. Grey ref tint 0, tinted >0. cargo check only; overcast-pose baseline NOT measured",
+ "steps": [
+  {
+   "op": "capture",
+   "name": "ref_tint",
+   "metrics": true,
+   "reference": true,
+   "compare": "tinted",
+   "cloud_cover": 1,
+   "expect": {
+    "stats.cloud_cover": 1,
+    "stats.overcast_shadow_tint": 0,
+    "compare_stats.overcast_shadow_tint": {
+     "gt": 0.1
+    },
+    "stats_delta.overcast_shadow_tint": {
+     "gt": 0.1
+    },
+    "stats_deterministic": true
+   }
+  },
+  {
+   "op": "capture",
+   "name": "ref_base",
+   "metrics": true,
+   "reference": true,
+   "cloud_cover": 0.5,
+   "expect": {
+    "stats.cloud_cover": 0.5,
+    "stats.overcast_shadow_tint": 0,
+    "stats_deterministic": true
+   }
+  },
+  {
+   "op": "capture",
+   "name": "ref_bad",
+   "metrics": true,
+   "reference": true,
+   "cloud_cover": 2,
+   "expect": {
+    "stats": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "id": "swarm-eng-arch-obse0529c09",
+ "parity": [
+  "ENG-ARCH-OBSE0529C09"
+ ],
+ "note": "Adds read-only op volcano_probe {x,z,time_s}: reply planet,nearby,active,erupting,lava_vents,max_vents_per_step,lava_per_step,reach_m,eruption_epoch_s,eruption_s. Compiles; not run.",
+ "steps": [
+  {
+   "op": "volcano_probe",
+   "expect": {
+    "max_vents_per_step": 4
+   }
+  }
+ ]
+}

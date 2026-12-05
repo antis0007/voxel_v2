@@ -157,31 +157,11 @@ fn sky_transmittance_to_sun(sun_height: f32) -> vec3<f32> {
     return sky_transmittance_to_sun_at_altitude(sun_height, 0.0);
 }
 
-// Visible photosphere chromaticity. The lighting source stays near-white so
-// terrain is not painted brown; only the disk and its glow use this.
-// High sun is white. A few degrees up it goes gold with the warm sky, and
-// on the horizon it goes orange-red. Afterglow leans rose when the sky does.
-fn solar_disk_chroma(sun_height: f32) -> vec3<f32> {
-    let gold = 1.0 - smoothstep(0.035, 0.22, sun_height);
-    let red = 1.0 - smoothstep(-0.025, 0.07, sun_height);
-    let dusk = 1.0 - smoothstep(-0.065, 0.095, sun_height);
-    let after = smoothstep(-0.14, -0.015, sun_height) * (1.0 - smoothstep(-0.015, 0.02, sun_height));
-    var core = mix(vec3<f32>(1.0, 0.97, 0.92), vec3<f32>(1.0, 0.55, 0.12), smoothstep(0.12, 0.82, gold));
-    core = mix(core, vec3<f32>(1.0, 0.22, 0.035), smoothstep(0.20, 0.90, red));
-    core = mix(core, vec3<f32>(1.0, 0.18, 0.16), after * 0.45);
-    core = mix(core, vec3<f32>(0.92, 0.14, 0.30), after * dusk * 0.55);
-    let trans = sky_transmittance_to_sun_at_altitude(sun_height, 0.0);
-    let red_t = max(trans.r, 1e-4);
-    let trans_sat = saturate1(1.0 - trans.b / red_t);
-    let trans_hue = vec3<f32>(1.0, trans.g / red_t, trans.b / red_t);
-    return mix(core, trans_hue, smoothstep(0.45, 0.85, trans_sat) * 0.65);
-}
-
 // Photograph-guided radiance response. Keep extinction/transmittance physical;
 // art direction belongs to illumination, never opacity or a full-screen tint.
 fn photographic_twilight(sun_height: f32) -> f32 {
-    return smoothstep(-0.16, -0.055, sun_height)
-        * (1.0 - smoothstep(0.08, 0.32, sun_height));
+    return smoothstep(-0.26, -0.02, sun_height)
+        * (1.0 - smoothstep(0.06, 0.40, sun_height));
 }
 
 fn radiance_chroma(color: vec3<f32>) -> vec3<f32> {
@@ -194,6 +174,123 @@ fn sky_luma(color: vec3<f32>) -> f32 {
 
 fn sky_chroma(color: vec3<f32>, amount: f32) -> vec3<f32> {
     return mix(vec3<f32>(sky_luma(color)), color, amount);
+}
+
+// Value noise for the vault's swirl; 3D so the ring around the light has no seam.
+fn vault_hash(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973)) + vec3<f32>(0.11, 0.37, 0.71);
+    let r = q + dot(q, q.yzx + 33.33);
+    return fract((r.x + r.y) * r.z);
+}
+fn vault_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(mix(vault_hash(i), vault_hash(i + vec3<f32>(1.0, 0.0, 0.0)), u.x),
+            mix(vault_hash(i + vec3<f32>(0.0, 1.0, 0.0)), vault_hash(i + vec3<f32>(1.0, 1.0, 0.0)), u.x), u.y),
+        mix(mix(vault_hash(i + vec3<f32>(0.0, 0.0, 1.0)), vault_hash(i + vec3<f32>(1.0, 0.0, 1.0)), u.x),
+            mix(vault_hash(i + vec3<f32>(0.0, 1.0, 1.0)), vault_hash(i + vec3<f32>(1.0, 1.0, 1.0)), u.x), u.y),
+        u.z);
+}
+// The vortex around the light in Martin's skies: long arcs of vapour that wind
+// in toward the luminous centre. Coordinates are the angle around the light
+// and the log of the distance from it, with the angle sheared by distance so
+// the arcs spiral. Returns -0.5..0.5; multiply radiance by one plus a share.
+// The storm vault is built of masses, not of an even deck: great dark bodies
+// of cloud with paler rifts torn between them, drifting with the wind, and a
+// band of far light left open along the horizon under the whole weight of it.
+// x: 0 in the heart of a mass, 1 in a rift. y: the horizon band, 0..1.
+fn martin_storm_masses(dir: vec3<f32>) -> vec2<f32> {
+    let deck = dir.xz / max(dir.y + 0.16, 0.12);
+    let wind = light.weather_globals[0].zw;
+    let t = light.weather_globals[0].x * max(light.weather_globals[0].y, 0.3) * 0.012;
+    let m1 = vault_noise(vec3<f32>(deck * 0.42 + wind * t, 1.7));
+    let m2 = vault_noise(vec3<f32>(deck * 1.05 + wind * t * 1.6 + vec2<f32>(4.0, -9.0), 7.1 + m1 * 1.5));
+    let rift = smoothstep(0.34, 0.66, m1 * 0.64 + m2 * 0.36);
+    return vec2<f32>(rift, exp(-max(dir.y, 0.0) * 13.0));
+}
+fn martin_swirl(dir: vec3<f32>, sun: vec3<f32>) -> f32 {
+    let mu = dot(dir, sun);
+    let rho = sqrt(max(2.0 - 2.0 * mu, 1.0e-4));
+    let side = dir - sun * mu;
+    let len = length(side);
+    if len < 1.0e-4 { return 0.0; }
+    let axis = normalize(cross(sun, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(sun.y) > 0.95)));
+    let e = vec2<f32>(dot(side, axis), dot(side, cross(sun, axis))) / len;
+    let lr = log(rho);
+    let turn = lr * 1.35 + light.weather_globals[0].x * 0.004;
+    let c = cos(turn);
+    let s = sin(turn);
+    let w = vec2<f32>(c * e.x - s * e.y, s * e.x + c * e.y);
+    // Low frequency round the light and high frequency across it: the forms
+    // are long arcs, several times longer than they are wide, not blots.
+    let broad = vault_noise(vec3<f32>(w * 0.95, lr * 4.4));
+    let fine = vault_noise(vec3<f32>(w * 2.1 + vec2<f32>(7.3, 1.9), lr * 8.0 + broad * 2.2));
+    // Arcs fade into the blaze at the centre and die out opposite the light.
+    let band = smoothstep(0.10, 0.45, rho) * (1.0 - smoothstep(1.35, 1.95, rho));
+    // Shaped so the arcs are definite bands of light and dark vapour, not a
+    // faint mottle: most of the vault sits near one of the two values.
+    let v = broad * 0.70 + fine * 0.30;
+    return (smoothstep(0.30, 0.70, v) - 0.5) * band;
+}
+
+// The sublime vault, after John Martin. The sky is not an even dome: the
+// light sits in a well, cream at the core and rose-amber around it, and the
+// vault falls away from it into slate and umber. Terrain haze and cloud fill
+// read this same function, so far ground toward the light glows with it and
+// the ground away from it sinks into the same cool dark.
+// `dome` is 1 for the sky itself. Air in front of terrain passes less, so it
+// takes the vault's hue without the blaze washing the middle distance out.
+fn martin_vault(c: vec3<f32>, dir: vec3<f32>, dome: f32) -> vec3<f32> {
+    let sun = normalize(light.sun_dir_intensity.xyz);
+    let open_sky = saturate1(1.0 - saturate1(light.weather_clip_summaries[0].y) * 0.70
+        - saturate1(light.weather_clip_summaries[0].z) * 0.40);
+    // Authored vault: off unless the sky grade is switched on (SkyArt.sky_grade).
+    if light.realm[11].w > 0.0 || light.sky_art[0].z <= 0.0 { return c; }
+    let up = smoothstep(-0.16, -0.03, sun.y);
+    let low = (1.0 - smoothstep(0.10, 0.46, sun.y)) * up;
+    let day = smoothstep(0.22, 0.60, sun.y);
+    let y = sky_luma(c);
+    // Chord from the light: 0 at the sun, 2 opposite it.
+    let d2 = max(2.0 - 2.0 * dot(dir, sun), 0.0);
+    let core = exp(-d2 / 0.085);
+    let ring = exp(-d2 / 0.62);
+    let reach = exp(-d2 / 2.1);
+    let above = max(dir.y, 0.0);
+    var out_c = c;
+    // Low sun: hue and value both fall away from the light.
+    let far_hue = mix(vec3<f32>(0.62, 0.66, 1.0), vec3<f32>(0.86, 0.72, 0.90), exp(-above * 5.0));
+    var hue = mix(far_hue, vec3<f32>(0.96, 0.46, 0.30), reach);
+    hue = mix(hue, vec3<f32>(1.0, 0.66, 0.38), ring);
+    hue = mix(hue, vec3<f32>(1.0, 0.93, 0.78), core);
+    let gain = mix(0.80 + 0.25 * reach, 0.40 + 0.48 * reach + 0.46 * ring + 0.36 * core, dome);
+    let dusk = low * (0.35 + 0.65 * open_sky);
+    out_c = mix(out_c, radiance_chroma(hue) * y * gain, dusk * 0.72);
+    // High sun: a cream luminous haze stands on the horizon and the blue
+    // above it stays clear, as in The Plains of Heaven.
+    let cream = exp(-above * 5.5) * day * (0.4 + 0.6 * open_sky);
+    out_c = mix(out_c, radiance_chroma(vec3<f32>(1.0, 0.955, 0.86)) * y * (1.0 + 0.16 * reach), cream * 0.62 * mix(0.5, 1.0, dome));
+    // Storm: the vault closes to slate-green and umber and the light survives
+    // only as a pale rift where the sun stands behind the cloud.
+    let storm = smoothstep(0.03, 0.22, saturate1(light.weather_clip_summaries[0].z)) * up;
+    if storm > 0.0 {
+        let ys = sky_luma(out_c);
+        let masses = martin_storm_masses(dir);
+        let storm_hue = mix(vec3<f32>(0.60, 0.63, 0.60), vec3<f32>(0.80, 0.60, 0.44), exp(-above * 3.0));
+        // Sky seen through a rift is the pale light behind the storm, never
+        // a patch of fair-weather blue.
+        var rift = mix(storm_hue, vec3<f32>(0.96, 0.94, 0.84), max(ring, 0.35 + masses.x * 0.60));
+        rift = mix(rift, vec3<f32>(1.0, 0.90, 0.70), masses.y * 0.8);
+        let storm_gain = mix(0.72, 0.36 + 0.55 * masses.x + 0.30 * reach + 1.05 * ring + 0.70 * masses.y, dome);
+        out_c = mix(out_c, radiance_chroma(rift) * ys * storm_gain, storm * 0.86);
+    }
+    // Vapour winding round the light, on the dome only.
+    if dome > 0.5 {
+        let wind_up = max(dusk, storm) * 0.95 + day * 0.14;
+        out_c *= exp2(martin_swirl(dir, sun) * wind_up * 1.1);
+    }
+    return max(out_c, vec3<f32>(0.0));
 }
 
 // Layered sky, not a two-stop blend. A photographed sky is palest and least
@@ -265,7 +362,9 @@ fn photographic_sky_radiance(physical: vec3<f32>, dir: vec3<f32>, haze: f32) -> 
     // Twilight leans on the physical sky-view chroma (warm toward the sun,
     // cool and rose away from it); SkyArt.sky_grade caps the authored palette.
     // The old 0.74 replaced most of that directional colour with one mauve.
-    let grade_amount = day * 0.50 + twilight * light.sky_art[0].z + night * 0.58;
+    // One switch for every time of day: sky_grade 0 returns the transport
+    // result. 0.18 reproduces the old 0.50 day / 0.58 night strengths.
+    let grade_amount = saturate1(light.sky_art[0].z * (day * 2.78 + twilight + night * 3.22));
     var result = mix(physical, radiance_chroma(grade) * luminance, grade_amount);
     // Sunset saturation: chroma gain on the sun side of a twilight sky only.
     let sat_gain = mix(1.0, light.sky_art[0].w, twilight * open_sky * (0.35 + 0.65 * toward));
@@ -286,7 +385,7 @@ fn photographic_cloud_sun(sun_height: f32, altitude_m: f32) -> vec3<f32> {
     let twilight = photographic_twilight(sun_height);
     // Keep a white core. Amber reaches the lit rim; deep rose does not repaint
     // the cloud body. Storm light is cooler and dimmer than fair-weather sun.
-    let local_sun = sun_height + sqrt(2.0 * max(altitude_m, 0.0) / 6360000.0);
+    let local_sun = sun_height + atmosphere_horizon_dip(altitude_m);
     let amber = 1.0 - smoothstep(0.05, 0.30, local_sun);
     let low = 1.0 - smoothstep(-0.02, 0.06, local_sun);
     let storm = saturate1(light.weather_clip_summaries[0].z);
@@ -361,7 +460,7 @@ fn aerial_perspective(
 
     let physical = sample_atmosphere_aerial_perspective(view_dir, dist, cam.world_params.w * 0.82);
     let path_opacity = smoothstep(0.0, 0.05, 1.0 - physical.a);
-    return vec4<f32>(photographic_sky_radiance(physical.rgb, view_dir, path_opacity), physical.a);
+    return vec4<f32>(martin_vault(photographic_sky_radiance(physical.rgb, view_dir, path_opacity), view_dir, 0.0), physical.a);
 }
 
 // Runtime sky-view mode. Sky-view and multiscatter now come from explicit
@@ -396,14 +495,12 @@ fn runtime_sky_view_atmosphere_color(
     var sky = base_sky;
     // Multiple scattering is integrated along the sky ray, not pasted onto
     // the final color using the camera/sun angle as a solar elevation.
-    sky *= mix(0.88, 1.02, alt_factor);
-    sky += light.sky_horizon_reserved.rgb * horizon_w * daylight * 0.03;
-    sky += light.sky_top_saturation.rgb * up * 0.02;
-    sky += light.fog_color_density.rgb * down * 0.04 * alt_factor;
+    // No palette colour is added here and no altitude gain: the table is
+    // solved at the camera's altitude, so ground, 1 km and orbit agree.
     // The solar aureole is the sky-view LUT's own aerosol Mie scattering. A
     // second analytic Mie lobe here stacked a pale halo over it.
 
-    return photographic_sky_radiance(max(sky, vec3<f32>(0.0)), dir, 1.0);
+    return martin_vault(photographic_sky_radiance(max(sky, vec3<f32>(0.0)), dir, 1.0), dir, 1.0);
 }
 // ============================================================
 // atmosphere_color(dir) — full sky radiance for view direction `dir`.
@@ -423,11 +520,17 @@ fn atmosphere_color(dir: vec3<f32>) -> vec3<f32> {
     let sun_height = sun_dir.y;
 
     if light.realm[11].w > 0.0 {
-        let horizon = light.fog_color_density.rgb;
+        let horizon = light.sky_horizon_reserved.rgb;
         let zenith = light.sky_top_saturation.rgb;
-        let upper = mix(horizon, zenith, smoothstep(0.0, 0.8, dir.y));
-        let sunset = pow(max(dot(dir, sun_dir), 0.0), 10.0);
-        return upper + light.sun_color_daylight.rgb * sunset * 0.11;
+        let dome = mix(horizon, zenith, smoothstep(-0.02, 0.69, dir.y));
+        let lower = mix(dome, light.fog_color_density.rgb, smoothstep(0.02, 0.5, -dir.y));
+        let solar = max(dot(dir, sun_dir), 0.0);
+        if light.realm[11].y < 0.5 {
+            let horizon_band = exp(-abs(dir.y - sun_height) * 6.0);
+            let sunset = pow(solar, 5.0) * 0.12 + pow(solar, 30.0) * 0.21;
+            return lower + light.sun_color_daylight.rgb * sunset * horizon_band;
+        }
+        return lower + light.sun_color_daylight.rgb * pow(solar, 10.0) * 0.11;
     }
 
     if atmosphere_mode() == ATMOSPHERE_MODE_SKY_VIEW_LUT {

@@ -1,0 +1,54 @@
+{
+ "id": "swarm-mp20-05",
+ "parity": [
+  "MP20-05"
+ ],
+ "note": "pile_probe with ticks 0: power_port 1000/2000 energy gives 7, 2000 gives 15, 0 gives 0. Cooling mode reads direct only with no water and coolant export with plenty of water.",
+ "steps": [
+  {
+   "op": "pile_probe",
+   "heat": 0,
+   "fuel": 0,
+   "water": 0,
+   "energy": 1000,
+   "ticks": 0,
+   "expect": {
+    "ports.power": 7,
+    "cooling_mode": "Direct power only"
+   }
+  },
+  {
+   "op": "pile_probe",
+   "heat": 0,
+   "fuel": 0,
+   "water": 0,
+   "energy": 2000,
+   "ticks": 0,
+   "expect": {
+    "ports.power": 15
+   }
+  },
+  {
+   "op": "pile_probe",
+   "heat": 0,
+   "fuel": 0,
+   "water": 0,
+   "energy": 0,
+   "ticks": 0,
+   "expect": {
+    "ports.power": 0
+   }
+  },
+  {
+   "op": "pile_probe",
+   "heat": 0,
+   "fuel": 0,
+   "water": 1000000,
+   "energy": 0,
+   "ticks": 0,
+   "expect": {
+    "cooling_mode": "Coolant export and direct power"
+   }
+  }
+ ]
+}

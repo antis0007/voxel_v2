@@ -1,0 +1,28 @@
+{
+ "id": "swarm-eng-arch-in4a5e6155",
+ "parity": [
+  "ENG-ARCH-IN4A5E6155"
+ ],
+ "note": "guidebook_probe: locked page stays locked, then crafted_any event unlocks hand_crafting and it shows in newly_unlocked. Does not check the toast or the guide_notices pref.",
+ "steps": [
+  {
+   "op": "guidebook_probe",
+   "page": "hand_crafting",
+   "expect": {
+    "page.unlocked": false
+   }
+  },
+  {
+   "op": "guidebook_probe",
+   "event": "crafted_any",
+   "count": 1,
+   "page": "hand_crafting",
+   "expect": {
+    "page.unlocked": true,
+    "newly_unlocked": {
+     "has": "hand_crafting"
+    }
+   }
+  }
+ ]
+}

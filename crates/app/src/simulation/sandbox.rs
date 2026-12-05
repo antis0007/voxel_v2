@@ -4,8 +4,62 @@ use anyhow::{Result, ensure};
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashSet;
 pub const MAX_CELLS: usize = 32768;
+
+/// 0 = unread (launch flag), 1 = forced off, 2 = forced on (session rule).
+static KEEP_MELTING_ICE_AWAKE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Keep meltable solids in air above their melt point in the thermal set until
+/// they melt, without the warm-air film boost (default off;
+/// `--keep-melting-ice-awake`, read once, or the `keepmeltingiceawake` rule).
+pub fn keep_melting_ice_awake() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    match KEEP_MELTING_ICE_AWAKE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => *FLAG.get_or_init(|| std::env::args().skip(1).any(|a| a == "--keep-melting-ice-awake")),
+    }
+}
+pub fn set_keep_melting_ice_awake(on: bool) {
+    KEEP_MELTING_ICE_AWAKE.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+/// 0 = unread (launch flag), 1 = forced off, 2 = forced on (headless probe).
+static ICE_SOLAR_SHORTWAVE_MELT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Direct solar shortwave gain on sky-exposed meltable solids in warm air
+/// (default off; `--ice-solar-shortwave-melt`, read once, or the
+/// `icesolarshortwavemelt` session rule).
+pub fn ice_solar_shortwave_melt() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    match ICE_SOLAR_SHORTWAVE_MELT.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => *FLAG.get_or_init(|| std::env::args().skip(1).any(|a| a == "--ice-solar-shortwave-melt")),
+    }
+}
+pub fn set_ice_solar_shortwave_melt(on: bool) {
+    ICE_SOLAR_SHORTWAVE_MELT.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+/// 0 = unread (launch flag), 1 = forced off, 2 = forced on (session rule).
+static ICE_MULTIFACE_MELT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Multi-face warm-air melt (default off; `--ice-multiface-melt`, read once, or
+/// the `icemultifacemelt` session rule): a meltable solid's air film scales
+/// with its warm gas faces and it stays awake until it melts.
+pub fn ice_multiface_melt() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    match ICE_MULTIFACE_MELT.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => *FLAG.get_or_init(|| std::env::args().skip(1).any(|a| a == "--ice-multiface-melt")),
+    }
+}
+pub fn set_ice_multiface_melt(on: bool) {
+    ICE_MULTIFACE_MELT.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+/// Film multiplier for `warm_faces` warm gas neighbours:
+/// `(1 + 0.25 (warm_faces - 1)).min(2.25)`, 1x for zero or one face. Pure.
+pub fn ice_multiface_scale(warm_faces: u32) -> f32 {
+    (1.0 + 0.25 * warm_faces.saturating_sub(1) as f32).min(2.25)
+}
 pub const MAX_BODIES: usize = 64;
-pub const MAX_BODY_VOXELS: usize = 128;
+pub const MAX_BODY_VOXELS: usize = 1024;
 pub const MAX_TREE_BODY_VOXELS: usize = 4096;
 
 /// Integer shears preserve unique cells through rotation. Motion and snapshot
@@ -13,11 +67,15 @@ pub const MAX_TREE_BODY_VOXELS: usize = 4096;
 pub(super) struct VoxelRotation([(f32, f32, u32, usize, usize); 3]);
 impl VoxelRotation {
     pub(super) fn new(rotation: Quat) -> Self {
-        let (x, y, z) = rotation.to_euler(glam::EulerRot::XYZ);
+        let (x, y, z) = super::detmath::to_euler_xyz(rotation);
         Self([(z, 0, 1), (y, 2, 0), (x, 1, 2)].map(|(angle, a, b)| {
             let steps = (angle.abs() / std::f32::consts::FRAC_PI_2).ceil().max(1.0) as u32;
             let theta = angle / steps as f32;
-            ((theta * 0.5).tan(), theta.sin(), steps, a, b)
+            if super::detmath::enabled() {
+                (super::detmath::tan(theta * 0.5), super::detmath::sin(theta), steps, a, b)
+            } else {
+                ((theta * 0.5).tan(), theta.sin(), steps, a, b)
+            }
         }))
     }
     pub(super) fn apply(&self, mut q: IVec3) -> IVec3 {
@@ -44,6 +102,78 @@ impl Default for ThermalCell {
             fuel: 0.0,
             gas: 0,
         }
+    }
+}
+/// Integer heat cell, quarter-degree Celsius steps (range -2000..=8000).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HeatCell {
+    pub t: i16,
+}
+/// Uncapped fixed-point heat lattice; opt-in via `Sandbox::heat_integer`.
+#[derive(Default)]
+pub struct HeatField {
+    cells: crate::fast_hash::FastMap<(i32, i32, i32), HeatCell>,
+}
+impl HeatField {
+    const AMBIENT: i16 = 80; // 20 C
+    /// Hard cap on tracked cells (well above the old 32,768 float cap).
+    const MAX_CELLS: usize = 262_144;
+    pub fn set(&mut self, p: (i32, i32, i32), t: i16) {
+        self.cells.insert(p, HeatCell { t: t.clamp(-2000, 8000) });
+    }
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+    /// One deterministic diffusion step: each cell relaxes 1/8 toward the
+    /// mean of its six neighbours (absent = ambient); cooled cells are dropped.
+    pub fn heat_step(&mut self, _seed: u64, _tick: u64) {
+        let mut keys: Vec<(i32, i32, i32)> = self.cells.keys().copied().collect();
+        // Heat spreads into absent (ambient) neighbours too.
+        let mut all = keys.clone();
+        for k in &keys {
+            for d in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                all.push((k.0 + d.0, k.1 + d.1, k.2 + d.2));
+            }
+        }
+        all.sort_unstable();
+        all.dedup();
+        let keys = all;
+        let mut next = crate::fast_hash::FastMap::default();
+        for k in keys {
+            let t = self.cells.get(&k).map_or(Self::AMBIENT, |c| c.t) as i32;
+            let mut sum = 0i32;
+            for d in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let n = (k.0 + d.0, k.1 + d.1, k.2 + d.2);
+                sum += self.cells.get(&n).map_or(Self::AMBIENT, |c| c.t) as i32;
+            }
+            let nt = (t + (sum / 6 - t) / 8).clamp(-2000, 8000) as i16;
+            // Integer division stalls once a cell is within 8 of its mean, so a
+            // deadband of 8 around ambient lets a fire burn out and be dropped.
+            if (nt - Self::AMBIENT).abs() >= 8 {
+                next.insert(k, HeatCell { t: nt });
+            }
+        }
+        // Bound memory: keep the MAX_CELLS cells farthest from ambient (ties by position).
+        if next.len() > Self::MAX_CELLS {
+            let mut v: Vec<_> = next.iter().map(|(k, c)| ((Self::AMBIENT - c.t).abs(), *k)).collect();
+            v.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            for (_, k) in &v[Self::MAX_CELLS..] {
+                next.remove(k);
+            }
+        }
+        self.cells = next;
+    }
+    /// FNV-1a over cells sorted by position.
+    pub fn digest(&self) -> u64 {
+        let mut v: Vec<_> = self.cells.iter().map(|(k, c)| (*k, c.t)).collect();
+        v.sort_unstable();
+        let mut h = 0xcbf29ce484222325u64;
+        for ((x, y, z), t) in v {
+            for b in x.to_le_bytes().into_iter().chain(y.to_le_bytes()).chain(z.to_le_bytes()).chain(t.to_le_bytes()) {
+                h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        h
     }
 }
 pub struct RigidBody {
@@ -98,14 +228,65 @@ impl RigidBody {
         self.rotation * (inverse * (self.rotation.conjugate() * torque))
     }
 }
+/// Mass (water-density voxels) at which a grip's pull is halved; heavier assemblies lag more.
+const GRIP_HALF_MASS: f32 = 200.0;
+
+/// One held assembly: the grab tool's pull on a single voxel of a body.
+/// Runtime only; a grip is never saved and ends when its voxel is lost.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grip {
+    /// Index of the held voxel in the body's voxel lists.
+    pub voxel: usize,
+    /// World cell that voxel occupies now.
+    pub cell: IVec3,
+    /// Where the voxel's centre is pulled to, in voxel coordinates.
+    pub target: Vec3,
+}
+impl Grip {
+    pub(super) fn holds(&self, body: &RigidBody) -> bool {
+        body.occupied.get(self.voxel).is_some_and(|(p, _)| *p == self.cell)
+    }
+    /// Share of the pull an assembly of `mass` receives.
+    pub(super) fn authority(mass: f32) -> f32 {
+        GRIP_HALF_MASS / (GRIP_HALF_MASS + mass.max(0.0))
+    }
+}
+pub const MAX_VOLUME_BODIES: usize = 4096;
+pub const MAX_VOLUME_BODY_VOXELS: usize = 512;
+const MAX_VOLUME_HULL: usize = 96;
+
+/// Opt-in dense body: never written into the world grid while awake.
+pub struct VolumeBody {
+    pub origin: IVec3,
+    pub size: [u8; 3],
+    /// Dense, x-major (x + size.x * (y + size.y * z)).
+    pub cells: Vec<BlockId>,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub rot: Quat,
+    pub ang: Vec3,
+    pub sleep_ticks: u16,
+    /// Surface cell centres relative to the brick, at most MAX_VOLUME_HULL.
+    pub hull: Vec<Vec3>,
+}
 #[derive(Default)]
 pub struct Sandbox {
+    /// Runtime switch for volume bodies; off keeps the legacy path.
+    pub volume_bodies_enabled: bool,
+    /// Opt-in integer heat lattice (default off keeps the float path).
+    pub heat_integer: bool,
+    pub heat_field: HeatField,
+    pub volume_bodies: Vec<VolumeBody>,
     /// Sparse thermal lattice. Hash lookup is materially cheaper than a
     /// B-tree for the per-neighbour heat solve and fluid sandbox queries.
     /// Encoding sorts keys, so save bytes remain deterministic.
     pub cells: crate::fast_hash::FastMap<(i32, i32, i32), ThermalCell>,
     pub bodies: Vec<RigidBody>,
     pub body_cursor: usize,
+    /// The assembly the grab tool holds, if any.
+    pub grip: Option<Grip>,
+    /// Opt-in: spend the rigid step quota on bodies nearest the player first.
+    pub rigid_near_first: bool,
     /// Bounded burning-cell index used only to feed local lights. Entries are
     /// validated against the world before use and are never serialized.
     pub fire_lights: HashSet<IVec3>,
@@ -116,12 +297,44 @@ pub fn key(p: IVec3) -> (i32, i32, i32) {
     (p.x, p.y, p.z)
 }
 impl Sandbox {
+    /// Adds a dense volume body; false when disabled, full, malformed or non-finite.
+    pub fn add_volume_body(&mut self, origin: IVec3, cells: Vec<BlockId>, size: [u8; 3], vel: Vec3) -> bool {
+        let n = size.iter().map(|&s| s as usize).product::<usize>();
+        if !self.volume_bodies_enabled || !vel.is_finite() || n == 0 || n != cells.len()
+            || n > MAX_VOLUME_BODY_VOXELS || self.volume_bodies.len() >= MAX_VOLUME_BODIES
+        {
+            return false;
+        }
+        let [sx, sy, sz] = size.map(|s| s as usize);
+        let mut hull = Vec::new();
+        let air = |x: i64, y: i64, z: i64| {
+            x < 0 || y < 0 || z < 0 || x >= sx as i64 || y >= sy as i64 || z >= sz as i64
+                || cells[x as usize + sx * (y as usize + sy * z as usize)] == BlockId::Air
+        };
+        for z in 0..sz as i64 { for y in 0..sy as i64 { for x in 0..sx as i64 {
+            if air(x, y, z) { continue; }
+            let edge = air(x - 1, y, z) || air(x + 1, y, z) || air(x, y - 1, z)
+                || air(x, y + 1, z) || air(x, y, z - 1) || air(x, y, z + 1);
+            if edge && hull.len() < MAX_VOLUME_HULL {
+                hull.push(Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5));
+            }
+        }}}
+        if hull.is_empty() { return false; }
+        self.volume_bodies.push(VolumeBody {
+            origin, size, cells, pos: origin.as_vec3(), vel, rot: Quat::IDENTITY,
+            ang: Vec3::ZERO, sleep_ticks: 0, hull,
+        });
+        true
+    }
     /// Detaches existing world cells into a free-flying body; false when full or overlapping.
     pub fn add_debris(&mut self, origin: IVec3, cells: &[(IVec3, BlockId)], velocity: Vec3) -> bool {
         if !velocity.is_finite() || cells.is_empty()
             || cells.len() > MAX_BODY_VOXELS
             || self.bodies.len() >= MAX_BODIES
-            || self.bodies.iter().any(|b| b.occupied.iter().any(|(q, _)| cells.iter().any(|(p, _)| p == q)))
+            || {
+                let wanted: crate::fast_hash::FastSet<IVec3> = cells.iter().map(|(p, _)| *p).collect();
+                self.bodies.iter().any(|b| b.occupied.iter().any(|(q, _)| wanted.contains(q)))
+            }
         {
             return false;
         }
@@ -153,7 +366,24 @@ impl Sandbox {
     }
     /// True when the cell carries nothing its absence would not.
     pub fn settled(&self, p: IVec3, block: BlockId, c: ThermalCell) -> bool {
-        (c.temperature - self.climate.ambient_for(p, block)).abs() < 0.25 && c.fuel <= 0.0 && c.gas == 0
+        let ambient = self.climate.ambient_for(p, block);
+        // Latent fusion progress lives in `fuel`, which already blocks settling below.
+        if super::heat::warm_air_melt_enabled() || keep_melting_ice_awake() || ice_multiface_melt() {
+            // A meltable solid in air above its melt point stays active until it melts.
+            let h = super::heat::of(block);
+            if !h.gas && h.melt_c.is_some_and(|m| ambient > m) {
+                return false;
+            }
+        }
+        // Direct sun (`icesolarshortwavemelt` on): a meltable solid in warm air the
+        // sun reaches stays active, so low-sun steps with no gain yet do not drop it.
+        if ice_solar_shortwave_melt() && self.climate.sun_reaches(p) {
+            let h = super::heat::of(block);
+            if !h.gas && h.melt_c.is_some_and(|m| ambient > m) {
+                return false;
+            }
+        }
+        (c.temperature - ambient).abs() < 0.25 && c.fuel <= 0.0 && c.gas == 0
     }
     pub fn set(&mut self, p: IVec3, c: ThermalCell) -> bool {
         let k = key(p);
@@ -190,6 +420,41 @@ impl Sandbox {
 
     pub fn clear_fire(&mut self, p: IVec3) {
         self.fire_lights.remove(&p);
+    }
+
+    /// Take hold of the assembly owning `cell`; false when no assembly owns it.
+    /// `target` is in voxel coordinates.
+    pub fn grip_at(&mut self, cell: IVec3, target: Vec3) -> bool {
+        if !target.is_finite() { return false; }
+        let Some(voxel) = self.bodies.iter()
+            .find_map(|b| b.occupied.iter().position(|(p, _)| *p == cell)) else { return false };
+        self.grip = Some(Grip { voxel, cell, target });
+        true
+    }
+
+    /// Move the point the held assembly is pulled to.
+    pub fn grip_target(&mut self, target: Vec3) {
+        if target.is_finite() && let Some(grip) = &mut self.grip { grip.target = target; }
+    }
+
+    /// Re-find the held voxel after its body split or was re-indexed; drops a lost grip.
+    pub(super) fn refresh_grip(&mut self) {
+        let Some(grip) = self.grip else { return };
+        if self.bodies.iter().any(|b| grip.holds(b)) { return; }
+        self.grip = self.bodies.iter()
+            .find_map(|b| b.occupied.iter().position(|(p, _)| *p == grip.cell))
+            .map(|voxel| Grip { voxel, ..grip });
+    }
+
+    /// Let go. `throw` is added to the body's velocity (voxels per second),
+    /// scaled down by its mass like the pull itself.
+    pub fn release_grip(&mut self, throw: Vec3, scale: f32) {
+        let Some(grip) = self.grip.take() else { return };
+        if !throw.is_finite() || throw == Vec3::ZERO || !scale.is_finite() || scale <= 0.0 { return; }
+        let Some(body) = self.bodies.iter_mut().find(|b| grip.holds(b)) else { return };
+        let (mass, _, _) = body.mass_properties();
+        body.velocity = (body.velocity + throw * Grip::authority(mass)).clamp_length_max(120.0 / scale);
+        body.settle_time = 0.0;
     }
 
     /// Strike the assembly owning a cell, with torque about its centre of mass.
@@ -262,7 +527,11 @@ impl Sandbox {
                 if d2 >= radius_sq { continue; }
                 let falloff = 1.0 - d2.sqrt() / radius;
                 let direction = if d2 > 1e-6 { delta / d2.sqrt() } else { Vec3::Y };
-                let push = (direction + Vec3::Y * 0.28).normalize_or_zero()
+                let push = if super::detmath::enabled() {
+                    super::detmath::normalize_or_zero(direction + Vec3::Y * 0.28)
+                } else {
+                    (direction + Vec3::Y * 0.28).normalize_or_zero()
+                }
                     * (strength * falloff / scale);
                 impulse += push;
                 torque += (point - center_cells).cross(push);
@@ -431,12 +700,16 @@ impl Sandbox {
                 }
                 lists.push(list);
             }
-            let occupied = lists.pop().unwrap();
-            let voxels = lists.pop().unwrap();
+            let occupied = lists
+                .pop()
+                .ok_or_else(|| anyhow::anyhow!("Missing rigid occupancy list"))?;
+            let voxels = lists
+                .pop()
+                .ok_or_else(|| anyhow::anyhow!("Missing rigid voxel list"))?;
             ensure!(occupied.len() == voxels.len(), "Rigid mass mismatch");
             let all_logs = voxels.iter().all(|(_, b)| *b == BlockId::Log);
             let tree = tree_tag.unwrap_or(all_logs);
-            let tree_material = |b| matches!(b, BlockId::Log | BlockId::Leaves | BlockId::PineLeaves);
+            let tree_material = |b| matches!(b, BlockId::Log | BlockId::Leaves | BlockId::PineLeaves | BlockId::PalmLeaves);
             ensure!(!tree || voxels.iter().all(|(_, b)| tree_material(*b)), "Invalid felled tree material");
             ensure!(tree || all_logs || voxels.len() <= MAX_BODY_VOXELS, "Oversized rigid assembly");
             ensure!(

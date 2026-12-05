@@ -1,0 +1,22 @@
+{
+ "id": "swarm-eng-arch-obs6beb12fb",
+ "parity": [
+  "ENG-ARCH-OBS6BEB12FB"
+ ],
+ "note": "Added read-only op gear_state{gear,rate,steps} -> {gear,rad_protect_pct,vision,dose} via gear table + dose_step. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "gear_state",
+   "gear": "nonexistent gear",
+   "rate": 10,
+   "steps": 5,
+   "expect": {
+    "rad_protect_pct": 0,
+    "dose": 50,
+    "vision": {
+     "absent": true
+    }
+   }
+  }
+ ]
+}

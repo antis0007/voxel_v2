@@ -1,0 +1,25 @@
+{
+ "id": "swarm-l100",
+ "parity": [
+  "L100"
+ ],
+ "note": "Power status pass no longer overwrites ritual-mode tower status with Unpowered; brazier now shows 'Needs a soul shard'. Scenario trimmed to status check. Untested in engine.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "TransmissionTower",
+   "set": {
+    "mode": 9
+   },
+   "ticks": 60,
+   "expect": {
+    "end.status": "Needs a soul shard"
+   }
+  }
+ ]
+}

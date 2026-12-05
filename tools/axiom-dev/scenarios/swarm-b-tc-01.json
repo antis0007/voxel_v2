@@ -1,0 +1,22 @@
+{
+ "id": "swarm-b-tc-01",
+ "parity": [
+  "B-TC-01"
+ ],
+ "note": "aspect_state reply gains op, declared, aspects_bytes. Compiles. UI line and aspect_tags gate not built. Nothing run in game.",
+ "steps": [
+  {
+   "op": "aspect_state",
+   "name": "Dirt",
+   "expect": {
+    "op": "aspect_state",
+    "declared": true,
+    "primals.Earth": 1,
+    "primal_count": 6,
+    "aspects_bytes": {
+     "gt": 0
+    }
+   }
+  }
+ ]
+}

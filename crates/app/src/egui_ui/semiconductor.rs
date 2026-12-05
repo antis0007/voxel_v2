@@ -120,7 +120,7 @@ fn operation_card(ui: &mut egui::Ui, index: usize, op: &Operation, view: &View, 
                     .on_hover_text("Batch")
                     .on_disabled_hover_text(free.unwrap_or("Missing Lab Stock"));
                 if batch.clicked() && let Some(site) = site {
-                    *action = UiAction::Chip(Action::Manufacture { site, recipe: index as u8 });
+                    *action = UiAction::chip(Action::Manufacture { site, recipe: index as u8 });
                 }
                 let (out, per) = op.outputs[0];
                 let target = (per * 4).min(STOCK_CAP);
@@ -129,7 +129,7 @@ fn operation_card(ui: &mut egui::Ui, index: usize, op: &Operation, view: &View, 
                     .on_hover_text(format!("Standing Order · {target} × {}", out.name()))
                     .on_disabled_hover_text(free.unwrap_or_default());
                 if order.clicked() && let Some(site) = site {
-                    *action = UiAction::Chip(Action::SetOrder { site, recipe: index as u8, target, enabled: true });
+                    *action = UiAction::chip(Action::SetOrder { site, recipe: index as u8, target, enabled: true });
                 }
         });
         if let Some(reason) = free {
@@ -163,10 +163,10 @@ fn order_card(ui: &mut egui::Ui, view: &View, site: IVec3, order: &Order, action
         });
         ui.horizontal_wrapped(|ui| {
                 if ui.button("Clear Order").clicked() {
-                    *action = UiAction::Chip(Action::ClearOrder(site));
+                    *action = UiAction::chip(Action::ClearOrder(site));
                 }
                 if !op.raw.is_empty() && ui.button("Load Feed").clicked() {
-                    *action = UiAction::Chip(Action::FeedOrder(site));
+                    *action = UiAction::chip(Action::FeedOrder(site));
                 }
         });
         let mut enabled = order.enabled;
@@ -179,7 +179,7 @@ fn order_card(ui: &mut egui::Ui, view: &View, site: IVec3, order: &Order, action
         });
         icons::gauge(ui, stock as f32 / order.target.max(1) as f32, icons::TEAL, &format!("{stock} / {}", order.target));
         if changed {
-            *action = UiAction::Chip(Action::SetOrder { site, recipe: order.recipe, target, enabled });
+            *action = UiAction::chip(Action::SetOrder { site, recipe: order.recipe, target, enabled });
         }
         if let Some(node) = &view.fabrication_node
             && !op.raw.is_empty()
@@ -215,7 +215,7 @@ fn jobs(ui: &mut egui::Ui, view: &View, site: Option<IVec3>, action: &mut UiActi
                 && !p.owns((site.x, site.y, site.z))
                 && ui.small_button("Reassign Batch").clicked()
             {
-                *action = UiAction::Chip(Action::MoveBatch { from: IVec3::new(job.site.0, job.site.1, job.site.2), site });
+                *action = UiAction::chip(Action::MoveBatch { from: IVec3::new(job.site.0, job.site.1, job.site.2), site });
             }
         });
     }
@@ -237,7 +237,7 @@ fn lots(ui: &mut egui::Ui, view: &View, site: Option<IVec3>, action: &mut UiActi
             if ui.add_enabled(resumable, egui::Button::new("Resume")).clicked()
                 && let Some(site) = site
             {
-                *action = UiAction::Chip(Action::ResumeLot { site, lot: lot.id });
+                *action = UiAction::chip(Action::ResumeLot { site, lot: lot.id });
             }
         });
     }
@@ -254,7 +254,7 @@ fn reassign(ui: &mut egui::Ui, view: &View, site: IVec3, action: &mut UiAction) 
                 let (x, y, z) = order.site;
                 ui.small(format!("{} · {x}, {y}, {z}", OPERATIONS[order.recipe as usize].name));
                 if ui.small_button("Reassign").clicked() {
-                    *action = UiAction::Chip(Action::MoveOrder { from: IVec3::new(x, y, z), site });
+                    *action = UiAction::chip(Action::MoveOrder { from: IVec3::new(x, y, z), site });
                 }
             });
         }

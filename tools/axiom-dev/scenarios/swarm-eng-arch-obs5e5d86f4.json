@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-obs5e5d86f4",
+ "parity": [
+  "ENG-ARCH-OBS5E5D86F4"
+ ],
+ "note": "New read-only op voice_probe (offset_m, samples, rules_proximity_voice) returns switch_on, heard, distance_m, gain, muffle, range_m, rendered. Compiles; NOT run.",
+ "steps": [
+  {
+   "op": "voice_probe",
+   "expect": {
+    "range_m": {
+     "gt": 0
+    },
+    "distance_m": 4
+   }
+  },
+  {
+   "op": "voice_probe",
+   "rules_proximity_voice": false,
+   "expect": {
+    "heard": false
+   }
+  }
+ ]
+}

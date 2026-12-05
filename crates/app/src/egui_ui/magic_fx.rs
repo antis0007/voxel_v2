@@ -89,7 +89,11 @@ pub fn paint(
 }
 
 struct Resources {
-    pipeline: wgpu::RenderPipeline,
+    /// Built at install, or on first draw with the `--defer-pipelines` launch flag.
+    pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
+    shader: crate::render::pipeline_cache::LazyShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
     buffer: wgpu::Buffer,
     bind: wgpu::BindGroup,
     stride: u32,
@@ -136,26 +140,57 @@ pub fn install(
             }),
         }],
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Pixel enchantment / instability / curse"),
-        source: wgpu::ShaderSource::Wgsl(crate::shader_sources::UI_MAGIC_SHADER.into()),
-    });
+    // Compiles here unless --defer-shader-modules; then on first draw or prewarm.
+    let shader = crate::render::pipeline_cache::LazyShaderModule::new(
+        device,
+        "Pixel enchantment / instability / curse",
+        crate::shader_sources::UI_MAGIC_SHADER,
+    );
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("UI magic"),
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("UI pixel magic"),
-        layout: Some(&pipeline_layout),
+    let pipeline = std::sync::OnceLock::new();
+    let (owned_device, owned_layout, owned_shader) = (device.clone(), pipeline_layout.clone(), shader.clone());
+    // Only drawn once an enchanted/unstable/cursed item shows: deferred prewarm
+    // tier under --defer-prewarm; `prepare` builds synchronously if asked early.
+    crate::render::pipeline_cache::eager_tier(
+        &pipeline,
+        LABEL,
+        crate::render::pipeline_cache::TIER_DEFERRED,
+        move || build(&owned_device, &owned_layout, owned_shader.get(&owned_device), format),
+    );
+    renderer.callback_resources.insert(Resources {
+        pipeline,
+        shader,
+        pipeline_layout,
+        format,
+        buffer,
+        bind,
+        stride,
+    });
+}
+
+const LABEL: &str = "UI pixel magic";
+
+fn build(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(LABEL),
+        layout: Some(pipeline_layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vs_main"),
             buffers: &[],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
@@ -168,26 +203,27 @@ pub fn install(
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,
-        cache: None,
-    });
-    renderer.callback_resources.insert(Resources {
-        pipeline,
-        buffer,
-        bind,
-        stride,
-    });
+        cache: crate::render::pipeline_cache::shared_cache(),
+    })
 }
 
 impl CallbackTrait for MagicCallback {
     fn prepare(
         &self,
-        _: &wgpu::Device,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         _: &ScreenDescriptor,
         _: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let r = resources.get::<Resources>().expect("UI magic installed");
+        let Some(r) = resources.get::<Resources>() else {
+            return Vec::new();
+        };
+        r.pipeline.get_or_init(|| {
+            crate::render::pipeline_cache::timed(LABEL, true, || {
+                build(device, &r.pipeline_layout, r.shader.get(device), r.format)
+            })
+        });
         queue.write_buffer(
             &r.buffer,
             (self.index * r.stride) as u64,
@@ -201,8 +237,10 @@ impl CallbackTrait for MagicCallback {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
-        let r = resources.get::<Resources>().expect("UI magic installed");
-        pass.set_pipeline(&r.pipeline);
+        let Some((r, pipeline)) = resources.get::<Resources>().and_then(|r| Some((r, r.pipeline.get()?))) else {
+            return;
+        };
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &r.bind, &[self.index * r.stride]);
         pass.draw(0..3, 0..1);
     }

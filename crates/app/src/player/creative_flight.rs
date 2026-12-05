@@ -21,8 +21,17 @@ pub fn speed(settings: &FlightSettings, input: &Input, altitude_m: f32) -> f32 {
     let base = base_speed(settings, input);
     if input.alt_down { return base * 0.2; }
     let cruise = (1.0 + (altitude_m - 250.0).max(0.0) / 80.0).min(180.0);
-    (base * cruise).min(3000.0)
+    // Above low orbit speed follows distance, as open-space flight does, so
+    // the climb out to the edge of a body's reach takes seconds, not minutes.
+    let space = (altitude_m - SPACE_CRUISE_FROM_M).max(0.0) * SPACE_CRUISE_RATE;
+    (base * cruise).min(3000.0) + space
 }
+
+/// Altitude where distance-scaled cruise begins; below it the planet is close
+/// enough that a station or the ground can arrive within a second.
+const SPACE_CRUISE_FROM_M: f32 = 40_000.0;
+/// Metres per second gained per metre of altitude; open-space flight uses the same rate.
+const SPACE_CRUISE_RATE: f32 = 0.8;
 
 /// Braking distance, rather than a sudden switch at the collision ceiling,
 /// limits a descending Creative pilot. Home uses the top of the voxel shell
@@ -44,6 +53,16 @@ pub fn structure_on_path(world: &crate::world::World, from: glam::DVec3, to: gla
     let size = crate::world::CHUNK_SIZE as f64;
     let lo = (from.min(to) / size).floor().as_ivec3() - glam::IVec3::ONE;
     let hi = (from.max(to) / size).floor().as_ivec3() + glam::IVec3::ONE;
+    // Atlas face changes can span a huge coordinate box for a short physical
+    // step. Query the smaller set without changing which occupied cells count.
+    let cells = (0..3).fold(1u128, |volume, axis| {
+        volume * (i64::from(hi[axis]) - i64::from(lo[axis]) + 1) as u128
+    });
+    let occupied = world.chunks.len() as u128 + world.regions.view.records.len() as u128;
+    if cells > occupied {
+        return world.chunks.keys().chain(world.regions.view.records.keys())
+            .any(|q| q.cmpge(lo).all() && q.cmple(hi).all());
+    }
     for z in lo.z..=hi.z { for y in lo.y..=hi.y { for x in lo.x..=hi.x {
         let q = glam::IVec3::new(x, y, z);
         if world.chunks.contains_key(&q) || world.regions.view.records.contains_key(&q) { return true; }

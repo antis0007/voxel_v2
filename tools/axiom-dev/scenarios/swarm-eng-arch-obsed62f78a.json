@@ -1,0 +1,25 @@
+{
+ "id": "swarm-eng-arch-obsed62f78a",
+ "parity": [
+  "ENG-ARCH-OBSED62F78A"
+ ],
+ "note": "New read-only op pickup_drops{spawn,resource,count,position} -> {count,total_items,offhand_held,pickup_cooldown,drops[{item,count,pos}]}. Compiles; not run or measured.",
+ "steps": [
+  {
+   "op": "pickup_drops",
+   "spawn": 2,
+   "resource": 1,
+   "count": 3,
+   "expect": {
+    "count": 2,
+    "total_items": 6
+   }
+  },
+  {
+   "op": "pickup_drops",
+   "expect": {
+    "total_items": 6
+   }
+  }
+ ]
+}

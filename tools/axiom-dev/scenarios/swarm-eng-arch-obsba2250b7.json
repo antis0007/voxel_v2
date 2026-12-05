@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obsba2250b7",
+ "parity": [
+  "ENG-ARCH-OBSBA2250B7"
+ ],
+ "note": "quality_probe{limit_mib?} reply gains drain_matches_total (drain_steps == steps_total). Compiles; not run or measured. Live governor state still not exposed.",
+ "steps": [
+  {
+   "op": "quality_probe",
+   "expect": {
+    "drain_matches_total": true,
+    "drain_complete": true
+   }
+  }
+ ]
+}

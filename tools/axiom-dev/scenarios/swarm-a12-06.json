@@ -1,0 +1,26 @@
+{
+ "id": "swarm-a12-06",
+ "parity": [
+  "A12-06"
+ ],
+ "note": "Places a MiningDrill with mode 3 (1 m laser bore) via machine_test and checks the end state reports mode 3. The `end.mode` path is unconfirmed.",
+ "steps": [
+  {
+   "op": "machine_test",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "MiningDrill",
+   "set": {
+    "mode": 3,
+    "energy": 5000
+   },
+   "ticks": 120,
+   "expect": {
+    "end.mode": 3
+   }
+  }
+ ]
+}

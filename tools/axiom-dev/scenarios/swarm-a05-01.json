@@ -1,0 +1,37 @@
+{
+ "id": "swarm-a05-01",
+ "parity": [
+  "A05-01"
+ ],
+ "note": "climate_probe home returns planets.ron gravity 9.81 (the ratio basis for glide/jetpack scaling), sea-level pressure/temp, and lower pressure at altitude.",
+ "steps": [
+  {
+   "op": "climate_probe",
+   "planet": "home",
+   "height_m": 0,
+   "expect": {
+    "id": "home",
+    "gravity_ms2": 9.81,
+    "surface_pressure_kpa": {
+     "gt": 0
+    },
+    "surface_temp_k": {
+     "gt": 0
+    }
+   }
+  },
+  {
+   "op": "climate_probe",
+   "planet": "home",
+   "height_m": 5000,
+   "expect": {
+    "pressure_kpa": {
+     "lt": 101.4
+    },
+    "temp_k": {
+     "lt": 288.2
+    }
+   }
+  }
+ ]
+}

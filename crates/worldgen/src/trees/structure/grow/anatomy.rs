@@ -19,12 +19,15 @@ pub(super) fn grow(b: &mut Builder, cfg: &WorldSampleConfig, tree: &TreeProfile)
     let turn = b.rng.next() * TAU;
     if tree.conifer && tree.form != TreeForm::Cypress {
         let fork = cfg.world_y(tree.branch_start_y - tree.ground_y);
-        conifer(b, height, radius, fork, turn, tree.form == TreeForm::Redwood);
+        let redwood = tree.form == TreeForm::Redwood;
+        let slender = !redwood && engine_voxel::uses_slender_conifers(cfg.generator_version);
+        conifer(b, height, radius, fork, turn, redwood, slender);
     } else {
         let site_fork = (crate::trees::habitats::active(cfg)
             && matches!(tree.form, TreeForm::OldOak | TreeForm::Aspen | TreeForm::Cypress | TreeForm::Acacia))
             .then(|| cfg.world_y(tree.branch_start_y - tree.ground_y));
-        broadleaf(b, height, radius, cfg.world_y(tree.canopy_height), turn, tree.form, site_fork);
+        let full = engine_voxel::uses_full_crowns(cfg.generator_version);
+        broadleaf(b, height, radius, cfg.world_y(tree.canopy_height), turn, tree.form, site_fork, full);
     }
     if cfg.generator_version >= engine_voxel::CANOPY_UNDERSTORY_GENERATOR {
         let factor = match tree.form {
@@ -35,6 +38,11 @@ pub(super) fn grow(b: &mut Builder, cfg: &WorldSampleConfig, tree: &TreeProfile)
             _ => 1.20,
         };
         super::widen(&mut b.s, factor);
+    }
+    if engine_voxel::uses_full_crowns(cfg.generator_version) && !tree.conifer && tree.form != TreeForm::Cypress {
+        // Widening stretched leaf masses only sideways into thin pads. Round
+        // them back up so the crown reads as stacked volumes.
+        super::round_masses(&mut b.s, if tree.form == TreeForm::Acacia { 0.62 } else { 0.86 });
     }
 }
 
@@ -71,7 +79,7 @@ fn roots(b: &mut Builder, radius: f32, turn: f32) {
     }
 }
 
-fn conifer(b: &mut Builder, height: f32, radius: f32, fork: f32, turn: f32, redwood: bool) {
+fn conifer(b: &mut Builder, height: f32, radius: f32, fork: f32, turn: f32, redwood: bool, slender: bool) {
     let base_radius = if redwood { b.rng.range(1.85, 2.55) } else { b.rng.range(0.65, 0.92) };
     let lean = direction(turn, 0.0) * height * b.rng.range(0.014, 0.045);
     let tip = lean + Vec3::Y * height;
@@ -102,9 +110,13 @@ fn conifer(b: &mut Builder, height: f32, radius: f32, fork: f32, turn: f32, redw
             let bend = if redwood { 0.11 } else { -0.14 };
             let elbow = start + (out + Vec3::Y * bend) * (length * 0.54);
             let end = start + (out + Vec3::Y * bend * 1.8) * length;
-            let wood = base_radius * (0.33 - 0.22 * t);
-            let long_bough = redwood || t < 0.68;
-            b.segment(start, elbow, wood, wood * 0.58);
+            // Gate 716: bough wood thins faster and stops below the upper
+            // crown, where the needle fans hang straight off the leader.
+            let wood = base_radius * if slender { 0.30 - 0.24 * t } else { 0.33 - 0.22 * t };
+            let long_bough = redwood || t < if slender { 0.45 } else { 0.68 };
+            if !slender || t < 0.62 {
+                b.segment(start, elbow, wood, wood * 0.58);
+            }
             if long_bough {
                 b.segment(elbow, elbow.lerp(end, 0.71), wood * 0.58, 0.08);
             }
@@ -138,7 +150,8 @@ fn conifer(b: &mut Builder, height: f32, radius: f32, fork: f32, turn: f32, redw
     fit(&mut b.s, radius * 1.40, height + 1.8, fork);
 }
 
-fn broadleaf(b: &mut Builder, height: f32, radius: f32, crown: f32, turn: f32, form: TreeForm, site_fork: Option<f32>) {
+#[allow(clippy::too_many_arguments)]
+fn broadleaf(b: &mut Builder, height: f32, radius: f32, crown: f32, turn: f32, form: TreeForm, site_fork: Option<f32>, full: bool) {
     let oak = form == TreeForm::OldOak;
     let cloud = form == TreeForm::CloudCrown;
     let cypress = form == TreeForm::Cypress;
@@ -151,6 +164,16 @@ fn broadleaf(b: &mut Builder, height: f32, radius: f32, crown: f32, turn: f32, f
         _ => (0.82, 0.16, 0.95, 0.67, 5, (0.24, 0.50), 0.09, 0.38),
     };
     let fork = site_fork.unwrap_or(height * fork);
+    // Gate 701: the crown starts lower, its masses are larger and rounder, and
+    // the bole sweeps less, so leaves hide most of the wood above the fork.
+    let acacia = form == TreeForm::Acacia;
+    let (fork, lean, depth, cluster, crown) = if full && !acacia {
+        (fork * 0.74, lean * 0.45, f32::max(depth, 1.0), cluster * 1.55, crown)
+    } else if full {
+        (fork, lean * 0.7, f32::max(depth, 0.78), cluster * 1.30, crown)
+    } else {
+        (fork, lean, depth, cluster, crown)
+    };
     let trunk_r = trunk * b.rng.range(0.86, 1.12);
     let d = Design {
         height, crown, reach: radius * 1.40, trunk_r, flare: 0.0, fork, limbs,
@@ -161,7 +184,8 @@ fn broadleaf(b: &mut Builder, height: f32, radius: f32, crown: f32, turn: f32, f
     b.trailing_leaves = cloud && matches!(b.leaf_habit, super::LeafHabit::Rounded);
     let lean = direction(turn, 0.0) * (height * lean * b.rng.range(0.67, 1.20));
     b.begin();
-    let stem = bole(b, lean + Vec3::Y * fork, lean * -0.22 + Vec3::Y * fork * 0.48, trunk_r, trunk_r * 0.73);
+    let sweep = if full { -0.06 } else { -0.22 };
+    let stem = bole(b, lean + Vec3::Y * fork, lean * sweep + Vec3::Y * fork * 0.48, trunk_r, trunk_r * 0.73);
     if oak || cypress {
         roots(b, trunk_r, turn);
     }
@@ -178,6 +202,23 @@ fn broadleaf(b: &mut Builder, height: f32, radius: f32, crown: f32, turn: f32, f
         let length = d.reach * if high_fork { b.rng.range(0.89, 1.09) } else { b.rng.range(0.61, 0.98) };
         let width = trunk_r * if high_fork { 0.61 } else { 0.49 };
         b.limb(start, out.z.atan2(out.x), rise, length, width, &d);
+    }
+    if full && !acacia {
+        // A ring of masses around the leader plus a dome over it fills the
+        // crown core, so the trunk ends inside foliage instead of under pads.
+        b.begin();
+        let top = stem[5];
+        let ring = limbs + 1;
+        for i in 0..ring {
+            let angle = turn + (i as f32 + 0.5) * TAU / ring as f32 + b.rng.range(-0.25, 0.25);
+            let dir = direction(angle, b.rng.range(0.15, 0.45));
+            let at = top + dir * d.reach * b.rng.range(0.30, 0.48) + Vec3::Y * crown * b.rng.range(0.12, 0.34);
+            let size = d.cluster * b.rng.range(1.05, 1.30);
+            b.mass(at, dir, size);
+        }
+        let dome = direction(turn, 1.2);
+        b.mass(top + Vec3::Y * crown * 0.55, dome, d.cluster * 1.25);
+        b.end();
     }
     fit(&mut b.s, d.reach, height + crown, fork);
 }

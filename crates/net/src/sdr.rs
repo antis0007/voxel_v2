@@ -320,7 +320,10 @@ impl SteamHost {
                 let Some(packet)=self.control.get_mut().get_mut(&id).and_then(|q|q.pop_front())else{break};
                 match send(&self.sdk, connection, &packet) {
                     Ok(true) => {}
-                    Ok(false) => { self.control.get_mut().get_mut(&id).unwrap().push_front(packet); break; }
+                    Ok(false) => {
+                        if let Some(queue) = self.control.get_mut().get_mut(&id) { queue.push_front(packet); }
+                        break;
+                    }
                     Err(error) => { failed.push((id, error.to_string())); break; }
                 }
             }

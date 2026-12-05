@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs1c9f69dc",
+ "parity": [
+  "ENG-ARCH-OBS1C9F69DC"
+ ],
+ "note": "kernel_pool_state {} now also returns selftest_ordered and selftest_panic_isolated (pool runs 16 tasks in order, contains a panic). Compiles; NOT measured.",
+ "steps": [
+  {
+   "op": "kernel_pool_state",
+   "expect": {
+    "selftest_ordered": true,
+    "selftest_panic_isolated": true
+   }
+  }
+ ]
+}

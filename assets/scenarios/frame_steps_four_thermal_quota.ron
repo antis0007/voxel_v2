@@ -1,0 +1,27 @@
+// Steps-per-frame replay check with the per-tick thermal cell quota on (512 cells/step):
+// the same run as frame_steps_four.ron, but the shared four-step frame budget drops its
+// wall deadline because the tick-keyed quota caps thermal and ice-melt work instead.
+// TraceMatches against the saved frame_steps_one summary should report no divergence.
+// frame_steps_four.ron keeps the quota at 0 (the default path).
+Scenario(
+    name: "frame_steps_four_thermal_quota",
+    world: Superflat,
+    scale: OneMeter,
+    seed: 1,
+    generator_version: Some(52),
+    steps: [
+        ThermalCellQuota(cells: 512),
+        FrameSteps(steps: 4),
+        HashTrace(every: 1, sections: true),
+        Advance(ticks: 30),
+        Place(offset: (0, 4, 0), block: "Water"),
+        Place(offset: (1, 4, 0), block: "Water"),
+        Place(offset: (0, 4, 1), block: "Water"),
+        Place(offset: (1, 4, 1), block: "Water"),
+        Advance(ticks: 1200),
+        Expect(Finite),
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one.ron")),
+        // Same quota on both sides: isolates grouped-step divergence from quota order.
+        Expect(TraceMatches(path: "assets/scenarios/frame_steps_one_thermal_quota.ron")),
+    ],
+)

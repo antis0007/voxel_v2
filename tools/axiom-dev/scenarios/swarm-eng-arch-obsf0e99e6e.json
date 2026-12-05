@@ -1,0 +1,17 @@
+{
+ "id": "swarm-eng-arch-obsf0e99e6e",
+ "parity": [
+  "ENG-ARCH-OBSF0E99E6E"
+ ],
+ "note": "Adds read-only op kill_drop_probe {kind,burning}: reply kill_method_yields, known, has_cooked, cooked, drops[{item,min,max,swapped}]. Compiles; not run.",
+ "steps": [
+  {
+   "op": "kill_drop_probe",
+   "kind": 1,
+   "burning": true,
+   "expect": {
+    "known": true
+   }
+  }
+ ]
+}

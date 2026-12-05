@@ -1,0 +1,48 @@
+{
+ "id": "swarm-l003",
+ "parity": [
+  "L003"
+ ],
+ "note": "Enables signal_network, places a Crusher so the machine count changes, steps the factory, then expects pulse_probe pulse_edges >= 1 (0 before placing).",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "signal_network": true
+   }
+  },
+  {
+   "op": "step_factory",
+   "ticks": 120
+  },
+  {
+   "op": "pulse_probe",
+   "expect": {
+    "pulse_edges": {
+     "le": 1
+    }
+   }
+  },
+  {
+   "op": "place_machine",
+   "position": [
+    0,
+    40,
+    0
+   ],
+   "kind": "Crusher"
+  },
+  {
+   "op": "step_factory",
+   "ticks": 240
+  },
+  {
+   "op": "pulse_probe",
+   "expect": {
+    "pulse_edges": {
+     "ge": 1
+    }
+   }
+  }
+ ]
+}

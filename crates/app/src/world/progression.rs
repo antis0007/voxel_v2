@@ -1,6 +1,8 @@
 //! Player progression: item wear, experience, hunger saturation and status effects.
 //! Persists in `sidecar::FILE` beside the world, not in the save body.
+pub mod check;
 pub mod effects;
+pub mod perks;
 pub mod sidecar;
 pub mod thresholds;
 pub(crate) mod study;
@@ -16,14 +18,20 @@ use crate::audio::{Cue, Event};
 pub use effects::{Effects, Kind};
 pub use wear::{Slot, Wear};
 
+pub(crate) const MAX_PICKUP_RECEIPTS: usize = 128;
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
+    /// Stable item kind and payload mapped to the first walk-over insertion quantity.
+    pub(crate) pickup_receipts: std::collections::BTreeMap<(u32, u32), u32>,
     /// Total experience points; the level is derived from it.
     pub xp: u32,
     /// Permanent field records travel with the actor, including across realms.
     pub lore: u32,
     pub(crate) lessons: u8,
     pub(crate) horticulture: bool,
+    /// Unlocked perk rows of `assets/constellations.ron`, one bit per row.
+    pub perks: u32,
     /// Hidden hunger buffer drained before hunger, never above hunger.
     pub saturation: f32,
     pub effects: Effects,
@@ -36,16 +44,24 @@ pub struct State {
     was_dead: bool,
     /// Seconds toward the next Self-repair point; runtime only.
     regrow: f32,
+    /// Implant upkeep clock and power state; runtime only.
+    pub implants: super::implants::Upkeep,
 }
 
-/// Seconds between Self-repair points: one per stack on every living tool.
-const REGROW_SECONDS: f32 = 10.0;
+/// Seconds between Self-repair ticks.
+pub(crate) const REGROW_SECONDS: f32 = 10.0;
+pub(crate) const REGROW_BIOMASS_PER_POINT: u32 = 1;
 
-/// Living parts (the Self-repair trait) knit one durability point per stack
-/// on every unbroken assembled tool the player owns.
+/// Living parts repair owned, unbroken assemblies using carried Fungal biomass.
 fn regrow_living_tools(world: &mut World) {
-    for tool in &mut world.adventure.tool_bank {
-        if tool.is_broken() {
+    let biomass = super::farming::sapling::BIOMASS;
+    let available = world.inventory.count_item_with_transient(biomass, false);
+    let mut remaining = available;
+    for (id, tool) in world.adventure.tool_bank.iter_mut().enumerate() {
+        if remaining < REGROW_BIOMASS_PER_POINT {
+            break;
+        }
+        if tool.is_broken() || !super::tool_workshop::owns(&world.inventory, id as u16) {
             continue;
         }
         let stacks: u32 = tool.traits().unwrap_or_default().iter()
@@ -55,8 +71,17 @@ fn regrow_living_tools(world: &mut World) {
             continue;
         }
         if let Ok(stats) = tool.stats() {
-            tool.durability_left = (tool.durability_left + stacks).min(stats.durability);
+            let missing = stats.durability.saturating_sub(tool.durability_left);
+            let restored = stacks.min(missing).min(remaining / REGROW_BIOMASS_PER_POINT);
+            let cost = restored * REGROW_BIOMASS_PER_POINT;
+            if cost > 0 && world.inventory.remove_item(biomass, cost) {
+                tool.durability_left += restored;
+                remaining -= cost;
+            }
         }
+    }
+    if remaining < available {
+        world.sync_from_inventory();
     }
 }
 
@@ -78,6 +103,7 @@ impl State {
     /// Takes `amount` of hunger drain out of saturation first and returns what reaches hunger.
     pub fn absorb_drain(&mut self, amount: f32) -> f32 {
         let amount = amount.max(0.0) * if study::Lesson::Wayfaring.learned(self.lessons, self.horticulture) { 0.85 } else { 1.0 };
+        let amount = amount * (1.0 - perks::total_pct(self.perks, |p| p.drain_pct).min(90) as f32 / 100.0);
         let from_saturation = amount.min(self.saturation);
         self.saturation -= from_saturation;
         amount - from_saturation
@@ -107,7 +133,7 @@ impl State {
         let durability = [Slot::Offhand, Slot::Cursor]
             .into_iter()
             .chain((0..super::inventory::HOTBAR_SLOTS as u8).map(Slot::Hotbar))
-            .chain((0..super::inventory::PACK_SLOTS as u8).map(Slot::Pack))
+            .chain((0..inv.pack.len() as u8).map(Slot::Pack))
             .chain((0..super::inventory::EQUIP_SLOTS as u8).map(Slot::Equipment))
             .filter_map(|s| self.wear.durability(inv, s).map(|(left, max)| (s, left, max)))
             .collect();
@@ -127,6 +153,8 @@ pub fn grant_xp(world: &mut World, amount: u32) {
         return;
     }
     let before = world.progression.level();
+    let bonus = perks::total_pct(world.progression.perks, |p| p.xp_pct);
+    let amount = amount.saturating_add((u64::from(amount) * u64::from(bonus) / 100) as u32);
     world.progression.xp = world.progression.xp.saturating_add(amount);
     if world.progression.level() > before {
         cue(world, Cue::Treasure, 0.6);
@@ -139,9 +167,24 @@ pub fn spend(world: &mut World, slot: Slot, amount: u32) {
         return;
     }
     if let Slot::Hotbar(i)=slot {
-        if let Some(Item::Assembled{id,..})=world.inventory.hotbar.get(i as usize).copied().flatten().map(|s|s.item) {
+        if let Some(item @ Item::Assembled{id,..})=world.inventory.hotbar.get(i as usize).copied().flatten().map(|s|s.item) {
+            let mut reached = None;
             if let Some(tool)=world.adventure.tool_bank.get_mut(id as usize) {
-                if !tool.is_broken() {tool.wear(amount);tool.gain_xp(amount);}
+                if !tool.is_broken() {
+                    tool.wear(amount);
+                    if tool.gain_xp(amount) > 0 { reached = Some(tool.level); }
+                    // Mending: deterministic 1-in-4 step restores `rank` durability, capped at max.
+                    let mend = engine_tools::modifiers::stat(tool, "auto_repair", 0.0).clamp(0.0, 8.0) as u32;
+                    if mend > 0 && !tool.is_broken() && tool.xp % 4 == 0 && world.rules.systems.enabled("forging") {
+                        if let Ok(s) = tool.stats() {
+                            tool.durability_left = tool.durability_left.saturating_add(mend).min(s.durability);
+                        }
+                    }
+                }
+            }
+            if let Some(level) = reached {
+                cue(world, Cue::Treasure, 0.5);
+                world.expedition.say(format!("{} Level {} · Modifier Slot Unlocked", item.name(), level));
             }
             return;
         }
@@ -197,6 +240,7 @@ pub fn step(world: &mut World, dt: f32) {
             spend(world, Slot::Equipment(i), amount);
         }
     }
+    super::implants::step(world, dt);
     let p = &mut world.progression;
     for (kind, seconds, level) in world.adventure.pending_effects.drain(..) {
         if !dead {

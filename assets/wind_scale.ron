@@ -1,0 +1,8 @@
+// What each wind speed (m/s) does. Rows ascend by speed; values between rows
+// blend linearly, values outside clamp to the end rows.
+// bed: loudness of the wind sound bed (0..1). force: storm rumble (0..1).
+(rows: [
+    (speed: 0.0, bed: 0.18, force: 0.0),
+    (speed: 8.0, bed: 1.0, force: 0.0),
+    (speed: 48.0, bed: 1.0, force: 1.0),
+])

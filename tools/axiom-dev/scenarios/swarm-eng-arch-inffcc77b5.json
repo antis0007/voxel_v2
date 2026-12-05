@@ -1,0 +1,20 @@
+{
+ "id": "swarm-eng-arch-inffcc77b5",
+ "parity": [
+  "ENG-ARCH-INFFCC77B5"
+ ],
+ "note": "Slider chunk upload budget now saved in preferences.keys and applied at startup (0 = flag/off, old path). Owner must A/B view-64 p95/p99 + missing_in_view and a restart; NOT measured",
+ "steps": [
+  {
+   "op": "inspect",
+   "sections": [
+    "culling"
+   ],
+   "expect": {
+    "culling.upload_budget_bytes": 0,
+    "culling.upload_budget_source": "flag",
+    "culling.upload_deferred": 0
+   }
+  }
+ ]
+}

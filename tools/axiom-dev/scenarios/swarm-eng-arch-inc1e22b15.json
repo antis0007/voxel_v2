@@ -1,0 +1,23 @@
+{
+ "id": "swarm-eng-arch-inc1e22b15",
+ "parity": [
+  "ENG-ARCH-INC1E22B15"
+ ],
+ "note": "--tilted-listric-rollover adds 420m-spaced listric normal faults (<=55m throw, exp(-d/180) rollover) to fold; off by default. Owner must measure riser/bed variety gain + byte-identical off; NOT measur",
+ "steps": [
+  {
+   "op": "planet_terrain_probe",
+   "seed": 1,
+   "generator": 737,
+   "x": 0,
+   "z": 0,
+   "radius_m": 256,
+   "step_m": 8,
+   "listric_rollover_ab": true,
+   "expect": {
+    "listric_rollover_ab.applies": true,
+    "listric_rollover_ab.delta.identical": false
+   }
+  }
+ ]
+}

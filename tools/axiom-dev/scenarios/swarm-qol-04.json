@@ -1,0 +1,18 @@
+{
+ "id": "swarm-qol-04",
+ "parity": [
+  "QOL-04"
+ ],
+ "note": "Switch loot_shares on via systems op and assert the reply lists the catalog source; weak check that the gate exists and toggles.",
+ "steps": [
+  {
+   "op": "systems",
+   "set": {
+    "loot_shares": true
+   },
+   "expect": {
+    "source": "assets/systems.ron"
+   }
+  }
+ ]
+}

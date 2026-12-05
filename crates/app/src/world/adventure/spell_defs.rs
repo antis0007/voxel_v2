@@ -18,14 +18,131 @@ const UNKNOWN_HINT: &str = "Empty wand slot.";
 /// panel's headless Wand Lab sets it, before anything reads `SPELLS`.
 pub static SPELLS_OVERRIDE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
-/// Every spell, sorted by id, loaded once from `assets/spells.ron`.
-pub static SPELLS: std::sync::LazyLock<Vec<SpellDef>> = std::sync::LazyLock::new(|| {
-    engine_content::spells::parse::<Cue>(SPELLS_OVERRIDE.get().copied().unwrap_or(SPELLS_RON))
-        .unwrap_or_else(|errors| panic!("assets/spells.ron: {errors:?}"))
-        .into_iter()
-        .map(engine_content::spells::SpellDef::into_runtime)
-        .collect()
-});
+/// Every spell, sorted by id, loaded from `assets/spells.ron`. Derefs to the
+/// live table, which a development reload ([`reload_from`]) may swap whole.
+pub static SPELLS: SpellTable = SpellTable;
+
+/// Handle to the live spell table; derefs to a `'static` slice.
+pub struct SpellTable;
+
+impl std::ops::Deref for SpellTable {
+    type Target = [SpellDef];
+    fn deref(&self) -> &[SpellDef] {
+        live_table()
+    }
+}
+
+fn base_text() -> &'static str {
+    SPELLS_OVERRIDE.get().copied().unwrap_or(SPELLS_RON)
+}
+
+fn build_table(text: &str) -> Result<Vec<SpellDef>, String> {
+    let rows = engine_content::spells::parse::<Cue>(text).map_err(|errors| format!("{errors:?}"))?;
+    if rows.is_empty() {
+        return Err("table has no spells".into());
+    }
+    Ok(rows.into_iter().map(engine_content::spells::SpellDef::into_runtime).collect())
+}
+
+fn store() -> &'static std::sync::RwLock<&'static [SpellDef]> {
+    static STORE: std::sync::LazyLock<std::sync::RwLock<&'static [SpellDef]>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(base_table()));
+    &STORE
+}
+
+/// The table built at launch (compiled text or the Wand Lab override).
+fn base_table() -> &'static [SpellDef] {
+    static BASE: std::sync::LazyLock<&'static [SpellDef]> = std::sync::LazyLock::new(|| {
+        let table = build_table(base_text()).unwrap_or_else(|e| panic!("assets/spells.ron: {e}"));
+        Box::leak(table.into_boxed_slice())
+    });
+    *BASE
+}
+
+fn live_table() -> &'static [SpellDef] {
+    match store().read() {
+        Ok(guard) => *guard,
+        Err(poisoned) => *poisoned.into_inner(),
+    }
+}
+
+fn swap_table(table: &'static [SpellDef]) {
+    match store().write() {
+        Ok(mut guard) => *guard = table,
+        Err(poisoned) => *poisoned.into_inner() = table,
+    }
+}
+
+/// File a spell table reload reads under the asset directory.
+pub const RELOAD_FILE: &str = "spells.ron";
+/// Most development swaps per launch; bounds the tables leaked by reloads.
+pub const RELOAD_CAP: u32 = 64;
+static RELOADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static UNCHANGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static REVERTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static LIVE_HASH: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
+    std::sync::LazyLock::new(|| std::sync::atomic::AtomicU64::new(text_hash(base_text())));
+
+/// FNV-1a over the source text; only compares reload inputs, never saved.
+fn text_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Successful development reloads since launch.
+pub fn reloads() -> u32 {
+    RELOADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Reloads skipped because the file matched the live table.
+pub fn unchanged_reloads() -> u32 {
+    UNCHANGED.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Reverts to the launch table since launch.
+pub fn reverts() -> u32 {
+    REVERTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// True while the live table is the one built at launch.
+pub fn built_in_live() -> bool {
+    LIVE_HASH.load(std::sync::atomic::Ordering::Relaxed) == text_hash(base_text())
+}
+
+/// Development reload: parse and check `dir/spells.ron` whole, then swap.
+/// Any error keeps the current table. `Ok(false)` = unchanged text, no swap.
+pub fn reload_from(dir: &std::path::Path) -> Result<bool, String> {
+    let path = dir.join(RELOAD_FILE);
+    let size = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if size > 4 * 1024 * 1024 {
+        return Err(format!("{}: larger than 4 MiB", path.display()));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if text.len() > 4 * 1024 * 1024 {
+        return Err(format!("{}: larger than 4 MiB", path.display()));
+    }
+    let hash = text_hash(&text);
+    if hash == LIVE_HASH.load(std::sync::atomic::Ordering::Relaxed) {
+        UNCHANGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return Ok(false);
+    }
+    if reloads() >= RELOAD_CAP {
+        return Err(format!("reload limit of {RELOAD_CAP} reached; restart to reload again"));
+    }
+    let table = build_table(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    swap_table(Box::leak(table.into_boxed_slice()));
+    LIVE_HASH.store(hash, std::sync::atomic::Ordering::Relaxed);
+    RELOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(true)
+}
+
+/// Development revert: put the launch table back. `false` = already live.
+pub fn revert_to_built_in() -> bool {
+    let hash = text_hash(base_text());
+    if hash == LIVE_HASH.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    swap_table(base_table());
+    LIVE_HASH.store(hash, std::sync::atomic::Ordering::Relaxed);
+    REVERTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    true
+}
 const SPELLS_RON: &str = include_str!("../../../../../assets/spells.ron");
 #[cfg(test)]
 const SPELLS_HEADER: &str = "// The spell table. One entry per spell, sorted by id.
@@ -35,10 +152,19 @@ const SPELLS_HEADER: &str = "// The spell table. One entry per spell, sorted by 
 
 /// The row for a spell id, if it has one.
 pub fn def(id: u32) -> Option<&'static SpellDef> {
-    SPELLS
-        .binary_search_by_key(&id, |d| d.id)
-        .ok()
-        .map(|i| &SPELLS[i])
+    let table = live_table();
+    table.binary_search_by_key(&id, |d| d.id).ok().and_then(|i| table.get(i))
+}
+
+/// Total mana of an ordered focus deck, from the shared bounded compiler.
+pub fn deck_cost(deck: &[u32]) -> f32 {
+    engine_content::spells::compile_deck(&SPELLS, deck)
+        .iter()
+        .map(|op| match op {
+            engine_content::spells::SpellOp::Spend(c) => *c,
+            _ => 0.0,
+        })
+        .sum()
 }
 
 pub fn spell_name(spell: u32) -> &'static str {
@@ -58,6 +184,13 @@ pub fn spell_color(spell: u32) -> [f32; 3] {
 }
 
 pub fn spell_cost(spell: u32) -> f32 {
+    // Mend's mana comes from the shared sigil_mend sequence (same 30 as the row).
+    if spell == 1 || spell == 4 {
+        let id = if spell == 1 { "sigil_mend" } else { "sigil_ward" };
+        if let Some(c) = crate::world::factory::chips::sequence::sequence_mana(id) {
+            return c;
+        }
+    }
     def(spell).map_or(12.0, |d| d.cost)
 }
 
@@ -75,6 +208,14 @@ pub fn spell_recharge_delta(spell: u32) -> f32 {
 
 pub fn spell_spread_delta(spell: u32) -> f32 {
     def(spell).map_or(0.0, |d| d.spread)
+}
+
+/// Stacked burst modifiers for a chain of modifier spells (order-independent).
+pub fn stacked_burst(spells: &[u32]) -> engine_content::spells::BurstMod {
+    spells
+        .iter()
+        .filter_map(|s| def(*s).map(|d| d.burst))
+        .fold(Default::default(), |a, b| a.stack(b))
 }
 
 pub fn spell_base_damage(spell: u32) -> f32 {
@@ -201,28 +342,19 @@ mod tests {
 
 #[cfg(test)]
 mod table_file {
-    /// Serialising the loaded table reproduces the file byte for byte, so the
-    /// file is the single source of truth and hand edits keep the format.
+    /// Preserve the complete ordered schema, not comments or escape spelling.
     #[test]
     fn spells_ron_round_trips() {
-        // ron emits the platform newline; compare without carriage returns.
-        let text = ron::ser::to_string_pretty(&*super::SPELLS, ron::ser::PrettyConfig::new()).unwrap().replace('\r', "");
-        // Skip the comment header: the table starts at the first line that is `[`.
-        let file = super::SPELLS_RON.replace('\r', "");
-        let body = match file.find("\n[\n") {
-            Some(i) => &file[i + 1..],
-            None => file.as_str(),
-        };
-        let (a, b) = (text.trim_end(), body.trim_end());
-        if a != b {
-            let i = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-            let lo = i.saturating_sub(60);
-            panic!(
-                "assets/spells.ron differs from the table at byte {i}; run `cargo test dump_spells_ron -- --ignored` to rewrite it.\n table: {:?}\n  file: {:?}",
-                &a[lo..(i + 60).min(a.len())],
-                &b[lo..(i + 60).min(b.len())]
-            );
-        }
+        let authored = engine_content::spells::parse::<super::Cue>(super::SPELLS_RON)
+            .expect("authored spells pass strict validation");
+        let text = ron::ser::to_string_pretty(&*super::SPELLS, ron::ser::PrettyConfig::new()).unwrap();
+        let decoded = engine_content::spells::parse::<super::Cue>(&text)
+            .expect("serialized spells pass strict validation");
+        assert_eq!(decoded, authored, "runtime serialization preserves ordered IDs and every field");
+        let again = ron::ser::to_string_pretty(&decoded, ron::ser::PrettyConfig::new()).unwrap();
+        let reparsed = engine_content::spells::parse::<super::Cue>(&again)
+            .expect("roundtripped spells pass strict validation");
+        assert_eq!(reparsed, authored);
     }
 
     /// Rewrites assets/spells.ron from the loaded table (keeps the header).

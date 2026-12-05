@@ -1,0 +1,21 @@
+{
+ "id": "swarm-eng-arch-in442e5d5a",
+ "parity": [
+  "ENG-ARCH-IN442E5D5A"
+ ],
+ "note": "Opt-in VOXEL_SHADOW_FACE_RANGES skips sun-facing-away face groups for lod0 chunks in direct shadow loop; tris drawn/skipped in shadow_stats. gpu_shadow_ms/depth parity NOT measured.",
+ "steps": [
+  {
+   "op": "shadow_stats",
+   "reset": true
+  },
+  {
+   "op": "shadow_stats",
+   "expect": {
+    "face_ranges": false,
+    "shadow_tris_skipped": 0,
+    "shadow_tris_drawn": 0
+   }
+  }
+ ]
+}

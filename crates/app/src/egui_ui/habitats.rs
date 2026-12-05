@@ -11,7 +11,7 @@ use egui::RichText;
 
 fn button(ui: &mut egui::Ui, action: &mut UiAction, text: &str, enabled: bool, command: Action) {
     if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
-        *action = UiAction::Factory(factory::Action::Habitat(command));
+        *action = UiAction::factory(factory::Action::Habitat(command));
     }
 }
 
@@ -91,7 +91,7 @@ pub(super) fn draw(ui: &mut egui::Ui, view: &View, action: &mut UiAction) {
                             if ui.add_enabled(near, egui::Button::selectable(s.beacon == mode, label))
                                 .on_hover_text(detail).clicked()
                             {
-                                *action = UiAction::Factory(factory::Action::Habitat(Action::SetBeacon(s.id, mode)));
+                                *action = UiAction::factory(factory::Action::Habitat(Action::SetBeacon(s.id, mode)));
                             }
                         }
                     });

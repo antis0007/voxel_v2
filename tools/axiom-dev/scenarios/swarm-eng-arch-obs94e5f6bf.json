@@ -1,0 +1,16 @@
+{
+ "id": "swarm-eng-arch-obs94e5f6bf",
+ "parity": [
+  "ENG-ARCH-OBS94E5F6BF"
+ ],
+ "note": "encounter_placement op also replies sites_empty. Compiles; not run or measured. Owner: sites_empty+sites_with_actors==site_count when a plan exists.",
+ "steps": [
+  {
+   "op": "encounter_placement",
+   "expect": {
+    "has_plan": false,
+    "site_count": 0
+   }
+  }
+ ]
+}

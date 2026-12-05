@@ -19,7 +19,8 @@ var<private> hell_glow: vec3<f32>;
 
 // `realm[11].y` is set by `portals::realm::lighting` for Hell worlds.
 fn hell_world() -> bool {
-    return light.realm[11].y > 0.5;
+    // Highfold also uses y for its sky variant; w distinguishes outdoor realms.
+    return light.realm[11].y > 0.5 && light.realm[11].w < 0.5;
 }
 
 fn is_hell_block(block: u32) -> bool {
@@ -94,13 +95,15 @@ fn hell_hellstone(base: vec3<f32>, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, fp
     let mw = surface_detail_weight(fp * PIXEL_RES / 3.0);
     let up = n.y > 0.5;
     let wall = abs(n.y) < 0.5;
-    // Cooling plates ~1.6 m across, each seam a Voronoi border. About half
-    // the seams still run hot; the rest are dark cracks. Fine crazing at 0.5 m.
+    // Cooling plates ~1.6 m across. Heat belongs to coherent fault districts;
+    // most seams are cold, leaving broad quiet masses around the lava light.
     let warp = vec2<f32>(surface_noise(q / 3.1 + vec2<f32>(11.0, 2.0)), surface_noise(q / 2.7 + vec2<f32>(-4.0, 17.0))) * 0.35;
     let plate = hplates(q + warp, 1.6, 3.0);
     let craze_cell = hplates(q + warp * 0.5, 0.5, 9.0);
     let seam = plate.x * PIXEL_RES;
-    let live = step(0.60, fract((plate.y + plate.z) * 7.31));
+    let thermal_q = (p.xz + vec2<f32>(p.y * 0.35, -p.y * 0.20)) / 18.0;
+    let thermal = smoothstep(0.45, 0.72, surface_noise_filtered(thermal_q, fp / 18.0));
+    let live = step(0.72, fract((plate.y + plate.z) * 7.31)) * thermal;
     let crack_core = (1.0 - smoothstep(0.2, 0.9, seam)) * live * mw;
     let crack_wall = (1.0 - smoothstep(0.6, 2.4, seam)) * mw;
     let craze = (1.0 - smoothstep(0.0, 0.7, craze_cell.x * PIXEL_RES)) * tw * 0.55;
@@ -147,7 +150,7 @@ fn hell_hellstone(base: vec3<f32>, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, fp
     // Emission: the core burns, the walls and crazing smoulder. Scaled down at
     // range so a far cliff reads as veined rock, not a lit grid.
     let wall_glow = max(crack_wall - crack_core, 0.0) * live;
-    hell_glow = (hot * crack_core * 0.85 + ember * wall_glow * 0.10 + ember * craze * 0.04) * heat;
+    hell_glow = (hot * crack_core * 0.78 + ember * wall_glow * 0.08 + ember * craze * thermal * 0.02) * heat;
     surface_finish = vec3<f32>(1.0 - crack_core * 0.25, 1.0, 0.0);
     col *= 1.0 + gmacro(p, fp, 7.0) * 0.18;
     return mix(base, col, max(mw, 0.4));

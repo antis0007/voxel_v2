@@ -57,9 +57,9 @@ impl Adventure {
         }
         if strike {
             let finisher = self.combo == 3;
-            let base = self.melee_base(world);
+            let (base, jagged) = self.melee_base_and_jagged(world);
             let damage = (base * if finisher {1.7} else {1.0} + rank as f32 * 3.0
-                + self.blade.hit_damage)
+                + (self.blade.hit_damage + jagged))
                 * self.blade.damage
                 * (1.0+self.resonance.stacks(0)*0.08);
             queue(world, id, damage, -forward);
