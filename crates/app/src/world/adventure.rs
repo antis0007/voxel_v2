@@ -802,12 +802,15 @@ impl Remains {
         // body was airborne, settling into a flat side pose on the ground.
         let rot = Quat::from_euler(glam::EulerRot::YXZ, self.yaw, self.pitch, self.roll);
         m.rotate_since(mark, self.pos, rot);
-        // Keep the fallen body on the actual floor while it fades.
-        let low = m.vertices[mark..].iter().map(|v| v.pos[1]).fold(self.floor, f32::min);
+        // Airborne bodies follow their ragdoll position; once they reach the
+        // floor they lie on it instead of sinking through it.
+        let airborne = self.pos.y - center > self.floor + 0.05;
+        let target = if self.settled || !airborne { self.floor } else { self.pos.y - center };
+        let low = m.vertices[mark..].iter().map(|v| v.pos[1]).fold(target, f32::min);
         let fade = (self.life / 0.4).clamp(0.0, 1.0);
-        let pivot = Vec3::new(self.pos.x, self.floor, self.pos.z);
+        let pivot = Vec3::new(self.pos.x, target, self.pos.z);
         for v in &mut m.vertices[mark..] {
-            v.pos[1] += self.floor - low;
+            v.pos[1] += target - low;
             // Contract into the floor only at the end; the fall stays full size.
             v.pos = (pivot + (Vec3::from_array(v.pos) - pivot) * fade).to_array();
         }
