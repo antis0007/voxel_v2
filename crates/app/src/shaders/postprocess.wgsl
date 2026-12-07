@@ -49,6 +49,8 @@ fn sky_exposure() -> f32 {
 
 // Only used by the headless A/B profiler; normal pipelines use pixel centres.
 override REFERENCE_RESOLVE_OFFSET: bool = false;
+// Modular filmic tonemapper (AgX inset/sigmoid/outset). Flip to false to restore Khronos PBR Neutral.
+override USE_AGX_FILMIC: bool = true;
 
 // How much the nearest contact can darken the base colour (0 = none).
 const SSAO_STRENGTH: f32 = 0.6;
@@ -151,6 +153,43 @@ fn sample_hdr(uv: vec2<f32>) -> vec3<f32> {
     return max(textureSampleLevel(scene, linear_sampler, uv, 0.0).rgb, vec3<f32>(0.0));
 }
 
+// Modular AgX Filmic Tonemapper (Troy Sobotka AgX approximation): rolls bright sky/cloud and
+// sunlit grass highlights cleanly into natural warm-white while keeping deep, rich forest shadow
+// contrast without neon clipping. Returns linear RGB for downstream split-tone & pixel_finish.
+fn agx_default_contrast_approx(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+fn agx_filmic_tonemap(val: vec3<f32>) -> vec3<f32> {
+    const AGX_MAT: mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+        vec3<f32>(0.0784335999999992, 0.878468636469772, 0.0784336),
+        vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104),
+    );
+    const AGX_MAT_INV: mat3x3<f32> = mat3x3<f32>(
+        vec3<f32>(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+        vec3<f32>(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+        vec3<f32>(-0.0990297440797205, -0.0989611768448433, 1.15107367264116),
+    );
+    const MIN_EV: f32 = -12.47393;
+    const MAX_EV: f32 = 4.026069;
+    var v = AGX_MAT * max(val, vec3<f32>(1e-6));
+    v = clamp(log2(max(v, vec3<f32>(1e-6))), vec3<f32>(MIN_EV), vec3<f32>(MAX_EV));
+    v = (v - vec3<f32>(MIN_EV)) / (MAX_EV - MIN_EV);
+    v = agx_default_contrast_approx(v);
+    v = clamp(AGX_MAT_INV * v, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Convert AgX sRGB-like curve output back to linear space for downstream grading & sRGB surface.
+    return pow(v, vec3<f32>(2.2));
+}
+
 // `sky` is 1 for pixels at far depth (sky and cloud). Their colour is the
 // atmosphere's result: they get the tonemap and the event wash, and none of the
 // saturation, split-tone or vibrance terms that grade the ground.
@@ -158,7 +197,8 @@ fn grade_color(c: vec3<f32>, sky: f32) -> vec3<f32> {
     // Sky coverage is a per-pixel fraction, so blend the two curves instead of switching on it at
     // 0.5: a hard step made every silhouette against a bright sunrise/sunset sky flicker between
     // the two toes (visible as edge shimmer).
-    let mapped = neutral_tonemap(c, mix(SHADOW_TOE, 1.0, smoothstep(0.35, 0.65, sky)));
+    let neutral = neutral_tonemap(c, mix(SHADOW_TOE, 1.0, smoothstep(0.35, 0.65, sky)));
+    let mapped = select(neutral, agx_filmic_tonemap(c), USE_AGX_FILMIC);
     if sky > 0.5 {
         return mapped * mix(vec3<f32>(1.0), max(params.grade.rgb, vec3<f32>(0.0)), clamp(params.grade.w, 0.0, 1.0));
     }

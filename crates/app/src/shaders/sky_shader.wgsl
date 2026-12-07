@@ -88,6 +88,9 @@ fn star_rect_coverage(offset: vec2<f32>, half_size: vec2<f32>, footprint: vec2<f
 }
 
 // Procedural star field with per-star colour temperature and twinkle.
+// Modular high-altitude wispy cirrus & nacreous twilight layer (flip to false for bare sky vault).
+override USE_HIGH_CIRRUS_LAYER: bool = true;
+
 // `horizon` is 1 where a ground horizon hides the lower sky, 0 in orbit where
 // the planet body itself occludes whatever lies below.
 fn star_field(view: vec3<f32>, night: f32, cloud_cover: f32, horizon: f32, vacuum: f32) -> vec3<f32> {
@@ -421,6 +424,39 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let lit = mix(vec3<f32>(0.060, 0.065, 0.095), vec3<f32>(0.91, 0.85, 0.70), daylight);
         let sculpt = smoothstep(0.43, 0.66, streaks + sunward * 0.15);
         sky = mix(sky, mix(shade, lit, sculpt) + sunward * daylight * vec3<f32>(0.16, 0.12, 0.06), cover * 0.78);
+    } else if USE_HIGH_CIRRUS_LAYER && dir.y > 0.015 {
+        // High-altitude perspective-projected wispy cirrus (inspired by owner reference skies):
+        // domain-warped ice-crystal streaks converging naturally toward the horizon, with golden
+        // forward-scattering near the sun and subtle nacreous iridescence at twilight.
+        let drift = light.torch_meta.y * 0.0045;
+        let p_xz = dir.xz / (dir.y + 0.16);
+        let warp = mood_fbm(vec3<f32>(p_xz * 0.42 + vec2<f32>(drift, -drift * 0.5), 1.7));
+        let filaments = mood_fbm(vec3<f32>(
+            p_xz.x * 0.95 + warp * 1.15 + drift * 1.3,
+            2.4,
+            p_xz.y * 2.35 - warp * 0.65 - drift * 0.7,
+        ));
+        let fine = mood_fbm(vec3<f32>(p_xz * 2.6 + vec2<f32>(warp * 1.4, -drift), 4.1));
+        let horizon_fade = smoothstep(0.015, 0.16, dir.y) * (1.0 - smoothstep(0.82, 0.99, dir.y));
+        let wisp = smoothstep(0.47, 0.76, filaments * 0.72 + fine * 0.28) * horizon_fade;
+        let sun_dot = max(dot(dir, sun_dir), 0.0);
+        let halo = pow(sun_dot, 8.0) * 0.45 + pow(sun_dot, 36.0) * 0.55;
+        let base_col = mix(
+            vec3<f32>(0.04, 0.055, 0.095),
+            mix(vec3<f32>(0.82, 0.88, 0.96), vec3<f32>(1.04, 0.98, 0.90), halo),
+            daylight,
+        );
+        // Subtle mother-of-pearl polar stratospheric iridescence during low-sun twilight.
+        let twilight = smoothstep(-0.08, 0.03, sun_dir.y) * (1.0 - smoothstep(0.05, 0.18, sun_dir.y));
+        let irid_phase = warp * 7.5 + fine * 4.2 + sun_dot * 5.0;
+        let nacre = 0.55 + 0.45 * vec3<f32>(
+            sin(irid_phase),
+            sin(irid_phase + 2.094),
+            sin(irid_phase + 4.188),
+        );
+        let cirrus_col = mix(base_col, mix(base_col, nacre * 1.15, 0.55), twilight * smoothstep(0.25, 0.85, sun_dot));
+        let alpha = wisp * (0.38 + 0.24 * halo) * (1.0 - cloud_cover * 0.45);
+        sky = mix(sky, cirrus_col, clamp(alpha, 0.0, 0.68));
     }
 
     // --- Sun disk (with limb darkening) ---

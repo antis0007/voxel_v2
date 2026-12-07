@@ -266,12 +266,16 @@ pub struct Vehicle {
     pub kind: VehicleKind,
     /// World-space position in blocks.
     pub pos: Vec3,
+    pub prev_pos: Vec3,
     pub precise_pos: DVec3,
     /// World-space velocity in blocks/sec.
     pub vel: Vec3,
     pub yaw: f32,
+    pub prev_yaw: f32,
     pub pitch: f32,
+    pub prev_pitch: f32,
     pub roll: f32,
+    pub prev_roll: f32,
     pub steer_angle: f32,
     pub wheel_spin: f32,
     pub suspension_compression: [f32; 4],
@@ -301,6 +305,7 @@ pub struct Vehicle {
     pub barrel_toggle: u8,
     /// Smoothed 3rd-person chase camera distance in meters (updated once per fixed step).
     pub chase_dist_m: f32,
+    pub prev_chase_dist_m: f32,
     pub seats: Vec<SeatSlot>,
     /// Stored per-seat control inputs (updated locally or from network peers).
     pub seat_controls: Vec<VehicleControl>,
@@ -324,11 +329,15 @@ impl Vehicle {
             id,
             kind,
             pos,
+            prev_pos: pos,
             precise_pos: pos.as_dvec3(),
             vel: Vec3::ZERO,
             yaw,
+            prev_yaw: yaw,
             pitch: 0.0,
+            prev_pitch: 0.0,
             roll: 0.0,
+            prev_roll: 0.0,
             steer_angle: 0.0,
             wheel_spin: 0.0,
             suspension_compression: [0.3; 4],
@@ -352,6 +361,7 @@ impl Vehicle {
             secondary_cooldown: 0.0,
             barrel_toggle: 0,
             chase_dist_m: Self::default_chase_distance_m(kind),
+            prev_chase_dist_m: Self::default_chase_distance_m(kind),
             seats,
             seat_controls: vec![VehicleControl::default(); seat_count],
         };
@@ -367,12 +377,33 @@ impl Vehicle {
             * Quat::from_rotation_z(self.roll)
     }
 
+    /// Interpolated render pose `(pos, yaw, pitch, roll, chase_dist_m)` between the previous and
+    /// current fixed-step states, eliminating 120 Hz / variable-FPS visual jitter.
+    pub fn interpolated_pose(&self, alpha: f32) -> (Vec3, f32, f32, f32, f32) {
+        let a = alpha.clamp(0.0, 1.0);
+        let pos = self.prev_pos.lerp(self.pos, a);
+        let yaw = wrap_angle(self.prev_yaw + wrap_angle(self.yaw - self.prev_yaw) * a);
+        let pitch = self.prev_pitch + (self.pitch - self.prev_pitch) * a;
+        let roll = self.prev_roll + (self.roll - self.prev_roll) * a;
+        let dist = self.prev_chase_dist_m + (self.chase_dist_m - self.prev_chase_dist_m) * a;
+        (pos, yaw, pitch, roll, dist)
+    }
+
+    pub fn snapshot_prev(&mut self) {
+        self.prev_pos = self.pos;
+        self.prev_yaw = self.yaw;
+        self.prev_pitch = self.pitch;
+        self.prev_roll = self.roll;
+        self.prev_chase_dist_m = self.chase_dist_m;
+    }
+
     pub fn forward_flat(&self) -> Vec3 {
         Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos()).normalize_or_zero()
     }
 
     pub fn right_flat(&self) -> Vec3 {
-        Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin()).normalize_or_zero()
+        // Right-handed (+Y up) cross product: forward (sin, 0, cos) x up (0, 1, 0) = (-cos, 0, sin).
+        Vec3::new(-self.yaw.cos(), 0.0, self.yaw.sin()).normalize_or_zero()
     }
 
     pub fn is_occupied(&self) -> bool {
@@ -446,12 +477,58 @@ impl Vehicle {
         self.chase_dist_m += (target_dist_m - self.chase_dist_m) * (rate * dt).clamp(0.0, 1.0);
     }
 
-    /// Compute 3rd-person chase view `(eye_blocks, forward_dir)` using smoothed pullback distance.
-    pub fn chase_camera(&self, _world: &World, scale: f32, cam_yaw: f32, cam_pitch: f32) -> (Vec3, Vec3) {
+    /// Realistic first-person eye position `(eye_blocks, forward_dir)` inside the vehicle cockpit/seat.
+    pub fn cockpit_camera(&self, seat_idx: usize, scale: f32, cam_yaw: f32, cam_pitch: f32, alpha: f32) -> (Vec3, Vec3) {
         let m_to_b = 1.0 / scale.max(0.01);
-        let (target, look_dir, ray_dir, desired_m) = self.chase_ray(scale, cam_yaw, cam_pitch);
-        let dist_m = self.chase_dist_m.clamp(1.35, desired_m);
-        let eye = target + ray_dir * (dist_m * m_to_b);
+        let (interp_pos, yaw, pitch, roll, _) = self.interpolated_pose(alpha);
+        let orient = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
+        let role = self.seats.get(seat_idx).map_or(SeatRole::Driver, |s| s.role);
+        let local_eye_m = match (self.kind, role) {
+            (VehicleKind::Warthog, SeatRole::Driver) => Vec3::new(0.46, 1.46, 0.14),
+            (VehicleKind::Warthog, SeatRole::Passenger) => Vec3::new(-0.46, 1.46, 0.14),
+            (VehicleKind::Warthog, SeatRole::Gunner) => {
+                let pivot = Vec3::new(0.0, 0.90, -1.38);
+                pivot + Quat::from_rotation_y(self.turret_yaw) * Vec3::new(0.0, 0.98, -0.28)
+            }
+            (VehicleKind::Ghost, _) => Vec3::new(0.0, 1.34, -0.22),
+            (VehicleKind::Scorpion, SeatRole::Driver) => Vec3::new(0.0, 1.66, 1.18),
+            (VehicleKind::Scorpion, _) => self.seats.get(seat_idx).map_or(Vec3::new(0.0, 1.66, 0.0), |s| s.local_offset_m + Vec3::new(0.0, 0.55, 0.0)),
+            (VehicleKind::Banshee, _) => Vec3::new(0.0, 1.24, 0.58),
+            (VehicleKind::Titan, SeatRole::Driver) => {
+                let torso_pivot = Vec3::new(0.0, 2.35, 0.0);
+                torso_pivot + Quat::from_rotation_y(self.turret_yaw) * Vec3::new(0.0, 0.88, 0.56)
+            }
+            (VehicleKind::Titan, _) => Vec3::new(0.55, 4.55, -0.25),
+            _ => Vec3::new(0.0, 1.45, 0.0),
+        };
+        let eye = interp_pos + (orient * local_eye_m) * m_to_b;
+        let look_dir = Vec3::new(
+            cam_yaw.sin() * cam_pitch.cos(),
+            cam_pitch.sin(),
+            -cam_yaw.cos() * cam_pitch.cos(),
+        )
+        .normalize_or_zero();
+        (eye, look_dir)
+    }
+
+    /// Compute 3rd-person chase view `(eye_blocks, forward_dir)` using smoothed & interpolated pose.
+    pub fn chase_camera(&self, _world: &World, scale: f32, cam_yaw: f32, cam_pitch: f32, alpha: f32) -> (Vec3, Vec3) {
+        let m_to_b = 1.0 / scale.max(0.01);
+        let (interp_pos, _y, _p, _r, interp_dist_m) = self.interpolated_pose(alpha);
+        let (pivot_h_m, dist_m, shoulder_up_m) = self.chase_camera_params();
+        let target = interp_pos + Vec3::new(0.0, pivot_h_m * m_to_b, 0.0);
+        let look_dir = Vec3::new(
+            cam_yaw.sin() * cam_pitch.cos(),
+            cam_pitch.sin(),
+            -cam_yaw.cos() * cam_pitch.cos(),
+        )
+        .normalize_or_zero();
+        let desired_offset = -look_dir * (dist_m * m_to_b) + Vec3::new(0.0, shoulder_up_m * m_to_b, 0.0);
+        let offset_len = desired_offset.length().max(1e-4);
+        let ray_dir = desired_offset / offset_len;
+        let desired_m = offset_len * scale.max(0.01);
+        let dist = interp_dist_m.clamp(1.35, desired_m);
+        let eye = target + ray_dir * (dist * m_to_b);
         (eye, look_dir)
     }
 
@@ -465,6 +542,7 @@ impl Vehicle {
         out_projectiles: &mut Vec<VehicleProjectile>,
         out_impacts: &mut Vec<ImpactEvent>,
     ) {
+        self.snapshot_prev();
         let dt = dt.min(0.05);
         if dt <= 0.0 {
             return;
@@ -728,16 +806,17 @@ impl Vehicle {
         let sub_dt = dt / SUBSTEPS as f32;
         let ride_height_m = SUSPENSION_REST + WHEEL_RADIUS - 0.22;
 
-        // 8 oriented chassis collision probes in meters (underbody skid, bumpers, rollcage).
+        // 8 oriented chassis collision probes in meters (bumper clearance ABOVE wheel hubs so uphill
+        // slopes never snag the front nose before the suspension lifts!).
         const CHASSIS_PROBES_M: [Vec3; 8] = [
-            Vec3::new(-0.88, 0.36, 1.95),  // front-left bumper
-            Vec3::new(0.88, 0.36, 1.95),   // front-right bumper
-            Vec3::new(-0.88, 0.36, -1.85), // rear-left bumper
-            Vec3::new(0.88, 0.36, -1.85),  // rear-right bumper
-            Vec3::new(-0.95, 0.72, 0.0),   // mid-left rocker
-            Vec3::new(0.95, 0.72, 0.0),    // mid-right rocker
-            Vec3::new(-0.68, 1.65, 0.25),  // roof-left cage
-            Vec3::new(0.68, 1.65, 0.25),   // roof-right cage
+            Vec3::new(-0.88, 0.72, 1.90),  // front-left bumper (above wheel axle)
+            Vec3::new(0.88, 0.72, 1.90),   // front-right bumper
+            Vec3::new(-0.88, 0.72, -1.80), // rear-left bumper
+            Vec3::new(0.88, 0.72, -1.80),  // rear-right bumper
+            Vec3::new(-0.95, 0.82, 0.0),   // mid-left rocker
+            Vec3::new(0.95, 0.82, 0.0),    // mid-right rocker
+            Vec3::new(-0.68, 1.68, 0.25),  // roof-left cage
+            Vec3::new(0.68, 1.68, 0.25),   // roof-right cage
         ];
 
         for _ in 0..SUBSTEPS {
@@ -794,17 +873,25 @@ impl Vehicle {
             let lat_speed_m = self.vel.dot(right_slope) * scale;
             let speed_abs = fwd_speed_m.abs();
 
-            // Speed-sensitive steering (4-wheel Warthog agility)
-            let max_steer = 0.62;
-            let speed_factor = 1.0 / (1.0 + speed_abs * 0.036);
-            let target_steer = steer_in * max_steer * speed_factor;
-            self.steer_angle += (target_steer - self.steer_angle) * (13.0 * sub_dt).min(1.0);
+            // Halo 2/3/Reach steering: camera-directed look-to-steer when driving forward with no manual
+            // A/D override, plus crisp 4-wheel counter-steer when A/D is pressed.
+            let desired_steer_in = if driver.is_some() && steer_in.abs() < 0.05 && throttle > 0.05 {
+                let cam_world_yaw = std::f32::consts::PI - ctrl.aim_yaw;
+                let yaw_err = wrap_angle(cam_world_yaw - self.yaw);
+                (yaw_err * 1.45).clamp(-1.0, 1.0)
+            } else {
+                steer_in
+            };
+            let max_steer = 0.68;
+            let speed_factor = 1.0 / (1.0 + speed_abs * 0.028);
+            let target_steer = desired_steer_in * max_steer * speed_factor;
+            self.steer_angle += (target_steer - self.steer_angle) * (16.0 * sub_dt).min(1.0);
 
             // Gravity
             self.vel.y -= GRAVITY * m_to_b * sub_dt;
 
             if grounded_count > 0 {
-                // 4-wheel XPBD-damped suspension along ground normal + vertical stabilization
+                // 4-wheel critically-damped suspension blended with terrain normal so hills ride smoothly
                 let avg_y = ground_heights
                     .iter()
                     .enumerate()
@@ -814,67 +901,80 @@ impl Vehicle {
                     / grounded_count as f32;
                 let target_y = avg_y + ride_height_m * m_to_b;
                 let diff = target_y - self.pos.y;
-                if diff > -0.40 * m_to_b {
-                    let stiffness = 62.0;
-                    let damping = 14.5;
+                if diff > -0.45 * m_to_b {
+                    let stiffness = 78.0;
+                    let damping = 17.8;
                     let spring = diff * stiffness - self.vel.y * damping;
                     self.vel.y += spring * sub_dt;
+                    // Gentle ground-hug assist on sudden crests so wheels stay planted like Halo's Warthog
+                    if diff > 0.08 * m_to_b {
+                        self.pos.y += (diff * 0.18).min(0.25 * m_to_b) * (12.0 * sub_dt).min(1.0);
+                    }
                 }
 
-                // Drive / brake / handbrake along slope tangent
-                let accel_m = if self.boosting { 34.0 } else { 25.0 } * grip_mult.clamp(0.45, 1.25);
+                // Strong low-end 4x4 torque + slope gravity compensation for effortless Halo hill-climbing
+                let low_end_torque = 1.0 + 0.55 * (1.0 - (speed_abs / 12.0).min(1.0));
+                let accel_m = if self.boosting { 46.0 } else { 34.0 } * low_end_torque * grip_mult.clamp(0.65, 1.25);
                 if throttle.abs() > 0.01 && !self.handbrake {
                     let drive = if throttle > 0.0 && fwd_speed_m < max_speed_m {
                         throttle
-                    } else if throttle < 0.0 && fwd_speed_m > -15.0 {
-                        throttle * 0.80
+                    } else if throttle < 0.0 && fwd_speed_m > -16.0 {
+                        throttle * 0.85
                     } else {
                         0.0
                     };
                     self.vel += fwd_slope * (drive * accel_m * m_to_b * sub_dt);
+                    // Cancel downhill gravity slide along climbable slopes while under throttle
+                    if ground_normal.y > 0.52 {
+                        let grav_along_slope = -GRAVITY * fwd_slope.y;
+                        if grav_along_slope * drive < 0.0 {
+                            self.vel += fwd_slope * (-grav_along_slope * 0.88 * m_to_b * sub_dt);
+                        }
+                    }
                 } else if self.handbrake {
-                    let brake = (-fwd_speed_m * 1.55 * grip_mult).clamp(-18.0, 18.0);
+                    // Halo powerslide: moderate longitudinal drag so drifts carry sweeping momentum
+                    let brake = (-fwd_speed_m * 0.92 * grip_mult).clamp(-14.0, 14.0);
                     self.vel += fwd_slope * (brake * m_to_b * sub_dt);
                 } else {
-                    self.vel += fwd_slope * (-fwd_speed_m * 0.72 * drag_mult * m_to_b * sub_dt);
+                    self.vel += fwd_slope * (-fwd_speed_m * 0.85 * drag_mult * m_to_b * sub_dt);
                 }
 
-                // Lateral tire grip (powerslide when handbraking or on sand/snow/ice)
-                let base_grip = if self.handbrake { 1.65 } else { 8.8 };
-                let lat_grip = (base_grip * grip_mult).clamp(0.8, 12.0);
+                // Lateral tire grip (planted carving normally, sweeping controllable tail-out on handbrake)
+                let base_grip = if self.handbrake { 1.85 } else { 9.6 };
+                let lat_grip = (base_grip * grip_mult).clamp(1.1, 13.5);
                 self.vel += right_slope * (-lat_speed_m * lat_grip * m_to_b * sub_dt);
 
-                // Yaw turning scaled by grounded wheel traction
+                // Crisp Halo 4-wheel yaw authority (works even at low speed so climbing/maneuvering feels snappy)
                 let turn_sign = if fwd_speed_m >= -0.4 { 1.0 } else { -1.0 };
-                let drift_boost = if self.handbrake { 1.48 } else { 1.0 };
+                let drift_boost = if self.handbrake { 1.65 } else { 1.0 };
+                let speed_turn = (fwd_speed_m.abs().max(if throttle.abs() > 0.05 { 3.5 } else { 0.0 })).min(22.0);
                 let yaw_rate = self.steer_angle
-                    * (fwd_speed_m.abs().min(20.0) * 0.175)
+                    * (speed_turn * 0.19)
                     * turn_sign
                     * drift_boost
-                    * (0.65 + 0.35 * grip_mult);
+                    * (0.75 + 0.25 * grip_mult);
                 self.yaw = wrap_angle(self.yaw + yaw_rate * sub_dt);
             } else {
-                // Gentle mid-air yaw control & upright stabilization
-                self.yaw = wrap_angle(self.yaw + steer_in * 0.55 * sub_dt);
+                // Mid-air attitude control (Halo Warthog air-roll/yaw stabilization)
+                self.yaw = wrap_angle(self.yaw + steer_in * 0.75 * sub_dt);
             }
 
             // Integrate position
             self.pos += self.vel * sub_dt;
 
-            // Oriented multi-point XPBD SDF chassis collision (eliminates uphill AABB glitching!)
+            // Oriented chassis SDF collision: gentle wall/overhang protection that never fights suspension
             let orient_after = self.orientation();
-            let probe_margin = 0.12 * m_to_b;
+            let probe_margin = 0.06 * m_to_b;
             for &local_probe in &CHASSIS_PROBES_M {
                 let world_pt = self.pos + (orient_after * local_probe) * m_to_b;
                 let (sdf, normal) = sample_smooth_sdf(world, world_pt);
                 if sdf < probe_margin {
-                    let pen = probe_margin - sdf;
-                    // Push smoothly out along the analytic surface normal
-                    self.pos += normal * (pen * 0.65);
+                    let pen = (probe_margin - sdf).min(0.35 * m_to_b);
+                    self.pos += normal * (pen * 0.45);
                     let vn = self.vel.dot(normal);
                     if vn < 0.0 {
-                        // Elastic-damped slide: kill inward velocity, keep uphill tangential speed!
-                        self.vel -= normal * (vn * 1.08);
+                        // Pure tangential slide (no bouncy 1.08 reversal!)
+                        self.vel -= normal * vn;
                     }
                 }
             }
@@ -1641,6 +1741,8 @@ pub struct VehicleFleet {
     pub vehicles: Vec<Vehicle>,
     pub projectiles: Vec<VehicleProjectile>,
     pub selected_kind: VehicleKind,
+    /// Toggle between 3rd-person chase camera and 1st-person cockpit view (`F5`).
+    pub first_person: bool,
     /// Brief hysteresis after mounting/dismounting so a single interact press cannot strobe.
     pub embark_cooldown: f32,
     next_vehicle_id: u64,
@@ -1659,6 +1761,7 @@ impl VehicleFleet {
             vehicles: Vec::new(),
             projectiles: Vec::new(),
             selected_kind: VehicleKind::Warthog,
+            first_person: false,
             embark_cooldown: 0.0,
             next_vehicle_id: 1,
             next_projectile_id: 1,
@@ -1803,13 +1906,32 @@ impl VehicleFleet {
         }
     }
 
-    /// Step all vehicles, vehicle-to-vehicle collisions, and projectiles.
+    /// Step all vehicles, sleep idle unoccupied vehicles, unload far unoccupied vehicles,
+    /// and resolve collisions and projectiles.
     pub fn step_all(&mut self, world: &World, scale: f32, dt: f32) -> Vec<ImpactEvent> {
         self.embark_cooldown = (self.embark_cooldown - dt).max(0.0);
         let mut impacts = Vec::new();
         let mut newly_spawned = Vec::new();
 
         for v in &mut self.vehicles {
+            // Sleep parked, unoccupied, grounded vehicles to avoid running 4-substep SDF queries
+            // on every idle vehicle in the world at 120 Hz.
+            let any_grounded = v.wheel_grounded.iter().any(|&g| g);
+            if !v.is_occupied()
+                && !v.drop_active
+                && any_grounded
+                && v.vel.length_squared() < 0.02
+                && v.turret_spin_vel < 0.1
+            {
+                v.snapshot_prev();
+                v.vel = Vec3::ZERO;
+                v.engine_rpm = (v.engine_rpm - 0.5 * dt).max(0.0);
+                v.primary_cooldown = (v.primary_cooldown - dt).max(0.0);
+                v.secondary_cooldown = (v.secondary_cooldown - dt).max(0.0);
+                v.cannon_recoil = (v.cannon_recoil - 2.8 * dt).max(0.0);
+                v.impact_flash = (v.impact_flash - 2.2 * dt).max(0.0);
+                continue;
+            }
             v.step(
                 world,
                 scale,
@@ -1941,9 +2063,10 @@ impl VehicleFleet {
 fn default_seats(kind: VehicleKind) -> Vec<SeatSlot> {
     match kind {
         VehicleKind::Warthog => vec![
+            // +X is vehicle-left when facing +Z: driver sits on the left behind the steering wheel!
             SeatSlot {
                 role: SeatRole::Driver,
-                local_offset_m: Vec3::new(-0.46, 1.15, 0.12),
+                local_offset_m: Vec3::new(0.46, 1.06, 0.08),
                 occupant: None,
             },
             SeatSlot {
@@ -1953,24 +2076,19 @@ fn default_seats(kind: VehicleKind) -> Vec<SeatSlot> {
             },
             SeatSlot {
                 role: SeatRole::Passenger,
-                local_offset_m: Vec3::new(0.46, 1.15, 0.12),
+                local_offset_m: Vec3::new(-0.46, 1.06, 0.08),
                 occupant: None,
             },
         ],
         VehicleKind::Ghost => vec![SeatSlot {
             role: SeatRole::Driver,
-            local_offset_m: Vec3::new(0.0, 0.95, -0.35),
+            local_offset_m: Vec3::new(0.0, 0.92, -0.32),
             occupant: None,
         }],
         VehicleKind::Scorpion => vec![
             SeatSlot {
                 role: SeatRole::Driver,
-                local_offset_m: Vec3::new(0.0, 1.72, 0.65),
-                occupant: None,
-            },
-            SeatSlot {
-                role: SeatRole::Passenger,
-                local_offset_m: Vec3::new(-1.35, 1.35, -0.45),
+                local_offset_m: Vec3::new(0.0, 1.48, 0.92),
                 occupant: None,
             },
             SeatSlot {
@@ -1978,16 +2096,21 @@ fn default_seats(kind: VehicleKind) -> Vec<SeatSlot> {
                 local_offset_m: Vec3::new(1.35, 1.35, -0.45),
                 occupant: None,
             },
+            SeatSlot {
+                role: SeatRole::Passenger,
+                local_offset_m: Vec3::new(-1.35, 1.35, -0.45),
+                occupant: None,
+            },
         ],
         VehicleKind::Banshee => vec![SeatSlot {
             role: SeatRole::Driver,
-            local_offset_m: Vec3::new(0.0, 0.85, 0.10),
+            local_offset_m: Vec3::new(0.0, 0.92, 0.25),
             occupant: None,
         }],
         VehicleKind::Titan => vec![
             SeatSlot {
                 role: SeatRole::Driver,
-                local_offset_m: Vec3::new(0.0, 2.75, 0.20),
+                local_offset_m: Vec3::new(0.0, 3.05, 0.35),
                 occupant: None,
             },
             SeatSlot {
@@ -2249,6 +2372,10 @@ pub fn drive_local(world: &mut World, player: &mut Player, input: &mut Input, dt
         }
     }
     fleet.set_peer_control(LOCAL_OFFLINE_PEER_ID, VehicleControl::from_input(input, player.yaw, player.pitch));
+    // Auto-unload unoccupied vehicles that are far from the player (> 320 m) so abandoned fleets
+    // never accumulate forever and tank CPU/GPU performance.
+    let unload_r_sq = (320.0 / scale.max(0.01)).powi(2);
+    fleet.vehicles.retain(|v| v.is_occupied() || (v.pos - player.pos).length_squared() <= unload_r_sq);
     let impacts = fleet.step_all(world, scale, dt);
     let seated = match fleet.find_occupant(LOCAL_OFFLINE_PEER_ID) {
         Some((vi, si)) => {
@@ -2273,11 +2400,26 @@ pub fn drive_local(world: &mut World, player: &mut Player, input: &mut Input, dt
     seated
 }
 
-/// Third-person chase view `(eye, forward)` in voxel units while the player is
-/// seated; `None` on foot.
-pub fn seated_view(world: &World, player: &Player) -> Option<(Vec3, Vec3)> {
-    let (vi, _) = world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID)?;
-    Some(world.vehicles.vehicles[vi].chase_camera(world, world.voxel_scale.meters(), player.yaw, player.pitch))
+/// Seated view `(eye, forward)` in voxel units while the player is seated; `None` on foot.
+/// Supports both first-person cockpit/driver view and third-person chase camera with zero jitter.
+pub fn seated_view(world: &World, player: &Player, alpha: f32) -> Option<(Vec3, Vec3)> {
+    let (vi, si) = world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID)?;
+    let scale = world.voxel_scale.meters();
+    if world.vehicles.first_person {
+        Some(world.vehicles.vehicles[vi].cockpit_camera(si, scale, player.yaw, player.pitch, alpha))
+    } else {
+        Some(world.vehicles.vehicles[vi].chase_camera(world, scale, player.yaw, player.pitch, alpha))
+    }
+}
+
+/// Toggle between first-person cockpit view and third-person chase camera while seated in a vehicle.
+pub fn toggle_camera_view(world: &mut World) -> String {
+    world.vehicles.first_person = !world.vehicles.first_person;
+    if world.vehicles.first_person {
+        "Vehicle view: First-Person Cockpit.".into()
+    } else {
+        "Vehicle view: Third-Person Chase.".into()
+    }
 }
 
 const FLEET_FULL_MSG: &str = "Fleet full: every vehicle is occupied. Get out of one first.";

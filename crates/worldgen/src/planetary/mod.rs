@@ -33,6 +33,7 @@ mod volcanism;
 pub mod review;
 pub mod reference_relief;
 mod glacial;
+pub mod megaflood;
 pub mod erratics;
 pub mod ground_breaks;
 mod fine_relief;
@@ -2851,6 +2852,20 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
     }
     let volcanic = world.volcano_shape(dir);
     let mut final_ground = world.ground_shaped_height(cfg, dir, footprint, volcanic);
+    // Modular O(1) catastrophic-hydrology & proglacial landforms (scabland coulees, giant current
+    // ripples, Lake Agassiz beach ridges, and glacial-delta parabolic sand dunes).
+    let flood_landform = megaflood::sample(
+        cfg.seed,
+        dir * atlas::RADIUS_M,
+        f64::from(final_ground.top_m),
+        SEA,
+        f64::from(final_ground.slope),
+        footprint,
+        final_ground.water_m.is_some() || volcanic.lake.is_some() || volcanic.active_caldera,
+    );
+    if flood_landform.delta_m.abs() > 1e-4 {
+        final_ground.top_m += flood_landform.delta_m;
+    }
     let scarp_downslope = if tilted::scarp_exposure_enabled() { tilted::take_downslope() } else { DVec3::ZERO };
     let dry_trail = engine_voxel::uses_planet_footpaths(cfg.generator_version)
         && footprint <= 6.0 && final_ground.water_m.is_none() && volcanic.lake.is_none()
@@ -2890,6 +2905,13 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
     if matches!(cover.0, BlockId::Stone) {
         cover.0 = rock();
         cover.1 = cover.0;
+    }
+    if let Some((surf, fill)) = flood_landform.surface {
+        cover.0 = surf;
+        cover.1 = fill;
+        cover.2 *= flood_landform.veg_mult;
+    } else if flood_landform.veg_mult < 0.999 {
+        cover.2 *= flood_landform.veg_mult;
     }
     if let Some(floor) = crate::planet_ocean::floor_cover(SEA - f64::from(g.top_m)) { cover = floor; }
     if cfg.generator_version >= engine_voxel::COASTAL_PLANET_GENERATOR {

@@ -24,13 +24,13 @@ const D: usize = N + 1;
 static SMOOTH_TERRAIN_OVERRIDE: AtomicU8 = AtomicU8::new(0);
 static SMOOTH_TERRAIN_CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// Default / env-configured smooth terrain state (`VOXEL_SMOOTH_TERRAIN=0` disables).
+/// Default / env-configured smooth terrain state (opt-in via `VOXEL_SMOOTH_TERRAIN=1` or Settings).
 fn default_enabled() -> bool {
     static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENV.get_or_init(|| {
         std::env::var("VOXEL_SMOOTH_TERRAIN")
             .ok()
-            .map_or(true, |v| v.trim() != "0" && !v.trim().eq_ignore_ascii_case("false"))
+            .is_some_and(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"))
     })
 }
 

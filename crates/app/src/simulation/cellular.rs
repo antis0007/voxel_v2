@@ -374,13 +374,13 @@ pub fn set_fast_pressure_head(enabled: bool) {
     FAST_PRESSURE_HEAD_OVERRIDE.store(if enabled { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Opt-in hydrostatic head pre-check for deep water outlets (`VOXEL_FAST_PRESSURE_HEAD=1` or `set_fast_pressure_head(true)`).
-/// Default off preserves the 48-cell hydraulic BFS path.
+/// Hydrostatic head pre-check for deep water outlets (default ON to prevent 48-cell hydraulic BFS
+/// lag spikes when touching lake/river edges; `VOXEL_FAST_PRESSURE_HEAD=0` restores legacy BFS).
 pub fn fast_pressure_head_enabled() -> bool {
     match FAST_PRESSURE_HEAD_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
         1 => false,
         2 => true,
-        _ => *FAST_PRESSURE_HEAD.get_or_init(|| crate::dev_switches::is("VOXEL_FAST_PRESSURE_HEAD", "1")),
+        _ => *FAST_PRESSURE_HEAD.get_or_init(|| !crate::dev_switches::is("VOXEL_FAST_PRESSURE_HEAD", "0")),
     }
 }
 
@@ -3002,14 +3002,21 @@ pub(super) fn step(
         return 0;
     };
     // 3D Noita-style multi-liquid interaction, alloying, and density stratification.
-    if (b.is_liquid() || b == B::Steam) && super::noita_liquids::enabled() {
+    // Never hijack steady lake/river surface water (doing so wakes entire water bodies into
+    // unbudgeted cascades and floating walls), and respect the per-step drainage budget for water.
+    let steady_water = b == B::Water && world.is_steady_surface_water(p);
+    if !steady_water && (b.is_liquid() || b == B::Steam) && super::noita_liquids::enabled() {
+        if b == B::Water && drainage_over_budget(world, p, body) {
+            world.activity.wake(p);
+            return 0;
+        }
         if let Some(handled) = super::noita_liquids::step_reactive_liquid(
             sources, world, p, b, visited, blocks, chunks,
         ) {
             return handled;
         }
     }
-    if b == B::Water && world.is_steady_surface_water(p) {
+    if steady_water {
         return if crate::world::environment::State::enabled(world.generator_version) {
             // Steady river-feed cells share the drainage budget; a deferred cell
             // moves no volume and resumes next step (budget 0 = legacy path).

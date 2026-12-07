@@ -3655,6 +3655,17 @@ fn main() -> Result<()> {
                             creative.surface_hollow = !creative.surface_hollow;
                             return;
                         }
+                        // F5 toggles first-person cockpit vs third-person chase camera when seated in a vehicle.
+                        if fresh_press && matches!(mode, AppMode::Playing)
+                            && key.physical_key == PhysicalKey::Code(KeyCode::F5) && !creative.any_ui_open() {
+                            if let Some(w) = world.as_mut()
+                                && w.vehicles.find_occupant(vehicle::LOCAL_OFFLINE_PEER_ID).is_some()
+                            {
+                                let msg = vehicle::toggle_camera_view(w);
+                                w.expedition.say(msg);
+                                return;
+                            }
+                        }
                         // Alt+F6 opens the HUD editor: the mouse is freed and the HUD keeps
                         // drawing, so elements can be dragged in place (hud_layout::editor).
                         if fresh_press && input.alt_down && matches!(mode, AppMode::Playing)
@@ -7365,8 +7376,9 @@ fn main() -> Result<()> {
                                 }
                                 // The command view replaces the first-person camera for this frame.
                                 let command_camera = creative.command_view.as_ref().map(|v| egui_ui::command_view::camera(v, &player));
-                                let eye = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.eye(world.voxel_scale), |v| v.0), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
-                                let forward = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.forward_dir(), |v| v.1), |c| c.1);
+                                let vehicle_alpha = simulation::fixed::drawn_alpha(simulation_clock.lead_seconds());
+                                let eye = command_camera.map_or_else(|| vehicle::seated_view(world, &player, vehicle_alpha).map_or_else(|| player.eye(world.voxel_scale), |v| v.0), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
+                                let forward = command_camera.map_or_else(|| vehicle::seated_view(world, &player, vehicle_alpha).map_or_else(|| player.forward_dir(), |v| v.1), |c| c.1);
                                 let camera_lens = if command_camera.is_some() { egui_ui::command_view::FOV_DEGREES } else { view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1) };
                                 frame_gameplay_trace.mark("gameplay-frame-tail");
                                 cpu_stats.gameplay_ms =
@@ -7758,7 +7770,7 @@ fn main() -> Result<()> {
                                 );
                                 gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
                                 uniform_trace.mark("uni.lighting-upload");
-                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
+                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player, simulation::fixed::drawn_alpha(simulation_clock.lead_seconds())).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());
@@ -7821,8 +7833,9 @@ fn main() -> Result<()> {
 
                                 // The command view replaces the first-person camera for this frame.
                                 let command_camera = creative.command_view.as_ref().map(|v| egui_ui::command_view::camera(v, &player));
-                                let eye = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.eye(world.voxel_scale), |v| v.0), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
-                                let forward = command_camera.map_or_else(|| vehicle::seated_view(world, &player).map_or_else(|| player.forward_dir(), |v| v.1), |c| c.1);
+                                let vehicle_alpha = simulation::fixed::drawn_alpha(simulation_clock.lead_seconds());
+                                let eye = command_camera.map_or_else(|| vehicle::seated_view(world, &player, vehicle_alpha).map_or_else(|| player.eye(world.voxel_scale), |v| v.0), |c| (c.0 / f64::from(world.voxel_scale.meters())).as_vec3());
+                                let forward = command_camera.map_or_else(|| vehicle::seated_view(world, &player, vehicle_alpha).map_or_else(|| player.forward_dir(), |v| v.1), |c| c.1);
                                 let camera_lens = if command_camera.is_some() { egui_ui::command_view::FOV_DEGREES } else { view_zoom.lens(egui_ui.fov_degrees, simulation::fixed::blend_view(&player, simulation_clock.lead_seconds()).1) };
                                 let snapshot_start = Instant::now();
                                 let snapshot = world.snapshot();
@@ -8019,7 +8032,7 @@ fn main() -> Result<()> {
                                     atmosphere_mode,
                                 );
                                 gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
-                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
+                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player, simulation::fixed::drawn_alpha(simulation_clock.lead_seconds())).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());

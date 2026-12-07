@@ -1,10 +1,11 @@
 {
  "note": "The craft bar: what the best-looking and best-running sandbox games do, written as things a viewer can see or a bench can measure. The swarm critic (tools/axiom-dev/swarm-critic.mjs) holds stills of this engine against it. Titles under seen_in are named as a quality level to reach, never as a look to copy: Axiom keeps its own authored direction. To anchor a dimension with pictures, drop screenshots into assets/source/reference/bar/<dimension id>/ (local comparison only, never shipped); the critic attaches up to two per call. `priority` ties a dimension to an item in OWNER_PRIORITIES.md; a dimension without one, or with route main, is never built by the swarm: its findings wait on the board for the owner or a main session. Edit freely; the file is read on every critic run.",
  "style": [
-  "This is a voxel game. Visible cubes, blocky silhouettes and stepped terrain are the authored style, not a flaw. Judge it against the best voxel and sandbox games, not against a photoreal game for being made of blocks.",
+  "Realism-first, modular-stylized target: hit the lighting, multi-layer sky/clouds, organic forest density, ground-litter breakup, and atmospheric depth of the owner-supplied real-world reference photos in assets/source/reference/bar/<id>/ first, then scale down modularly (quality tiers, stylized voxel/pixel-material finish) for high FPS without losing depth or light coherence.",
+  "Visible voxel/stylized silhouettes are an authored option, not an excuse for flat lighting, muddy clouds, plastic rock specular, or bare untextured ground.",
   "Shading must stay smooth and continuous. Never ask for a posterised, cel-shaded, palette-quantised or banded look.",
   "Exposure stays balanced. Never ask for more bloom, more contrast, more saturation or a different colour grade as a fix: those are the owner's calls.",
-  "Sky and cloud hue is the owner's art direction. A banding or blocky artefact in the sky is a flaw; its colour is not.",
+  "Sky and cloud hue is the owner's art direction. Flat, noisy, or hard-cutout cloud decks are flaws; multi-layer wispy cirrus + sunlit cumulus with soft horizon haze are the bar.",
   "The still is a fixed benchmark camera with the HUD hidden. An empty foreground or missing player is the capture, not a flaw."
  ],
  "dimensions": [

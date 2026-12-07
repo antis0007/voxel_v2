@@ -22,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { runOpenRouterAgent } from "./openrouter-agent.mjs";
 import { askGoogle, googleBlocked } from "./google-provider.mjs";
+import { askLocal, localModels } from "./local-llm.mjs";
 import { askOpenRouter, freeLaneBlocked, onNvidia, openRouterBlocked } from "./openrouter-provider.mjs";
 import { hash8 } from "./swarm-guard.mjs";
 
@@ -126,11 +127,68 @@ EACH FLAW
 - confidence: 0 to 1 that the flaw is really in the picture and not a compression or capture artefact.`;
 }
 const CHECK_SCHEMA = { type: "object", properties: { checks: { type: "array", items: { type: "object", properties: { key: { type: "string" }, visible: { type: "string" }, note: { type: "string" } } } } } };
-const checkPrompt = findings => `Another reviewer listed flaws in this game frame (picture 1 the whole frame, picture 2 its bottom-centre at native pixels, picture 3 its centre at native pixels). Reviewers often report things that are not actually there. For each claim below, look at the place it names and answer whether a careful viewer can plainly see it.
+const JUROR_ROLES = [
+  { id: "rendering-engineer", system: "You are a graphics/rendering engineer verifying visual bugs in game screenshots (LOD seams, z-fighting, UV stretching, AO blotches, shader artifacts). Be strictly factual: only say 'yes' if the artifact is plainly visible at the named spot." },
+  { id: "art-director", system: "You are a game art director checking whether reported visual flaws genuinely hurt readability, silhouette, lighting, or material craft compared to top sandbox games. Say 'yes' only if it is plainly visible and visually jarring." },
+  { id: "local-vision", system: "You are an independent QA reviewer inspecting a game screenshot at native pixels. Verify whether each claimed visual flaw is truly present at the exact region named." },
+];
+const checkPrompt = (findings, roleHint = "") => `${roleHint ? roleHint + "\n\n" : ""}Another reviewer listed flaws in this game frame (picture 1 the whole frame, picture 2 its bottom-centre at native pixels, picture 3 its centre at native pixels). Reviewers often report things that are not actually there. For each claim below, look at the place it names and answer whether a careful viewer can plainly see it.
 
 ${findings.map(f => `- key ${f.key}: in the "${f.view}" picture, ${f.region}: ${f.sees}`).join("\n")}
 
 Reply with one check per key. visible: "yes" (plainly there), "no" (not there, or the description is wrong), or "unsure". note: under 15 words on what is actually at that place.`;
+
+/** Run a multi-agent visual jury across available vision lanes (NVIDIA, Google, and local vision model) to decide by consensus. */
+async function runVisualJury({ found, shots, google, critic, checker, log }) {
+  const shotUrls = shots.map(dataUrl);
+  const tasks = [];
+  // Juror 1: NVIDIA vision checker (rendering-engineer perspective)
+  if (!openRouterBlocked()) {
+    tasks.push(askOpenRouter({
+      model: google ? critic : checker, role: "cheap", system: JUROR_ROLES[0].system,
+      prompt: checkPrompt(found), schema: CHECK_SCHEMA, images: shotUrls, purpose: "critic-jury-render", maxOutputTokens: 6000, timeoutMs: 300_000,
+    }).then(r => ({ juror: "rendering-engineer", model: r.model || checker, res: r })));
+  }
+  // Juror 2: Google vision (art-director perspective) when Google wasn't the primary critic and is unblocked
+  if (!google && !googleBlocked()) {
+    tasks.push(askGoogle({
+      role: "cheap", system: JUROR_ROLES[1].system, prompt: checkPrompt(found),
+      schema: CHECK_SCHEMA, images: shots, purpose: "critic-jury-art", maxOutputTokens: 6000, timeoutMs: 300_000,
+    }).then(r => ({ juror: "art-director", model: r.model || "google", res: r })));
+  }
+  // Juror 3: Local vision model (Qwen3.8-27B) when available on disk
+  if (localModels().vision) {
+    tasks.push(askLocal({
+      profile: "vision", system: JUROR_ROLES[2].system, prompt: checkPrompt(found),
+      schema: CHECK_SCHEMA, images: shots, purpose: "critic-jury-local", maxOutputTokens: 4000, timeoutMs: 240_000,
+    }).then(r => ({ juror: "local-vision", model: r.model || "local/vision", res: r })));
+  }
+  if (!tasks.length) return { checked: false, votesByKey: new Map() };
+  const settled = await Promise.allSettled(tasks);
+  const okJurors = settled.filter(s => s.status === "fulfilled" && s.value?.res?.ok).map(s => s.value);
+  if (!okJurors.length) {
+    log("critic: visual jury unavailable; findings kept unchecked");
+    return { checked: false, votesByKey: new Map() };
+  }
+  const votesByKey = new Map();
+  for (const f of found) votesByKey.set(f.key, { yes: 0, no: 0, unsure: 0, total: 0, jurors: [] });
+  for (const { juror, model, res } of okJurors) {
+    const byKey = new Map((res.json?.checks ?? []).map(c => [slug(c.key), c]));
+    for (const f of found) {
+      const c = byKey.get(f.key);
+      if (!c) continue;
+      const v = String(c.visible ?? "").toLowerCase();
+      const bucket = votesByKey.get(f.key);
+      bucket.total++;
+      if (v === "yes") bucket.yes++;
+      else if (v === "no") bucket.no++;
+      else bucket.unsure++;
+      bucket.jurors.push({ juror, model, visible: v, note: one(c.note, 100) });
+    }
+  }
+  log(`critic: visual jury completed (${okJurors.map(j => j.juror).join(", ")})`);
+  return { checked: true, votesByKey };
+}
 
 const SEVERITY = n => Math.max(1, Math.min(5, Math.round(Number(n) || 1)));
 /**
@@ -163,16 +221,24 @@ export async function critique({ root, image, scene = "", dims, verify = true, l
   const dimIds = new Set(judged.map(d => d.id));
   let found = (Array.isArray(out.json.findings) ? out.json.findings : []).filter(f => f && dimIds.has(f.dim) && slug(f.key) && one(f.sees).length > 12).slice(0, 6)
     .map(f => ({ ...f, key: slug(f.key), view: ["full", "near", "far"].includes(f.view) ? f.view : "full", severity: SEVERITY(f.severity), confidence: Math.max(0, Math.min(1, Number(f.confidence) || 0.5)) }));
-  // Second opinion: a different model looks at the same pictures and says whether each flaw is there.
+  // Multi-agent visual jury: independent vision models/perspectives vote on whether each flaw is plainly visible.
   let rejected = 0;
-  if (verify && found.length && !(google && openRouterBlocked())) {
-    const chk = await askOpenRouter({ model: google ? critic : checker, role: "cheap", system: CRITIC_SYSTEM, prompt: checkPrompt(found), schema: CHECK_SCHEMA, images: shots.map(dataUrl), purpose: "critic-check", maxOutputTokens: 6000, timeoutMs: 300_000 });
-    if (chk.ok) {
-      const verdict = new Map((chk.json.checks ?? []).map(c => [slug(c.key), String(c.visible ?? "").toLowerCase()]));
-      found = found.map(f => ({ ...f, verified: verdict.get(f.key) === "yes" ? true : verdict.get(f.key) === "no" ? false : null }));
+  if (verify && found.length) {
+    const jury = await runVisualJury({ found, shots, google, critic, checker, log });
+    if (jury.checked) {
+      found = found.map(f => {
+        const v = jury.votesByKey.get(f.key) ?? { yes: 0, no: 0, unsure: 0, total: 0, jurors: [] };
+        const consensus = !v.total ? "unchecked"
+          : v.yes === v.total ? "unanimous"
+          : v.yes > v.no ? "majority"
+          : v.no > v.yes ? "rejected"
+          : "split";
+        const verified = consensus === "unanimous" || consensus === "majority" ? true : consensus === "rejected" ? false : null;
+        return { ...f, verified, consensus, votes: v };
+      });
       rejected = found.filter(f => f.verified === false).length;
       found = found.filter(f => f.verified !== false);
-    } else log("critic: second opinion unavailable (" + one(chk.error || chk.skipped, 100) + "); findings kept unchecked");
+    }
   }
   const now = Date.now(), seenKeys = new Set();
   let added = 0, updated = 0;
@@ -181,7 +247,7 @@ export async function critique({ root, image, scene = "", dims, verify = true, l
     seenKeys.add(id);
     const prev = store.findings[id];
     store.findings[id] = { id, kind: "look", key: f.key, dim: f.dim, priority: d.priority ?? null, route: d.route ?? "main", scene, image: path.relative(root, kept).replaceAll("\\", "/"),
-      view: f.view, region: one(f.region, 80), sees: one(f.sees), bar: one(f.bar), gap: one(f.gap), severity: f.severity, confidence: f.confidence, verified: f.verified ?? null, model: out.model,
+      view: f.view, region: one(f.region, 80), sees: one(f.sees), bar: one(f.bar), gap: one(f.gap), severity: f.severity, confidence: f.confidence, verified: f.verified ?? null, consensus: f.consensus ?? (f.verified ? "majority" : "unchecked"), votes: f.votes ?? null, model: out.model,
       first: prev?.first ?? now, last: now, seen: (prev?.seen ?? 0) + 1, missed: 0, status: prev && prev.status !== "gone" ? prev.status : "open", note: prev?.note ?? "", bake: prev?.bake ?? null };
     prev ? updated++ : added++;
   }
@@ -223,7 +289,7 @@ export function perfGaps({ root }) {
 }
 
 // ---- What the lead and the board read ----
-const rank = f => f.severity * (f.verified ? 1.25 : 1) * (0.5 + f.confidence / 2) + Math.min(f.seen, 4) * 0.15;
+const rank = f => f.severity * (f.consensus === "unanimous" ? 1.4 : f.verified ? 1.25 : 1) * (0.5 + f.confidence / 2) + Math.min(f.seen, 4) * 0.15;
 export function openFindings(root, { priority, kind, route, limit = 50 } = {}) {
   return Object.values(loadStore(root).findings)
     .filter(f => (f.status === "open" || f.status === "bakeoff") && (!priority || f.priority === priority) && (!kind || f.kind === kind) && (!route || f.route === route))
@@ -236,7 +302,8 @@ export function findingsBlock(root, priority, limit = 5) {
   const bar = loadBar(root);
   return list.map(f => {
     const d = bar.dimensions.find(x => x.id === f.dim);
-    return `- [${f.id}] severity ${f.severity}/5${f.kind === "look" ? `, scene ${f.scene}, ${f.view} view, ${f.region}` : ""}: ${f.sees}${f.kind === "look" ? ` A top game shows: ${f.bar} Likely cause (a guess from the picture, check it in the code): ${f.gap}` : ` Budget: ${f.bar} ${f.gap}`}${d?.paths?.length ? ` Start in: ${d.paths.join(", ")}.` : ""}`;
+    const voteTag = f.votes?.total ? ` [jury ${f.votes.yes}/${f.votes.total} ${f.consensus}]` : "";
+    return `- [${f.id}]${voteTag} severity ${f.severity}/5${f.kind === "look" ? `, scene ${f.scene}, ${f.view} view, ${f.region}` : ""}: ${f.sees}${f.kind === "look" ? ` A top game shows: ${f.bar} Likely cause (a guess from the picture, check it in the code): ${f.gap}` : ` Budget: ${f.bar} ${f.gap}`}${d?.paths?.length ? ` Start in: ${d.paths.join(", ")}.` : ""}`;
   }).join("\n");
 }
 /** Owner verdict from the board or the CLI. */

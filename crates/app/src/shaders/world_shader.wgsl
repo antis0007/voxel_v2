@@ -407,15 +407,15 @@ fn sward_gap(p: vec3<f32>, rise_m: f32, stand_m: f32) -> bool {
 fn sward_sliver(p: vec3<f32>, rise_px: f32) -> bool {
     let texel = vec2<i32>(floor(p.xz * cam.world_params.x * PIXEL_RES));
     let h = terrain_cell_hash(texel + vec2<i32>(4111, 977));
-    // Fade sward grass cards out smoothly between 14 m and 26 m (and when viewed steeply
-    // from above) so meadows look lush up close without dark dashed stripes at mid-range.
+    // Fade sward grass cards out smoothly between 18 m and 34 m (and only when viewed very steeply
+    // from above) so meadows stay lush and cohesive without shredding into noisy mid-range dots.
     let to_cam = cam.camera_pos.xyz - p * cam.world_params.x;
     let dist_m = length(to_cam);
-    let dist_fade = smoothstep(14.0, 26.0, dist_m);
-    let steep_fade = smoothstep(0.58, 0.84, abs(to_cam.y) / max(dist_m, 0.001));
+    let dist_fade = smoothstep(18.0, 34.0, dist_m);
+    let steep_fade = smoothstep(0.68, 0.92, abs(to_cam.y) / max(dist_m, 0.001));
     if max(dist_fade, steep_fade) > h { return true; }
     let row_px = 1.0 / (PIXEL_RES * max(rise_px, 1e-7));
-    return row_px < mix(0.85, 1.9, h);
+    return row_px < mix(0.75, 1.65, h);
 }
 
 fn terrain_backdrop_column_hidden(world_xz: vec2<f32>, scale: f32) -> bool {
@@ -4508,6 +4508,13 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let ambient_sky = forest_sky * mix(select(0.25, 0.58, forest_open), 1.0, crown_sky);
     let is_natural = kind == 0 || kind == 1 || kind == 2 || kind == 3
         || kind == 4 || kind == 7 || kind == 16 || kind == 33 || kind == 36 || kind == 38;
+    // Dry natural stone, soil, sand, and turf are matte dielectric surfaces. Clamping minimum
+    // roughness and peak reflectance eliminates the tin-foil / wet-plastic glare on smoothed rocky
+    // slopes while still letting rain wetness and water puddles lower roughness later in the shader.
+    if is_natural && !is_viewmodel {
+        roughness = max(roughness, 0.84);
+        reflectance = min(reflectance, 0.22);
+    }
     let material_scale = max(material_props.y, 0.0625);
     // The held hand and wand are rigid with the camera, but their mesh is
     // rebuilt in world space every frame. World-anchored procedural patterns
@@ -4606,9 +4613,10 @@ fn fs_main(in: VsOut) -> WorldOutput {
         detail_color = natural_surface(albedo, floor_pos, vec3<f32>(0.0, 1.0, 0.0), 1, footprint);
         let up_blade = (floor(sward_rise * PIXEL_RES) + 0.5) / max(sward_rows(in.voxel_pos, in.surface.y), 1.0);
         let deep = smoothstep(0.12, 0.30, in.surface.y);
-        let tip = smoothstep(0.6, 1.0, up_blade) * deep;
-        detail_color *= mix(mix(0.82, 0.58, deep), mix(1.14, 1.22, deep), up_blade)
-            * mix(vec3<f32>(1.0), vec3<f32>(1.06, 1.03, 0.84), tip);
+        let tip = smoothstep(0.55, 1.0, up_blade) * deep;
+        // Grounded blade-to-turf foot transition with fresh sunlit chlorophyll tips instead of dark roots / muddy straw.
+        detail_color *= mix(mix(0.90, 0.74, deep), mix(1.10, 1.18, deep), up_blade)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.04, 1.10, 0.90), tip);
     } else if kind == 34 || kind == 35 || rigid_material {
         // Ground-detail tufts and loose stones (mesh/ground_detail.rs) carry
         // their finished colour in the vertex. Painting them with the turf
@@ -6966,7 +6974,10 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let open_day = daylight * (1.0 - camera_cave) * (1.0 - heavy_cloud)
         * (1.0 - smoothstep(400.0, 2400.0, cam.camera_pos.y));
     let ground_tint_strength = max(open_day * 0.54, surface_twilight * (0.54 - solar_scatter * 0.40));
-    let ground_air = mix(weather_sky_radiance, diffuse_air, ground_tint_strength);
+    // Modular layered blue-haze ridge separation (inspired by reference mountain landscapes):
+    // separates mid/far ridges past 120 m into cool atmospheric planes while leaving <120 m crisp.
+    let ridge_haze = smoothstep(120.0, 1400.0, dist) * open_day;
+    let ground_air = mix(weather_sky_radiance, diffuse_air, clamp(ground_tint_strength + ridge_haze * 0.24, 0.0, 0.92));
     var ground_fog_radiance = select(ground_air, light.fog_color_density.rgb, realm_haze);
     // Integrate the local weather layer in both atmosphere modes. The aerial
     // LUT models planetary air and does not contain this ground fog.

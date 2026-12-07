@@ -2315,32 +2315,28 @@ pub fn build_ghost(mesh: &mut Model, ghost: &crate::vehicle::Vehicle, scale: f32
 }
 
 /// UNSC M808B Scorpion Main Battle Tank with 4 articulated multi-wheel track bogies & 90mm cannon.
+/// UNSC M808B Scorpion Main Battle Tank with 4 independent track bogies & 90mm cannon.
 pub fn build_scorpion(mesh: &mut Model, tank: &crate::vehicle::Vehicle, scale: f32) {
     let origin = tank.pos * scale;
     let rot = tank.orientation();
     let mark = mesh.mark();
 
-    let olive_drab = [0.21, 0.27, 0.17];
-    let armor_sage = [0.29, 0.35, 0.24];
-    let gunmetal = [0.13, 0.14, 0.17];
-    let tread_dark = [0.065, 0.068, 0.075];
-    let steel = [0.26, 0.28, 0.31];
+    let olive_drab = [0.21, 0.26, 0.17];
+    let armor_sage = [0.27, 0.33, 0.22];
+    let gunmetal = [0.13, 0.14, 0.16];
+    let tread_dark = [0.07, 0.07, 0.08];
 
-    // Sculpted UNSC Sloped Main Hull + Rear Turbine Deck
-    mesh.tapered_box(Vec3::new(0.0, 0.88, 0.0), Vec3::new(1.90, 0.0, 4.50), Vec3::new(1.66, 0.0, 4.10), 0.54, Vec3::ZERO, Quat::IDENTITY, olive_drab, 0.0);
-    mesh.tapered_box(Vec3::new(0.0, 1.20, 0.86), Vec3::new(1.60, 0.0, 2.25), Vec3::new(1.30, 0.0, 1.80), 0.34, Vec3::new(0.0, 0.0, -0.10), Quat::from_rotation_x(0.06), armor_sage, 0.0);
-    mesh.cuboid(Vec3::new(0.0, 1.24, -1.45), Vec3::new(1.38, 0.24, 1.35), Quat::IDENTITY, olive_drab, 0.0);
-    mesh.cuboid(Vec3::new(0.0, 1.38, -1.55), Vec3::new(1.05, 0.06, 0.88), Quat::IDENTITY, gunmetal, 0.0);
-    // Driver canopy dome & optic slit
-    mesh.tapered_box(Vec3::new(0.0, 1.40, 0.96), Vec3::new(0.84, 0.0, 0.90), Vec3::new(0.62, 0.0, 0.64), 0.24, Vec3::ZERO, Quat::IDENTITY, gunmetal, 0.0);
-    mesh.cuboid(Vec3::new(0.0, 1.42, 1.34), Vec3::new(0.46, 0.08, 0.06), Quat::IDENTITY, [0.20, 0.85, 0.95], 2.2);
-    for sx in [-0.58, 0.58] {
-        mesh.cuboid(Vec3::new(sx, 1.05, 2.26), Vec3::new(0.24, 0.12, 0.08), Quat::IDENTITY, [1.0, 0.95, 0.82], 2.6);
-    }
+    // Central low-profile armored hull
+    mesh.cuboid(Vec3::new(0.0, 0.88, 0.0), Vec3::new(1.85, 0.52, 4.45), Quat::IDENTITY, olive_drab, 0.0);
+    mesh.cuboid(Vec3::new(0.0, 1.18, 0.85), Vec3::new(1.55, 0.32, 2.20), Quat::from_rotation_x(0.08), armor_sage, 0.0);
+    // Cockpit canopy hatch
+    mesh.cuboid(Vec3::new(0.0, 1.38, 0.95), Vec3::new(0.78, 0.22, 0.82), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(Vec3::new(-0.58, 1.05, 2.24), Vec3::new(0.22, 0.12, 0.08), Quat::IDENTITY, [1.0, 0.95, 0.8], 2.5);
+    mesh.cuboid(Vec3::new(0.58, 1.05, 2.24), Vec3::new(0.22, 0.12, 0.08), Quat::IDENTITY, [1.0, 0.95, 0.8], 2.5);
 
-    // 4 Articulated Track Bogie Pods with Roadwheels, Sprockets & Animated Cleats
+    // 4 Iconic Articulated Track Bogie Pods (FL, FR, RL, RR)
     let bogies = [
-        (-1.55f32, 1.85f32, 0usize),
+        (-1.55, 1.85, 0usize),
         (1.55, 1.85, 1usize),
         (-1.55, -1.85, 2usize),
         (1.55, -1.85, 3usize),
@@ -2348,46 +2344,43 @@ pub fn build_scorpion(mesh: &mut Model, tank: &crate::vehicle::Vehicle, scale: f
     for (bx, bz, idx) in bogies {
         let comp = tank.suspension_compression[idx] * 0.22;
         let py = 0.62 + comp;
-        mesh.tapered_box(Vec3::new(bx, py + 0.44, bz), Vec3::new(0.96, 0.0, 2.22), Vec3::new(0.82, 0.0, 1.86), 0.26, Vec3::ZERO, Quat::IDENTITY, armor_sage, 0.0);
-        // Track belt frame + sloped nose/tail sprockets
-        mesh.cuboid(Vec3::new(bx, py, bz), Vec3::new(0.74, 0.56, 1.72), Quat::IDENTITY, tread_dark, 0.0);
-        for sz in [-0.86f32, 0.86] {
-            mesh.cylinder_tapered(Vec3::new(bx - 0.40, py + 0.04, bz + sz), Vec3::new(bx + 0.40, py + 0.04, bz + sz), 0.28, 0.28, 12, steel, 0.0);
-        }
-        // 3 cylindrical bogie road wheels per pod
-        for wz in [-0.46f32, 0.0, 0.46] {
-            mesh.cylinder_tapered(Vec3::new(bx - 0.41, py - 0.12, bz + wz), Vec3::new(bx + 0.41, py - 0.12, bz + wz), 0.22, 0.22, 10, gunmetal, 0.0);
-        }
+        // Armored track shroud / fender
+        mesh.cuboid(Vec3::new(bx, py + 0.42, bz), Vec3::new(0.92, 0.26, 2.15), Quat::IDENTITY, armor_sage, 0.0);
+        // Track assembly
+        mesh.cuboid(Vec3::new(bx, py, bz), Vec3::new(0.76, 0.68, 1.95), Quat::IDENTITY, tread_dark, 0.0);
+        mesh.cuboid(Vec3::new(bx, py, bz + 0.92), Vec3::new(0.74, 0.52, 0.36), Quat::from_rotation_x(0.45), tread_dark, 0.0);
+        mesh.cuboid(Vec3::new(bx, py, bz - 0.92), Vec3::new(0.74, 0.52, 0.36), Quat::from_rotation_x(-0.45), tread_dark, 0.0);
+        // Animated tread cleats along top/bottom
         let phase = (tank.wheel_spin * 0.18).rem_euclid(0.45);
         for c in -2..=2 {
-            let cz = bz + c as f32 * 0.40 + (phase - 0.22);
-            mesh.cuboid(Vec3::new(bx, py - 0.34, cz), Vec3::new(0.78, 0.06, 0.12), Quat::IDENTITY, steel, 0.0);
+            let cz = bz + c as f32 * 0.42 + (phase - 0.22);
+            mesh.cuboid(Vec3::new(bx, py - 0.35, cz), Vec3::new(0.78, 0.06, 0.12), Quat::IDENTITY, gunmetal, 0.0);
         }
-        mesh.beam(Vec3::new(bx * 0.50, 0.88, bz * 0.85), Vec3::new(bx, py + 0.20, bz), 0.14, gunmetal, 0.0);
+        // Outrigger arm to main hull
+        mesh.beam(Vec3::new(bx * 0.52, 0.88, bz * 0.85), Vec3::new(bx, py + 0.18, bz), 0.14, gunmetal, 0.0);
     }
 
-    // Rear Elevated 90mm M512 Smoothbore Cannon Turret
+    // Rear elevated 90mm High-Velocity Cannon Turret
     let t_pivot = Vec3::new(0.0, 1.48, -0.55);
     let t_mark = mesh.mark();
-    mesh.cylinder_tapered(t_pivot - Vec3::Y * 0.02, t_pivot + Vec3::Y * 0.16, 0.72, 0.68, 12, gunmetal, 0.0);
-    mesh.tapered_box(t_pivot + Vec3::new(0.0, 0.36, -0.05), Vec3::new(1.42, 0.0, 1.75), Vec3::new(1.12, 0.0, 1.42), 0.56, Vec3::new(0.0, 0.0, -0.10), Quat::IDENTITY, armor_sage, 0.0);
-    // Turret rear bustle rack + smoke dischargers
-    mesh.cuboid(t_pivot + Vec3::new(0.0, 0.42, -0.98), Vec3::new(1.10, 0.32, 0.38), Quat::IDENTITY, olive_drab, 0.0);
-    for sx in [-0.70, 0.70] {
-        mesh.cylinder_tapered(t_pivot + Vec3::new(sx, 0.42, 0.20), t_pivot + Vec3::new(sx * 1.15, 0.62, 0.45), 0.05, 0.055, 8, gunmetal, 0.0);
-    }
+    mesh.cuboid(t_pivot + Vec3::new(0.0, 0.20, 0.0), Vec3::new(1.15, 0.42, 1.45), Quat::IDENTITY, olive_drab, 0.0);
+    mesh.cuboid(t_pivot + Vec3::new(0.0, 0.48, -0.15), Vec3::new(1.38, 0.38, 1.65), Quat::IDENTITY, armor_sage, 0.0);
 
-    let g_pivot = t_pivot + Vec3::new(0.0, 0.46, 0.50);
+    let g_pivot = t_pivot + Vec3::new(0.0, 0.52, 0.45);
     let g_mark = mesh.mark();
     let recoil_z = -tank.cannon_recoil * 0.42;
-    mesh.cuboid(g_pivot + Vec3::new(0.0, 0.0, 0.35 + recoil_z * 0.4), Vec3::new(0.46, 0.36, 0.88), Quat::IDENTITY, gunmetal, 0.0);
-    // Tapered barrel + bore evacuator collar + slotted muzzle brake
-    mesh.cylinder_tapered(g_pivot + Vec3::new(0.0, 0.0, 0.65 + recoil_z), g_pivot + Vec3::new(0.0, 0.0, 1.85 + recoil_z), 0.12, 0.105, 12, olive_drab, 0.0);
-    mesh.cylinder_tapered(g_pivot + Vec3::new(0.0, 0.0, 1.85 + recoil_z), g_pivot + Vec3::new(0.0, 0.0, 2.25 + recoil_z), 0.145, 0.145, 12, gunmetal, 0.0);
-    mesh.cylinder_tapered(g_pivot + Vec3::new(0.0, 0.0, 2.25 + recoil_z), g_pivot + Vec3::new(0.0, 0.0, 3.45 + recoil_z), 0.095, 0.088, 12, olive_drab, 0.0);
-    mesh.cuboid(g_pivot + Vec3::new(0.0, 0.0, 3.55 + recoil_z), Vec3::new(0.28, 0.22, 0.34), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.cuboid(g_pivot + Vec3::new(0.0, 0.0, 0.35 + recoil_z * 0.4), Vec3::new(0.42, 0.34, 0.85), Quat::IDENTITY, gunmetal, 0.0);
+    mesh.beam(
+        g_pivot + Vec3::new(0.0, 0.0, 0.65 + recoil_z),
+        g_pivot + Vec3::new(0.0, 0.0, 3.35 + recoil_z),
+        0.095,
+        olive_drab,
+        0.0,
+    );
+    // Muzzle brake
+    mesh.cuboid(g_pivot + Vec3::new(0.0, 0.0, 3.42 + recoil_z), Vec3::new(0.26, 0.22, 0.32), Quat::IDENTITY, gunmetal, 0.0);
     if tank.cannon_recoil > 0.65 {
-        mesh.glow_orb(g_pivot + Vec3::new(0.0, 0.0, 3.85), 0.48, [1.0, 0.72, 0.22], 5.2, 0.88);
+        mesh.glow_orb(g_pivot + Vec3::new(0.0, 0.0, 3.75), 0.45, [1.0, 0.72, 0.22], 5.0, 0.85);
     }
     mesh.rotate_since(g_mark, g_pivot, Quat::from_rotation_x(tank.turret_pitch));
     mesh.rotate_since(t_mark, t_pivot, Quat::from_rotation_y(tank.turret_yaw));
@@ -2721,20 +2714,26 @@ const LOCAL_ARMOR_TINT: [f32; 3] = [0.42, 0.48, 0.36];
 /// before the camera-relative viewmodel pass.
 fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer: Vec3, scale: f32, step_alpha: f32) {
     use crate::vehicle::{LOCAL_OFFLINE_PEER_ID, SeatRole, VehicleKind};
-    const DRAW_RANGE_SQ: f32 = 380.0 * 380.0;
+    const DRAW_RANGE_SQ: f32 = 260.0 * 260.0;
+    // Tag all vehicle & Spartan geometry as AUTHORED_SURFACE (39.0) so world_shader.wgsl never
+    // projects terrain/grass/stone speckles onto metal hulls and fenders!
+    let prev_surface = mesh.surface_kind;
+    mesh.set_surface_kind(AUTHORED_SURFACE);
     let lag = crate::simulation::STEP_SECONDS * (1.0 - step_alpha.clamp(0.0, 1.0));
+    let interp_vehicle = |v: &crate::vehicle::Vehicle| -> crate::vehicle::Vehicle {
+        let mut iv = v.clone();
+        let (pos, yaw, pitch, roll, dist) = v.interpolated_pose(step_alpha);
+        iv.pos = pos;
+        iv.yaw = yaw;
+        iv.pitch = pitch;
+        iv.roll = roll;
+        iv.chase_dist_m = dist;
+        iv
+    };
     for v in &fleet.vehicles {
-        if (v.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
-            let mark = mesh.mark();
-            build_vehicle(mesh, v, scale);
-            if lag > 0.0 {
-                let shift = -v.vel * lag;
-                if shift.is_finite() {
-                    for vert in &mut mesh.vertices[mark..] {
-                        vert.pos = (Vec3::from_array(vert.pos) + shift).to_array();
-                    }
-                }
-            }
+        let iv = interp_vehicle(v);
+        if (iv.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
+            build_vehicle(mesh, &iv, scale);
         }
     }
     for proj in &fleet.projectiles {
@@ -2752,20 +2751,21 @@ fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer:
         }
     }
     let Some((vi, si)) = fleet.find_occupant(LOCAL_OFFLINE_PEER_ID) else {
+        mesh.set_surface_kind(prev_surface);
         return;
     };
-    let v = &fleet.vehicles[vi];
-    let enclosed = matches!(
+    let v = interp_vehicle(&fleet.vehicles[vi]);
+    let enclosed = fleet.first_person || matches!(
         (v.kind, v.seats[si].role),
         (VehicleKind::Banshee, _) | (VehicleKind::Titan, SeatRole::Driver) | (VehicleKind::Scorpion, SeatRole::Driver)
     );
     if enclosed {
+        mesh.set_surface_kind(prev_surface);
         return;
     }
     let standing_gunner = v.kind == VehicleKind::Warthog && v.seats[si].role == SeatRole::Gunner;
     let avatar_yaw = if standing_gunner { v.yaw + v.turret_yaw } else { v.yaw };
     let seat_world_m = v.seat_world_pos(si, scale) * scale;
-    let mark = mesh.mark();
     build_spartan(
         mesh,
         seat_world_m - Vec3::new(0.0, if standing_gunner { 0.88 } else { 0.52 }, 0.0),
@@ -2776,12 +2776,5 @@ fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer:
         standing_gunner,
         LOCAL_ARMOR_TINT,
     );
-    if lag > 0.0 {
-        let shift = -v.vel * lag;
-        if shift.is_finite() {
-            for vert in &mut mesh.vertices[mark..] {
-                vert.pos = (Vec3::from_array(vert.pos) + shift).to_array();
-            }
-        }
-    }
+    mesh.set_surface_kind(prev_surface);
 }

@@ -270,16 +270,85 @@ fn shade(palette: &AtlasPalette, colours: &[[f32; 3]; 3], budget: bool, t: &Drif
     latitude: f32, coast_m: f32, baked_seams: bool) -> Texel
 {
     let height_km = t.height_m * 0.001;
-    let sea_ice = if height_km < 0.0 { super::sphere::sea_ice_cover(t.winter_c.unwrap_or(0.0)) } else { 0.0 };
-    let land = || if let Some([moisture, annual]) = t.climate {
-        palette.biome(t.height_m.max(0.0), moisture, annual, 0.0)
+    let est_annual = t.climate.map_or_else(
+        || 26.0 - 43.0 * latitude - 0.018 * t.height_m.max(0.0),
+        |[_, annual]| annual,
+    );
+    let est_winter = t.winter_c.unwrap_or_else(|| est_annual - (6.0 + 11.0 * latitude));
+    let sea_ice = if height_km < 0.0 {
+        let base_ice = super::sphere::sea_ice_cover(est_winter);
+        // Make polar & glacial-maximum pack ice unmistakable across every epoch frame.
+        let cold_shelf = ((-est_winter - 1.5) / 9.0).clamp(0.0, 1.0);
+        base_ice.max(cold_shelf * cold_shelf)
     } else {
-        let runoff = (t.runoff_m2 / 1_500_000.0).clamp(0.0, 1.0);
-        let moisture = (0.53 - 0.24 * latitude + 0.30 * runoff).clamp(0.0, 1.0);
-        let annual = 26.0 - 43.0 * latitude - 0.018 * t.height_m.max(0.0);
-        surface::land_rgb(height_km.max(0.0) * 4.0, Some(moisture), Some(annual), 0.0)
+        0.0
     };
-    let ocean = || palette.ocean((-height_km).max(0.0), sea_ice);
+    let land = || {
+        let mut rgb = if let Some([moisture, annual]) = t.climate {
+            palette.biome(t.height_m.max(0.0), moisture, annual, 0.0)
+        } else {
+            let runoff = (t.runoff_m2 / 1_500_000.0).clamp(0.0, 1.0);
+            let moisture = (0.53 - 0.24 * latitude + 0.30 * runoff).clamp(0.0, 1.0);
+            surface::land_rgb(height_km.max(0.0) * 4.0, Some(moisture), Some(est_annual), 0.0)
+        };
+        // Visible continental ice sheets & alpine glaciers during cold epochs and high-altitude ranges.
+        let moisture = t.climate.map_or(0.55, |[m, _]| m);
+        let glacial_cold = ((-est_annual - 0.5) / 11.0).clamp(0.0, 1.0);
+        let alpine_snow = ((t.height_m - 1200.0) / 1600.0).clamp(0.0, 1.0)
+            * ((-est_annual + 5.0) / 10.0).clamp(0.0, 1.0);
+        let sheet = (glacial_cold * (0.45 + 0.55 * moisture.clamp(0.15, 1.0))).max(alpine_snow);
+        if sheet > 0.02 {
+            let w = sheet * sheet * (3.0 - 2.0 * sheet);
+            let glacier_core = surface::linear([0.88, 0.93, 0.98]);
+            let glacier_rim = surface::linear([0.66, 0.80, 0.91]);
+            let ice_col: [f32; 3] = std::array::from_fn(|c| glacier_rim[c] + (glacier_core[c] - glacier_rim[c]) * w);
+            for c in 0..3 {
+                rgb[c] += (ice_col[c] - rgb[c]) * (w * 0.92);
+            }
+        }
+        rgb
+    };
+    let ocean = || {
+        let depth_km = (-height_km).max(0.0);
+        let mut rgb = palette.ocean(depth_km, sea_ice);
+        if sea_ice < 0.85 {
+            let ice_free = 1.0 - sea_ice;
+            // 1. Continental shelf (0..220 m) & shelf-break drop-off (220..900 m):
+            // bright coastal turquoise fading down the continental slope so sea-level shifts
+            // and drowned land bridges read with real bathymetric clarity.
+            if depth_km < 0.90 {
+                let shallow_shelf = (1.0 - (depth_km / 0.22).min(1.0)).powf(1.35);
+                let slope_glow = (1.0 - ((depth_km - 0.18).max(0.0) / 0.72).min(1.0)).powf(2.0);
+                let shoal = surface::linear([0.16, 0.48, 0.54]);
+                let slope = surface::linear([0.07, 0.24, 0.36]);
+                for c in 0..3 {
+                    rgb[c] += (slope[c] - rgb[c]) * (slope_glow * 0.30 * ice_free);
+                    rgb[c] += (shoal[c] - rgb[c]) * (shallow_shelf * 0.50 * ice_free);
+                }
+            }
+            // 2. Mid-ocean spreading ridges (divergent stress on deep ocean floor).
+            let ridge_stress = ((t.stress[1] - 0.18) / 0.55).clamp(0.0, 1.0)
+                * ((depth_km - 0.45) / 1.2).clamp(0.0, 1.0);
+            if ridge_stress > 0.01 {
+                let ridge_col = surface::linear([0.13, 0.28, 0.38]);
+                for c in 0..3 {
+                    rgb[c] += (ridge_col[c] - rgb[c]) * (ridge_stress * 0.42 * ice_free);
+                }
+            }
+            // 3. Hadal & subduction deep-sea trenches (deep basins + convergent oceanic margins).
+            let deep_basin = ((depth_km - 1.8) / 2.2).clamp(0.0, 1.0);
+            let subduction_trench = ((t.stress[0] - 0.20) / 0.55).clamp(0.0, 1.0)
+                * ((depth_km - 0.40) / 1.0).clamp(0.0, 1.0);
+            let trench = deep_basin.max(subduction_trench * 0.95);
+            if trench > 0.01 {
+                let abyss = surface::linear([0.012, 0.032, 0.085]);
+                for c in 0..3 {
+                    rgb[c] += (abyss[c] - rgb[c]) * (trench * 0.72 * ice_free);
+                }
+            }
+        }
+        rgb
+    };
     let mut base = if coast_m > 0.0 && t.height_m.abs() < coast_m {
         let w = (t.height_m / coast_m * 0.5 + 0.5).clamp(0.0, 1.0);
         let w = w * w * (3.0 - 2.0 * w);

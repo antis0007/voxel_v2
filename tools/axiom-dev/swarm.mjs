@@ -88,7 +88,7 @@ import { criticDue, gapsBusy, handleGaps, startCritic } from "./critic-board.mjs
 import { APP, killChecks, runCheck, runTables, settleOnce, treeKill, validPackage } from "./swarm-check.mjs";
 import { damageCheck, snapshotTree } from "./swarm-snapshot.mjs";
 import { planView } from "./swarm-plan.mjs";
-import { PERF_IDS, appendInitiativeRows, initiativePrompt, leadFocus, orderAnchors, parseSpots, recordLeadNotes, smallOrder, sourceWindows, spotEvidence, spotterPrompt, ensureOwnerRows, ensurePerfRows, feedChores, feedOps, feedPerf, isOpsRow, opsBacklog, opsSettle, perfNextAt } from "./swarm-feeder.mjs";
+import { PERF_IDS, appendInitiativeRows, formatTaskBrief, initiativePrompt, leadFocus, orderAnchors, parseSpots, recordLeadNotes, smallOrder, sourceWindows, spotEvidence, spotterPrompt, ensureOwnerRows, ensurePerfRows, feedChores, feedOps, feedPerf, isOpsRow, opsBacklog, opsSettle, perfNextAt } from "./swarm-feeder.mjs";
 import { agyPath, googleBlocked, googleQuota, googleQuotaBlock, reviewDiff } from "./google-provider.mjs";
 import { laneModel, laneName, localFallbackOk, onNvidia, openRouterBlocked, reviewOpenRouter } from "./openrouter-provider.mjs";
 import { runOpenRouterAgent } from "./openrouter-agent.mjs";
@@ -1201,13 +1201,24 @@ function runGoogleAgent(worker, row, tier, note, order, ctx = "") {
 // Pre-retrieved source evidence (context-cli: read-only, no model). It replaces the agent's own
 // first dozen Grep/Read turns, which are the most expensive part of a cold run.
 const contextCache = new Map();
-function rowContext(row, files) {
+function extractOrderSymbols(order = "") {
+  const stop = new Set(["WHERE", "CHANGE", "KEEP", "MEASURE", "DONE", "WHEN", "Files", "Serves", "RESULT", "Task", "Rule"]);
+  const syms = [...String(order).matchAll(/\b(?:fn\s+|struct\s+|enum\s+|trait\s+)?([A-Za-z_][A-Za-z0-9_]{3,40})\b/g)]
+    .map(m => m[1])
+    .filter(s => !stop.has(s) && (/[A-Z][a-z]/.test(s) || s.includes("_")));
+  return [...new Set(syms)].slice(0, 8);
+}
+function rowContext(row, files, order = "") {
   if (!cfg.context) return Promise.resolve("");
-  if (contextCache.has(row.id)) return Promise.resolve(contextCache.get(row.id));
-  const paths = (files ?? []).filter(f => /^[\w./-]+$/.test(f) && !f.includes("..") && existsSync(path.join(root, f))).slice(0, 5);
+  const cacheKey = `${row.id}|${order ? order.length : 0}`;
+  if (contextCache.has(cacheKey)) return Promise.resolve(contextCache.get(cacheKey));
+  const orderPaths = [...String(order).matchAll(/`([^`\s]+\.(?:rs|wgsl|ron|toml|mjs))`/g)].map(m => m[1].replace(/\\/g, "/"));
+  const paths = [...new Set([...(files ?? []), ...orderPaths])].filter(f => /^[\w./-]+$/.test(f) && !f.includes("..") && existsSync(path.join(root, f))).slice(0, 8);
+  const syms = extractOrderSymbols(order);
+  const query = [row.id, row.label, ...syms].filter(Boolean).join(" ").slice(0, 260);
   return new Promise(resolve => {
     let out = "", settled = false;
-    const child = spawn(process.execPath, [path.join(root, "tools/axiom-dev/context-cli.mjs"), `${row.id} ${row.label}`, ...paths, "--max-chars", "6000"],
+    const child = spawn(process.execPath, [path.join(root, "tools/axiom-dev/context-cli.mjs"), query, ...paths, "--max-chars", "9000"],
       { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     const timer = setTimeout(() => child.kill(), 20_000);
     child.stdout.setEncoding("utf8").on("data", c => { out += c; });
@@ -1218,9 +1229,9 @@ function rowContext(row, files) {
       try {
         const j = JSON.parse(out);
         text = (j.evidence ?? []).filter(e => !/test/i.test(e.kind ?? "") && !/_tests?\.rs$|\/tests?\//.test(e.path ?? ""))
-          .map(e => `${e.path}:${e.line}\n${String(e.excerpt ?? "").split("\n").slice(0, 14).join("\n")}`).join("\n--\n").slice(0, 3800);
+          .map(e => `${e.path}:${e.line}\n${String(e.excerpt ?? "").split("\n").slice(0, 24).join("\n")}`).join("\n--\n").slice(0, 7500);
       } catch { /* no evidence */ }
-      contextCache.set(row.id, text);
+      contextCache.set(cacheKey, text);
       resolve(text);
     };
     child.on("error", done); child.on("close", done);
@@ -2388,10 +2399,15 @@ async function workLoop(worker) {
     retry.delete(row.id);
     active.set(row.id, { files });
     Object.assign(worker, { status: "working", row: row.id, label: row.label, phase: "context", activity: [], turns: 0, denied: 0, files: [] });
-    // Lead orders name file + line: print exactly those lines (no model) instead of keyword retrieval, so the
-    // scout and the builder skip their own Grep/Read turns, which are re-sent on every later turn.
-    const named = /WHERE:/.test(order) ? sourceWindows(root, orderAnchors(root, order), { maxChars: 6000 }) : "";
-    const ctx = named ? "CURRENT SOURCE at the lines the work order names (read from disk as this run started; do not Read these ranges again):\n" + named : await rowContext(row, files);
+    // Lead orders name file + line: print exact disk windows AND combine with symbol-aware cross-file context
+    // so builders have both the exact edit lines and callers/types from neighbouring modules.
+    if (/WHERE:.*CHANGE:/s.test(order)) order = formatTaskBrief({ id: row.id, label: row.label, area: row.area ?? "", notes: order });
+    const named = /WHERE:|## Where/.test(order) ? sourceWindows(root, orderAnchors(root, order), { radius: 30, maxChars: 6500 }) : "";
+    const crossCtx = await rowContext(row, files, order);
+    const ctx = [
+      named ? "CURRENT SOURCE at the lines the work order names (read from disk as this run started; do not Read these ranges again):\n" + named : "",
+      crossCtx ? "CROSS-FILE CONTEXT (callers, types, and related code from context-cli):\n" + (named ? crossCtx.slice(0, 4500) : crossCtx) : "",
+    ].filter(Boolean).join("\n\n");
     prewarm();
     let rowCost = 0;
     // Owner rows skip the haiku scout: their design says "the owner has not reviewed it", which the scout read

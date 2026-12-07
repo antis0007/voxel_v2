@@ -18,6 +18,64 @@ const RULE = {
 };
 const clean = text => String(text ?? "").replace(/[|\r\n`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 220);
 
+/**
+ * Format any flat single-line swarm work order (initiative, chore, perf, owner) into a clean,
+ * human-readable Markdown brief with explicit sections. Safe to call on already-formatted text.
+ */
+export function formatTaskBrief({ id = "", label = "", area = "", notes = "", source = "" } = {}) {
+  const raw = String(notes ?? "").trim();
+  const lines = [];
+  if (id || label) lines.push(`# ${[id, label].filter(Boolean).join(": ")}`);
+  if (area || source) lines.push(`**Area:** ${area || "general"}${source ? `  ·  **Source:** ${source}` : ""}`);
+
+  // Extract structured sections if present (Serves P<n>, 1) WHERE, 2) CHANGE, 3) KEEP, 4) MEASURE, 5) DONE WHEN, Files:)
+  const serves = raw.match(/\b(Serves P\d+[^.]*\.)/i)?.[1]?.trim();
+  if (serves) lines.push("", `## Goal & Priority`, serves);
+
+  const section = (num, name, next) => {
+    const re = new RegExp(`(?:${num}\\)\\s*)?${name}:\\s*([\\s\\S]*?)(?=${next}|$)`, "i");
+    return raw.match(re)?.[1]?.trim() ?? "";
+  };
+  const where = section("1", "WHERE", "2\\)\\s*CHANGE:|CHANGE:");
+  const change = section("2", "CHANGE", "3\\)\\s*KEEP:|KEEP:");
+  const keep = section("3", "KEEP", "4\\)\\s*MEASURE:|MEASURE:");
+  const measure = section("4", "MEASURE", "5\\)\\s*DONE WHEN:|DONE WHEN:");
+  const doneWhen = section("5", "DONE WHEN", "Files:");
+  const filesPart = raw.match(/\bFiles:\s*([\s\S]+)$/i)?.[1]?.trim() ?? "";
+  const fileList = [...filesPart.matchAll(/`([^`\s]+)`/g)].map(m => m[1]);
+
+  if (where || change || keep || measure || doneWhen) {
+    if (where) lines.push("", "## Where", where);
+    if (change) lines.push("", "## Planned Change", change);
+    if (keep) lines.push("", "## Constraints (Keep)", keep);
+    if (measure) lines.push("", "## Verification & Measure", measure);
+    if (doneWhen) lines.push("", "## Done When", doneWhen);
+  } else if (raw) {
+    const body = filesPart ? raw.slice(0, raw.search(/\bFiles:/i)).trim() : raw;
+    if (body) lines.push("", "## Task", body);
+  }
+
+  if (fileList.length) {
+    lines.push("", "## Files", ...fileList.map(f => `- \`${f}\``));
+  } else if (filesPart) {
+    lines.push("", "## Files", filesPart);
+  }
+  return lines.join("\n").trim() + "\n";
+}
+
+/** Write a human-readable Markdown task brief to target/axiom-dev/swarm/tasks/<ID>.md. */
+export function writeTaskBrief(root, task) {
+  if (!root || !task?.id) return "";
+  const safeId = String(task.id).replace(/[^A-Za-z0-9._-]+/g, "_");
+  const dir = path.join(root, "target/axiom-dev/swarm/tasks");
+  const file = path.join(dir, `${safeId}.md`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, formatTaskBrief(task));
+    return file;
+  } catch { return ""; }
+}
+
 /** Row id for an improve-cli chore id (ENG-ARCH-C + the full chore id, upper case so the matrix id grammar accepts it). */
 export const choreRowId = id => "ENG-ARCH-C" + String(id).toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -60,6 +118,7 @@ export function feedChores({ root, limit = 8, log = () => {} }) {
         mkdirSync(path.dirname(file), { recursive: true });
         if (!have) writeFileSync(file, HEADER);
         appendFileSync(file, fresh.map(choreRow).join(""));
+        for (const c of fresh) writeTaskBrief(root, { id: choreRowId(c.id), label: `Chore ${c.kind}: ${c.path.split("/").pop()}:${c.line}`, area: `tooling: ${RULE[c.kind] ?? "chore fix"}`, notes: `Rule hit at line ${c.line}: ${clean(c.text)}. Task: ${RULE[c.kind] ?? "make the smallest correct fix for the rule hit"}. One file, at most 40 changed lines, no new unwrap/todo. Files: \`${c.path}\``, source: "improve-cli chore scan" });
         resolve(fresh.length);
       } catch (error) { log("chore rows not written: " + String(error.message).slice(0, 120)); resolve(0); }
     };
@@ -169,6 +228,7 @@ export function ensureOwnerRows({ root, owners }) {
   mkdirSync(path.dirname(file), { recursive: true });
   if (!have) writeFileSync(file, HEADER);
   appendFileSync(file, fresh.map(row).join(""));
+  for (const o of fresh) writeTaskBrief(root, { id: ownerRowId(o.id), label: `Owner system ${o.id} ${clean(o.name).slice(0, 60)}`, area: `engine: build owner system ${o.id} from its design`, notes: `Build owner system ${o.id} (${o.name}) as the design describes. Read the design first: \`${o.design}\`. Files: \`${o.design}\``, source: "design-lead owner system" });
   return fresh.length;
 }
 
@@ -181,6 +241,7 @@ export function ensurePerfRows({ root }) {
   mkdirSync(path.dirname(file), { recursive: true });
   if (!have) writeFileSync(file, HEADER);
   appendFileSync(file, missing.map(perfRow).join(""));
+  for (const [n, label, mapping, notes, evidence] of missing) writeTaskBrief(root, { id: `ENG-ARCH-${n}`, label, area: mapping, notes: `${evidence} ${notes}`, source: "measured performance target" });
   return missing.length;
 }
 
@@ -668,7 +729,7 @@ export function initiativeRows(text, have = "", needServes = false) {
     const [label, area] = m[1].split("|").map(clean);
     const id = initiativeRowId(label);
     const notesOut = String(m[1].split("|").slice(2).join(" ")).replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 1800);
-    rows.push({ id, line: `| ${id}: ${label} | Swarm initiative; chosen by the lead, no source note | ${area} | T05 | M | P1 | builder | M1.5 | R6 | ${notesOut} |\n` });
+    rows.push({ id, label, area, notes: notesOut, line: `| ${id}: ${label} | Swarm initiative; chosen by the lead, no source note | ${area} | T05 | M | P1 | builder | M1.5 | R6 | ${notesOut} |\n` });
   }
   return rows;
 }
@@ -680,5 +741,6 @@ export function appendInitiativeRows({ root, text, needServes = false }) {
   mkdirSync(path.dirname(file), { recursive: true });
   if (!have) writeFileSync(file, HEADER);
   appendFileSync(file, rows.map(r => r.line).join(""));
+  for (const r of rows) writeTaskBrief(root, { id: r.id, label: r.label, area: r.area, notes: r.notes, source: "swarm initiative lead" });
   return rows.length;
 }
