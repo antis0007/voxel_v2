@@ -91,6 +91,7 @@ pub(crate) const STOWED_ABOVE_M: f64 = 500.0;
 
 /// Whether the held items and hands are stowed because the player is far above a planet's surface.
 pub(crate) fn stowed(world: &World, player: &crate::player::Player) -> bool {
+    if crate::vehicle::is_local_seated(world) { return true; }
     if pinned() { return false; }
     let eye_m = player.precise_eye(world.voxel_scale) * f64::from(world.voxel_scale.meters());
     crate::altitude::planet_world(world)

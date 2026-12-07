@@ -597,22 +597,30 @@ fn candidate_mask(data: &DiskChunk, c: IVec3, cfg: &WorldSampleConfig) -> Box<cr
             true
         } else if b == BlockId::Water {
             let volume = data.water.get(&p).copied().unwrap_or(8);
-            engine_worldgen::river_water_amount(cfg,p).is_some()
-                || down.is_none_or(|(b, v)| b == BlockId::Air || (b == BlockId::Water && v < 8))
-                || [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
-                    .iter()
-                    .any(|&d| {
-                        read(p + d).is_none_or(|(b, v)| {
-                            matches!(b, BlockId::Air | BlockId::Water)
-                                && (volume.saturating_sub(v) > 1
-                                    || (volume == 1
-                                        && v == 0
-                                        && read(p + d - IVec3::Y).is_none_or(|(id, amount)| {
-                                            id == BlockId::Air
-                                                || (id == BlockId::Water && amount < 8)
-                                        })))
+            let untouched_steady = data.chunk.modified_bounds.is_none()
+                && p.y > cfg.water_level()
+                && engine_worldgen::steady_water_column(cfg, p.x, p.z)
+                    .is_some_and(|(bed, head)| p.y > bed && (p.y as f32) < head);
+            if untouched_steady {
+                false
+            } else {
+                engine_worldgen::river_water_amount(cfg, p).is_some()
+                    || down.is_none_or(|(b, v)| b == BlockId::Air || (b == BlockId::Water && v < 8))
+                    || [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+                        .iter()
+                        .any(|&d| {
+                            read(p + d).is_none_or(|(b, v)| {
+                                matches!(b, BlockId::Air | BlockId::Water)
+                                    && (volume.saturating_sub(v) > 1
+                                        || (volume == 1
+                                            && v == 0
+                                            && read(p + d - IVec3::Y).is_none_or(|(id, amount)| {
+                                                id == BlockId::Air
+                                                    || (id == BlockId::Water && amount < 8)
+                                            })))
+                            })
                         })
-                    })
+            }
         } else {
             down.is_none_or(|(b, _)| matches!(b, BlockId::Air | BlockId::Water))
                 || [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]

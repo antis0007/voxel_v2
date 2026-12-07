@@ -142,9 +142,9 @@ pub(super) fn process_capped(
                 let mobile = patch.soil.water.saturating_sub(law.retained_water(scale));
                 if mobile > 0 && matches!(other_material, B::Air | B::Water) {
                     let capacity = law.capacity(scale);
-                    let table = engine_worldgen::water_table(&world.sample_config(), q.x, q.z);
+                    let table = engine_worldgen::soil_saturation_table(&world.sample_config(), q.x, q.z);
                     // Unsaturated soil drains downward. A lateral outlet needs
-                    // saturated ground or a face below the aquifer head.
+                    // saturated ground or a face below the bounded aquifer head.
                     if direction != IVec3::NEG_Y && q.y > table
                         && patch.soil.water < capacity.saturating_mul(95) / 100 { continue; }
                     let old = world.water_microlitres(q);
