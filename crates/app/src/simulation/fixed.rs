@@ -242,6 +242,19 @@ pub mod stage_hash {
             h.word(y as u64);
             h.word(stack.count as u64);
         }
+        h.word(world.vehicles.vehicles.len() as u64);
+        for v in &world.vehicles.vehicles {
+            h.word(v.id);
+            h.word(v.kind as u64);
+            for f in [
+                v.pos.x, v.pos.y, v.pos.z,
+                v.vel.x, v.vel.y, v.vel.z,
+                v.yaw, v.pitch, v.roll,
+                v.ang_vel.x, v.ang_vel.y, v.ang_vel.z,
+            ] {
+                h.word(u64::from(f.to_bits()));
+            }
+        }
         store(3, h.0);
     }
 

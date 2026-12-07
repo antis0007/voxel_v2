@@ -7618,6 +7618,7 @@ fn main() -> Result<()> {
                                     }
                                     nearby_torches.insert(0, TorchLight { temperature_c: crate::fire_style::fallback_temperature(), flame: false, position: pos, radius: 6.5, color, strength, moving: true });
                                 }
+                                vehicle::append_headlights(world, world_scale, &mut nearby_torches, MAX_TORCH_LIGHTS);
                                 cpu_stats.torch_ms =
                                     torch_start.elapsed().as_secs_f32() * 1000.0;
                                 push_cast_light(
@@ -7758,7 +7759,8 @@ fn main() -> Result<()> {
                                 );
                                 gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
                                 uniform_trace.mark("uni.lighting-upload");
-                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
+                                let step_alpha = simulation::fixed::drawn_alpha(simulation_clock.lead_seconds());
+                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view_blended(world, &player, step_alpha).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());
@@ -7902,6 +7904,7 @@ fn main() -> Result<()> {
                                     }
                                     nearby_torches.insert(0, TorchLight { temperature_c: crate::fire_style::fallback_temperature(), flame: false, position: pos, radius: 6.5, color, strength, moving: true });
                                 }
+                                vehicle::append_headlights(world, world_scale, &mut nearby_torches, MAX_TORCH_LIGHTS);
                                 cpu_stats.torch_ms =
                                     torch_start.elapsed().as_secs_f32() * 1000.0;
                                 push_cast_light(
@@ -8019,7 +8022,8 @@ fn main() -> Result<()> {
                                     atmosphere_mode,
                                 );
                                 gpu.upload_torch_blockage(&chunk_cache, eye, world_scale, &nearby_torches);
-                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view(world, &player).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
+                                let step_alpha = simulation::fixed::drawn_alpha(simulation_clock.lead_seconds());
+                                let render_eye = command_camera.map_or_else(|| (vehicle::seated_view_blended(world, &player, step_alpha).map_or_else(|| player.precise_eye(world.voxel_scale) + simulation::fixed::blend_offset(&player, simulation_clock.lead_seconds()), |v| v.0.as_dvec3())) * world_scale as f64 + world::adventure::ground_shake(((day_night.time_of_day() as f64 * f64::from(day_night.day_length_seconds())) % 1000.0) as f32).as_dvec3(), |c| c.0);
                                 gpu.camera_medium = camera_medium(world, render_eye);
                                 gpu.water_level_m = world.sample_config().water_level() as f32 * world.voxel_scale.meters();
                                 gpu.set_camera_up(player.up_dir());

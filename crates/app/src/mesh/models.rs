@@ -75,12 +75,20 @@ pub struct Model {
 
     surface_kind: f32,
 
+    /// Per-part PBR roughness & metallic used when `surface_kind == VEHICLE_PBR_SURFACE` (75.0).
+    pbr_roughness: f32,
+    pbr_metallic: f32,
+
     alpha: f32,
 
     /// Transient erosion-front marker in the unused glow specular channel.
     /// Ordinary glow keeps 0.42; negative values drive the shader's rim light.
     dissolve: f32,
 }
+
+/// Dedicated PBR vehicle/Spartan material kind (world_shader.wgsl::kind == 75):
+/// local-space clean albedo (no swimming world iron grain), true metallic & roughness, F0 = 0.04.
+const VEHICLE_PBR_SURFACE: f32 = 75.0;
 
 impl Model {
     /// Author texels before the part rotates, so armour grain follows its joints.
@@ -158,6 +166,8 @@ impl Model {
             scale,
 
             surface_kind: 41.0,
+            pbr_roughness: 0.44,
+            pbr_metallic: 0.35,
 
             alpha: 1.0,
 
@@ -178,6 +188,20 @@ impl Model {
         self.set_surface_kind(previous);
     }
 
+    /// Scoped PBR roughness & metallic override for vehicle/character sub-parts.
+    pub fn with_pbr(&mut self, roughness: f32, metallic: f32, draw: impl FnOnce(&mut Self)) {
+        let prev_k = self.surface_kind;
+        let prev_r = self.pbr_roughness;
+        let prev_m = self.pbr_metallic;
+        self.surface_kind = VEHICLE_PBR_SURFACE;
+        self.pbr_roughness = roughness.clamp(0.06, 1.0);
+        self.pbr_metallic = metallic.clamp(0.0, 1.0);
+        draw(self);
+        self.surface_kind = prev_k;
+        self.pbr_roughness = prev_r;
+        self.pbr_metallic = prev_m;
+    }
+
     /// Bake planar UVs before rigid animation; authored body pixels travel with it.
     pub fn bake_model_uv_since(&mut self, start: usize, origin: Vec3, kind: f32) {
         for v in &mut self.vertices[start..] {
@@ -191,6 +215,14 @@ impl Model {
     }
 
     fn triangle_surface(&self, glow: f32) -> [f32; 4] {
+        if glow <= 0.0 && self.surface_kind == VEHICLE_PBR_SURFACE {
+            return [
+                self.pbr_roughness,
+                0.04, // maps to physical dielectric reflectance 0.5 (F0 = 0.04)
+                VEHICLE_PBR_SURFACE,
+                self.pbr_metallic,
+            ];
+        }
         let roughness_or_alpha = if glow > 0.0 && self.alpha < 0.995 {
             -self.alpha.clamp(0.06, 0.98)
         } else {
@@ -209,6 +241,24 @@ impl Model {
             if glow > 0.0 { 40.0 } else { self.surface_kind },
             glow,
         ]
+    }
+
+    fn triangle_smooth(&mut self, mut p: [Vec3; 3], mut n: [Vec3; 3], color: [f32; 3], glow: f32) {
+        let avg_n = (n[0] + n[1] + n[2]).normalize_or(Vec3::Y);
+        if (p[1] - p[0]).cross(p[2] - p[0]).dot(avg_n) < 0.0 {
+            p.swap(1, 2);
+            n.swap(1, 2);
+        }
+        let surface = self.triangle_surface(glow);
+        for i in 0..3 {
+            self.vertices.push(Vertex3 {
+                pos: (p[i] / self.scale).to_array(),
+                normal: n[i].normalize_or(avg_n).to_array(),
+                color,
+                surface,
+                ao_strength: 1.0,
+            });
+        }
     }
 
     fn triangle(&mut self, mut p: [Vec3; 3], normal: Vec3, color: [f32; 3], glow: f32) {
@@ -406,37 +456,30 @@ impl Model {
         color: [f32; 3],
         glow: f32,
     ) {
-        let axis = (b - a).normalize_or_zero();
-        if axis.length_squared() < 0.5 || segs < 3 {
+        let axis_vec = b - a;
+        let len = axis_vec.length();
+        if len < 1e-5 || segs < 3 {
             return;
         }
+        let axis = axis_vec / len;
         let u = axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
         let v = axis.cross(u);
-        let center = (a + b) * 0.5;
+        let slope_bias = (r_a - r_b) / len;
         let step = std::f32::consts::TAU / segs as f32;
         for i in 0..segs {
             let t1 = i as f32 * step;
             let t2 = (i + 1) as f32 * step;
             let d1 = u * t1.cos() + v * t1.sin();
             let d2 = u * t2.cos() + v * t2.sin();
+            let n1 = (d1 + axis * slope_bias).normalize_or(d1);
+            let n2 = (d2 + axis * slope_bias).normalize_or(d2);
             let pa1 = a + d1 * r_a;
             let pa2 = a + d2 * r_a;
             let pb1 = b + d1 * r_b;
             let pb2 = b + d2 * r_b;
-            let mid = (pa1 + pa2 + pb1 + pb2) * 0.25;
-            let mut n = (pb1 - pa1).cross(pb2 - pa1);
-            if n.length_squared() < 1e-8 {
-                n = d1 + d2;
-            }
-            n = n.normalize_or_zero();
-            if n.dot(mid - center) < 0.0 {
-                n = -n;
-                self.triangle([pa1, pb2, pb1], n, color, glow);
-                self.triangle([pa1, pa2, pb2], n, color, glow);
-            } else {
-                self.triangle([pa1, pb1, pb2], n, color, glow);
-                self.triangle([pa1, pb2, pa2], n, color, glow);
-            }
+            // Smooth radial normals along cylinder/cone side walls (no harsh low-poly faceting!)
+            self.triangle_smooth([pa1, pb1, pb2], [n1, n1, n2], color, glow);
+            self.triangle_smooth([pa1, pb2, pa2], [n1, n2, n2], color, glow);
             if r_a > 1e-4 {
                 let mut cap_n = (pa2 - a).cross(pa1 - a).normalize_or_zero();
                 if cap_n.dot(-axis) < 0.0 {
@@ -472,61 +515,64 @@ impl Model {
         hub_col: [f32; 3],
     ) {
         let w_half = Vec3::X * (width * 0.5);
-        // Chamfered tread shoulder + main tire carcass
-        self.cylinder_tapered(
-            hub - w_half * 0.78,
-            hub + w_half * 0.78,
-            radius * 0.96,
-            radius * 0.96,
-            16,
-            tire,
-            0.0,
-        );
-        self.cylinder_tapered(hub - w_half, hub - w_half * 0.78, radius * 0.80, radius * 0.96, 16, sidewall, 0.0);
-        self.cylinder_tapered(hub + w_half * 0.78, hub + w_half, radius * 0.96, radius * 0.80, 16, sidewall, 0.0);
-        // Sculpted outer & inner dish wheel rims + central locking hub + lug bolts
-        self.cylinder_tapered(
-            hub - w_half * 0.86,
-            hub + w_half * 0.86,
-            radius * 0.56,
-            radius * 0.56,
-            12,
-            rim,
-            0.0,
-        );
-        self.cylinder_tapered(
-            hub - w_half * 0.94,
-            hub + w_half * 0.94,
-            radius * 0.24,
-            radius * 0.24,
-            8,
-            hub_col,
-            0.0,
-        );
-        // Five wheel spokes + 12 off-road tread lugs
-        for sp in 0..5 {
-            let a = sp as f32 * (std::f32::consts::TAU / 5.0);
-            let dir = Vec3::new(0.0, a.cos(), a.sin());
-            self.cuboid(
-                hub + dir * (radius * 0.38),
-                Vec3::new(width * 0.92, radius * 0.24, 0.045),
-                Quat::from_rotation_x(a),
+        // Matte vulcanized rubber tire carcass & chamfered sidewall
+        self.with_pbr(0.88, 0.0, |m| {
+            m.cylinder_tapered(
+                hub - w_half * 0.78,
+                hub + w_half * 0.78,
+                radius * 0.96,
+                radius * 0.96,
+                16,
+                tire,
+                0.0,
+            );
+            m.cylinder_tapered(hub - w_half, hub - w_half * 0.78, radius * 0.80, radius * 0.96, 16, sidewall, 0.0);
+            m.cylinder_tapered(hub + w_half * 0.78, hub + w_half, radius * 0.96, radius * 0.80, 16, sidewall, 0.0);
+            for lug in 0..12 {
+                let a = lug as f32 * (std::f32::consts::TAU / 12.0);
+                let offset = Vec3::new(0.0, a.cos(), a.sin()) * (radius * 0.96);
+                let odd_shift = if lug % 2 == 0 { width * 0.14 } else { -width * 0.14 };
+                m.cuboid(
+                    hub + offset + Vec3::new(odd_shift, 0.0, 0.0),
+                    Vec3::new(width * 0.34, 0.045, 0.09),
+                    Quat::from_rotation_x(a),
+                    tire.map(|c| c * 0.78),
+                    0.0,
+                );
+            }
+        });
+        // Brushed metallic alloy dish rim, spokes & locking hub
+        self.with_pbr(0.30, 0.85, |m| {
+            m.cylinder_tapered(
+                hub - w_half * 0.86,
+                hub + w_half * 0.86,
+                radius * 0.56,
+                radius * 0.56,
+                12,
+                rim,
+                0.0,
+            );
+            m.cylinder_tapered(
+                hub - w_half * 0.94,
+                hub + w_half * 0.94,
+                radius * 0.24,
+                radius * 0.24,
+                8,
                 hub_col,
                 0.0,
             );
-        }
-        for lug in 0..12 {
-            let a = lug as f32 * (std::f32::consts::TAU / 12.0);
-            let offset = Vec3::new(0.0, a.cos(), a.sin()) * (radius * 0.96);
-            let odd_shift = if lug % 2 == 0 { width * 0.14 } else { -width * 0.14 };
-            self.cuboid(
-                hub + offset + Vec3::new(odd_shift, 0.0, 0.0),
-                Vec3::new(width * 0.34, 0.045, 0.09),
-                Quat::from_rotation_x(a),
-                tire.map(|c| c * 0.78),
-                0.0,
-            );
-        }
+            for sp in 0..5 {
+                let a = sp as f32 * (std::f32::consts::TAU / 5.0);
+                let dir = Vec3::new(0.0, a.cos(), a.sin());
+                m.cuboid(
+                    hub + dir * (radius * 0.38),
+                    Vec3::new(width * 0.92, radius * 0.24, 0.045),
+                    Quat::from_rotation_x(a),
+                    hub_col,
+                    0.0,
+                );
+            }
+        });
         let _ = rot;
     }
 
@@ -2651,6 +2697,12 @@ pub fn build_spartan(
     let weapon_metal = [0.14, 0.16, 0.18];
 
     let mark = mesh.mark();
+    let prev_kind = mesh.surface_kind;
+    let prev_r = mesh.pbr_roughness;
+    let prev_m = mesh.pbr_metallic;
+    mesh.surface_kind = VEHICLE_PBR_SURFACE;
+    mesh.pbr_roughness = 0.42;
+    mesh.pbr_metallic = 0.45;
     let swing = if seated || turret_gunner { 0.0 } else { walk_phase.sin() * 0.55 };
 
     // Articulated Thighs, Kneepads, Armored Greaves & Boots
@@ -2686,7 +2738,10 @@ pub fn build_spartan(
     let h_mark = mesh.mark();
     mesh.tapered_box(head, Vec3::new(0.28, 0.0, 0.30), Vec3::new(0.24, 0.0, 0.26), 0.29, Vec3::ZERO, Quat::IDENTITY, armor, 0.0);
     mesh.cuboid(head + Vec3::new(0.0, 0.12, 0.11), Vec3::new(0.27, 0.06, 0.16), Quat::from_rotation_x(-0.15), armor_hi, 0.0);
-    mesh.tapered_box(head + Vec3::new(0.0, 0.02, 0.14), Vec3::new(0.22, 0.0, 0.06), Vec3::new(0.24, 0.0, 0.05), 0.12, Vec3::ZERO, Quat::IDENTITY, visor_gold, 2.4);
+    // Reflective metallic gold MJOLNIR visor (real PBR gold reflection, not flat yellow glow!)
+    mesh.with_pbr(0.14, 0.96, |m| {
+        m.tapered_box(head + Vec3::new(0.0, 0.02, 0.14), Vec3::new(0.22, 0.0, 0.06), Vec3::new(0.24, 0.0, 0.05), 0.12, Vec3::ZERO, Quat::IDENTITY, visor_gold, 0.0);
+    });
     mesh.cuboid(head + Vec3::new(0.0, -0.09, 0.13), Vec3::new(0.18, 0.08, 0.09), Quat::IDENTITY, armor_lo, 0.0);
     mesh.rotate_since(h_mark, head, Quat::from_rotation_x((-pitch).clamp(-0.6, 0.6)));
 
@@ -2710,7 +2765,12 @@ pub fn build_spartan(
     }
 
     let scale = mesh.scale;
+    // Heroic Spartan II/III scale (~2.08 m tall)
+    mesh.scale_since(mark, Vec3::ZERO, Vec3::splat(1.16));
     finish_world_transform(mesh, mark, Quat::from_rotation_y(yaw), feet_world_m, scale);
+    mesh.surface_kind = prev_kind;
+    mesh.pbr_roughness = prev_r;
+    mesh.pbr_metallic = prev_m;
 }
 
 
@@ -2726,7 +2786,7 @@ fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer:
     for v in &fleet.vehicles {
         if (v.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
             let mark = mesh.mark();
-            build_vehicle(mesh, v, scale);
+            mesh.with_pbr(0.42, 0.40, |m| build_vehicle(m, v, scale));
             if lag > 0.0 {
                 let shift = -v.vel * lag;
                 if shift.is_finite() {

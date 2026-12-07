@@ -151,16 +151,69 @@ fn sample_hdr(uv: vec2<f32>) -> vec3<f32> {
     return max(textureSampleLevel(scene, linear_sampler, uv, 0.0).rgb, vec3<f32>(0.0));
 }
 
+// AgX filmic tone-mapper (Blender / Troy Sobotka inset + sigmoid + outset)
+// for photographic light/shadow response: deep rich forest interiors, natural
+// green-to-olive tonal roll-off, and clean highlight desaturation without neon clipping.
+fn agx_default_contrast_approx(x: vec3<f32>) -> vec3<f32> {
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+fn agx_tonemap(val: vec3<f32>) -> vec3<f32> {
+    let agx_mat = mat3x3<f32>(
+        vec3<f32>(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+        vec3<f32>(0.0784335999999992, 0.878468636469772, 0.0784336),
+        vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104),
+    );
+    let agx_mat_inv = mat3x3<f32>(
+        vec3<f32>(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+        vec3<f32>(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+        vec3<f32>(-0.0990297440797205, -0.0989611768448433, 1.15107367264116),
+    );
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    var c = agx_mat * max(val, vec3<f32>(1e-6));
+    c = clamp(log2(c), vec3<f32>(min_ev), vec3<f32>(max_ev));
+    c = (c - min_ev) / (max_ev - min_ev);
+    c = agx_default_contrast_approx(c);
+    c = clamp(agx_mat_inv * c, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Subtle punchy photographic contrast curve (preserves deep forest shade & crisp highlights)
+    let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = mix(vec3<f32>(l), pow(c, vec3<f32>(1.08)), 1.04);
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // `sky` is 1 for pixels at far depth (sky and cloud). Their colour is the
 // atmosphere's result: they get the tonemap and the event wash, and none of the
 // saturation, split-tone or vibrance terms that grade the ground.
 fn grade_color(c: vec3<f32>, sky: f32) -> vec3<f32> {
-    // Sky coverage is a per-pixel fraction, so blend the two curves instead of switching on it at
-    // 0.5: a hard step made every silhouette against a bright sunrise/sunset sky flicker between
-    // the two toes (visible as edge shimmer).
-    let mapped = neutral_tonemap(c, mix(SHADOW_TOE, 1.0, smoothstep(0.35, 0.65, sky)));
-    if sky > 0.5 {
-        return mapped * mix(vec3<f32>(1.0), max(params.grade.rgb, vec3<f32>(0.0)), clamp(params.grade.w, 0.0, 1.0));
+    // Sky coverage is a per-pixel fraction, so blend both the tone-map toe and
+    // the scene/sky grade smoothly to eliminate silhouette flicker and halo steps.
+    let sky_w = smoothstep(0.35, 0.65, sky);
+    let stylized = params.motion.z > 0.5;
+    let neutral = neutral_tonemap(c, mix(SHADOW_TOE, 1.0, sky_w));
+    // Photoreal mode uses AgX filmic tone-mapping for natural highlight roll-off and
+    // deep forest shadow separation; Stylized mode preserves Khronos Neutral + art grade.
+    let mapped = select(agx_tonemap(c * 1.15), neutral, stylized);
+    let event_wash = mix(vec3<f32>(1.0), max(params.grade.rgb, vec3<f32>(0.0)), clamp(params.grade.w, 0.0, 1.0));
+    let sky_result = mapped * event_wash;
+    if sky_w >= 0.999 {
+        return sky_result;
+    }
+    if !stylized {
+        // Photoreal grade: preserve clean AgX colour science without artificial vibrance boost.
+        let grey = dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let vision = smoothstep(0.05, 0.45, grey);
+        let sat = mix(min(params.resolve.y, 0.96), 0.98, vision);
+        let scene_result = mix(vec3<f32>(grey), mapped, sat) * event_wash;
+        return mix(scene_result, sky_result, sky_w);
     }
     let grey = dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722));
     // Colour returns gradually with luminance as a surface gets brighter.
@@ -170,7 +223,7 @@ fn grade_color(c: vec3<f32>, sky: f32) -> vec3<f32> {
     var graded = split_tone(mix(vec3<f32>(grey), mapped, saturation));
     // Sky events (blood moon, ember dusk, violet hour) wash the whole frame, so
     // terrain, water and cloud all sit in the same coloured light.
-    graded *= mix(vec3<f32>(1.0), max(params.grade.rgb, vec3<f32>(0.0)), clamp(params.grade.w, 0.0, 1.0));
+    graded *= event_wash;
     // Selective vibrance: lift the less-saturated sky and cloud chroma without
     // pushing already vivid grass or spell colours into neon. This is the
     // difference between a flat "all saturation" slider and an art grade.
@@ -178,7 +231,8 @@ fn grade_color(c: vec3<f32>, sky: f32) -> vec3<f32> {
     let lo = min(graded.r, min(graded.g, graded.b));
     let sat = (hi - lo) / max(hi, 1e-4);
     let gain = 1.0 + 0.08 * (1.0 - smoothstep(0.18, 0.82, sat));
-    return mix(vec3<f32>(dot(graded, vec3<f32>(0.2126, 0.7152, 0.0722))), graded, gain);
+    let scene_result = mix(vec3<f32>(dot(graded, vec3<f32>(0.2126, 0.7152, 0.0722))), graded, gain);
+    return mix(scene_result, sky_result, sky_w);
 }
 
 fn sample_color(uv: vec2<f32>) -> vec3<f32> {
@@ -240,7 +294,46 @@ fn ssao_factor(pixel: vec2<f32>) -> f32 {
         // angle, so open ground is not darkened; only real steps occlude.
         occluded += smoothstep(0.02, 0.10, gap) * (1.0 - smoothstep(0.12, 0.35, gap));
     }
-    return 1.0 - SSAO_STRENGTH * params.motion.y * occluded / 12.0;
+    // Fade SSAO smoothly to 1.0 on distant mountains and globe tiles (reverse-Z).
+    let dist_fade = smoothstep(0.0012, 0.008, d_centre);
+    return 1.0 - SSAO_STRENGTH * params.motion.y * dist_fade * occluded / 12.0;
+}
+
+// Screen-space directional contact shadows: short 8-tap reverse-Z raymarch toward
+// the screen-space sun direction to ground grass blades, wildflowers, boulders,
+// vehicle tires, and tree bases with crisp micro-shadows that shadow cascades miss.
+fn contact_shadow_factor(uv: vec2<f32>, pixel: vec2<f32>) -> f32 {
+    if params.motion.y <= 0.0 { return 1.0; }
+    let sun_up = smoothstep(0.03, 0.16, params.horizon.z);
+    if sun_up <= 0.001 { return 1.0; }
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    let max_px = dims - vec2<i32>(1);
+    let centre = clamp(vec2<i32>(pixel), vec2<i32>(0), max_px);
+    let d_centre = textureLoad(scene_depth, centre, 0);
+    if d_centre <= 0.002 { return 1.0; }
+    let to_sun = params.sun.xy - uv;
+    let sun_len = length(to_sun);
+    if sun_len < 1e-4 { return 1.0; }
+    // Direction in depth-buffer pixel space toward the sun
+    let sun_dir_px = (to_sun / sun_len) * vec2<f32>(f32(dims.x), f32(dims.y));
+    let dir_norm = sun_dir_px / max(length(sun_dir_px), 1e-4);
+    let max_march_px = 20.0 * clamp(f32(dims.y) / 1080.0, 0.65, 1.85);
+    let jitter = fract(52.9829189 * fract(0.06711056 * pixel.x + 0.00583715 * pixel.y));
+    var hit = 0.0;
+    for (var i: u32 = 0u; i < 8u; i = i + 1u) {
+        let t = (f32(i) + 0.35 + jitter * 0.65) / 8.0;
+        let tap = clamp(vec2<i32>(pixel + dir_norm * (t * max_march_px)), vec2<i32>(0), max_px);
+        let d_tap = textureLoad(scene_depth, tap, 0);
+        if d_tap <= 0.0 { continue; }
+        let gap = 1.0 - d_centre / d_tap;
+        // Tight contact window: occluder must sit slightly closer than the surface
+        // without causing distant foreground objects to cast false halos.
+        let occ = smoothstep(0.004, 0.014, gap) * (1.0 - smoothstep(0.032, 0.075, gap));
+        hit = max(hit, occ * (1.0 - t * 0.45));
+    }
+    let dist_fade = smoothstep(0.002, 0.014, d_centre);
+    let strength = 0.28 * sun_up * dist_fade * clamp(params.motion.y, 0.0, 1.0);
+    return 1.0 - hit * strength;
 }
 
 // Sublime landscape grade, after John Martin's panoramas. The picture is lit
@@ -533,9 +626,12 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     }
     let vignette_centered = screen_centered;
     let depth_dims = vec2<i32>(textureDimensions(scene_depth));
-    let depth_here = textureLoad(scene_depth, clamp(vec2<i32>(uv * vec2<f32>(depth_dims)), vec2<i32>(0), depth_dims - vec2<i32>(1)), 0);
+    let depth_max = depth_dims - vec2<i32>(1);
+    let depth_here = textureLoad(scene_depth, clamp(vec2<i32>(uv * vec2<f32>(depth_dims)), vec2<i32>(0), depth_max), 0);
     let is_sky = select(0.0, 1.0, depth_here <= 0.0);
-    let exposure = select(scene_exposure(), sky_exposure(), depth_here <= 0.0);
+    let exp_scene = scene_exposure();
+    let exp_sky = sky_exposure();
+    let exposure = select(exp_scene, exp_sky, depth_here <= 0.0);
     let hdr_center = sample_hdr(uv) * exposure;
     // Lean tier zeroes bloom, SSAO and the contour: no neighbour is consumed
     // except the dark blend, so reuse the centre and save four taps + grades.
@@ -544,22 +640,31 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     var hdr_south = hdr_center;
     var hdr_west = hdr_center;
     var hdr_east = hdr_center;
-    if (need_neighbours) {
-        hdr_north = sample_hdr(clamp(uv - vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
-        hdr_south = sample_hdr(clamp(uv + vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
-        hdr_west = sample_hdr(clamp(uv - vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
-        hdr_east = sample_hdr(clamp(uv + vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0))) * exposure;
-    }
     var center = grade_color(hdr_center, is_sky);
     var north = center;
     var south = center;
     var west = center;
     var east = center;
     if (need_neighbours) {
-        north = grade_color(hdr_north, is_sky);
-        south = grade_color(hdr_south, is_sky);
-        west = grade_color(hdr_west, is_sky);
-        east = grade_color(hdr_east, is_sky);
+        // Expose and grade each neighbour with its own sky/depth classification so
+        // terrain pixels bordering sky never over-expose sky neighbours by 1.47x
+        // and trigger false silhouette halos or contour edges.
+        let uv_n = clamp(uv - vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0));
+        let uv_s = clamp(uv + vec2<f32>(0.0, sample_stride.y), vec2<f32>(0.0), vec2<f32>(1.0));
+        let uv_w = clamp(uv - vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0));
+        let uv_e = clamp(uv + vec2<f32>(sample_stride.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0));
+        let sky_n = select(0.0, 1.0, textureLoad(scene_depth, clamp(vec2<i32>(uv_n * vec2<f32>(depth_dims)), vec2<i32>(0), depth_max), 0) <= 0.0);
+        let sky_s = select(0.0, 1.0, textureLoad(scene_depth, clamp(vec2<i32>(uv_s * vec2<f32>(depth_dims)), vec2<i32>(0), depth_max), 0) <= 0.0);
+        let sky_w = select(0.0, 1.0, textureLoad(scene_depth, clamp(vec2<i32>(uv_w * vec2<f32>(depth_dims)), vec2<i32>(0), depth_max), 0) <= 0.0);
+        let sky_e = select(0.0, 1.0, textureLoad(scene_depth, clamp(vec2<i32>(uv_e * vec2<f32>(depth_dims)), vec2<i32>(0), depth_max), 0) <= 0.0);
+        hdr_north = sample_hdr(uv_n) * select(exp_scene, exp_sky, sky_n > 0.5);
+        hdr_south = sample_hdr(uv_s) * select(exp_scene, exp_sky, sky_s > 0.5);
+        hdr_west = sample_hdr(uv_w) * select(exp_scene, exp_sky, sky_w > 0.5);
+        hdr_east = sample_hdr(uv_e) * select(exp_scene, exp_sky, sky_e > 0.5);
+        north = grade_color(hdr_north, sky_n);
+        south = grade_color(hdr_south, sky_s);
+        west = grade_color(hdr_west, sky_w);
+        east = grade_color(hdr_east, sky_e);
     }
 
     // Noita-style glow: two stacked halo layers around bright scene light.
@@ -623,15 +728,17 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     let high = max(m, max(max(n, s), max(w, e)));
     let contrast = high - low;
 
-    // A block-scale dark contour gives voxel silhouettes a drawn edge without
-    // the smeared halos of native-resolution FXAA.
-    let edge = smoothstep(0.12, 0.36, contrast) * clamp(params.style.w, 0.0, 1.0);
+    // A block-scale dark contour gives voxel silhouettes a drawn edge in Stylized/Retro mode,
+    // while Photoreal mode keeps razor-clean lens silhouettes without dark outlines.
+    let contour_weight = select(0.0, clamp(params.style.w, 0.0, 1.0), params.motion.z > 0.5);
+    let edge = smoothstep(0.12, 0.36, contrast) * contour_weight;
     // Screen-blend the glow: it brightens dark pixels fully but approaches 1.0
     // asymptotically on bright ones, so adding bloom can never clip the frame.
     // Occlusion darkens the lit scene only; the bloom glow added below stays intact.
     // Depth follows the same lens/swirl as scene colour, including at reduced
     // scene resolution. Otherwise contact shadows slide away during spells.
-    let base_color = center * (1.0 - edge) * ssao_factor(uv * scene_size);
+    let scene_px = uv * scene_size;
+    let base_color = center * (1.0 - edge) * ssao_factor(scene_px) * contact_shadow_factor(uv, scene_px);
     let glow = clamp(bloom * bloom_strength, vec3<f32>(0.0), vec3<f32>(1.0));
     var color = base_color + glow * (vec3<f32>(1.0) - clamp(base_color, vec3<f32>(0.0), vec3<f32>(1.0)));
     // Disabled sublime_grade (ochre mid-tone glaze) for clean, crisp natural colors.
@@ -749,9 +856,9 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     // A smooth local neighbourhood is the signature of sky, horizon haze and
     // soft fog. Preserve those as continuous 8-bit gradients; keep the palette
     // identity on high-contrast surfaces where it reads as deliberate art.
-    // Preserve smooth gradients on sky/clouds/orbital limbs and low-contrast areas so
-    // bayer8 palette quantization never amplifies dithered handoffs into a screen-door grid.
-    let preserve_smooth = is_sky > 0.5 || contrast < 0.095 + bloom_strength * 0.015;
+    // Preserve smooth photographic gradients in Photoreal mode (params.motion.z <= 0.5)
+    // and on sky/clouds/low-contrast areas in Stylized mode so bayer8 never creates grids.
+    let preserve_smooth = params.motion.z <= 0.5 || is_sky > 0.5 || contrast < 0.095 + bloom_strength * 0.015;
     // Stacked final treatment: block sampling -> two-scale glow -> contour ->
     // vignette -> spell grade -> selective palette -> fine dither.
     return vec4<f32>(pixel_finish(color, position.xy, preserve_smooth), 1.0);

@@ -967,16 +967,17 @@ fn fs_main(in: GlobeVsOut) -> GlobeOutput {
 
 @fragment
 fn fs_cover_handoff(in: GlobeVsOut) -> GlobeOutput {
-    let pixel = vec2<u32>(in.clip.xy);
-    // Match world_shader.wgsl::terrain_dither. The cover keeps ranks at
-    // or above the phase; the globe fills lower ranks plus any holes.
-    let x = pixel.x ^ pixel.y;
-    let y = pixel.y;
-    let rank = ((x & 1u) << 5u) | ((y & 1u) << 4u)
-        | ((x & 2u) << 2u) | ((y & 2u) << 1u)
-        | ((x & 4u) >> 1u) | ((y & 4u) >> 2u);
-    if rank >= cover_handoff_phase.x && textureLoad(cover_handoff_depth, vec2<i32>(pixel), 0) > 0.0 {
+    let pixel = vec2<i32>(in.clip.xy);
+    let has_cover = textureLoad(cover_handoff_depth, pixel, 0) > 0.0;
+    let handoff_alpha = clamp(f32(cover_handoff_phase.x) / 64.0, 0.0, 1.0);
+    if has_cover && handoff_alpha <= 0.002 {
         discard;
     }
-    return shade_globe_surface(in);
+    var out = shade_globe_surface(in);
+    if has_cover {
+        // Smooth alpha cross-fade over resident cover instead of 8x8 Bayer discard,
+        // eliminating the mid-altitude screen-door checkerboard on non-sky pixels.
+        out.color.a *= smoothstep(0.0, 1.0, handoff_alpha);
+    }
+    return out;
 }

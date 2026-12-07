@@ -272,6 +272,11 @@ pub struct Vehicle {
     pub yaw: f32,
     pub pitch: f32,
     pub roll: f32,
+    /// Angular velocity (rad/s): x = pitch rate, y = yaw rate, z = roll rate.
+    pub ang_vel: Vec3,
+    /// Sleep optimization for parked/unoccupied vehicles (zero chunk lookups while asleep).
+    pub sleeping: bool,
+    pub idle_timer: f32,
     pub steer_angle: f32,
     pub wheel_spin: f32,
     pub suspension_compression: [f32; 4],
@@ -329,6 +334,9 @@ impl Vehicle {
             yaw,
             pitch: 0.0,
             roll: 0.0,
+            ang_vel: Vec3::ZERO,
+            sleeping: false,
+            idle_timer: 0.0,
             steer_angle: 0.0,
             wheel_spin: 0.0,
             suspension_compression: [0.3; 4],
@@ -705,45 +713,91 @@ impl Vehicle {
         out_projectiles: &mut Vec<VehicleProjectile>,
     ) {
         let ctrl = driver.unwrap_or_default();
+        let occupied = driver.is_some() || gunner.is_some() || self.is_occupied();
+        if occupied {
+            self.sleeping = false;
+            self.idle_timer = 0.0;
+        } else if self.sleeping {
+            // Parked & unoccupied: zero chunk lookups until bumped or boarded!
+            self.engine_rpm = 0.0;
+            self.boosting = false;
+            self.braking = false;
+            self.handbrake = false;
+            return;
+        }
+
         let throttle: f32 = if driver.is_some() { ctrl.throttle } else { 0.0 };
         let steer_in: f32 = if driver.is_some() { ctrl.strafe } else { 0.0 };
         self.handbrake = driver.is_some() && ctrl.jump;
-        self.braking = driver.is_some() && (throttle < -0.05 || self.handbrake);
+        self.braking = driver.is_some() && throttle < -0.05;
 
         // Turbo boost management (Halo-style off-road overdrive)
         if driver.is_some() && ctrl.boost && throttle > 0.1 && self.boost_energy > 0.08 {
             self.boosting = true;
-            self.boost_energy = (self.boost_energy - 0.32 * dt).max(0.0);
+            self.boost_energy = (self.boost_energy - 0.30 * dt).max(0.0);
         } else {
             self.boosting = false;
-            self.boost_energy = (self.boost_energy + 0.22 * dt).min(1.0);
+            self.boost_energy = (self.boost_energy + 0.24 * dt).min(1.0);
         }
 
         let spec = vehicle_spec(VehicleKind::Warthog);
         let base_max_speed = spec.map_or(28.0, |s| s.max_speed_mps);
         let boost_mult = spec.map_or(1.35, |s| s.boost_mult);
+        let spec_turn_rate = spec.map_or(2.2, |s| s.turn_rate);
         let max_speed_m = if self.boosting { base_max_speed * boost_mult } else { base_max_speed };
 
-        const SUBSTEPS: usize = 4;
+        // 2 substeps at 120 Hz = 240 Hz rigid-body suspension (2x cheaper than 480 Hz, rock-solid).
+        const SUBSTEPS: usize = 2;
         let sub_dt = dt / SUBSTEPS as f32;
-        let ride_height_m = SUSPENSION_REST + WHEEL_RADIUS - 0.22;
+        let wheel_r_b = WHEEL_RADIUS * m_to_b;
+        let smooth_on = crate::mesh::smooth_terrain::enabled();
 
-        // 8 oriented chassis collision probes in meters (underbody skid, bumpers, rollcage).
-        const CHASSIS_PROBES_M: [Vec3; 8] = [
-            Vec3::new(-0.88, 0.36, 1.95),  // front-left bumper
-            Vec3::new(0.88, 0.36, 1.95),   // front-right bumper
-            Vec3::new(-0.88, 0.36, -1.85), // rear-left bumper
-            Vec3::new(0.88, 0.36, -1.85),  // rear-right bumper
-            Vec3::new(-0.95, 0.72, 0.0),   // mid-left rocker
-            Vec3::new(0.95, 0.72, 0.0),    // mid-right rocker
-            Vec3::new(-0.68, 1.65, 0.25),  // roof-left cage
-            Vec3::new(0.68, 1.65, 0.25),   // roof-right cage
+        // High-clearance chassis probes (pulled inside wheel approach angle so bumpers never
+        // snag on 1-block steps before the front wheels climb them!).
+        const CHASSIS_PROBES_M: [Vec3; 6] = [
+            Vec3::new(-0.82, 0.86, 1.50),  // front-left high bumper
+            Vec3::new(0.82, 0.86, 1.50),   // front-right high bumper
+            Vec3::new(-0.82, 0.86, -1.50), // rear-left bumper
+            Vec3::new(0.82, 0.86, -1.50),  // rear-right bumper
+            Vec3::new(-0.68, 1.72, 0.20),  // roof-left cage
+            Vec3::new(0.68, 1.72, 0.20),   // roof-right cage
         ];
+
+        // Swept wheel-sphere / virtual-ramp contact probe that climbs 1-block steps smoothly
+        // on BOTH blocky Minecraft-style terrain and smooth Surface Nets terrain!
+        let sample_wheel_ramp = |world: &World, mount_w: Vec3, travel_dir: Vec3, probe_b: f32| {
+            let hub = sample_smooth_ground(world, mount_w, probe_b);
+            // Leading-edge tire probe ahead along motion/facing direction (0.72 * wheel radius)
+            let lead_offset = travel_dir * (wheel_r_b * 0.72);
+            let lead = sample_smooth_ground(world, mount_w + lead_offset + Vec3::new(0.0, 0.55 * m_to_b, 0.0), probe_b + 0.55 * m_to_b);
+            match (hub, lead) {
+                (Some((hy, hn, hb)), Some((ly, ln, lb))) => {
+                    let step_h = ly - hy;
+                    // Climbable curb / 1-block step (up to 1.18 blocks above current wheel ground):
+                    // synthesize a smooth virtual ramp contact & climb normal!
+                    if step_h > 0.08 * m_to_b && step_h <= 1.18 * m_to_b.max(1.0) {
+                        let ramp_y = hy + step_h * 0.68;
+                        let slope_angle = (step_h / (wheel_r_b * 1.45).max(0.25)).atan().clamp(0.0, 0.78);
+                        let ramp_n = (Vec3::Y * slope_angle.cos() - travel_dir * slope_angle.sin()).normalize_or(Vec3::Y);
+                        let blended_n = if smooth_on { (hn + ln + ramp_n).normalize_or(ramp_n) } else { ramp_n };
+                        Some((ramp_y, blended_n, lb))
+                    } else if ly > hy && step_h <= 0.08 * m_to_b {
+                        Some((ly, (hn + ln).normalize_or(hn), lb))
+                    } else {
+                        Some((hy, hn, hb))
+                    }
+                }
+                (Some(h), None) => Some(h),
+                (None, Some((ly, ln, lb))) => Some((ly, ln, lb)),
+                (None, None) => None,
+            }
+        };
 
         for _ in 0..SUBSTEPS {
             let orient = self.orientation();
             let fwd_flat = self.forward_flat();
             let right_flat = self.right_flat();
+            let up_chassis = orient * Vec3::Y;
 
             let mut ground_heights = [self.pos.y - 2.0 * m_to_b; 4];
             let mut grounded_count = 0usize;
@@ -751,23 +805,54 @@ impl Vehicle {
             let mut avg_grip = 0.0f32;
             let mut avg_drag = 0.0f32;
 
+            // Direction the tire's leading edge faces (forward when moving/accelerating forward, else reverse)
+            let fwd_sign = if self.vel.dot(fwd_flat) >= -0.25 && throttle >= -0.1 { 1.0 } else { -1.0 };
+            let tire_lead_dir = fwd_flat * fwd_sign;
+
+            // Independent 4-wheel spring-damper forces & 6-DOF pitch/roll torques!
+            let mut total_susp_vy = 0.0f32;
+            let mut pitch_torque = 0.0f32;
+            let mut roll_torque = 0.0f32;
+
+            // Lively Halo off-road suspension tuning (damping ratio ~0.52: bouncy, responsive, absorbs jumps)
+            let susp_k = 46.0f32;
+            let susp_c = 7.2f32;
+            let rest_len_b = (SUSPENSION_REST + WHEEL_RADIUS) * m_to_b;
+            let travel_b = (SUSPENSION_TRAVEL + 0.28) * m_to_b;
+
             for (i, &mount) in WHEEL_MOUNTS.iter().enumerate() {
-                let world_mount = self.pos + (orient * mount) * m_to_b;
-                let probe_b = (SUSPENSION_REST + SUSPENSION_TRAVEL + WHEEL_RADIUS + 1.1) * m_to_b;
-                if let Some((gy, gnorm, block)) = sample_smooth_ground(world, world_mount, probe_b) {
+                let local_mount_b = mount * m_to_b;
+                let arm_world = orient * local_mount_b;
+                let world_mount = self.pos + arm_world;
+                let probe_b = rest_len_b + travel_b + 0.9 * m_to_b;
+
+                if let Some((gy, gnorm, block)) = sample_wheel_ramp(world, world_mount, tire_lead_dir, probe_b) {
                     ground_heights[i] = gy;
-                    let rest_bottom = world_mount.y - (SUSPENSION_REST + WHEEL_RADIUS) * m_to_b;
-                    let comp_b = gy - rest_bottom;
-                    if comp_b >= -0.22 * m_to_b {
+                    let wheel_bottom = world_mount.y - rest_len_b;
+                    let comp_b = gy - wheel_bottom;
+                    if comp_b >= -0.12 * m_to_b {
                         self.wheel_grounded[i] = true;
                         grounded_count += 1;
                         avg_normal += gnorm;
                         let (g, d) = surface_traction(block);
                         avg_grip += g;
                         avg_drag += d;
+
+                        let clamped_comp = comp_b.clamp(0.0, travel_b * 1.45);
+                        // Point vertical velocity at this wheel corner including pitch & roll angular velocity
+                        let corner_vy = self.vel.y
+                            - self.ang_vel.x * (mount.z * m_to_b)
+                            + self.ang_vel.z * (mount.x * m_to_b);
+                        let force_y = (clamped_comp * susp_k - corner_vy * susp_c).max(0.0) * 0.25;
+                        total_susp_vy += force_y;
+                        // Pitch > 0 tips nose (+Z) down, so upward force at front (+Z) produces NEGATIVE pitch torque!
+                        // Roll > 0 lifts right (+X) up, so upward force at right (+X) produces POSITIVE roll torque!
+                        pitch_torque += -force_y * (mount.z / (WHEELBASE_HALF * 1.35)) * scale;
+                        roll_torque += force_y * (mount.x / (TRACK_HALF * 1.25)) * scale;
+
                         let norm = (comp_b / (SUSPENSION_TRAVEL * m_to_b)).clamp(0.0, 1.0);
                         self.suspension_compression[i] +=
-                            (norm - self.suspension_compression[i]) * (22.0 * sub_dt).min(1.0);
+                            (norm - self.suspension_compression[i]) * (24.0 * sub_dt).min(1.0);
                     } else {
                         self.wheel_grounded[i] = false;
                         self.suspension_compression[i] *= (1.0 - 10.0 * sub_dt).max(0.0);
@@ -786,7 +871,7 @@ impl Vehicle {
             let grip_mult = if grounded_count > 0 { avg_grip / grounded_count as f32 } else { 1.0 };
             let drag_mult = if grounded_count > 0 { avg_drag / grounded_count as f32 } else { 1.0 };
 
-            // Tangent basis aligned with the actual terrain slope so climbing hills applies full torque!
+            // Tangent basis aligned with terrain slope / virtual ramp so climbing hills & 1-block steps has full torque!
             let fwd_slope = (fwd_flat - ground_normal * fwd_flat.dot(ground_normal)).normalize_or(fwd_flat);
             let right_slope = (right_flat - ground_normal * right_flat.dot(ground_normal)).normalize_or(right_flat);
 
@@ -794,127 +879,166 @@ impl Vehicle {
             let lat_speed_m = self.vel.dot(right_slope) * scale;
             let speed_abs = fwd_speed_m.abs();
 
-            // Speed-sensitive steering (4-wheel Warthog agility)
-            let max_steer = 0.62;
-            let speed_factor = 1.0 / (1.0 + speed_abs * 0.036);
-            let target_steer = steer_in * max_steer * speed_factor;
-            self.steer_angle += (target_steer - self.steer_angle) * (13.0 * sub_dt).min(1.0);
+            // Halo-style camera-directed steering + crisp A/D override:
+            // When driving with W/S, gently steer toward camera aim yaw; A/D overrides directly!
+            let cam_steer = if driver.is_some() && throttle.abs() > 0.05 && steer_in.abs() < 0.05 {
+                let desired_yaw = std::f32::consts::PI - ctrl.aim_yaw;
+                let yaw_err = wrap_angle(desired_yaw - self.yaw);
+                let dir_sign = if throttle >= 0.0 { 1.0 } else { -1.0 };
+                (yaw_err * dir_sign * 1.15).clamp(-1.0, 1.0)
+            } else {
+                steer_in
+            };
 
-            // Gravity
-            self.vel.y -= GRAVITY * m_to_b * sub_dt;
+            let max_steer = 0.65;
+            let speed_factor = 1.0 / (1.0 + speed_abs * 0.028);
+            let target_steer = cam_steer * max_steer * speed_factor;
+            self.steer_angle += (target_steer - self.steer_angle) * (15.0 * sub_dt).min(1.0);
+
+            // Gravity + 4-wheel suspension lift
+            self.vel.y += (total_susp_vy - GRAVITY * m_to_b) * sub_dt;
 
             if grounded_count > 0 {
-                // 4-wheel XPBD-damped suspension along ground normal + vertical stabilization
-                let avg_y = ground_heights
+                // Prevent bottoming out on steep landings or 1-block steps
+                let max_ground_y = ground_heights
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| self.wheel_grounded[*i])
                     .map(|(_, &y)| y)
-                    .sum::<f32>()
-                    / grounded_count as f32;
-                let target_y = avg_y + ride_height_m * m_to_b;
-                let diff = target_y - self.pos.y;
-                if diff > -0.40 * m_to_b {
-                    let stiffness = 62.0;
-                    let damping = 14.5;
-                    let spring = diff * stiffness - self.vel.y * damping;
-                    self.vel.y += spring * sub_dt;
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let min_chassis_y = max_ground_y + (WHEEL_RADIUS * 0.55) * m_to_b;
+                if self.pos.y < min_chassis_y {
+                    self.pos.y = min_chassis_y;
+                    if self.vel.y < 0.0 {
+                        self.vel.y = 0.0;
+                    }
                 }
 
-                // Drive / brake / handbrake along slope tangent
-                let accel_m = if self.boosting { 34.0 } else { 25.0 } * grip_mult.clamp(0.45, 1.25);
-                if throttle.abs() > 0.01 && !self.handbrake {
+                // Drive / brake / Halo powerslide (Space keeps 78% throttle active for real drifting!)
+                let accel_m = if self.boosting { 38.0 } else { 27.0 } * grip_mult.clamp(0.50, 1.25);
+                if throttle.abs() > 0.01 {
+                    let drift_scale = if self.handbrake { 0.78 } else { 1.0 };
                     let drive = if throttle > 0.0 && fwd_speed_m < max_speed_m {
-                        throttle
-                    } else if throttle < 0.0 && fwd_speed_m > -15.0 {
-                        throttle * 0.80
+                        throttle * drift_scale
+                    } else if throttle < 0.0 && fwd_speed_m > -16.0 {
+                        throttle * 0.82 * drift_scale
                     } else {
                         0.0
                     };
                     self.vel += fwd_slope * (drive * accel_m * m_to_b * sub_dt);
+                    // Weight transfer: squat nose up on throttle, dive on reverse/brake
+                    pitch_torque += -drive * 2.2;
                 } else if self.handbrake {
-                    let brake = (-fwd_speed_m * 1.55 * grip_mult).clamp(-18.0, 18.0);
+                    let brake = (-fwd_speed_m * 2.1 * grip_mult).clamp(-22.0, 22.0);
                     self.vel += fwd_slope * (brake * m_to_b * sub_dt);
+                    pitch_torque += 2.6 * fwd_speed_m.signum();
                 } else {
-                    self.vel += fwd_slope * (-fwd_speed_m * 0.72 * drag_mult * m_to_b * sub_dt);
+                    self.vel += fwd_slope * (-fwd_speed_m * 0.65 * drag_mult * m_to_b * sub_dt);
                 }
 
-                // Lateral tire grip (powerslide when handbraking or on sand/snow/ice)
-                let base_grip = if self.handbrake { 1.65 } else { 8.8 };
-                let lat_grip = (base_grip * grip_mult).clamp(0.8, 12.0);
+                // Lateral tire grip (low during Space handbrake for sweeping Halo powerslides!)
+                let base_grip = if self.handbrake { 1.35 } else { 7.8 };
+                let lat_grip = (base_grip * grip_mult).clamp(0.75, 11.0);
                 self.vel += right_slope * (-lat_speed_m * lat_grip * m_to_b * sub_dt);
+                // Body roll into corners from lateral acceleration
+                roll_torque += (lat_speed_m * 0.24).clamp(-2.8, 2.8);
 
-                // Yaw turning scaled by grounded wheel traction
+                // Yaw angular dynamics (real yaw momentum so powerslides whip and counter-steer!)
                 let turn_sign = if fwd_speed_m >= -0.4 { 1.0 } else { -1.0 };
-                let drift_boost = if self.handbrake { 1.48 } else { 1.0 };
-                let yaw_rate = self.steer_angle
-                    * (fwd_speed_m.abs().min(20.0) * 0.175)
+                let drift_boost = if self.handbrake { 1.65 } else { 1.0 };
+                let target_yaw_rate = self.steer_angle
+                    * (fwd_speed_m.abs().min(22.0) * 0.095 * spec_turn_rate)
                     * turn_sign
                     * drift_boost
-                    * (0.65 + 0.35 * grip_mult);
-                self.yaw = wrap_angle(self.yaw + yaw_rate * sub_dt);
+                    * (0.70 + 0.30 * grip_mult);
+                let yaw_resp = if self.handbrake { 5.2 } else { 11.5 };
+                self.ang_vel.y += (target_yaw_rate - self.ang_vel.y) * (yaw_resp * sub_dt).min(1.0);
+
+                // Apply 6-DOF pitch & roll angular acceleration + off-road angular damping
+                self.ang_vel.x += pitch_torque * sub_dt;
+                self.ang_vel.z += roll_torque * sub_dt;
+                // Gentle upright self-stabilization (Halo Warthog anti-rollover feel)
+                let upright_k = if up_chassis.y < 0.35 { 5.5 } else { 2.4 };
+                self.ang_vel.x += -self.pitch * upright_k * sub_dt;
+                self.ang_vel.z += -self.roll * upright_k * sub_dt;
+                self.ang_vel.x *= (1.0 - 4.8 * sub_dt).max(0.0);
+                self.ang_vel.z *= (1.0 - 5.2 * sub_dt).max(0.0);
             } else {
-                // Gentle mid-air yaw control & upright stabilization
-                self.yaw = wrap_angle(self.yaw + steer_in * 0.55 * sub_dt);
+                // Mid-air: preserve jump momentum + fun Halo air pitch/yaw/roll control!
+                if driver.is_some() {
+                    self.ang_vel.y += (steer_in * 1.35 - self.ang_vel.y) * (2.6 * sub_dt).min(1.0);
+                    self.ang_vel.x += (throttle * 0.95 - self.pitch * 1.1) * sub_dt;
+                    self.ang_vel.z += (-steer_in * 0.55 - self.roll * 1.6) * sub_dt;
+                } else {
+                    self.ang_vel.x += -self.pitch * 1.8 * sub_dt;
+                    self.ang_vel.z += -self.roll * 1.8 * sub_dt;
+                }
+                self.ang_vel *= (1.0 - 1.4 * sub_dt).max(0.0);
             }
+
+            // Integrate orientation from real angular velocity
+            self.yaw = wrap_angle(self.yaw + self.ang_vel.y * sub_dt);
+            self.pitch = (self.pitch + self.ang_vel.x * sub_dt).clamp(-0.78, 0.78);
+            self.roll = (self.roll + self.ang_vel.z * sub_dt).clamp(-0.72, 0.72);
 
             // Integrate position
             self.pos += self.vel * sub_dt;
 
-            // Oriented multi-point XPBD SDF chassis collision (eliminates uphill AABB glitching!)
+            // Consistent chassis collision: smooth SDF when smooth terrain is active,
+            // clean discrete voxel slide when blocky terrain is active!
             let orient_after = self.orientation();
-            let probe_margin = 0.12 * m_to_b;
-            for &local_probe in &CHASSIS_PROBES_M {
-                let world_pt = self.pos + (orient_after * local_probe) * m_to_b;
-                let (sdf, normal) = sample_smooth_sdf(world, world_pt);
-                if sdf < probe_margin {
-                    let pen = probe_margin - sdf;
-                    // Push smoothly out along the analytic surface normal
-                    self.pos += normal * (pen * 0.65);
-                    let vn = self.vel.dot(normal);
-                    if vn < 0.0 {
-                        // Elastic-damped slide: kill inward velocity, keep uphill tangential speed!
-                        self.vel -= normal * (vn * 1.08);
+            if smooth_on {
+                let probe_margin = 0.14 * m_to_b;
+                let mut accum_push = Vec3::ZERO;
+                let mut push_hits = 0usize;
+                for &local_probe in &CHASSIS_PROBES_M {
+                    let world_pt = self.pos + (orient_after * local_probe) * m_to_b;
+                    let (sdf, normal) = sample_smooth_sdf(world, world_pt);
+                    if sdf < probe_margin {
+                        let pen = probe_margin - sdf;
+                        accum_push += normal * pen;
+                        push_hits += 1;
+                        let vn = self.vel.dot(normal);
+                        if vn < 0.0 {
+                            // Zero-bounce inelastic slide (1.0 instead of 1.08 eliminates corner jitter)
+                            self.vel -= normal * vn;
+                        }
                     }
+                }
+                if push_hits > 0 {
+                    self.pos += (accum_push / push_hits as f32) * 0.85;
+                }
+            } else {
+                // High-clearance blocky chassis collision (above 1-block step height so wheels climb!)
+                let half_ext = Vec3::new(0.95, 0.55, 0.95) * m_to_b;
+                let center_y = 1.35 * m_to_b;
+                let center_off = Vec3::new(0.0, center_y, 0.0);
+                if collides_world(world, self.pos + center_off - half_ext, self.pos + center_off + half_ext) {
+                    // Gently back out horizontally without killing vertical wheel climb
+                    self.pos.x -= self.vel.x * sub_dt;
+                    self.pos.z -= self.vel.z * sub_dt;
+                    self.vel.x *= 0.25;
+                    self.vel.z *= 0.25;
                 }
             }
 
-            // Orientation alignment: blend 4-wheel plane + analytic SDF normal + dynamic weight transfer
-            if grounded_count >= 2 {
-                let front_y = (ground_heights[WHEEL_FL] + ground_heights[WHEEL_FR]) * 0.5;
-                let rear_y = (ground_heights[WHEEL_RL] + ground_heights[WHEEL_RR]) * 0.5;
-                let left_y = (ground_heights[WHEEL_FL] + ground_heights[WHEEL_RL]) * 0.5;
-                let right_y = (ground_heights[WHEEL_FR] + ground_heights[WHEEL_RR]) * 0.5;
-
-                // Fixed pitch & roll signs for right-handed (+X right, +Y up, +Z forward):
-                // - Pitch > 0 tips nose DOWN (+Z -> -Y), so uphill (front_y > rear_y) needs negative pitch.
-                // - Roll > 0 lifts +X (right) UP, so right_y > left_y needs POSITIVE roll!
-                let wheel_pitch = ((rear_y - front_y) / (2.0 * WHEELBASE_HALF * m_to_b)).atan();
-                let wheel_roll = ((right_y - left_y) / (2.0 * TRACK_HALF * m_to_b)).atan();
-
-                // Analytic SDF normal projected onto chassis forward/right axes
-                let n_fwd = ground_normal.dot(fwd_flat);
-                let n_right = ground_normal.dot(right_flat);
-                let n_up = ground_normal.y.max(0.25);
-                let normal_pitch = (n_fwd / n_up).atan();
-                let normal_roll = (-n_right / n_up).atan();
-
-                // Subtle Halo-style suspension weight transfer (nose lifts on throttle, dips on brake,
-                // body leans slightly outward during fast turns)
-                let accel_pitch = -throttle * 0.045 + if self.braking { 0.055 } else { 0.0 };
-                let corner_roll = (lat_speed_m * 0.012).clamp(-0.10, 0.10);
-
-                let target_pitch = (wheel_pitch * 0.60 + normal_pitch * 0.40 + accel_pitch).clamp(-0.62, 0.62);
-                let target_roll = (wheel_roll * 0.60 + normal_roll * 0.40 + corner_roll).clamp(-0.55, 0.55);
-
-                self.pitch += (target_pitch - self.pitch) * (12.0 * sub_dt).min(1.0);
-                self.roll += (target_roll - self.roll) * (12.0 * sub_dt).min(1.0);
-            } else {
-                self.pitch += (0.0 - self.pitch) * (2.8 * sub_dt).min(1.0);
-                self.roll += (0.0 - self.roll) * (3.2 * sub_dt).min(1.0);
-            }
-
             self.precise_pos = self.pos.as_dvec3();
+        }
+
+        // Sleep check for unoccupied parked vehicles
+        if !occupied
+            && self.wheel_grounded.iter().any(|&g| g)
+            && self.vel.length_squared() < 0.004 * m_to_b * m_to_b
+            && self.ang_vel.length_squared() < 0.004
+        {
+            self.idle_timer += dt;
+            if self.idle_timer > 0.8 {
+                self.vel = Vec3::ZERO;
+                self.ang_vel = Vec3::ZERO;
+                self.sleeping = true;
+            }
+        } else {
+            self.idle_timer = 0.0;
         }
 
         let fwd = self.forward_flat();
@@ -1586,9 +1710,10 @@ impl Vehicle {
     fn move_aabb_colliding(&mut self, world: &World, half_ext: Vec3, center_y: f32, dt: f32) {
         let delta = self.vel * dt;
         let center_offset = Vec3::new(0.0, center_y, 0.0);
-        let step_up = Vec3::new(0.0, half_ext.y * 0.75, 0.0);
+        // Clear full 1-block voxel steps cleanly on Ghost, Scorpion, and legacy Warthog.
+        let step_up = Vec3::new(0.0, 1.08f32.max(half_ext.y * 0.85), 0.0);
 
-        // X axis (with gentle voxel ledge step-up!)
+        // X axis (with full 1-block voxel ledge step-up!)
         let next_x = self.pos + Vec3::new(delta.x, 0.0, 0.0);
         if !collides_world(world, next_x + center_offset - half_ext, next_x + center_offset + half_ext) {
             self.pos.x = next_x.x;
@@ -1598,9 +1723,9 @@ impl Vehicle {
             next_x + step_up + center_offset + half_ext,
         ) {
             self.pos.x = next_x.x;
-            self.pos.y += step_up.y * 0.45;
+            self.pos.y += step_up.y;
         } else {
-            self.vel.x *= -0.22;
+            self.vel.x *= -0.05;
         }
 
         // Z axis
@@ -1613,9 +1738,9 @@ impl Vehicle {
             next_z + step_up + center_offset + half_ext,
         ) {
             self.pos.z = next_z.z;
-            self.pos.y += step_up.y * 0.45;
+            self.pos.y += step_up.y;
         } else {
-            self.vel.z *= -0.22;
+            self.vel.z *= -0.05;
         }
 
         // Y axis
@@ -1806,6 +1931,9 @@ impl VehicleFleet {
     /// Step all vehicles, vehicle-to-vehicle collisions, and projectiles.
     pub fn step_all(&mut self, world: &World, scale: f32, dt: f32) -> Vec<ImpactEvent> {
         self.embark_cooldown = (self.embark_cooldown - dt).max(0.0);
+        if self.vehicles.is_empty() && self.projectiles.is_empty() {
+            return Vec::new();
+        }
         let mut impacts = Vec::new();
         let mut newly_spawned = Vec::new();
 
@@ -1838,6 +1966,10 @@ impl VehicleFleet {
                     let m2 = self.vehicles[j].kind.mass_kg();
                     let inv_total = 1.0 / (m1 + m2);
 
+                    self.vehicles[i].sleeping = false;
+                    self.vehicles[j].sleeping = false;
+                    self.vehicles[i].idle_timer = 0.0;
+                    self.vehicles[j].idle_timer = 0.0;
                     self.vehicles[i].pos -= normal * (overlap * (m2 * inv_total));
                     self.vehicles[j].pos += normal * (overlap * (m1 * inv_total));
                     self.vehicles[i].precise_pos = self.vehicles[i].pos.as_dvec3();
@@ -2278,6 +2410,58 @@ pub fn drive_local(world: &mut World, player: &mut Player, input: &mut Input, dt
 pub fn seated_view(world: &World, player: &Player) -> Option<(Vec3, Vec3)> {
     let (vi, _) = world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID)?;
     Some(world.vehicles.vehicles[vi].chase_camera(world, world.voxel_scale.meters(), player.yaw, player.pitch))
+}
+
+/// Emit twin forward headlight pools for occupied vehicles (Warthog, Scorpion, Titan)
+/// into the dynamic light list so dusk, night, and cave drives illuminate the road ahead.
+pub fn append_headlights(world: &World, scale: f32, out: &mut Vec<crate::render::TorchLight>, max_lights: usize) {
+    for v in &world.vehicles.vehicles {
+        if !v.is_occupied() {
+            continue;
+        }
+        let has_headlights = matches!(v.kind, VehicleKind::Warthog | VehicleKind::Scorpion | VehicleKind::Titan);
+        if !has_headlights {
+            continue;
+        }
+        let rot = v.orientation();
+        let origin_m = v.pos * scale;
+        let fwd = (rot * Vec3::Z).normalize_or(v.forward_flat());
+        let up = (rot * Vec3::Y).normalize_or(Vec3::Y);
+        // Near pool (immediate foreground & bumper glow) + far beam pool (road ahead)
+        let pools = [
+            (origin_m + fwd * 4.2 + up * 1.15, 9.5f32, 1.35f32),
+            (origin_m + fwd * 12.5 + up * 1.45, 14.5f32, 1.10f32),
+        ];
+        for (pos, radius, strength) in pools {
+            if out.len() >= max_lights {
+                out.pop();
+            }
+            out.insert(
+                0,
+                crate::render::TorchLight {
+                    temperature_c: 5200.0,
+                    flame: false,
+                    position: pos,
+                    radius,
+                    color: [1.0, 0.94, 0.80],
+                    strength,
+                    moving: true,
+                },
+            );
+        }
+    }
+}
+
+/// Phase-locked interpolated chase view matching `models::draw_vehicles` (`step_alpha`)
+/// so the chase camera and rendered vehicle stay 100% locked with zero frame jitter.
+pub fn seated_view_blended(world: &World, player: &Player, step_alpha: f32) -> Option<(Vec3, Vec3)> {
+    let (vi, _) = world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID)?;
+    let v = &world.vehicles.vehicles[vi];
+    let (eye, fwd) = v.chase_camera(world, world.voxel_scale.meters(), player.yaw, player.pitch);
+    let lag = crate::simulation::STEP_SECONDS * (1.0 - step_alpha.clamp(0.0, 1.0));
+    let shift = -v.vel * lag;
+    let blended_eye = if shift.is_finite() { eye + shift } else { eye };
+    Some((blended_eye, fwd))
 }
 
 const FLEET_FULL_MSG: &str = "Fleet full: every vehicle is occupied. Get out of one first.";

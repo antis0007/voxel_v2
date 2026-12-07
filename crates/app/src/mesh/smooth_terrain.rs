@@ -151,6 +151,7 @@ const CORNER_POS: [[f32; 3]; 8] = [
 struct DualCell {
     pos: [f32; 3],
     normal: [f32; 3],
+    color: [f32; 3],
     ao: f32,
 }
 
@@ -213,6 +214,8 @@ impl SmoothTerrainPlan {
             let mut occ = [false; 8];
             let mut solid_count = 0u32;
             let mut has_constructed = false;
+            let mut color_sum = Vec3::ZERO;
+            let mut color_count = 0u32;
             for c in 0..8 {
                 let dx = c & 1;
                 let dy = (c >> 1) & 1;
@@ -222,7 +225,16 @@ impl SmoothTerrainPlan {
                 occ[c] = s;
                 if s {
                     solid_count += 1;
-                    if !is_natural_terrain(b) {
+                    if is_natural_terrain(b) {
+                        let wc = chunk.chunk * CHUNK_SIZE
+                            + IVec3::new(
+                                (cx + dx) as i32 - 1,
+                                (cy + dy) as i32 - 1,
+                                (cz + dz) as i32 - 1,
+                            );
+                        color_sum += Vec3::from_array(b.color(wc));
+                        color_count += 1;
+                    } else {
                         has_constructed = true;
                     }
                 }
@@ -262,10 +274,16 @@ impl SmoothTerrainPlan {
             // Subtle crevice AO: cells surrounded by more solid corners darken slightly.
             let ao = (1.12 - solid_count as f32 * 0.045).clamp(0.72, 1.0);
             let world_pos = origin + Vec3::new(cx as f32 - 0.5, cy as f32 - 0.5, cz as f32 - 0.5) + local;
+            let avg_color = if color_count > 0 {
+                (color_sum / color_count as f32).to_array()
+            } else {
+                [0.24, 0.34, 0.16]
+            };
             let id = cells.len() as u32;
             cells.push(DualCell {
                 pos: world_pos.to_array(),
                 normal: normal.to_array(),
+                color: avg_color,
                 ao,
             });
             cell_index[di] = id;
@@ -361,16 +379,21 @@ impl SmoothTerrainPlan {
     }
 
     /// Emit all planned Surface Nets quads into `mesh`, applying `project` for curved worlds.
-    pub fn append(&self, mesh: &mut ChunkMesh, project: impl Fn(Vec3) -> Vec3) {
+    /// When `emit_meadow` is true (LOD 0), scatters smooth-conforming 3D meadow grass blades,
+    /// tall golden seed stalks, and clustered wildflowers directly onto smooth grass slopes.
+    pub fn append(&self, mesh: &mut ChunkMesh, emit_meadow: bool, project: impl Fn(Vec3) -> Vec3) {
         if self.quads.is_empty() {
             return;
         }
         mesh.vertices.reserve(self.quads.len() * 4);
         mesh.indices.reserve(self.quads.len() * 6);
 
+        // Weathered hillside limestone/granite tint for steep natural slopes.
+        let rock_tint = Vec3::new(0.24, 0.24, 0.22);
+
         for q in &self.quads {
             let surface = q.block.surface();
-            let color = q.block.color(q.world_cell);
+            let quad_col = Vec3::from_array(q.block.color(q.world_cell));
             let base = mesh.vertices.len() as u32;
             let surface_packed = [
                 surface.roughness,
@@ -379,15 +402,31 @@ impl SmoothTerrainPlan {
                 surface.detail_strength,
             ];
             let mut aos = [1.0f32; 4];
+            let mut corner_p = [Vec3::ZERO; 4];
+            let mut avg_n = Vec3::ZERO;
             for (k, &ci) in q.corners.iter().enumerate() {
                 let c = self.cells[ci as usize];
-                let p = project(Vec3::from_array(c.pos));
+                let raw_p = Vec3::from_array(c.pos);
+                let raw_n = Vec3::from_array(c.normal);
+                let p = project(raw_p);
+                corner_p[k] = p;
+                // Rotate normal into the projected frame (curved planets / ringworlds).
+                let n_proj = (project(raw_p + raw_n * 0.05) - p).normalize_or_zero();
+                let final_n = if n_proj.length_squared() > 0.5 { n_proj } else { raw_n };
+                avg_n += final_n;
+                // Smooth per-vertex biome/soil blending + slope-aware exposed cliff rock.
+                let mut vcol = Vec3::from_array(c.color).lerp(quad_col, 0.35);
+                if matches!(q.block, BlockId::Grass | BlockId::Dirt) && final_n.y < 0.72 {
+                    let rock_w = ((0.72 - final_n.y) / 0.30).clamp(0.0, 1.0);
+                    let smooth_w = rock_w * rock_w * (3.0 - 2.0 * rock_w);
+                    vcol = vcol.lerp(rock_tint, smooth_w * 0.85);
+                }
                 let ao = 1.0 - (1.0 - c.ao) * surface.ao_strength;
                 aos[k] = ao;
                 mesh.vertices.push(Vertex3 {
                     pos: p.to_array(),
-                    color,
-                    normal: c.normal,
+                    color: vcol.to_array(),
+                    normal: final_n.to_array(),
                     surface: surface_packed,
                     ao_strength: ao,
                 });
@@ -397,7 +436,112 @@ impl SmoothTerrainPlan {
             } else {
                 mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
             }
+
+            // Smooth-conforming meadow grass blades, golden seed stalks & clustered wildflowers (LOD 0).
+            if emit_meadow && q.block == BlockId::Grass {
+                let surf_n = avg_n.normalize_or(Vec3::Y);
+                if surf_n.y > 0.72 {
+                    emit_smooth_meadow_tufts(mesh, corner_p, surf_n, quad_col, q.world_cell);
+                }
+            }
         }
+    }
+}
+
+#[inline]
+fn meadow_hash(x: i32, y: i32, z: i32, salt: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x27d4_eb2d)
+        ^ (y as u32).wrapping_mul(0x1656_67b1)
+        ^ (z as u32).wrapping_mul(0x9e37_79b9)
+        ^ salt.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    (h & 0x00ff_ffff) as f32 * (1.0 / 16_777_216.0)
+}
+
+/// Emit double-sided curved meadow grass blades, tall dry seed stalks, and clustered
+/// white/yellow wildflowers rooted directly onto a smooth Surface Nets grass quad.
+fn emit_smooth_meadow_tufts(
+    mesh: &mut ChunkMesh,
+    corners: [Vec3; 4],
+    surf_n: Vec3,
+    base_col: Vec3,
+    wc: IVec3,
+) {
+    let foliage_surf = [0.85, 0.04, 6.0, 0.0];
+    let tangent_u = surf_n.cross(if surf_n.x.abs() < 0.8 { Vec3::X } else { Vec3::Z }).normalize_or(Vec3::X);
+    let tangent_v = surf_n.cross(tangent_u).normalize_or(Vec3::Z);
+
+    let push_blade = |mesh: &mut ChunkMesh,
+                      root: Vec3,
+                      width: f32,
+                      height: f32,
+                      angle: f32,
+                      lean: f32,
+                      root_col: [f32; 3],
+                      tip_col: [f32; 3]| {
+        let dir = tangent_u * angle.cos() + tangent_v * angle.sin();
+        let side = surf_n.cross(dir).normalize_or(tangent_u) * (width * 0.5);
+        let p0 = root - side;
+        let p1 = root + side;
+        let tip = root + surf_n * height + dir * (height * lean);
+        let n_front = (p1 - p0).cross(tip - p0).normalize_or(surf_n);
+        let n_back = -n_front;
+        // Slightly upward-biased foliage normal so meadows shade as soft volumetric turf
+        let nf = (n_front * 0.45 + surf_n * 0.55).normalize_or(surf_n).to_array();
+        let nb = (n_back * 0.45 + surf_n * 0.55).normalize_or(surf_n).to_array();
+        let b0 = mesh.vertices.len() as u32;
+        mesh.vertices.push(Vertex3 { pos: p0.to_array(), color: root_col, normal: nf, surface: foliage_surf, ao_strength: 0.52 });
+        mesh.vertices.push(Vertex3 { pos: p1.to_array(), color: root_col, normal: nf, surface: foliage_surf, ao_strength: 0.52 });
+        mesh.vertices.push(Vertex3 { pos: tip.to_array(), color: tip_col, normal: nf, surface: foliage_surf, ao_strength: 1.0 });
+        mesh.vertices.push(Vertex3 { pos: p0.to_array(), color: root_col, normal: nb, surface: foliage_surf, ao_strength: 0.52 });
+        mesh.vertices.push(Vertex3 { pos: tip.to_array(), color: tip_col, normal: nb, surface: foliage_surf, ao_strength: 1.0 });
+        mesh.vertices.push(Vertex3 { pos: p1.to_array(), color: root_col, normal: nb, surface: foliage_surf, ao_strength: 0.52 });
+        mesh.indices.extend_from_slice(&[b0, b0 + 1, b0 + 2, b0 + 3, b0 + 4, b0 + 5]);
+    };
+
+    let sample_quad = |u: f32, v: f32| -> Vec3 {
+        let a = corners[0].lerp(corners[1], u);
+        let b = corners[3].lerp(corners[2], u);
+        a.lerp(b, v)
+    };
+
+    // 3 organic meadow grass blades per smooth quad (natural olive-green root -> warm sunlit tip)
+    let root_green = (base_col * 0.72).to_array();
+    let tip_green = (base_col * Vec3::new(1.12, 1.16, 0.86)).min(Vec3::ONE).to_array();
+    for i in 0..3u32 {
+        let u = 0.12 + meadow_hash(wc.x, wc.y, wc.z, i * 7 + 1) * 0.76;
+        let v = 0.12 + meadow_hash(wc.x, wc.y, wc.z, i * 7 + 2) * 0.76;
+        let angle = meadow_hash(wc.x, wc.y, wc.z, i * 7 + 3) * std::f32::consts::TAU;
+        let h = 0.26 + meadow_hash(wc.x, wc.y, wc.z, i * 7 + 4) * 0.34;
+        let lean = 0.22 + meadow_hash(wc.x, wc.y, wc.z, i * 7 + 5) * 0.30;
+        let root = sample_quad(u, v) - surf_n * 0.03;
+        push_blade(mesh, root, 0.11, h, angle, lean, root_green, tip_green);
+    }
+
+    // Occasional tall golden-straw seed stalk (signature photoreal meadow texture)
+    if meadow_hash(wc.x, wc.y, wc.z, 41) < 0.24 {
+        let u = 0.18 + meadow_hash(wc.x, wc.y, wc.z, 42) * 0.64;
+        let v = 0.18 + meadow_hash(wc.x, wc.y, wc.z, 43) * 0.64;
+        let angle = meadow_hash(wc.x, wc.y, wc.z, 44) * std::f32::consts::TAU;
+        let h = 0.54 + meadow_hash(wc.x, wc.y, wc.z, 45) * 0.32;
+        let root = sample_quad(u, v) - surf_n * 0.03;
+        let straw_tip = [0.58, 0.50, 0.24];
+        push_blade(mesh, root, 0.075, h, angle, 0.32, root_green, straw_tip);
+    }
+
+    // Clustered wildflower patches (4x4 m macro patch hash -> organic yellow buttercups & white daisies)
+    let patch_h = meadow_hash(wc.x >> 2, 0, wc.z >> 2, 73);
+    if patch_h > 0.62 && meadow_hash(wc.x, wc.y, wc.z, 79) < 0.28 {
+        let u = 0.20 + meadow_hash(wc.x, wc.y, wc.z, 80) * 0.60;
+        let v = 0.20 + meadow_hash(wc.x, wc.y, wc.z, 81) * 0.60;
+        let angle = meadow_hash(wc.x, wc.y, wc.z, 82) * std::f32::consts::TAU;
+        let h = 0.34 + meadow_hash(wc.x, wc.y, wc.z, 83) * 0.22;
+        let root = sample_quad(u, v) - surf_n * 0.02;
+        let is_yellow = patch_h > 0.78;
+        let petal = if is_yellow { [0.88, 0.75, 0.20] } else { [0.92, 0.92, 0.87] };
+        push_blade(mesh, root, 0.095, h, angle, 0.25, root_green, petal);
     }
 }
 

@@ -2549,8 +2549,14 @@ fn natural_face_axes(normal: vec3<f32>) -> mat2x3<f32> {
 }
 
 fn natural_tilt_from(normal: vec3<f32>, slope_texels: vec2<f32>) -> vec3<f32> {
+    let a = abs(normal);
     let axes = natural_face_axes(normal);
-    return axes[0] * slope_texels.x + axes[1] * slope_texels.y;
+    // Smoothly attenuate planar relief tilt near 45-degree smooth-terrain transitions
+    // so interpolated Surface Nets slopes never show hard axis-flip creases.
+    let dom = max(a.x, max(a.y, a.z));
+    let second = (a.x + a.y + a.z) - dom - min(a.x, min(a.y, a.z));
+    let seam_fade = smoothstep(0.0, 0.14, dom - second);
+    return (axes[0] * slope_texels.x + axes[1] * slope_texels.y) * seam_fade;
 }
 
 // Gravel: separate small stones in a bed of darker compacted fines. Stones are
@@ -3703,6 +3709,8 @@ fn block_surface(base: vec3<f32>, p: vec3<f32>, normal: vec3<f32>, kind: i32, bl
     let continuous_uv = uv * cam.world_params.x;
     let physical_uv = texel_centre(continuous_uv);
     if kind == 41 { return furnishing_iron(base, continuous_uv, metric_footprint); }
+    // Dedicated PBR vehicle / Spartan entity surface (no world-space swimming grain).
+    if kind == 75 { return base; }
 if kind >= 64 && kind <= 68 {
     return architecture_surface(base, p * cam.world_params.x, normal, kind, metric_footprint);
 }
@@ -5651,6 +5659,11 @@ fn fs_main(in: VsOut) -> WorldOutput {
     var metallic = select(generic_metallic,
         select(select(0.0, 0.82, in.surface.w > 0.25), 0.35, in.surface.w > 0.75), orbital_part);
     if authored_kit { metallic = select(0.0, 0.78, kit_metal); }
+    if kind == 75 {
+        roughness = clamp(in.surface.x, 0.06, 1.0);
+        reflectance = 0.5;
+        metallic = clamp(in.surface.w, 0.0, 1.0);
+    }
     if copper { metallic = 1.0 - copper_oxide; }
     albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
     // Reflectance convention: 0.5 -> dielectric F0 0.04.
@@ -6003,7 +6016,14 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // same luminance. Twilight and overcast keep the cool sky colour.
     let fill_luma = dot(terrain_sky_ambient, vec3<f32>(0.2126, 0.7152, 0.0722));
     let warm_neutral_fill = vec3<f32>(fill_luma) * vec3<f32>(1.06, 1.02, 0.90);
-    let balanced_sky_ambient = mix(terrain_sky_ambient, warm_neutral_fill, clear_day * 0.45);
+    // Attenuate ground sky-probe fill on viewmodels at high altitude/orbit so held
+    // torches and weapons keep warm contrast and local shading against space.
+    let vm_air = select(
+        1.0,
+        mix(0.18, 1.0, exp(-max(cam.planet[1].w - 150.0, 0.0) / 1400.0)),
+        is_viewmodel && cam.planet[0].x > 0.0,
+    );
+    let balanced_sky_ambient = mix(terrain_sky_ambient, warm_neutral_fill, clear_day * 0.45) * vm_air;
 
     // A low sun still leaves a broad cool hemisphere above shaded ground.
     // Sampling only the bright solar horizon made that fill too warm while
@@ -6694,7 +6714,9 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // the lower crown. Without it a crown's belly went black-green while
         // the turf under it stayed lit.
         let under = saturate1(-n.y * 0.5 + 0.5);
-        lit += albedo * (ambient + sun_fill) * ambient_sky * under * under * 0.55;
+        // Photoreal mode keeps deeper canopy interiors for natural dark-green forest contrast.
+        let under_fill = select(0.28, 0.55, botw_style);
+        lit += albedo * (ambient + sun_fill) * ambient_sky * under * under * under_fill;
     }
     if kind == 18 {
         // Glowcaps breathe as a colony, not as a constant green sticker.
@@ -7068,7 +7090,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     var atmosphere_transmittance = ground_transmittance;
     var atmosphere_scatter = ground_fog_radiance * (1.0 - ground_transmittance);
-    if !SKIP_FOG && !realm_haze && atmosphere_mode() >= ATMOSPHERE_MODE_SKY_VIEW_LUT {
+    if !SKIP_FOG && !is_viewmodel && !realm_haze && atmosphere_mode() >= ATMOSPHERE_MODE_SKY_VIEW_LUT {
         // The planet's air is compressed to its small radius, so at walking
         // height a hill one kilometre off bleached to the colour of the sky.
         // Read a shorter path near the ground; aloft the full path returns so
@@ -7087,8 +7109,8 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Cloud-layer fog remains the supplied homogeneous-layer approximation.
     // Give it its own radiance; do not inflate already integrated air scattering
     // by the cloud opacity or apply another solar lobe on top of the sky LUT.
-    let cloud_fog = cloud_fog_amount(view_dir, dist)
-        * mix(1.0, 0.25, camera_cave);
+    let cloud_fog = select(cloud_fog_amount(view_dir, dist)
+        * mix(1.0, 0.25, camera_cave), 0.0, is_viewmodel);
     let cloud_transmittance = 1.0 - cloud_fog;
     // Fog radiance is a property of the air, not of the surface normal.
     // Near cloud fog takes some zenith light from above; far down the horizon
@@ -7287,14 +7309,16 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // At the outer closure this must use the same environment as the sky
     // pass, otherwise a second differently coloured mist reveals silhouettes.
     let mist_environment = mix(ground_fog_radiance, veil_sky, far_close);
-    let mist = local_mist(view_dir, dist, 1.0 - camera_cave, mist_environment);
+    let mist = select(local_mist(view_dir, dist, 1.0 - camera_cave, mist_environment), vec4<f32>(0.0, 0.0, 0.0, 1.0), is_viewmodel);
     lit = lit * clamp(mist.a, 0.0, 1.0) + max(mist.rgb, vec3<f32>(0.0));
     // Inside a cosmos chamber the fog is the night sky of another universe.
-    if chamber > 0.001 {
+    if chamber > 0.001 && !is_viewmodel {
         lit = mood_cosmos_fog(lit, view_dir, dist, chamber, kind == 52 || kind == 53,
             ambience_pixel, light.torch_meta.y, cam.camera_pos.xyz);
     }
-    lit += mood_ambience(cam.camera_pos.xyz, view_dir, dist, light.torch_meta.y, light.ambience, ambience_pixel);
+    if !is_viewmodel {
+        lit += mood_ambience(cam.camera_pos.xyz, view_dir, dist, light.torch_meta.y, light.ambience, ambience_pixel);
+    }
     let surface_visibility = (1.0-total_fog_t) * (1.0-edge_fade) * clamp(mist.a,0.0,1.0);
 
     // Sky, terrain and premultiplied clouds share one HDR resolve.

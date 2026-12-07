@@ -6475,10 +6475,16 @@ impl Gpu {
                     shadow_timestamp_queries[pass_index as usize] = Some((begin, end));
                 }
             }
+            let scene_casters = (self.scene_vertices > 0)
+                .then(|| self.scene_stream.as_ref().map(|s| (s.slice::<Vertex3>(self.scene_vertices), self.scene_vertices as u32)))
+                .flatten();
+            let posed_casters = self.posed_assets.as_ref().and_then(|p| p.vertices());
             self.shadow_renderer.render(
                 &mut encoder,
                 chunk_cache,
                 self.horizon.mesh.as_ref(),
+                scene_casters,
+                posed_casters,
                 gpu_query_set.as_ref(),
                 &shadow_timestamp_queries,
                 draw_offsets,
