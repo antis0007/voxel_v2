@@ -37,6 +37,9 @@ pub(super) struct PosedAssets {
     /// Vertices posed this frame; zero skips the dispatch and the draw.
     vertices: u32,
     dispatch: (u32, u32),
+    gpu_scratch: Vec<GpuPlacement>,
+    uploaded_placements: Vec<u8>,
+    dirty: std::sync::atomic::AtomicBool,
 }
 
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -66,7 +69,7 @@ pub(crate) fn lazy_posed_assets_pipeline() -> bool {
 
 /// Cache handle for posing builds: the shared disk cache with the flag on, else none.
 fn posed_cache() -> Option<&'static wgpu::PipelineCache> {
-    if lazy_posed_assets_pipeline() { super::pipeline_cache::shared_cache() } else { None }
+    super::pipeline_cache::shared_cache()
 }
 
 /// Posing pipeline builds under `--lazy-posed-assets-pipeline`: (builds, of which
@@ -212,6 +215,9 @@ impl PosedAssets {
             bind_group: None,
             vertices: 0,
             dispatch: (0, 0),
+            gpu_scratch: Vec::new(),
+            uploaded_placements: Vec::new(),
+            dirty: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -242,6 +248,7 @@ impl PosedAssets {
             None => {
                 note_lazy_reload(cache.is_some());
                 self.pipeline = pipeline;
+                self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
                 Ok(())
             }
         }
@@ -271,6 +278,8 @@ impl PosedAssets {
         if total == 0 || total > u64::from(u32::MAX)
             || placements.len() > limits.max_compute_workgroups_per_dimension as usize
         {
+            self.uploaded_placements.clear();
+            self.dirty.store(false, std::sync::atomic::Ordering::Relaxed);
             return;
         }
         let limit = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
@@ -281,9 +290,12 @@ impl PosedAssets {
             || (total * VERTEX_BYTES).next_power_of_two().max(1 << 20) > limit
             || gpu_placement_bytes.next_power_of_two().max(4096) > limit
         {
+            self.uploaded_placements.clear();
+            self.dirty.store(false, std::sync::atomic::Ordering::Relaxed);
             return;
         }
         let mut rebind = false;
+        let mut pool_changed = false;
         if generation != self.generation || pool_bytes > self.pool_capacity {
             self.pool_capacity = pool_bytes.next_power_of_two().max(1 << 20);
             self.pool = Some(device.create_buffer(&wgpu::BufferDescriptor {
@@ -301,6 +313,7 @@ impl PosedAssets {
                 let offset = self.pool_uploaded as u64 * VERTEX_BYTES;
                 queue.write_buffer(buffer, offset, bytemuck::cast_slice(&pool[self.pool_uploaded..]));
                 self.pool_uploaded = pool.len();
+                pool_changed = true;
             }
         let placement_bytes = (placements.len() * std::mem::size_of::<GpuPlacement>()) as u64;
         if placement_bytes > self.placement_capacity {
@@ -329,24 +342,35 @@ impl PosedAssets {
             return;
         };
         let mut out_start = 0u32;
-        let gpu: Vec<GpuPlacement> = placements
-            .iter()
-            .map(|p| {
-                let gpu = GpuPlacement {
-                    rotation: p.rotation.to_array(),
-                    translation: p.translation.to_array(),
-                    scale: p.scale,
-                    first: p.first,
-                    count: p.count,
-                    out_start,
-                    ao_strength: p.ao_strength,
-                };
-                out_start += p.count;
-                gpu
-            })
-            .collect();
-        queue.write_buffer(placement_buffer, 0, bytemuck::cast_slice(&gpu));
-        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&[placements.len() as u32, total as u32, 0, 0]));
+        self.gpu_scratch.clear();
+        self.gpu_scratch.extend(placements.iter().map(|p| {
+            let gpu = GpuPlacement {
+                rotation: p.rotation.to_array(),
+                translation: p.translation.to_array(),
+                scale: p.scale,
+                first: p.first,
+                count: p.count,
+                out_start,
+                ao_strength: p.ao_strength,
+            };
+            out_start += p.count;
+            gpu
+        }));
+        let bytes: &[u8] = bytemuck::cast_slice(&self.gpu_scratch);
+        let placements_changed = if rebind {
+            true
+        } else {
+            bytes != self.uploaded_placements.as_slice()
+        };
+        if placements_changed {
+            queue.write_buffer(placement_buffer, 0, bytes);
+            queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&[placements.len() as u32, total as u32, 0, 0]));
+            self.uploaded_placements.clear();
+            self.uploaded_placements.extend_from_slice(bytes);
+        }
+        if rebind || pool_changed || placements_changed {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if rebind || self.bind_group.is_none() {
             self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("posed assets bind group"),
@@ -370,6 +394,9 @@ impl PosedAssets {
         let Some(bind_group) = self.bind_group.as_ref().filter(|_| self.vertices > 0) else {
             return;
         };
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("posed assets pass"),
             timestamp_writes: None,

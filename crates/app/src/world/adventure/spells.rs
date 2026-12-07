@@ -1194,7 +1194,7 @@ impl Adventure {
         ))
     }
 
-    pub fn magic_models(&self, m: &mut Model, eye: Vec3, forward: Vec3, shell: Option<u32>, lanterncap: bool) {
+    pub fn magic_models(&self, m: &mut Model, eye: Vec3, forward: Vec3, shell: Option<u32>, lanterncap: bool, step_alpha: f32) {
         self.danger_models(m);
         self.relic_models(m, shell, eye, lanterncap);
         self.well_models(m);
@@ -1203,9 +1203,16 @@ impl Adventure {
         self.recall_model(m);
 
         // 3D Glowing Translucent Voxel Particles (Noita-style living 3D pixel sparks & motes)
+        let lag = crate::simulation::STEP_SECONDS * (1.0 - step_alpha.clamp(0.0, 1.0));
         for p in &self.particles {
+            let drawn_pos = if lag > 0.0 {
+                let shift = -p.vel * lag;
+                if shift.is_finite() { p.pos + shift } else { p.pos }
+            } else {
+                p.pos
+            };
             let t = (p.life / p.total).clamp(0.0, 1.0);
-            let apparent_size = p.size / p.pos.distance(eye).max(0.05);
+            let apparent_size = p.size / drawn_pos.distance(eye).max(0.05);
             let coverage = ((apparent_size - 0.00035) / 0.00045).clamp(0.0, 1.0);
             let opacity = (p.alpha * (t * 8.0).min(1.0) * coverage).min(0.7);
             if opacity < 0.06 {
@@ -1220,9 +1227,9 @@ impl Adventure {
                 let color = p.family.color(p.color, t, p.seed);
                 let glow = p.glow * (0.35 + 0.65 * t * t);
                 match p.family {
-                    Family::Water => m.glow_orb(p.pos, p.size * (0.36 + t * 0.28), color, glow, opacity),
+                    Family::Water => m.glow_orb(drawn_pos, p.size * (0.36 + t * 0.28), color, glow, opacity),
                     Family::Spore => m.glow_voxel(
-                        p.pos, Vec3::splat(p.size * (0.74 + (1.0 - t) * 0.42)), rot,
+                        drawn_pos, Vec3::splat(p.size * (0.74 + (1.0 - t) * 0.42)), rot,
                         color, glow, opacity * 0.75,
                     ),
                     _ => {
@@ -1232,7 +1239,7 @@ impl Adventure {
                             p.vel.normalize_or(rot * Vec3::Y)
                         };
                         let stretch = p.family.look().stretch * (0.67 + 0.33 * t);
-                        m.spark_shard(p.pos, direction, p.size * (0.54 + 0.46 * t),
+                        m.spark_shard(drawn_pos, direction, p.size * (0.54 + 0.46 * t),
                             stretch, color, glow, opacity);
                     }
                 }
@@ -1243,7 +1250,7 @@ impl Adventure {
             // The existing 480-particle cap also bounds near-field geometry.
             let detail = if apparent_size >= 0.004 { 1.0 } else { 0.0 };
             m.eroding_particle(
-                p.pos, p.size, rot, p.color,
+                drawn_pos, p.size, rot, p.color,
                 p.glow * (0.65 + 0.35 * t),
                 opacity,
                 erosion, p.seed, detail,

@@ -670,4 +670,13 @@
         offered: false,
         parity: ["ENG-ARCH-P06"],
     ),
+    (
+        bit: 76,
+        id: "air_balance",
+        label: "Balanced Distant Haze",
+        hint: "Matches distant sky haze to its fade and softens far sunlit ridges toward the horizon",
+        default_off: false,
+        offered: false,
+        parity: ["ENG-ARCH-IN2C7D515A"],
+    ),
 ]

@@ -218,7 +218,7 @@ impl LeanPaths {
     /// No switch: AXIOM_TERRAIN_PREPASS was removed (ENG-REN-CAL016, no measured gain from an A/B).
     pub const DEFAULT: Self = Self {
         terrain_prepass: true, cloud_lean_march: false, terrain_lean: false,
-        horizon_merge: false, cave_water_fast: true, terrain_prepass_range_chunks: 0,
+        horizon_merge: true, cave_water_fast: true, terrain_prepass_range_chunks: 0,
     };
     /// Values under the low-spec preset.
     pub const LOW: Self = Self {

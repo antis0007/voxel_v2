@@ -5,7 +5,7 @@ use glam::{Quat, Vec3};
 
 pub(super) fn draw(m: &mut Model, p: &Player, time: f32) {
     let t = &p.traversal;
-    let feet = p.pos * m.scale_meters();
+    let feet = (p.pos + crate::simulation::fixed::drawn_offset().as_vec3()) * m.scale_meters();
     let yaw = p.gravity_frame * Quat::from_rotation_y(-p.yaw);
     let brass = [0.52, 0.34, 0.17];
     let iron = [0.25, 0.29, 0.28];

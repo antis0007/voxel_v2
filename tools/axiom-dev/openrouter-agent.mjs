@@ -55,7 +55,7 @@ function compileTimePaths(root) {
   const dirOf = p => repoRel(path.dirname(p.manifest_path)).toLowerCase();
   const byDir = new Map(pkgs.map(p => [dirOf(p), p]));
   const dirs = new Set(), roots = [], scripts = listed.stdout.split(/\r?\n/).filter(Boolean).map(f => f.replaceAll("\\", "/"));
-  const depDir = (p, d) => d.path ? repoRel(path.resolve(d.path)).toLowerCase() : null;
+  const depDir = (p, d) => d?.path ? repoRel(path.resolve(d.path)).toLowerCase() : null;
   for (const p of pkgs) for (const t of p.targets ?? []) {
     if (t.kind?.includes("custom-build")) {
       scripts.push(repoRel(t.src_path));

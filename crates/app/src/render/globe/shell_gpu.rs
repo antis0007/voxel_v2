@@ -267,11 +267,7 @@ pub fn pipeline(
 /// Disk pipeline cache for the cloud shell pipeline, used only when a lazy globe
 /// launch flag is on (default eager keeps `cache: None`). None without a cache.
 pub(crate) fn shell_cache() -> Option<&'static wgpu::PipelineCache> {
-    if super::gpu::lazy_globe_shell_pipeline() || super::gpu::lazy_globe_tile_pipelines() {
-        crate::render::pipeline_cache::shared_cache()
-    } else {
-        None
-    }
+    crate::render::pipeline_cache::shared_cache()
 }
 
 /// Group 0 of both globe pipelines; bindings match the `@binding`s in globe_shader.wgsl and globe_mask.wgsl.

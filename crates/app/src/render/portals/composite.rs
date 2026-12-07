@@ -103,13 +103,8 @@ impl Renderer {
         });
         // Compiles here unless --defer-shader-modules; then on first build (prewarm or draw).
         // `--lazy-portal-pipeline` also leaves the WGSL module for the first portal draw.
-        let shader = if super::super::pipeline_cache::lazy_portal_pipeline() {
-            super::super::pipeline_cache::LazyShaderModule::deferred(
-                "portal composite", crate::shader_sources::PORTAL_COMPOSITE_SHADER)
-        } else {
-            super::super::pipeline_cache::LazyShaderModule::new(
-                device, "portal composite", crate::shader_sources::PORTAL_COMPOSITE_SHADER)
-        };
+        let shader = super::super::pipeline_cache::LazyShaderModule::deferred(
+            "portal composite", crate::shader_sources::PORTAL_COMPOSITE_SHADER);
         let pipelines = std::sync::OnceLock::new();
         if lazy_pipelines() {
             // Built on the first composite that has a portal view to draw.
@@ -147,7 +142,7 @@ pub(crate) fn portal_flag_counters() -> (u64, u64, f64) {
 
 /// Portal pipelines wait for the first portal draw (either lazy launch flag).
 fn lazy_pipelines() -> bool {
-    super::super::pipeline_cache::lazy_secondary_pipelines() || super::super::pipeline_cache::lazy_portal_pipeline()
+    true
 }
 
 /// The aperture window and the blended veil, from the shared composite shader.
@@ -185,11 +180,7 @@ fn build_pipelines(
                 multiview_mask: None,
                 // `--lazy-portal-pipelines`: reuse the shared disk-backed cache
                 // for the first-use build; default path keeps no cache.
-                cache: if super::super::pipeline_cache::lazy_portal_pipeline() {
-                    super::super::pipeline_cache::shared_cache()
-                } else {
-                    None
-                },
+                cache: super::super::pipeline_cache::shared_cache(),
             }))
         };
         let window = pipeline("portal aperture", "fs_main", None, true);
@@ -318,6 +309,7 @@ impl Renderer {
             }
             let start = std::time::Instant::now();
             let built = super::super::pipeline_cache::timed(LABEL, true, || build_pipelines(device, &self.pipeline_layout, self.shader.get(device)));
+            let _ = super::super::pipeline_cache::save_shared_after_first_frame();
             if super::super::pipeline_cache::lazy_portal_pipeline() {
                 use std::sync::atomic::Ordering::Relaxed;
                 PORTAL_FLAG_BUILT.fetch_add(1, Relaxed);

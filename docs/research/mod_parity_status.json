@@ -8246,12 +8246,13 @@
       "updated": "2026-11-27"
     },
     "ENG-ARCH-IN05680873": {
-      "status": "building",
+      "status": "playable",
       "evidence": [
-        "crates/app/src/shaders/indirect_gather.wgsl"
+        "crates/app/src/shaders/indirect_gather.wgsl",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in05680873.json"
       ],
-      "note": "swarm: Both WGSL lines updated per order: radius clamp changed from depth*0.22,1.25,5.0 to depth*0.10,0.65,2.6 (line 259); return changed from bounce*0.35,obscurance*0",
-      "updated": "2026-12-04"
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-IN058AE133": {
       "status": "playable",
@@ -8570,6 +8571,15 @@
       "note": "swarm: MeasureSave now emits save JSON (chunks, bytes, bytes_per_chunk, io p50/p95, hash_equal) in headless summary. Compiles; not run or measured. No observable effec",
       "updated": "2026-11-27"
     },
+    "ENG-ARCH-IN0FF00768": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/simulation/thermal.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in0ff00768.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN10ADCA2F": {
       "status": "building",
       "evidence": [
@@ -8659,6 +8669,15 @@
       ],
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-28"
+    },
+    "ENG-ARCH-IN1270DF97": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/render/globe/gpu.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in1270df97.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-IN12813291": {
       "status": "building",
@@ -9486,6 +9505,17 @@
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-29"
     },
+    "ENG-ARCH-IN2C7D515A": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/shaders/world_shader.wgsl",
+        "assets/systems.ron",
+        "crates/app/src/render.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in2c7d515a.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN2D225775": {
       "status": "building",
       "evidence": [
@@ -10191,6 +10221,15 @@
       "note": "swarm: frames.csv gains coarse_ring_chunks (active pulled-in coarse ring per frame) for the view-64 A/B split; default 0. Owner: terrain ms + vertex/prepass split A/B ",
       "updated": "2026-12-01"
     },
+    "ENG-ARCH-IN43FB4DBB": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/render/far_voxels.rs",
+        "crates/app/src/egui_ui/prism.rs"
+      ],
+      "note": "swarm: Passed shared_cache() to far_voxels and prism pipelines; moves warm Vulkan pipeline build ms (2 fewer pipelines, startup op / --render-telemetry); not measured.",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN440FCDCA": {
       "status": "playable",
       "evidence": [
@@ -10746,6 +10785,14 @@
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-26"
     },
+    "ENG-ARCH-IN52DE6D47": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/mesh/models.rs"
+      ],
+      "note": "swarm: Blended vehicles, ordnance, and seated rider by step_alpha in draw_vehicles (per-frame error vel*STEP_SECONDS -> 0m on linear motion; exact bench op unknown, no",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN5344B12B": {
       "status": "building",
       "evidence": [],
@@ -11073,6 +11120,15 @@
       ],
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-12-02"
+    },
+    "ENG-ARCH-IN5B00A761": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/shaders/world_shader.wgsl",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in5b00a761.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-IN5C2A6DBB": {
       "status": "playable",
@@ -11595,6 +11651,15 @@
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-28"
     },
+    "ENG-ARCH-IN6A1592E4": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/low_spec.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in6a1592e4.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN6A4D0BDC": {
       "status": "building",
       "evidence": [
@@ -11633,6 +11698,14 @@
       "note": "swarm: Single gpu_meshes lookup per surviving chunk in build_draw_list_with_coverage; tiers and gpu_outside submitted accumulated inline. Targets stages_ms cull on hil",
       "updated": "2026-12-03"
     },
+    "ENG-ARCH-IN6BF2C99F": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/mesh/models/traversal.rs"
+      ],
+      "note": "swarm: Blended traversal gear feet by drawn_offset(). Moves per-frame glider/jetpack/octo-limb offset vs render_eye toward 0 (no headless op; not measured).",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN6C515936": {
       "status": "building",
       "evidence": [
@@ -11645,6 +11718,14 @@
       ],
       "note": "swarm: Expose planning_peak (planner high-water) in the streaming engine JSON next to jobs_per_s. Compiles; NOT measured. Owner: compare peak planners and jobs_per_s o",
       "updated": "2026-11-29"
+    },
+    "ENG-ARCH-IN6E575919": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/mesh/models.rs"
+      ],
+      "note": "swarm: Blended viewmodel gait and clock by step_alpha in models::build (gait phase drift up to 0.42 rad/step -> 0 rad at steady speed; exact bench op unknown, not meas",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-IN6E736634": {
       "status": "building",
@@ -11980,6 +12061,15 @@
       ],
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-28"
+    },
+    "ENG-ARCH-IN78FFE6F8": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/world/adventure/spells.rs",
+        "crates/app/src/mesh/models.rs"
+      ],
+      "note": "swarm: Blended spell particles by step_alpha in magic_models (per-frame error up to vel*STEP_SECONDS -> 0m on ballistic steps; exact bench op unknown, not measured)",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-IN797497A1": {
       "status": "building",
@@ -12628,6 +12718,16 @@
       "note": "swarm: Live cascade radius cull toggle now clears cached shadow draw-list keys so a still camera rebuilds lists. Owner must measure view-64 shadow/terrain GPU ms on vs",
       "updated": "2026-12-01"
     },
+    "ENG-ARCH-IN8D60F1CB": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/render/streaming/gpu_cull.rs",
+        "crates/app/src/render/globe/shell_gpu.rs",
+        "crates/app/src/render/posed_assets.rs"
+      ],
+      "note": "swarm: Return shared_cache() unconditionally in cull_pipeline_cache, shell_cache, posed_cache; moves P2 warm startup/pipeline build ms (startup op / --render-telemetry",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN8DAED35F": {
       "status": "building",
       "evidence": [
@@ -13034,6 +13134,15 @@
       "note": "swarm: --pacer-far-shadow-footprint-cull (default off): outer cascades skip >64 m terrain casters <4 texels under backpressure; counters in shadow_stats.far_footprint_",
       "updated": "2026-12-02"
     },
+    "ENG-ARCH-IN9B5B5A7B": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/shaders/world_shader.wgsl",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-in9b5b5a7b.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-IN9B939522": {
       "status": "building",
       "evidence": [
@@ -13259,6 +13368,14 @@
       "note": "swarm (already implemented): scout: heat.rs thermal_wind_convection_enabled/wind_film_multiplier (clamped, AIR_FILM-based); thermal.rs:2803 world rule thermal_wind_convection; the",
       "updated": "2026-12-02"
     },
+    "ENG-ARCH-INA4F47EA0": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/render/posed_assets.rs"
+      ],
+      "note": "swarm: Reused gpu_scratch and skipped unchanged posed-asset uploads/compute dispatch; moves P11 upload_scene CPU time and GPU dispatches (T05 bench, not measured); com",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-INA4F6A095": {
       "status": "building",
       "evidence": [
@@ -13346,6 +13463,15 @@
       "note": "swarm: Globe shader compile moves off init into first globe pipeline build (prewarm worker/first draw) under --defer/--prewarm-pipelines; default eager. Owner: measure",
       "updated": "2026-12-01"
     },
+    "ENG-ARCH-INA7DA762B": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/simulation/heat.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-ina7da762b.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-INA817E9A3": {
       "status": "playable",
       "evidence": [
@@ -13358,6 +13484,15 @@
       ],
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-29"
+    },
+    "ENG-ARCH-INA852DFC0": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/render/far_voxels.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-ina852dfc0.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-INA9606384": {
       "status": "building",
@@ -13595,6 +13730,14 @@
       "note": "swarm: terrain_cost_split prepass_range adds multidraw_forfeited (cap forces direct path); cap is never ignored, comments fixed. Default unchanged. view-64 frames.csv ",
       "updated": "2026-12-02"
     },
+    "ENG-ARCH-INB2315EF6": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/simulation/rigid.rs"
+      ],
+      "note": "swarm: Gated sleeper probes in step_volume_bodies on (body_cursor.wrapping_add(k)/len)%4!=0; moves sleeping volume-body probes (100%->25%) / rigid::rigid_tick_us(), no",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-INB37534DD": {
       "status": "playable",
       "evidence": [
@@ -13689,6 +13832,15 @@
       ],
       "note": "swarm (already implemented): thermal.rs over_quota caps cells per tick by count; live_budget is UNBOUNDED when quota>0; preference + headless ThermalCellQuota step + 1/4-step scen",
       "updated": "2026-12-01"
+    },
+    "ENG-ARCH-INB5499A3A": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/world/factory/transit.rs",
+        "crates/app/src/mesh/models.rs"
+      ],
+      "note": "swarm: Blended factory transit packet pos/spin by step_alpha via Packet::position_at (per-frame error SPEED*STEP_SECONDS ~0.067m->0; T05 bench cmd not specified, not m",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-INB6100E4E": {
       "status": "playable",
@@ -14194,6 +14346,14 @@
       ],
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-11-26"
+    },
+    "ENG-ARCH-INC26C5790": {
+      "status": "building",
+      "evidence": [
+        "crates/app/src/mesh.rs"
+      ],
+      "note": "swarm: Weighted side occluders (0.6) over corner (0.15) in face_corner_ao: edge AO 0.78->0.61, terrain stages_ms <=+0.3ms (python scripts/look_check.py, not measured).",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-INC27FDCEE": {
       "status": "playable",
@@ -15368,6 +15528,15 @@
       "note": "swarm: sweep_ambient_ice exposure test now uses heat::of(nb).air. Should raise SWEEP_ENROLLED for 25C ice beside steam/smoke. Not measured; no scenario, no op observes",
       "updated": "2026-12-04"
     },
+    "ENG-ARCH-INE44C6C56": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/render/pipeline_cache.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-ine44c6c56.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
+    },
     "ENG-ARCH-INE529C047": {
       "status": "building",
       "evidence": [],
@@ -15477,6 +15646,15 @@
       ],
       "note": "swarm proof: 1 scenario(s) passed in the built engine",
       "updated": "2026-12-01"
+    },
+    "ENG-ARCH-INE7FD5D7C": {
+      "status": "playable",
+      "evidence": [
+        "crates/app/src/render/portals/composite.rs",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-ine7fd5d7c.json"
+      ],
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-INE874975B": {
       "status": "building",
@@ -16086,12 +16264,13 @@
       "updated": "2026-11-29"
     },
     "ENG-ARCH-INFD2CC9D5": {
-      "status": "building",
+      "status": "playable",
       "evidence": [
-        "crates/app/src/shaders/foliage_surface.wgsl"
+        "crates/app/src/shaders/foliage_surface.wgsl",
+        "tools/axiom-dev/scenarios/swarm-eng-arch-infd2cc9d5.json"
       ],
-      "note": "swarm: Raised fen crown height ceiling in foliage_color from smoothstep(23.0, 26.0, height) to smoothstep(38.0, 44.0, height) at line 245. Compile passes.",
-      "updated": "2026-12-04"
+      "note": "swarm proof: 1 scenario(s) passed in the built engine",
+      "updated": "2026-12-06"
     },
     "ENG-ARCH-INFE86CBFB": {
       "status": "playable",

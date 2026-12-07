@@ -883,7 +883,7 @@ pub(super) fn step_volume_bodies(w: &mut World, dt: f32, blocks: &mut HashSet<IV
             if b.sleep_ticks >= 30 {
                 // Wake when the support was dug out: same probe an awake body would take.
                 // Sleepers probe on every 4th pass of the cursor to keep 2000 resting bodies cheap.
-                if (start + k) / len % 4 != 0 && (w.sandbox.body_cursor / len) % 4 != 0 { continue; }
+                if (w.sandbox.body_cursor.wrapping_add(k) / len) % 4 != 0 { continue; }
                 let probe = b.pos + Vec3::new(0.0, -g * dt * dt, 0.0);
                 let supported = b.hull.iter().any(|h| w.solid((probe + b.rot * *h).floor().as_ivec3()));
                 if supported { continue; }

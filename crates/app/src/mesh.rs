@@ -899,12 +899,12 @@ fn face_corner_ao(
         let side_u_occ = mesh_block_at(chunk_data, side_u).is_opaque() as i32;
         let side_v_occ = mesh_block_at(chunk_data, side_v).is_opaque() as i32;
         let corner_occ = mesh_block_at(chunk_data, corner).is_opaque() as i32;
-        let occ = if side_u_occ == 1 && side_v_occ == 1 {
-            3
+        let occ: f32 = if side_u_occ == 1 && side_v_occ == 1 {
+            1.0
         } else {
-            side_u_occ + side_v_occ + corner_occ
+            0.6 * (side_u_occ + side_v_occ) as f32 + 0.15 * corner_occ as f32
         };
-        0.35 + 0.65 * (1.0 - occ as f32 / 3.0)
+        1.0 - 0.65 * occ
     };
 
     let ao = [

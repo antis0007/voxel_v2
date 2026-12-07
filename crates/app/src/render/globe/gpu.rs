@@ -146,17 +146,11 @@ impl GlobeShader {
     }
 }
 
-/// The `--lazy-globe-tile-pipelines` launch flag leaves the globe shader and its
-/// tile, shell and handoff pipelines unbuilt until the first globe draw. Off by
-/// default (startup build as before); parsed once. The shared
-/// `--lazy-secondary-pipelines` flag turns it on too (surface spawns below the
-/// altitude transition never compile the globe pipelines).
+/// Leaves the globe shader and its tile, shell and handoff pipelines unbuilt
+/// until the first globe draw. On by default (surface spawns below the altitude
+/// transition never compile the globe pipelines).
 pub(crate) fn lazy_globe_tile_pipelines() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::args().any(|arg| arg == "--lazy-globe-tile-pipelines")
-            || crate::render::pipeline_cache::lazy_secondary_pipelines()
-    })
+    true
 }
 
 /// Counts a deferred globe pipeline built at its first draw (startup ledger).

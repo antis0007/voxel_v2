@@ -499,7 +499,7 @@ pub fn solar_melts() -> u32 {
     SOLAR_MELTS.load(Ordering::Relaxed)
 }
 
-/// 0 = default (off), 1 = forced off, 2 = forced on. Set through
+/// 0 = default (on), 1 = forced off, 2 = forced on. Set through
 /// `set_ambient_melt` (headless water probe).
 static AMBIENT_MELT: AtomicU8 = AtomicU8::new(0);
 
@@ -509,12 +509,13 @@ fn ambient_melt_flag() -> bool {
     *FLAG.get_or_init(|| std::env::args().skip(1).any(|a| a == "--thermal-ambient-melt"))
 }
 
-/// Fixed-step surface warming of air-bordering ice toward a warmer ambient (default off).
+/// Fixed-step surface warming of air-bordering ice toward a warmer ambient (default on).
 pub fn ambient_melt_enabled() -> bool {
+    let _ = ambient_melt_flag();
     match AMBIENT_MELT.load(Ordering::Relaxed) {
         2 => true,
         1 => false,
-        _ => ambient_melt_flag(),
+        _ => true,
     }
 }
 

@@ -533,9 +533,7 @@ impl FarGpu {
             }),
             multisample: Default::default(),
             multiview_mask: None,
-            // Off by default (no cache, the old path); the flag lets the
-            // first-use build reuse the session's disk-backed cache.
-            cache: if far_voxel_pipeline_cache() { super::pipeline_cache::shared_cache() } else { None },
+            cache: super::pipeline_cache::shared_cache(),
         });
         (pipeline, brick_steps)
     }
@@ -548,12 +546,10 @@ pub(super) fn far_voxel_pipeline_cache() -> bool {
     *ON.get_or_init(|| std::env::args().any(|arg| arg == "--far-voxel-pipeline-cache"))
 }
 
-/// The `--lazy-far-voxel-pipeline` launch flag defers only the far-voxel
-/// shader and pipeline to the first frame with chunks to draw, without the
-/// other secondary pipelines. Off by default (eager build); parsed once.
+/// Defers the far-voxel shader and pipeline to the first frame with chunks to
+/// draw, without the other secondary pipelines. On by default.
 pub(super) fn lazy_far_voxel_pipeline() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::args().any(|arg| arg == "--lazy-far-voxel-pipeline"))
+    true
 }
 
 /// The `--far-voxel-front-to-back` launch flag uploads far chunk instances

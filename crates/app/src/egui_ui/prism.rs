@@ -303,7 +303,7 @@ fn build(
         depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,
-        cache: None,
+        cache: crate::render::pipeline_cache::shared_cache(),
     })
 }
 

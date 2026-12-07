@@ -42,13 +42,17 @@ impl Packet {
     /// World position in metres. `cell` is the metre size of one factory cell
     /// per voxel step, `scale` the voxel size.
     pub fn position(&self, scale: f32) -> Vec3 {
+        self.position_at(scale, self.progress)
+    }
+
+    pub fn position_at(&self, scale: f32, progress: f32) -> Vec3 {
         let centre = |c: IVec3| c.as_vec3() * scale + Vec3::splat(0.5);
         let last = self.path.len().saturating_sub(1);
         if last == 0 {
             return self.path.first().map_or(Vec3::ZERO, |c| centre(*c));
         }
-        let seg = (self.progress.floor().max(0.0) as usize).min(last - 1);
-        let t = (self.progress - seg as f32).clamp(0.0, 1.0);
+        let seg = (progress.floor().max(0.0) as usize).min(last - 1);
+        let t = (progress - seg as f32).clamp(0.0, 1.0);
         centre(self.path[seg]).lerp(centre(self.path[seg + 1]), t)
     }
 }

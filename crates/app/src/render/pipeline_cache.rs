@@ -85,12 +85,10 @@ pub(crate) fn lazy_portal_pipeline() -> bool {
         .any(|arg| arg == "--lazy-portal-pipelines" || arg == "--lazy-portal-pipeline"))
 }
 
-/// `--lazy-horizon-pipeline` (default off): the horizon backdrop draws with the
-/// world pipeline, so this defers the one horizon-only pipeline, the shadow
-/// horizon caster, to its first non-empty draw. Parsed once.
+/// Defers the one horizon-only pipeline, the shadow horizon caster, to its
+/// first non-empty draw. On by default.
 pub(crate) fn lazy_horizon_pipeline() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::args().any(|arg| arg == "--lazy-horizon-pipeline"))
+    true
 }
 
 /// The `--lazy-postprocess-pipelines` launch flag leaves the scene resolve

@@ -656,12 +656,14 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
 
     // Items in transit, drawn at the position their real travel time puts them.
     {
+        let packet_lag = crate::world::factory::transit::SPEED * crate::simulation::STEP_SECONDS * (1.0 - step_alpha.clamp(0.0, 1.0));
+        let packet_time = (world.adventure.time - (1.0 - step_alpha.clamp(0.0, 1.0)) * crate::simulation::STEP_SECONDS).rem_euclid(10000.0);
         let mut moving: Vec<_> = world
             .factory
             .packets
             .iter()
             .map(|k| {
-                let at = k.position(scale);
+                let at = k.position_at(scale, (k.progress - packet_lag).max(0.0));
                 ((at - viewer).length_squared(), k, at)
             })
             .filter(|(d, _, _)| *d < 48.0 * 48.0)
@@ -669,7 +671,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         moving.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, packet, at) in moving.into_iter().take(220) {
             let color = factory::resource_color(packet.item);
-            let spin = world.adventure.time * 3.0 + packet.progress;
+            let spin = packet_time * 3.0 + (packet.progress - packet_lag).max(0.0);
             // A full stack reads as a fuller bead.
             let size = 0.15 + 0.07 * (packet.amount as f32 / 64.0).min(1.0);
             mesh.cuboid(
@@ -1346,7 +1348,7 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         && !engine_worldgen::manyfold::flat_maze(world.generator_version))
         .then_some(world.generator_version);
     world.adventure.magic_models(&mut mesh, eye, forward, shell,
-        crate::world::workshop::has_lanterncap(&world.sample_config()));
+        crate::world::workshop::has_lanterncap(&world.sample_config()), step_alpha);
     world.portals.circles.draw(&mut mesh, eye);
     let quest = crate::egui_ui::quest_log::marker(world, viewer);
     world.adventure.quest_beacon_models(quest.as_ref(), &mut mesh);
@@ -1383,12 +1385,20 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     // vertices tagged `CAMERA_RELATIVE_FLAG` as offsets from the lens and
     // projects them without the view matrix, so no world term may enter: the
     // eye's sub-f32 remainder made the hand jump by a texel-sized step per frame.
-    draw_vehicles(&mut mesh, fleet, viewer, scale);
+    draw_vehicles(&mut mesh, fleet, viewer, scale, step_alpha);
     let viewmodel_mark = mesh.mark();
     mesh.set_surface_kind(AUTHORED_SURFACE);
     let eye = Vec3::ZERO;
-    let hand_view=wand::WandView {eye,forward,right,up,time:world.adventure.time,
-        cast:0.0,spell:[0.0;3],boost:player.movement.boost(),motion:player.viewmodel};
+    let drawn_gait = (player.viewmodel.gait
+        - player.viewmodel.speed
+            * crate::simulation::STEP_SECONDS
+            * (1.0 - step_alpha.clamp(0.0, 1.0))
+            * 1.8)
+        .rem_euclid(std::f32::consts::TAU);
+    let mut viewmodel = player.viewmodel;
+    viewmodel.gait = drawn_gait;
+    let hand_view=wand::WandView {eye,forward,right,up,time:enemy_time,
+        cast:0.0,spell:[0.0;3],boost:player.movement.boost(),motion:viewmodel};
 
     // The held wand: styled from the player's atelier choices, idle in the hand
     // and drawn forward when a cast is under way. The tool takes the hand on a swing.
@@ -1438,9 +1448,9 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
                 forward,
                 right,
                 up,
-                time: adv.time,
+                time: enemy_time,
                 boost: player.movement.boost(),
-                motion: player.viewmodel,
+                motion: viewmodel,
                 cast: if adv.casting() {
                     adv.cast_motion().clamp(0.0, 1.0)
                 } else {
@@ -1474,9 +1484,9 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
         let clip = player.viewmodel.pose(held_item::melee_style(held));
         let mut held_view = held_item::View {
             eye, forward, right, up,
-            time: world.adventure.time,
+            time: enemy_time,
             sway: player.viewmodel.sway.value,
-            gait: player.viewmodel.gait,
+            gait: drawn_gait,
             speed: player.viewmodel.speed,
             clip,
             lowered: if pinned || swinging { 0.0 } else { player.viewmodel.equip },
@@ -1496,8 +1506,8 @@ pub fn build(world: &World, player: &crate::player::Player, day: &crate::world::
     if let Some(stack) = world.inventory.offhand.filter(|_| !stowed) {
         // Reflect geometry, including winding, to retain front-facing surfaces.
         let start = mesh.vertices.len();
-        let mut v = held_item::View { eye, forward, right, up, time: world.adventure.time,
-            sway: player.viewmodel.sway.value, gait: player.viewmodel.gait, speed: player.viewmodel.speed,
+        let mut v = held_item::View { eye, forward, right, up, time: enemy_time,
+            sway: player.viewmodel.sway.value, gait: drawn_gait, speed: player.viewmodel.speed,
             clip: Default::default(), lowered: 0.0, torch_lit: false };
         let holding_torch = held_item::offhand_torch(world);
         if holding_torch {
@@ -2331,17 +2341,36 @@ const LOCAL_ARMOR_TINT: [f32; 3] = [0.42, 0.48, 0.36];
 
 /// Vehicles, ordnance and the local avatar when seated. Drawn in world space,
 /// before the camera-relative viewmodel pass.
-fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer: Vec3, scale: f32) {
+fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer: Vec3, scale: f32, step_alpha: f32) {
     use crate::vehicle::{LOCAL_OFFLINE_PEER_ID, SeatRole, VehicleKind};
     const DRAW_RANGE_SQ: f32 = 380.0 * 380.0;
+    let lag = crate::simulation::STEP_SECONDS * (1.0 - step_alpha.clamp(0.0, 1.0));
     for v in &fleet.vehicles {
         if (v.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
+            let mark = mesh.mark();
             build_vehicle(mesh, v, scale);
+            if lag > 0.0 {
+                let shift = -v.vel * lag;
+                if shift.is_finite() {
+                    for vert in &mut mesh.vertices[mark..] {
+                        vert.pos = (Vec3::from_array(vert.pos) + shift).to_array();
+                    }
+                }
+            }
         }
     }
     for proj in &fleet.projectiles {
         if (proj.pos * scale - viewer).length_squared() < DRAW_RANGE_SQ {
+            let mark = mesh.mark();
             build_projectile(mesh, proj, scale);
+            if lag > 0.0 {
+                let shift = -proj.vel * lag;
+                if shift.is_finite() {
+                    for vert in &mut mesh.vertices[mark..] {
+                        vert.pos = (Vec3::from_array(vert.pos) + shift).to_array();
+                    }
+                }
+            }
         }
     }
     let Some((vi, si)) = fleet.find_occupant(LOCAL_OFFLINE_PEER_ID) else {
@@ -2358,6 +2387,7 @@ fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer:
     let standing_gunner = v.kind == VehicleKind::Warthog && v.seats[si].role == SeatRole::Gunner;
     let avatar_yaw = if standing_gunner { v.yaw + v.turret_yaw } else { v.yaw };
     let seat_world_m = v.seat_world_pos(si, scale) * scale;
+    let mark = mesh.mark();
     build_spartan(
         mesh,
         seat_world_m - Vec3::new(0.0, if standing_gunner { 0.88 } else { 0.52 }, 0.0),
@@ -2368,4 +2398,12 @@ fn draw_vehicles(mesh: &mut Model, fleet: &crate::vehicle::VehicleFleet, viewer:
         standing_gunner,
         LOCAL_ARMOR_TINT,
     );
+    if lag > 0.0 {
+        let shift = -v.vel * lag;
+        if shift.is_finite() {
+            for vert in &mut mesh.vertices[mark..] {
+                vert.pos = (Vec3::from_array(vert.pos) + shift).to_array();
+            }
+        }
+    }
 }

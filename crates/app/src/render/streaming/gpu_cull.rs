@@ -208,7 +208,7 @@ pub fn lazy_gpu_cull_pipelines() -> bool {
 /// Pipeline cache for the cull/compaction builds: the shared disk cache with
 /// `--lazy-gpu-cull-pipelines`, else none.
 fn cull_pipeline_cache() -> Option<&'static wgpu::PipelineCache> {
-    if lazy_gpu_cull_pipelines() { crate::render::pipeline_cache::shared_cache() } else { None }
+    crate::render::pipeline_cache::shared_cache()
 }
 
 /// Last cull / compaction pipeline build time in microseconds and the build

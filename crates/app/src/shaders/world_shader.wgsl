@@ -112,6 +112,8 @@ override SKIP_MATERIALS: bool = false;
 override TERRAIN_BACKSTOP: bool = false;
 // Same-binary cave-water comparison; enabled during ordinary play.
 override CAVE_WATER_FAST: bool = true;
+// Aerial perspective and far ridge veil balance (systems.ron `air_balance`).
+override AIR_BALANCE: bool = true;
 
 fn terrain_safe_unit3(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let l2 = dot(v, v);
@@ -3079,7 +3081,8 @@ fn natural_surface_blended(
     let climate = interpolated_climate;
     let heat = climate.x;
     let wet = climate.y;
-    natural_relief_strength = vec4<f32>(0.0);
+    natural_relief_strength = terrain_surface_strength(
+        vec4<f32>(weights.x + weights.y, weights.z, weights.w, 0.0), heat, wet);
     let arid = smoothstep(0.48, 0.70, heat) * (1.0 - smoothstep(0.26, 0.48, wet));
     let mottle = backdrop_projected_noise(q / 17.0, q.xz / 17.0 + q.y * vec2<f32>(0.017, 0.027),
         vec2<f32>(0.0), fp * 0.068, projection);
@@ -6062,7 +6065,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let shaped_ao   = pow(raw_ao, 1.35);
     // Leaf clusters transmit some ambient sky light through their canopy.
     // Keep rock/soil contact shading and enclosed canopy shadows intact.
-    let cavity_floor = mix(0.42, 0.60, f32(foliage) * ambient_sky);
+    let cavity_floor = mix(0.24, 0.60, f32(foliage) * ambient_sky);
     // Occlusion is contact detail. Through ground fog and the far veil the
     // in-scattered air in front of a slope is lit evenly, so cavity and macro
     // occlusion must fade with the same path the fog stage integrates; kept at
@@ -6533,7 +6536,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
         * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.89, 1.12), powder);
     var lit = albedo * (
         diffuse_energy * cave_fill + (torch_diffuse + torch_fill) * fire_exposure)
-        + fill_albedo * diffuse_energy * (ambient + sun_fill + moon_fill) * ambient_sky
+        + fill_albedo * diffuse_energy * (ambient + (sun_fill + moon_fill) * cavity) * ambient_sky
         + sun_albedo * sun_radiance * sun_diffuse_energy * sun_diffuse * 0.318309886
         + albedo * moon_radiance * moon_diffuse_energy * moon_diffuse * 0.318309886 * sky_access;
     // Open-air masonry and timber pick up a little blue night sky. Keep the
@@ -6585,7 +6588,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     if debug_mode == 24 { // Existing ambient/bounce diffuse; excludes environment specular.
         return debug_surface_output(vec4<f32>(fill_albedo * diffuse_energy
-            * (ambient + sun_fill + moon_fill) * ambient_sky + albedo * diffuse_energy * cave_fill, 1.0));
+            * (ambient + (sun_fill + moon_fill) * cavity) * ambient_sky + albedo * diffuse_energy * cave_fill, 1.0));
     }
     if debug_mode == 25 { // All local-light diffuse/fill/specular contributions.
         return debug_surface_output(vec4<f32>((albedo * (torch_diffuse + torch_fill) + torch_spec + copper_bounce) * fire_exposure, 1.0));
@@ -6993,8 +6996,12 @@ fn fs_main(in: VsOut) -> WorldOutput {
                 let toward = view_sun * view_sun * view_sun * sun_up;
                 // Away from the sun the air keeps a warm umber cast, not the violet
                 // of the sky dome, and sits darker so the glow side reads against it.
-                let shadow_hue = mix(sun_hue, cool_hue, 0.35 * sun_up + 0.5 * (1.0 - sun_up));
-                let lit_air = air_luma * mix(shadow_hue * 0.62, sun_hue * 1.15, toward);
+                let shadow_hue = mix(sun_hue, cool_hue, select(0.35, 0.62, AIR_BALANCE) * sun_up + 0.5 * (1.0 - sun_up));
+                let lit_air = air_luma * mix(
+                    shadow_hue * select(0.62, 0.88, AIR_BALANCE),
+                    sun_hue * select(1.15, 1.12, AIR_BALANCE),
+                    toward,
+                );
                 ground_fog_radiance = mix(ground_fog_radiance, lit_air, lit_air_w);
             }
             // Deep air seen edge-on is the horizon sky itself. Converge the
@@ -7027,11 +7034,12 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let ground_path = select(1.0, mix(0.45, 1.0,
             smoothstep(400.0, 2400.0, max(cam.planet[1].w, 0.0))), planet_surface);
         let ap = aerial_perspective(view_dir, dist * ground_path, scale, vec3<f32>(0.0));
-        atmosphere_transmittance *= clamp(ap.a, 0.0, 1.0);
+        let ap_weight = select(1.0, mix(0.88, 0.68, surface_twilight), AIR_BALANCE);
+        atmosphere_transmittance *= mix(1.0, clamp(ap.a, 0.0, 1.0), ap_weight);
         // Low sun: the long path's in-scatter laid one pale sheet over every
         // plane. Hold part of it back so lit and shaded ground keep their values.
-        atmosphere_scatter += max(ap.rgb, vec3<f32>(0.0)) * ground_transmittance
-            * mix(0.60, 0.36, surface_twilight);
+        let ap_scatter_weight = select(mix(0.60, 0.36, surface_twilight), ap_weight, AIR_BALANCE);
+        atmosphere_scatter += max(ap.rgb, vec3<f32>(0.0)) * ground_transmittance * ap_scatter_weight;
     }
     // Cloud-layer fog remains the supplied homogeneous-layer approximation.
     // Give it its own radiance; do not inflate already integrated air scattering
@@ -7138,12 +7146,28 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // One divide per pixel: shade and crest read the same luma ratio.
         let luma_ratio = terrain_luma / veil_luma;
         let shade = 1.0 - smoothstep(0.15, 0.85, luma_ratio);
-        let veil_lift = veil * (mix(0.04, 0.20, day_depth) + veil * shade * 0.14 * smoothstep(0.16, 0.58, sun_dir.y));
+        let sun_lift = veil * shade * 0.14 * smoothstep(0.16, 0.58, sun_dir.y);
+        let veil_lift = veil * (mix(
+            select(0.04, 0.18, AIR_BALANCE),
+            select(0.20, 0.38, AIR_BALANCE),
+            day_depth,
+        ) + sun_lift);
         // Lit crests keep more of their own colour so far ranges read as separate
         // planes of light, the way a sublime landscape layers its distance.
         let crest = smoothstep(0.55, 1.1, luma_ratio);
-        lit = mix(mix(palette, veil_hue, veil * mix(mix(0.40, 0.70, day_depth), mix(0.22, 0.45, day_depth), crest)),
-            mix(veil_sky, veil_tint, day_depth * 0.7), veil_lift);
+        lit = mix(
+            mix(
+                palette,
+                veil_hue,
+                veil * mix(
+                    mix(select(0.40, 0.45, AIR_BALANCE), select(0.70, 0.72, AIR_BALANCE), day_depth),
+                    mix(select(0.22, 0.34, AIR_BALANCE), select(0.45, 0.58, AIR_BALANCE), day_depth),
+                    crest,
+                ),
+            ),
+            mix(veil_sky, veil_tint, day_depth * select(0.7, 0.55, AIR_BALANCE)),
+            veil_lift,
+        );
         lit = mix(lit, veil_sky, far_close);
     }
     // Broad, low-contrast cave air separates distant silhouettes without

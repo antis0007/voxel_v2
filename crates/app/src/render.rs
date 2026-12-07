@@ -1928,6 +1928,11 @@ fn create_world_pipeline(
     let two_sided = mode & 4 != 0;
     let mode = mode & 3;
     let backstop_constant = if backstop { 1.0 } else { 0.0 };
+    let air_balance = if crate::world::systems::published_some_off() {
+        crate::world::systems::Systems::active().enabled("air_balance")
+    } else {
+        crate::world::systems::Systems::default().enabled("air_balance")
+    };
     let frag_constants = [
         ("LEAN_SHADING", if lean_shading() { 1.0 } else { 0.0 }),
         ("SKIP_TORCHES", if terrain_skip("torches") { 1.0 } else { 0.0 }),
@@ -1936,6 +1941,7 @@ fn create_world_pipeline(
         ("SKIP_MATERIALS", if terrain_skip("materials") { 1.0 } else { 0.0 }),
         ("CAVE_WATER_FAST", if crate::low_spec::lean_paths().cave_water_fast { 1.0 } else { 0.0 }),
         ("TERRAIN_BACKSTOP", backstop_constant),
+        ("AIR_BALANCE", if air_balance { 1.0 } else { 0.0 }),
     ];
     let frag_targets = [
         Some(wgpu::ColorTargetState {

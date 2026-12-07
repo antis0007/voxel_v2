@@ -3623,7 +3623,7 @@ fn step_cell(
     // face from warmer surroundings, with or without open sky.
     let mut rad_warmed = false;
     if heat::ambient_radiation_enabled() && !own.gas && own.melt_c.is_some() {
-        let faces = neighbours.iter().filter(|&&(nb, _)| heat::of(nb).air).count() as u32;
+        let faces = neighbours[..position_count - 1].iter().filter(|&&(nb, _)| heat::of(nb).air).count() as u32;
         let gain = heat::ambient_radiation_gain(own, c.temperature, w.sandbox.climate.ambient_for(p, b), faces);
         if gain > 0.0 {
             c.temperature += gain;
@@ -3672,7 +3672,7 @@ fn step_cell(
     // gain reaches ice in warm air without a second flag.
     let mut ambient_gain = false;
     let mut ambient_melted = false;
-    if b == B::Ice && (heat::ambient_melt_enabled() || thermal_phase_priority()) && neighbours.iter().any(|&(nb, _)| heat::of(nb).air) {
+    if b == B::Ice && (heat::ambient_melt_enabled() || thermal_phase_priority()) && neighbours[..position_count - 1].iter().any(|&(nb, _)| heat::of(nb).air) {
         let gain = heat::ambient_surface_gain(own.melt_c, w.sandbox.climate.ambient_for(p, b), c.temperature);
         if gain > 0.0 {
             match own.melt_c {
