@@ -4753,7 +4753,10 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
     surface_finish = mix(vec3<f32>(1.0, 1.0, 0.0), surface_finish, min(detail_strength, 1.0));
     // The shared dither is a fallback for surfaces without an authored finish.
-    if kind != 8 && kind != 9 && kind != 40 && kind != 42 && !is_torch_material && !is_viewmodel
+    // Terrain voxels carry a packed block id; authored model geometry has
+    // block == 0. Model parts must never inherit the world-space terrain pixel
+    // grain, which otherwise slides across hulls as they move.
+    if block != 0u && kind != 8 && kind != 9 && kind != 40 && kind != 42 && !is_torch_material && !is_viewmodel
         && !is_natural && !architecture_material && kind != 5 && kind != 6 && kind != 45
         && kind != 34 && kind != 35 && !authored_finish && !vehicle_pbr && !resonant_crystal {
         albedo = terrain_pixel_albedo(albedo, pattern_pos, geometric_normal, fp_m);
