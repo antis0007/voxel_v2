@@ -396,7 +396,7 @@ fn uw_optical_profile(xz: vec2<f32>, surface_height: f32, marine: f32, sediment:
         + organic * vec3<f32>(0.13, 0.35, 0.80);
     let suspended = sediment * sediment;
     let scatter = mix(vec3<f32>(0.017, 0.032, 0.030), vec3<f32>(0.012, 0.025, 0.038), marine)
-        + suspended * vec3<f32>(0.14, 0.105, 0.064);
+        + suspended * vec3<f32>(0.04, 0.045, 0.035);
     return WaterOpticalProfile(absorption + scatter, scatter);
 }
 

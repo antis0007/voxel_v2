@@ -49,7 +49,9 @@ fn cel_air(h: f32) -> vec2<f32> {
 // kilometre above where they are gone, so a climb does not hold the washed
 // look into orbit.
 fn planet_air_sun_e(eye_altitude: f32) -> f32 {
-    return mix(CEL_SUN_E, CEL_SUN_E_ORBIT, smoothstep(4000.0, 7000.0, eye_altitude));
+    // Begin stepping orbital air radiance down at 1.2 km so mid-altitude flight
+    // does not stack full ground-LUT Mie + full orbital-limb Mie into a white glare blob.
+    return mix(CEL_SUN_E * 0.72, CEL_SUN_E_ORBIT * 0.78, smoothstep(1200.0, 4500.0, eye_altitude));
 }
 
 // Tent profile of the absorbing layer, 0..1.

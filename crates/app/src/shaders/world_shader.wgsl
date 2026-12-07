@@ -406,8 +406,16 @@ fn sward_gap(p: vec3<f32>, rise_m: f32, stand_m: f32) -> bool {
 // down lawn loses its cards blade by blade instead of keeping hairlines.
 fn sward_sliver(p: vec3<f32>, rise_px: f32) -> bool {
     let texel = vec2<i32>(floor(p.xz * cam.world_params.x * PIXEL_RES));
+    let h = terrain_cell_hash(texel + vec2<i32>(4111, 977));
+    // Fade sward grass cards out smoothly between 14 m and 26 m (and when viewed steeply
+    // from above) so meadows look lush up close without dark dashed stripes at mid-range.
+    let to_cam = cam.camera_pos.xyz - p * cam.world_params.x;
+    let dist_m = length(to_cam);
+    let dist_fade = smoothstep(14.0, 26.0, dist_m);
+    let steep_fade = smoothstep(0.58, 0.84, abs(to_cam.y) / max(dist_m, 0.001));
+    if max(dist_fade, steep_fade) > h { return true; }
     let row_px = 1.0 / (PIXEL_RES * max(rise_px, 1e-7));
-    return row_px < mix(0.7, 1.7, terrain_cell_hash(texel + vec2<i32>(4111, 977)));
+    return row_px < mix(0.85, 1.9, h);
 }
 
 fn terrain_backdrop_column_hidden(world_xz: vec2<f32>, scale: f32) -> bool {
@@ -6794,7 +6802,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
         // Grazing reflections dominate on the horizon mesh. Retain some of the
         // channel's pigment in that lobe so distant water reads against blue air.
         let lake_color = channel_color * sky_luma(lit);
-        lit = mix(lit, lake_color, surface_water * mix(0.0, 0.57, fresnel));
+        lit = mix(lit, lake_color, surface_water * mix(0.0, 0.12, fresnel));
         // Combine the tight core, broad sheen and direct highlight before
         // limiting the water response so the reflected sun retains wave detail.
         let sun_glint_sharp = water_glint_lobe(n, to_eye, sun_dir, max(roughness * 0.72, 0.058));

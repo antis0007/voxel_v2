@@ -36,14 +36,15 @@ struct ResolveParams {
 @group(0) @binding(5) var<uniform> metered_exposure: vec4<f32>;
 
 fn scene_exposure() -> f32 {
-    return params.resolve.x * metered_exposure.x;
+    // Cap auto-exposure lift so bright dusk/meadow scenes cannot blow out to pure white.
+    return params.resolve.x * clamp(metered_exposure.x, 0.45, 1.32);
 }
 
 // Sky and cloud take the meter's cut but never its lift. At sunrise and sunset the lit ground is dark,
 // so the meter opens up hard; letting the vault follow even a quarter of that pushed its 2-5 peak
 // values past the tonemap shoulder, which asymptotes to flat white. Cutting still follows the meter.
 fn sky_exposure() -> f32 {
-    return params.resolve.x * min(metered_exposure.x, 1.0);
+    return params.resolve.x * clamp(metered_exposure.x, 0.45, 0.90);
 }
 
 // Only used by the headless A/B profiler; normal pipelines use pixel centres.
@@ -601,8 +602,8 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
         // cave, a spell in dusk). Where the whole neighbourhood is already
         // bright, as in daylit sky, snow or sand, it only washes the frame out,
         // so fade it down. A small residual keeps the sun disk's halo.
-        let ambient_bright = smoothstep(0.50, 0.85, luma(surround));
-        bloom *= mix(1.0, 0.12, ambient_bright);
+        let ambient_bright = smoothstep(0.42, 0.78, luma(surround));
+        bloom *= mix(1.0, 0.03, ambient_bright);
     }
     let n = luma(north);
     let s = luma(south);
@@ -633,9 +634,7 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     let base_color = center * (1.0 - edge) * ssao_factor(uv * scene_size);
     let glow = clamp(bloom * bloom_strength, vec3<f32>(0.0), vec3<f32>(1.0));
     var color = base_color + glow * (vec3<f32>(1.0) - clamp(base_color, vec3<f32>(0.0), vec3<f32>(1.0)));
-    if is_sky < 0.5 {
-        color = sublime_grade(color, screen_uv, aspect, uv * vec2<f32>(textureDimensions(scene_depth)));
-    }
+    // Disabled sublime_grade (ochre mid-tone glaze) for clean, crisp natural colors.
 
     // A restrained vignette keeps the pixelated light sources focused without
     // turning the frame into a dark tunnel.
@@ -750,7 +749,9 @@ fn resolve_color(position: vec4<f32>) -> vec4<f32> {
     // A smooth local neighbourhood is the signature of sky, horizon haze and
     // soft fog. Preserve those as continuous 8-bit gradients; keep the palette
     // identity on high-contrast surfaces where it reads as deliberate art.
-    let preserve_smooth = contrast < 0.075 + bloom_strength * 0.01;
+    // Preserve smooth gradients on sky/clouds/orbital limbs and low-contrast areas so
+    // bayer8 palette quantization never amplifies dithered handoffs into a screen-door grid.
+    let preserve_smooth = is_sky > 0.5 || contrast < 0.095 + bloom_strength * 0.015;
     // Stacked final treatment: block sampling -> two-scale glow -> contour ->
     // vignette -> spell grade -> selective palette -> fine dither.
     return vec4<f32>(pixel_finish(color, position.xy, preserve_smooth), 1.0);

@@ -29,7 +29,7 @@ pub fn is_flora(b: B) -> bool {
 
 /// Plants that occupy a water cell: the mesher keeps the water around and over them.
 pub fn is_submerged(b: B) -> bool {
-    matches!(b, B::Kelp | B::Seagrass | B::WaterShoot | B::RiceCrop | B::Cattail)
+    matches!(b, B::Kelp | B::Seagrass | B::WaterShoot | B::RiceCrop)
 }
 
 /// Plants hung from the block above them.

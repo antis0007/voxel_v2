@@ -111,6 +111,8 @@ pub(super) struct SolidPlan {
     flat_crowns: bool,
     /// `far_canopy_thinning` past 96 m: palm fronds keep one leaflet pair.
     halved_fronds: bool,
+    /// Natural-Only Surface Nets geometry when smooth terrain is active (LOD 0..=1).
+    smooth_terrain: super::smooth_terrain::SmoothTerrainPlan,
 }
 impl Drop for SolidPlan {
     fn drop(&mut self) {
@@ -210,6 +212,8 @@ impl SolidPlan {
         // flattens the outer crown shell and halves palm frond leaflets.
         let canopy_halved = super::memory::far_canopy_halved(chunk);
         let flat_crowns = super::crown_surface::flatten_far(chunk, far_foliage || canopy_halved);
+        let smooth_natural_on = super::smooth_terrain::enabled() && lod <= 1;
+        let mut has_smooth_natural = false;
         let mut fitting_boxes = 0;
         let mut water_faces = 0;
         let flag_table = BlockId::mesh_flags_table();
@@ -253,6 +257,12 @@ impl SolidPlan {
                     let is_water = flags & BlockId::MESH_WATER != 0 || submerged;
                     let palm_leaf = flags & BlockId::MESH_PALM_LEAF != 0;
                     let is_opaque = flags & BlockId::MESH_OPAQUE_SOLID != 0 && !smooth_crystal;
+                    let is_smooth_natural = smooth_natural_on
+                        && is_opaque
+                        && super::smooth_terrain::is_natural_terrain(b);
+                    if is_smooth_natural {
+                        has_smooth_natural = true;
+                    }
                     if inside && palm_leaf && (palm_segments.is_empty() || far_foliage) {
                         palm_leaves.push(chunk.chunk * CHUNK_SIZE + IVec3::new(x as i32 - 1, y as i32 - 1, z as i32 - 1));
                     }
@@ -282,6 +292,7 @@ impl SolidPlan {
                     let draw = flags & BlockId::MESH_EMPTY == 0
                         && !fire
                         && !smooth_crystal
+                        && !is_smooth_natural
                         && !palm_leaf
                         && !torch
                         && flags & BlockId::MESH_MODEL == 0
@@ -334,16 +345,23 @@ impl SolidPlan {
         } else {
             (palm_fronds::VERTICES, palm_fronds::INDICES)
         };
+        let smooth_terrain = if has_smooth_natural {
+            super::smooth_terrain::SmoothTerrainPlan::plan(chunk, cancelled)?
+        } else {
+            super::smooth_terrain::SmoothTerrainPlan::empty()
+        };
         let mut patches = PATCH_POOL.with(|p| std::mem::take(&mut *p.borrow_mut()));
         patches.clear();
         let mut plan = Self {
             patches,
             vertices: torches * torch_vertices + water_faces * 4 + fitting_boxes * 24
                 + fires.len() * fire_vertices
-                + palm_leaves.len() * palm::VERTICES + palm_segments.len() * frond_vertices,
+                + palm_leaves.len() * palm::VERTICES + palm_segments.len() * frond_vertices
+                + smooth_terrain.vertices(),
             indices: torches * (torch_vertices / 4 * 6) + water_faces * 6 + fitting_boxes * 36
                 + fires.len() * fire_indices
-                + palm_leaves.len() * palm::INDICES + palm_segments.len() * frond_indices,
+                + palm_leaves.len() * palm::INDICES + palm_segments.len() * frond_indices
+                + smooth_terrain.indices(),
             torches: torches > 0,
             compact_torches,
             torch_cells: if super::mesh_listed_torches() {
@@ -360,6 +378,7 @@ impl SolidPlan {
             sprays,
             flat_crowns,
             halved_fronds,
+            smooth_terrain,
         };
         if renderable.iter().all(|&mask| mask == 0) {
             return Some(plan);
@@ -623,7 +642,8 @@ impl SolidPlan {
     }
     pub fn lod_invariant(&self) -> bool {
         self.patches.is_empty() && !self.torches && self.fittings.is_empty()
-            && self.fires.is_empty() && self.hedron_cubes.is_empty() && self.sprays.indices() == 0
+            && self.fires.is_empty() && self.hedron_cubes.is_empty()
+            && self.sprays.indices() == 0 && self.smooth_terrain.is_empty()
     }
     pub fn build(&self, chunk: &GeneratedChunk, mut mesh: ChunkMesh, lod: u8) -> ChunkMesh {
         let curve = chunk.manyfold_shell.then(|| engine_worldgen::manyfold::shell_curve(chunk.generator_version)).flatten();
@@ -642,6 +662,7 @@ impl SolidPlan {
             super::fire::append(&mut mesh, chunk, cell, project);
         }
         super::hedron::append(&mut mesh, chunk, &self.hedron_cubes, project);
+        self.smooth_terrain.append(&mut mesh, project);
         for &cell in &self.palm_leaves {
             palm::append(&mut mesh, chunk, cell, project);
         }

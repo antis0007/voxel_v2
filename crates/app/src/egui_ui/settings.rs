@@ -309,6 +309,29 @@ pub(super) fn graphics_settings(ui: &mut egui::Ui, state: &mut RenderUiState, vo
                     ui.selectable_value(&mut state.atmosphere_mode, mode, mode.label());
                 }
             });
+        ui.separator();
+        ui.label("Modernization (A/B vs Legacy)");
+        let mut smooth_terrain = crate::mesh::smooth_terrain_enabled();
+        if ui
+            .checkbox(&mut smooth_terrain, "Smooth natural terrain (Surface Nets)")
+            .changed()
+        {
+            crate::mesh::set_smooth_terrain_enabled(smooth_terrain);
+        }
+        let mut modern_vehicles = crate::vehicle::modern_vehicle_physics_enabled();
+        if ui
+            .checkbox(&mut modern_vehicles, "Modern vehicle physics (XPBD + SDF)")
+            .changed()
+        {
+            crate::vehicle::set_modern_vehicle_physics_enabled(modern_vehicles);
+        }
+        let mut noita_liquids = crate::simulation::noita_liquids::enabled();
+        if ui
+            .checkbox(&mut noita_liquids, "3D Noita reactive liquids & mixing")
+            .changed()
+        {
+            crate::simulation::noita_liquids::set_enabled(noita_liquids);
+        }
     });
     ui.collapsing("Memory", |ui| {
         let (mut cpu, effective_gpu) = crate::render::world_residency_budgets_mib();

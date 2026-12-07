@@ -3001,6 +3001,14 @@ pub(super) fn step(
         world.activity.wake(p);
         return 0;
     };
+    // 3D Noita-style multi-liquid interaction, alloying, and density stratification.
+    if (b.is_liquid() || b == B::Steam) && super::noita_liquids::enabled() {
+        if let Some(handled) = super::noita_liquids::step_reactive_liquid(
+            sources, world, p, b, visited, blocks, chunks,
+        ) {
+            return handled;
+        }
+    }
     if b == B::Water && world.is_steady_surface_water(p) {
         return if crate::world::environment::State::enabled(world.generator_version) {
             // Steady river-feed cells share the drainage budget; a deferred cell

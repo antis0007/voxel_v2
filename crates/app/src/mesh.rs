@@ -41,6 +41,12 @@ mod ground_detail;
 pub use ground_detail::{SurfaceCapture, surface_capture};
 pub use ground_detail::{GroundDetail, ground_detail, set_ground_detail, take_ground_detail_change, set_mesh_listed_torches, mesh_listed_torches, set_near_ground_detail_m, near_ground_detail_m, set_viewer_chunk, near_detail_vertices, near_detail_by_level, near_detail_micros_by_level, ground_detail_forced, reset_near_detail_counters, request_ground_detail_rebuild};
 pub mod mining;
+pub mod smooth_terrain;
+pub use smooth_terrain::{
+    enabled as smooth_terrain_enabled,
+    set_enabled as set_smooth_terrain_enabled,
+    take_changed as take_smooth_terrain_change,
+};
 mod solid;
 pub(crate) mod packed_quad;
 mod hedron;

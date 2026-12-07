@@ -2226,19 +2226,27 @@ pub fn build_warthog(mesh: &mut Model, warthog: &crate::vehicle::Vehicle, scale:
     mesh.rotate_since(t_mark, turret_base, Quat::from_rotation_y(warthog.turret_yaw));
 
     // 8. Articulated Double-Wishbone Suspension, Coil Springs & 16-Sided Cylindrical Off-Road Tires
+    //    (4-wheel Warthog steering: rear wheels counter-steer by -0.26x for Halo authenticity)
     for (i, &mount) in WHEEL_MOUNTS.iter().enumerate() {
-        let drop = SUSPENSION_REST - warthog.suspension_compression[i] * SUSPENSION_TRAVEL;
+        let comp = warthog.suspension_compression[i].clamp(0.0, 1.0);
+        let drop = (SUSPENSION_REST - comp * SUSPENSION_TRAVEL).clamp(0.08, SUSPENSION_REST);
         let hub = mount - Vec3::new(0.0, drop, 0.0);
         let inner_x = mount.x * 0.42;
-        // Upper + lower wishbone A-arms & yellow spring damper strut
+        // Upper + lower wishbone A-arms & yellow spring damper strut anchored to hub
         mesh.beam(Vec3::new(inner_x, mount.y + 0.18, mount.z + 0.22), hub + Vec3::Y * 0.06, 0.035, gunmetal, 0.0);
         mesh.beam(Vec3::new(inner_x, mount.y + 0.18, mount.z - 0.22), hub + Vec3::Y * 0.06, 0.035, gunmetal, 0.0);
         mesh.beam(Vec3::new(inner_x, mount.y + 0.02, mount.z), hub - Vec3::Y * 0.06, 0.04, dark_steel, 0.0);
         mesh.cylinder_tapered(Vec3::new(inner_x * 1.15, mount.y + 0.45, mount.z), hub + Vec3::new(-mount.x.signum() * 0.16, 0.08, 0.0), 0.065, 0.055, 8, spring_yellow, 0.0);
+        // Brake caliper / axle knuckle
+        mesh.cuboid(hub + Vec3::new(-mount.x.signum() * 0.14, 0.0, 0.0), Vec3::new(0.14, 0.18, 0.18), Quat::IDENTITY, gunmetal, 0.0);
 
         let w_mark = mesh.mark();
         let is_front = i == WHEEL_FL || i == WHEEL_FR;
-        let steer = if is_front { warthog.steer_angle } else { 0.0 };
+        let steer = if is_front {
+            warthog.steer_angle
+        } else {
+            -warthog.steer_angle * 0.26
+        };
         mesh.detailed_wheel(hub, Quat::IDENTITY, WHEEL_RADIUS, 0.44, tire_rubber, sidewall, olive, chrome);
         mesh.rotate_since(w_mark, hub, Quat::from_rotation_y(steer) * Quat::from_rotation_x(warthog.wheel_spin));
     }

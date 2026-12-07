@@ -310,7 +310,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let cosmos_view = i32(light.torch_meta.w);
         var back = vec3<f32>(0.0);
         if cosmos_view != SKY_DEBUG_GALAXY { back = star_field(dir, dark, 0.0, air, vacuum) * (1.0 + vacuum * 0.75); }
-        if cosmos_view != SKY_DEBUG_STARS && dark * (1.0 - day * air) > 1e-3 { back += cel_galaxy(sky_fixed(dir)) * dark * (1.0 + vacuum); }
+        // Keep daytime mid-altitude skies clean; fade galaxy dust lanes in at night or high orbit.
+        let galaxy_vis = dark * (1.0 - day * air) * mix(smoothstep(2400.0, 5200.0, altitude), 1.0, 1.0 - day);
+        if cosmos_view != SKY_DEBUG_STARS && galaxy_vis > 1e-3 { back += cel_galaxy(sky_fixed(dir)) * galaxy_vis * (1.0 + vacuum * 0.65); }
         back *= 1.0 - day * air;
         // Review views: one cosmos layer alone on black, no air, bodies or clouds.
         if cosmos_view == SKY_DEBUG_GALAXY || cosmos_view == SKY_DEBUG_STARS { return vec4<f32>(back, 1.0); }

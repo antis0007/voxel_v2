@@ -4080,7 +4080,7 @@ fn main() -> Result<()> {
                             low_spec::report_hardware(gpu.adapter_summary(), &preferences.loaded);
                             // Ground cover is baked into chunk meshes: rebuild resident terrain.
                             { let c=chunk_coord_from_world_block(player.pos.floor().as_ivec3()); crate::mesh::set_viewer_chunk(c.x,c.z); }
-                            if (crate::mesh::take_ground_detail_change() | std::mem::take(&mut reload_chunks_pending)) && let Some(w)=world.as_mut() {
+                            if (crate::mesh::take_ground_detail_change() | crate::mesh::take_smooth_terrain_change() | std::mem::take(&mut reload_chunks_pending)) && let Some(w)=world.as_mut() {
                                 let center=chunk_coord_from_world_block(player.pos.floor().as_ivec3());
                                 chunk_cache.reset_with_snapshot(center,&w.snapshot_near(center,render_distance_settings().view_distance_chunks));
                                 chunk_streamer.reset();

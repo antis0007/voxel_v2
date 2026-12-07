@@ -1,5 +1,6 @@
 //! Bounded fixed-step simulation. Wall-clock rendering never controls physics step size.
 mod cellular;
+pub mod noita_liquids;
 pub(crate) mod controller_vm;
 pub(crate) mod climate;
 mod environment;
