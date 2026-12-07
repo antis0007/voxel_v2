@@ -754,6 +754,20 @@ pub fn water_table(cfg: &WorldSampleConfig, x: i32, z: i32) -> i32 {
     MEMO.with(|memo| memo.get(cfg, x, z, || water_table_uncached(cfg, x, z)))
 }
 
+/// Depth-bounded aquifer table for soil saturation and lateral groundwater seep.
+/// Coarse aquifer interpolation on planets can sit above carved canyon floors and
+/// hillside slopes; clamping by the surface cover prevents dry hillside soil from
+/// initializing saturated and pumping free water out of slopes into open air.
+pub fn soil_saturation_table(cfg: &WorldSampleConfig, x: i32, z: i32) -> i32 {
+    let table = water_table(cfg, x, z);
+    if cfg.world_type == WorldType::Planet && planetary::watershed_erosion(cfg.generator_version) {
+        let surface = terrain_height(cfg, x, z);
+        table.min(surface - cfg.blocks_for_span(CAVE_FLOOD_COVER_M))
+    } else {
+        table
+    }
+}
+
 fn water_table_uncached(cfg: &WorldSampleConfig, x: i32, z: i32) -> i32 {
     if matches!(cfg.world_type, WorldType::Nether | WorldType::Hall | WorldType::Realm(_)) { return cfg.min_world_y(); }
     if cfg.world_type == WorldType::Planet && planetary::watershed_erosion(cfg.generator_version) {

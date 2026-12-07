@@ -168,6 +168,10 @@ pub(super) fn graphics_settings(ui: &mut egui::Ui, state: &mut RenderUiState, vo
     let mut clouds_on = crate::render::clouds_enabled();
     ui.checkbox(&mut clouds_on, "Clouds");
     crate::render::set_clouds_enabled(clouds_on);
+    let mut stylized = crate::render::stylized_shading_enabled();
+    ui.checkbox(&mut stylized, "Stylized shading (BOTW / TOTK)")
+        .on_hover_text("Soft-wrapped sunlight, warm/cool azure shadows, vibrant foliage glow, turquoise shallows, and Fresnel silhouette rim highlights.");
+    crate::render::set_stylized_shading_enabled(stylized);
     let mut indirect = crate::render::indirect_lighting_enabled();
     ui.checkbox(&mut indirect, "Bounce lighting and soft shadows");
     crate::render::set_indirect_lighting_enabled(indirect);

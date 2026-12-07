@@ -5935,6 +5935,14 @@ fn fs_main(in: VsOut) -> WorldOutput {
             roughness, 0.22, in.ao_strength, kind, in.terrain_weights.z, sun_horizon, foliage)
             * light.sun_dir_intensity.w * sun_trans * sun_shadow * sky_access;
     }
+    let botw_style = (light.effects.w & 256u) != 0u && !is_backdrop;
+    if botw_style && sun_lights_surface && !foliage {
+        // BOTW/TOTK continuous wrapped terminator lift: smooth painter-like form rounding without stepped banding.
+        let ndl_wrap = saturate1((dot(n, sun_dir) + 0.16) / 1.16);
+        let wrapped_lobe = ndl_wrap * smoothstep(0.02, 0.55, ndl_wrap) * sun_horizon;
+        let stylized_sun = wrapped_lobe * light.sun_dir_intensity.w * sun_trans * sun_shadow * sky_access;
+        sun_diffuse = mix(sun_diffuse, max(sun_diffuse, stylized_sun * 0.92), 0.42);
+    }
     if moon_lights_surface {
         moon_diffuse = surface_directional_diffuse(n, macro_normal, to_eye, moon_dir,
             roughness, 0.16, in.ao_strength, kind, in.terrain_weights.z, moon_horizon, foliage)
@@ -6524,16 +6532,23 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // at reduced strength), warm in direct light.
     let powder = select(select(select(0.0, 0.55, kind == 2 || (is_natural && in.terrain_weights.y > 0.5)),
         1.0, kind == 33 || kind == 38 || (is_natural && in.terrain_weights.w > 0.5)), 0.0, is_backdrop);
-    let sun_albedo = albedo * mix(vec3<f32>(1.0), vec3<f32>(1.23, 1.12, 0.79), botanical)
+    var sun_albedo = albedo * mix(vec3<f32>(1.0), vec3<f32>(1.23, 1.12, 0.79), botanical)
         * mix(vec3<f32>(1.0), vec3<f32>(1.03, 1.0, 0.95), powder);
     // Blue-lifted green read as teal on sky-lit canopy sides and far proxies;
     // the references keep shaded leaves a deep, slightly cool green.
     let plant_shade = mix(vec3<f32>(0.86, 0.99, 0.90), vec3<f32>(0.64, 0.95, 1.19), daylight);
-    let fill_albedo = albedo * mix(vec3<f32>(1.0), plant_shade, botanical)
+    var fill_albedo = albedo * mix(vec3<f32>(1.0), plant_shade, botanical)
         * mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.89, 1.12), powder);
+    var botw_ambient = ambient;
+    if botw_style && kind != 8 {
+        // Warm golden Hyrule sunlight vs luminous cobalt-periwinkle shadow fill.
+        sun_albedo *= mix(vec3<f32>(1.0), vec3<f32>(1.08, 1.04, 0.93), daylight);
+        fill_albedo *= mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.97, 1.24), clear_day * (1.0 - botanical * 0.45));
+        botw_ambient *= mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.98, 1.22), clear_day * 0.85);
+    }
     var lit = albedo * (
         diffuse_energy * cave_fill + (torch_diffuse + torch_fill) * fire_exposure)
-        + fill_albedo * diffuse_energy * (ambient + sun_fill + moon_fill) * ambient_sky
+        + fill_albedo * diffuse_energy * (botw_ambient + sun_fill + moon_fill) * ambient_sky
         + sun_albedo * sun_radiance * sun_diffuse_energy * sun_diffuse * 0.318309886
         + albedo * moon_radiance * moon_diffuse_energy * moon_diffuse * 0.318309886 * sky_access;
     // Open-air masonry and timber pick up a little blue night sky. Keep the
@@ -6639,13 +6654,29 @@ fn fs_main(in: VsOut) -> WorldOutput {
     }
 
     lit += emissive;
+    if botw_style && kind != 8 && kind != 9 && kind != 40 && kind != 42 && !is_viewmodel {
+        // Stylized BOTW/TOTK Fresnel silhouette rim catch-light, stronger on figures,
+        // foliage & vehicles and gentle on open terrain, never glowing inside dark caves.
+        let rim_ndv = clamp(dot(n, to_eye), 0.0, 1.0);
+        let fresnel_rim = pow(1.0 - rim_ndv, 3.2);
+        let hero_rim = authored_kit || creature_material || enemy_metal || rigid_material || foliage;
+        let rim_gain = select(0.11, 0.28, hero_rim) * ambient_sky * daylight;
+        let sun_align = smoothstep(-0.25, 0.65, dot(n, sun_dir));
+        let rim_col = mix(
+            sky_up * vec3<f32>(0.78, 0.96, 1.25),
+            light.sun_color_daylight.rgb * sun_spectral * vec3<f32>(1.15, 1.06, 0.88),
+            sun_align * sun_shadow * sun_trans,
+        );
+        lit += mix(albedo, vec3<f32>(1.0), 0.35) * rim_col * fresnel_rim * rim_gain;
+    }
     if foliage {
         // Thin-leaf transmission is driven by incoming light and shadow;
         // it cannot illuminate a canopy at night or through solid terrain.
         let backlight = pow(max(dot(-to_eye, sun_dir), 0.0), 2.5);
         let top_sheen = smoothstep(0.15, 0.85, n.y) * (0.28 + 0.72 * sun_shadow);
+        let botw_foliage_boost = select(1.0, 1.48, botw_style);
         let transmission = (0.015 + backlight * (0.12 + leaf_thinness * 0.20) + top_sheen * 0.035) * sun_shadow * sun_trans
-            * light.sun_dir_intensity.w * (0.45 + 0.55 * cavity);
+            * light.sun_dir_intensity.w * (0.45 + 0.55 * cavity) * botw_foliage_boost;
         let leaf_warmth = mix(albedo, albedo * vec3<f32>(1.18, 1.24, 0.72), 0.55);
         lit += leaf_warmth * light.sun_color_daylight.rgb * sun_spectral * transmission;
         // Undersides and inward faces take light bounced off the ground and
@@ -6693,8 +6724,12 @@ fn fs_main(in: VsOut) -> WorldOutput {
         let surface_water = select(daylight * ambient_sky * (1.0 - water_foam * 0.80), 0.0,
             realm_rig_on() || hell_world() || uw_active() || water_side || waterfall);
         let shallows = 1.0 - smoothstep(0.30, 4.5, water_depth);
-        let channel_color = radiance_chroma(mix(vec3<f32>(0.070, 0.22, 0.28), vec3<f32>(0.14, 0.39, 0.34), shallows));
-        lit = mix(lit, channel_color * sky_luma(lit), surface_water * 0.54);
+        let channel_color = select(
+            radiance_chroma(mix(vec3<f32>(0.070, 0.22, 0.28), vec3<f32>(0.14, 0.39, 0.34), shallows)),
+            radiance_chroma(mix(vec3<f32>(0.065, 0.28, 0.42), vec3<f32>(0.16, 0.56, 0.54), shallows)),
+            botw_style,
+        );
+        lit = mix(lit, channel_color * sky_luma(lit), surface_water * select(0.54, 0.64, botw_style));
         let refl_dir = normalize(vec3<f32>(reflected.x, max(reflected.y, 0.025), reflected.z));
         let reflected_sun = saturate1(dot(safe_normalize2(refl_dir.xz, sun_az), sun_az) * 0.5 + 0.5);
         var reflection = mix(mix(antisolar_horizon, solar_horizon, reflected_sun), sky_up,

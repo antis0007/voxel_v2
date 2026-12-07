@@ -5288,6 +5288,8 @@ fn main() -> Result<()> {
                                     d.insert_temp(egui::Id::new("pickup_receipts"), w.progression.pickup_receipts.clone());
                                     let legends = w.rules.systems.enabled("legends").then_some(selected_seed as u64);
                                     d.insert_temp(egui::Id::new("legends_seed"), legends);
+                                    d.insert_temp(egui::Id::new("vehicle_prompt"), vehicle::nearby_prompt(w, &player));
+                                    d.insert_temp(egui::Id::new("vehicle_hud"), vehicle::seated_hud(w));
                                 });
                                 egui_ui::publish_study(&egui_ui.ctx, world::progression::study::view(w, &player));
                                 egui_ui::publish_guide(
@@ -6368,8 +6370,13 @@ fn main() -> Result<()> {
                                 let ossuary_review_cast=benchmark.as_ref().is_some_and(|b|b.config.ossuary_review) && world::adventure::ossuary_review_cast(world);
                                 let ossuary_review_auto=benchmark.as_ref().is_some_and(|b|b.config.ossuary_review) && world::adventure::ossuary_review_automatic();
                                 let enemy_review_cast=world::adventure::enemy_review_casting(world);
+                                let in_vehicle = vehicle::is_local_seated(world);
                                 can_act=(grabbed || review_hooks.workshop_active() || bin_review.is_some() || world::adventure::enemy_review_automated() || hart_review_cast || tollkeeper_review_cast || ossuary_review_auto || wand_review.as_ref().is_some_and(|r|r.automatic) || review_hooks.latency_active()) && !creative.any_ui_open() && !spawning
-                                    && world.rules.mode.interacts();
+                                    && world.rules.mode.interacts() && !in_vehicle;
+                                if in_vehicle {
+                                    place_edit = false;
+                                    break_edit = false;
+                                }
                                 if !can_act {world.adventure.cancel_cast_input();}
                                 combat_audio.set_active(matches!(mode,AppMode::Playing) && (focused || review_hooks.workshop_active() || wand_review.as_ref().is_some_and(|r|r.automatic)) && !spawning);
                                 world.adventure.hand_slot = creative.selected_slot;
@@ -6409,6 +6416,7 @@ fn main() -> Result<()> {
                                 if let Some(path) = planet::review::capture(world, &player) { gpu.request_capture(path); }
                                 input.place_pressed=false;
                                 input.break_pressed=false;
+                                input.interact=false;
                                 world::adventure::enemy_review_checkpoint(world,&mut player,&mut day_night,&mut saves);
                                 input.cycle_spell=false;
                                 if benchmark.as_ref().is_some_and(|b| b.config.hart_review.is_some()) {
@@ -6425,6 +6433,7 @@ fn main() -> Result<()> {
                                 let eye = player.eye(world.voxel_scale);
                                 let forward = player.forward_dir();
                                 let tool_hud = egui_ui.show_hud && !creative.any_ui_open()
+                                    && !vehicle::is_local_seated(world)
                                     && (!quiet_benchmark_input || !benchmark_camera_active || benchmark_config.capture_hud);
                                 let pick_block = input.pick_block && grabbed && !creative.any_ui_open();
                                 let eye_precise = player.precise_eye(world.voxel_scale);
@@ -6652,6 +6661,7 @@ fn main() -> Result<()> {
                                         }
                                         if creative.any_ui_open() { player.seated = false; input.clear(); active_input.clear(); release_mouse(window, &mut grabbed); }
                                     }
+                                    active_input.interact = false;
                                 }
                                 if place_edit && can_act && creative.tool != creative::ToolKind::BuildersWand
                                     && matches!(world.inventory.hotbar[creative.selected_slot].map(|s|s.item), Some(world::inventory::Item::Bucket(a)) if !world::water_tools::is_soul_vial(a)) {

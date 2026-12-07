@@ -190,6 +190,15 @@ const DEFAULT_LOD_LEVELS: u32 = 3;
 static VIEW_DISTANCE_CHUNKS_ATOMIC: AtomicI32 = AtomicI32::new(DEFAULT_VIEW_DISTANCE_CHUNKS);
 static LOD_START_CHUNKS_ATOMIC: AtomicI32 = AtomicI32::new(DEFAULT_LOD_START_CHUNKS);
 static LOD_LEVELS_ATOMIC: AtomicU32 = AtomicU32::new(DEFAULT_LOD_LEVELS);
+static STYLIZED_SHADING_ATOMIC: AtomicBool = AtomicBool::new(true);
+
+pub fn stylized_shading_enabled() -> bool {
+    STYLIZED_SHADING_ATOMIC.load(Ordering::Relaxed)
+}
+
+pub fn set_stylized_shading_enabled(enabled: bool) {
+    STYLIZED_SHADING_ATOMIC.store(enabled, Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderDistanceSettings {
@@ -1801,7 +1810,13 @@ fn lighting_uniform_from_state(
         realm: state.realm,
         local_light_meta,
         torch_grid_origin: [0.0; 4],
-        effects: [0, 0, 0, crate::foliage::season_word(state.foliage_season)],
+        effects: [
+            0,
+            0,
+            0,
+            crate::foliage::season_word(state.foliage_season)
+                | if stylized_shading_enabled() { 1 << 8 } else { 0 },
+        ],
         torch_grid_masks: [[0; 4]; TORCH_GRID_PACKED_CELLS],
         fire_style: crate::fire_style::words(held_torch.map_or_else(crate::fire_style::fallback_temperature, |t| t.temperature_c)),
         fire_temperatures,

@@ -210,7 +210,7 @@ impl State {
             // Climate moisture is capillary water, not a pressurised aquifer.
             // Seeding it as a fraction of porosity made ordinary excavated
             // grass/dirt release free water even far above the water table.
-            if p.y <= engine_worldgen::water_table(&cfg, p.x, p.z) {
+            if p.y <= engine_worldgen::soil_saturation_table(&cfg, p.x, p.z) {
                 law.capacity(cfg.voxel_scale)
             } else {
                 law.retained_water(cfg.voxel_scale) * u64::from(conditions.moisture_per_mille.min(1_000)) / 1_000
@@ -245,7 +245,7 @@ impl State {
         if patch.revision != 0 || patch.extent != 1 { return; }
         let Some(law) = engine_content::environment::definition().and_then(|d| d.soil(patch.material)) else { return };
         if patch.soil.water <= law.retained_water(cfg.voxel_scale)
-            || p.y <= engine_worldgen::water_table(&cfg, p.x, p.z) { return; }
+            || p.y <= engine_worldgen::soil_saturation_table(&cfg, p.x, p.z) { return; }
         for exposed in [false, true] {
             let Some(mut fresh) = self.fresh_patch(cfg, p, patch.material, exposed, true) else { continue };
             let conditions = engine_worldgen::ecology::conditions(&cfg, p.as_vec3() * cfg.voxel_meters(), if exposed { 0 } else { 1_000 });

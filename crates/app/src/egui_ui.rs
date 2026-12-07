@@ -3059,6 +3059,48 @@ impl EguiUi {
             );
             if self.show_hud {
                 if !creative_state.any_ui_open() {
+                    if let Some(prompt) = self.ctx.data(|d| d.get_temp::<Option<crate::vehicle::VehiclePrompt>>(egui::Id::new("vehicle_prompt"))).flatten() {
+                        egui::Area::new(egui::Id::new("vehicle_prompt"))
+                            .anchor(Align2::CENTER_CENTER, [0.0, 56.0])
+                            .interactable(false)
+                            .show(&self.ctx, |ui| {
+                                presentation::hud_frame(ui.ctx()).show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        ui.label(RichText::new(&prompt.title).size(12.5).strong().color(presentation::AMBER));
+                                        ui.label(RichText::new(&prompt.action).size(12.0).color(presentation::PAPER));
+                                    });
+                                });
+                            });
+                    }
+                    if let Some(vhud) = self.ctx.data(|d| d.get_temp::<Option<crate::vehicle::VehicleHudStatus>>(egui::Id::new("vehicle_hud"))).flatten() {
+                        egui::Area::new(egui::Id::new("vehicle_hud"))
+                            .anchor(Align2::CENTER_BOTTOM, [0.0, -76.0])
+                            .interactable(false)
+                            .show(&self.ctx, |ui| {
+                                presentation::hud_frame(ui.ctx()).show(ui, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 3.0;
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 10.0;
+                                            ui.label(RichText::new(vhud.vehicle).size(13.0).strong().color(presentation::AMBER));
+                                            ui.label(RichText::new(vhud.seat).size(11.5).color(presentation::MUTED));
+                                            ui.monospace(RichText::new(format!("{:.0} km/h", vhud.speed_kmh)).size(12.0).color(presentation::JADE));
+                                            if let Some(dashes) = vhud.dash_charges {
+                                                ui.label(RichText::new(format!("Dashes: {}", dashes.floor() as u32)).size(11.5).color(Color32::from_rgb(110, 224, 255)));
+                                            }
+                                            ui.add(
+                                                egui::ProgressBar::new(vhud.boost_01)
+                                                    .desired_width(68.0)
+                                                    .desired_height(6.0)
+                                                    .fill(Color32::from_rgb(80, 195, 255)),
+                                            );
+                                        });
+                                        ui.label(RichText::new(&vhud.controls).size(11.0).color(presentation::MUTED));
+                                    });
+                                });
+                            });
+                    }
                     if let Some(hint) = self.manyfold_hint {
                         let text = if hint == "Toss weight" { format!("[{}] {hint}", crate::keybinds::rebound_label("F")) } else { hint.into() };
                         egui::Area::new(egui::Id::new("manyfold_focus")).anchor(Align2::CENTER_CENTER, [0.0, 48.0])

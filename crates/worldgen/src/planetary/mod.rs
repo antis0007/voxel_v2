@@ -2136,9 +2136,9 @@ impl World {
                 } else {
                     let old = (water.unwrap_or(SEA) - top).max(0.0);
                     top += (m.bed - top) * m.blend;
-                    let wet = if m.depth > 0.04 { m.depth } else { 0.0 };
+                    let wet = if m.depth > 0.14 { m.depth } else { 0.0 };
                     let depth = old + (wet - old) * m.blend;
-                    water = (depth > 0.0).then_some(top + depth);
+                    water = (depth > 0.12).then_some(top + depth);
                 }
                 if m.estuary.is_none() { delta_mud = m.mud; }
                 if let Some(island) = m.island {
@@ -3048,7 +3048,9 @@ fn column_ground(cfg: &WorldSampleConfig, x: i32, z: i32, footprint: f32, with_c
     let top = volcanic.lake.map_or(f64::from(final_ground.top_m), |(level, _)| level);
     let mut height = if volcanic.lake.is_some() { (top / vm).ceil() as i32 - 1 }
         else { (top / vm).floor() as i32 };
-    if volcanic.lake.is_none() && let Some(head) = g.water_m {
+    if volcanic.lake.is_none()
+        && let Some(head) = g.water_m.filter(|&head| head - g.top_m > 0.15)
+    {
         // A solid voxel occupies [height, height + 1]. Leave a water cell
         // below the hydraulic head even when a shallow bed rounds upward.
         height = height.min((f64::from(head) / vm).ceil() as i32 - 2);

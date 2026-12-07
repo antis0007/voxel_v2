@@ -272,12 +272,24 @@ pub struct Vehicle {
     pub primary_cooldown: f32,
     pub secondary_cooldown: f32,
     pub barrel_toggle: u8,
+    /// Smoothed 3rd-person chase camera distance in meters (updated once per fixed step).
+    pub chase_dist_m: f32,
     pub seats: Vec<SeatSlot>,
     /// Stored per-seat control inputs (updated locally or from network peers).
     pub seat_controls: Vec<VehicleControl>,
 }
 
 impl Vehicle {
+    pub fn default_chase_distance_m(kind: VehicleKind) -> f32 {
+        match kind {
+            VehicleKind::Warthog => 6.4,
+            VehicleKind::Ghost => 5.2,
+            VehicleKind::Scorpion => 9.2,
+            VehicleKind::Banshee => 7.2,
+            VehicleKind::Titan => 7.6,
+        }
+    }
+
     pub fn new(id: u64, kind: VehicleKind, pos: Vec3, yaw: f32) -> Self {
         let seats = default_seats(kind);
         let seat_count = seats.len();
@@ -312,6 +324,7 @@ impl Vehicle {
             primary_cooldown: 0.0,
             secondary_cooldown: 0.0,
             barrel_toggle: 0,
+            chase_dist_m: Self::default_chase_distance_m(kind),
             seats,
             seat_controls: vec![VehicleControl::default(); seat_count],
         };
@@ -359,16 +372,24 @@ impl Vehicle {
         self.pos + (self.orientation() * slot.local_offset_m) / scale.max(0.01)
     }
 
-    /// Compute 3rd-person chase camera `(eye_blocks, forward_dir)` with terrain-collision pullback.
-    pub fn chase_camera(&self, world: &World, scale: f32, cam_yaw: f32, cam_pitch: f32) -> (Vec3, Vec3) {
+    fn chase_camera_params(&self) -> (f32, f32, f32) {
+        match self.kind {
+            VehicleKind::Warthog => (1.70, 6.4, 0.72),
+            VehicleKind::Ghost => (1.35, 5.2, 0.62),
+            VehicleKind::Scorpion => (2.30, 9.2, 1.15),
+            VehicleKind::Banshee => (1.50, 7.2, 0.80),
+            VehicleKind::Titan => (3.40, 7.6, 0.92),
+        }
+    }
+
+    fn chase_ray(
+        &self,
+        scale: f32,
+        cam_yaw: f32,
+        cam_pitch: f32,
+    ) -> (Vec3, Vec3, Vec3, f32) {
         let m_to_b = 1.0 / scale.max(0.01);
-        let (pivot_h_m, dist_m, shoulder_up_m) = match self.kind {
-            VehicleKind::Warthog => (1.55, 6.4, 0.65),
-            VehicleKind::Ghost => (1.25, 5.2, 0.55),
-            VehicleKind::Scorpion => (2.15, 9.2, 1.05),
-            VehicleKind::Banshee => (1.40, 7.2, 0.75),
-            VehicleKind::Titan => (3.25, 7.6, 0.85),
-        };
+        let (pivot_h_m, dist_m, shoulder_up_m) = self.chase_camera_params();
         let target = self.pos + Vec3::new(0.0, pivot_h_m * m_to_b, 0.0);
         // Match Player::forward_dir convention: (+sin(yaw)*cos(pitch), sin(pitch), -cos(yaw)*cos(pitch))
         let look_dir = Vec3::new(
@@ -377,18 +398,33 @@ impl Vehicle {
             -cam_yaw.cos() * cam_pitch.cos(),
         )
         .normalize_or_zero();
-
         let desired_offset = -look_dir * (dist_m * m_to_b) + Vec3::new(0.0, shoulder_up_m * m_to_b, 0.0);
-        let offset_len = desired_offset.length();
-        let ray_dir = desired_offset / offset_len.max(1e-4);
+        let offset_len = desired_offset.length().max(1e-4);
+        let ray_dir = desired_offset / offset_len;
+        (target, look_dir, ray_dir, offset_len * scale.max(0.01))
+    }
 
-        let mut safe_dist = offset_len;
-        if let Some((hit_block, _)) = raycast_block(world, target, ray_dir, offset_len) {
+    /// Update smoothed chase-camera distance once per fixed step so terrain clips
+    /// pull in promptly and recover without per-frame snapping.
+    pub fn step_camera(&mut self, world: &World, scale: f32, dt: f32, cam_yaw: f32, cam_pitch: f32) {
+        let m_to_b = 1.0 / scale.max(0.01);
+        let (target, _look, ray_dir, desired_m) = self.chase_ray(scale, cam_yaw, cam_pitch);
+        let mut target_dist_m = desired_m;
+        if let Some((hit_block, _)) = raycast_block(world, target, ray_dir, desired_m * m_to_b) {
             let hit_center = hit_block.as_vec3() + Vec3::splat(0.5);
-            let d = (hit_center - target).length() - 0.85 * m_to_b;
-            safe_dist = d.clamp(1.2 * m_to_b, offset_len);
+            let clear_m = (hit_center - target).length() * scale - 0.75;
+            target_dist_m = clear_m.clamp(1.35, desired_m);
         }
-        let eye = target + ray_dir * safe_dist;
+        let rate = if target_dist_m < self.chase_dist_m { 26.0 } else { 7.5 };
+        self.chase_dist_m += (target_dist_m - self.chase_dist_m) * (rate * dt).clamp(0.0, 1.0);
+    }
+
+    /// Compute 3rd-person chase view `(eye_blocks, forward_dir)` using smoothed pullback distance.
+    pub fn chase_camera(&self, _world: &World, scale: f32, cam_yaw: f32, cam_pitch: f32) -> (Vec3, Vec3) {
+        let m_to_b = 1.0 / scale.max(0.01);
+        let (target, look_dir, ray_dir, desired_m) = self.chase_ray(scale, cam_yaw, cam_pitch);
+        let dist_m = self.chase_dist_m.clamp(1.35, desired_m);
+        let eye = target + ray_dir * (dist_m * m_to_b);
         (eye, look_dir)
     }
 
@@ -1281,6 +1317,8 @@ pub struct VehicleFleet {
     pub vehicles: Vec<Vehicle>,
     pub projectiles: Vec<VehicleProjectile>,
     pub selected_kind: VehicleKind,
+    /// Brief hysteresis after mounting/dismounting so a single interact press cannot strobe.
+    pub embark_cooldown: f32,
     next_vehicle_id: u64,
     next_projectile_id: u64,
 }
@@ -1297,6 +1335,7 @@ impl VehicleFleet {
             vehicles: Vec::new(),
             projectiles: Vec::new(),
             selected_kind: VehicleKind::Warthog,
+            embark_cooldown: 0.0,
             next_vehicle_id: 1,
             next_projectile_id: 1,
         }
@@ -1426,6 +1465,7 @@ impl VehicleFleet {
 
     /// Step all vehicles, vehicle-to-vehicle collisions, and projectiles.
     pub fn step_all(&mut self, world: &World, scale: f32, dt: f32) -> Vec<ImpactEvent> {
+        self.embark_cooldown = (self.embark_cooldown - dt).max(0.0);
         let mut impacts = Vec::new();
         let mut newly_spawned = Vec::new();
 
@@ -1684,6 +1724,130 @@ mod tests {
     }
 }
 
+/// Pick a safe non-colliding disembark point beside or behind the vehicle.
+fn safe_exit_pos(world: &World, v: &Vehicle, seat_idx: usize, scale: f32) -> Vec3 {
+    let m_to_b = 1.0 / scale.max(0.01);
+    let side = if seat_idx % 2 == 0 { -2.35 } else { 2.35 };
+    let candidates = [
+        Vec3::new(side, 0.45, 0.0),
+        Vec3::new(-side, 0.45, 0.0),
+        Vec3::new(0.0, 0.45, -3.2),
+        Vec3::new(0.0, 0.45, 3.2),
+        Vec3::new(side, 1.35, 0.0),
+        Vec3::new(0.0, 2.6, 0.0),
+    ];
+    let right = v.right_flat();
+    let fwd = v.forward_flat();
+    let half = Vec3::new(0.32, 0.9, 0.32) * m_to_b;
+    for c in candidates {
+        let base = v.pos + right * (c.x * m_to_b) + fwd * (c.z * m_to_b) + Vec3::new(0.0, c.y * m_to_b, 0.0);
+        let center = base + Vec3::new(0.0, 0.95 * m_to_b, 0.0);
+        if !collides_world(world, center - half, center + half) {
+            return base;
+        }
+    }
+    v.pos + right * (side * m_to_b) + Vec3::new(0.0, 1.4 * m_to_b, 0.0)
+}
+
+/// True when the local offline player is currently occupying a vehicle seat.
+pub fn is_local_seated(world: &World) -> bool {
+    world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID).is_some()
+}
+
+/// Prompt shown while standing on foot near a vehicle.
+#[derive(Clone, Debug)]
+pub struct VehiclePrompt {
+    pub title: String,
+    pub action: String,
+}
+
+/// Live HUD readout shown while driving/piloting a vehicle.
+#[derive(Clone, Debug)]
+pub struct VehicleHudStatus {
+    pub vehicle: &'static str,
+    pub seat: &'static str,
+    pub speed_kmh: f32,
+    pub boost_01: f32,
+    pub dash_charges: Option<f32>,
+    pub has_multi_seat: bool,
+    pub controls: String,
+}
+
+/// Closest boardable (or inbound Titanfall) vehicle within interaction range.
+pub fn nearby_prompt(world: &World, player: &Player) -> Option<VehiclePrompt> {
+    if is_local_seated(world) {
+        return None;
+    }
+    let scale = world.voxel_scale.meters();
+    let mut best: Option<(f32, &Vehicle, Option<SeatRole>)> = None;
+    for v in &world.vehicles.vehicles {
+        let dist_m = (v.pos - player.pos).length() * scale;
+        let reach = if v.drop_active { BOARD_RANGE_M + 46.0 } else { BOARD_RANGE_M };
+        if dist_m > reach {
+            continue;
+        }
+        let open_role = v.seats.iter().find(|s| s.occupant.is_none()).map(|s| s.role);
+        if best.is_none_or(|(bd, _, _)| dist_m < bd) {
+            best = Some((dist_m, v, open_role));
+        }
+    }
+    let (_, v, open_role) = best?;
+    let interact_key = crate::keybinds::hint(crate::keybinds::Action::Interact);
+    let action = if v.drop_active {
+        "Stand clear — Titanfall inbound".to_string()
+    } else if let Some(role) = open_role {
+        format!("[{interact_key}] Enter ({})", role.label())
+    } else {
+        "All seats occupied".to_string()
+    };
+    Some(VehiclePrompt {
+        title: v.kind.label().to_string(),
+        action,
+    })
+}
+
+/// Telemetry & control hints while the local player occupies a vehicle seat.
+pub fn seated_hud(world: &World) -> Option<VehicleHudStatus> {
+    let (vi, si) = world.vehicles.find_occupant(LOCAL_OFFLINE_PEER_ID)?;
+    let v = &world.vehicles.vehicles[vi];
+    let scale = world.voxel_scale.meters();
+    let speed_kmh = v.vel.length() * scale * 3.6;
+    let interact_key = crate::keybinds::hint(crate::keybinds::Action::Interact);
+    let seat_key = crate::keybinds::hint(crate::keybinds::Action::VehicleSeat);
+    let multi_seat = v.seats.len() > 1;
+    let role = v.seats[si].role;
+    let primary = match (v.kind, role) {
+        (VehicleKind::Warthog, SeatRole::Gunner) | (VehicleKind::Warthog, SeatRole::Driver) => "[LMB] Chaingun",
+        (VehicleKind::Ghost, _) => "[LMB] Twin Plasma",
+        (VehicleKind::Scorpion, _) => "[LMB] 90mm Cannon",
+        (VehicleKind::Banshee, _) => "[LMB] Plasma  [RMB] Fuel Rod",
+        (VehicleKind::Titan, _) => "[LMB] XO-16  [RMB] Rocket Pod",
+        (_, SeatRole::Passenger) => "Passenger",
+    };
+    let move_hint = match (v.kind, role) {
+        (_, SeatRole::Gunner) | (_, SeatRole::Passenger) => "[Mouse] Aim Turret",
+        (VehicleKind::Banshee, _) => "[W/S] Thrust  [A/D] Bank  [Shift] Boost",
+        (VehicleKind::Titan, _) => "[WASD] Walk  [Space] Jump Jets  [Shift] Dash",
+        (VehicleKind::Ghost, _) => "[WASD] Hover  [Shift] Boost",
+        (VehicleKind::Scorpion, _) => "[W/S] Drive  [A/D] Turn",
+        (VehicleKind::Warthog, _) => "[W/S] Drive  [A/D] Steer  [Space] Handbrake",
+    };
+    let seat_part = if multi_seat {
+        format!("  [{seat_key}] Seat")
+    } else {
+        String::new()
+    };
+    Some(VehicleHudStatus {
+        vehicle: v.kind.label(),
+        seat: role.label(),
+        speed_kmh,
+        boost_01: v.boost_energy.clamp(0.0, 1.0),
+        dash_charges: (v.kind == VehicleKind::Titan).then_some(v.dash_charges),
+        has_multi_seat: multi_seat,
+        controls: format!("{move_hint}  {primary}{seat_part}  [{interact_key}] Exit"),
+    })
+}
+
 /// One fixed step of local vehicle control. Handles seat entry and exit on the
 /// interact press, feeds the local seat, steps the whole fleet, and carries the
 /// player with their seat. Returns true while the player is seated, so the
@@ -1691,25 +1855,37 @@ mod tests {
 pub fn drive_local(world: &mut World, player: &mut Player, input: &mut Input, dt: f32) -> bool {
     let scale = world.voxel_scale.meters();
     let mut fleet = std::mem::take(&mut world.vehicles);
-    if input.interact {
-        let seated = fleet.find_occupant(LOCAL_OFFLINE_PEER_ID).is_some();
+    if input.interact && fleet.embark_cooldown <= 0.0 {
+        let was_seated = fleet.find_occupant(LOCAL_OFFLINE_PEER_ID);
         let near = fleet
             .vehicles
             .iter()
             .any(|v| !v.drop_active && (v.pos - player.pos).length() * scale <= BOARD_RANGE_M);
-        if seated || near {
-            if let Some(exit) = fleet.toggle_embark(LOCAL_OFFLINE_PEER_ID, player.pos, scale) {
-                player.pos = exit;
-                player.precise_pos = exit.as_dvec3();
-                player.vel = Vec3::ZERO;
-            }
+        if let Some((vi, si)) = was_seated {
+            let safe_exit = safe_exit_pos(world, &fleet.vehicles[vi], si, scale);
+            let _ = fleet.toggle_embark(LOCAL_OFFLINE_PEER_ID, player.pos, scale);
+            fleet.embark_cooldown = 0.28;
+            player.pos = safe_exit;
+            player.precise_pos = safe_exit.as_dvec3();
+            player.vel = Vec3::ZERO;
+            player.seated = false;
+            player.seat = None;
             input.interact = false;
+        } else if near {
+            let _ = fleet.toggle_embark(LOCAL_OFFLINE_PEER_ID, player.pos, scale);
+            if fleet.find_occupant(LOCAL_OFFLINE_PEER_ID).is_some() {
+                fleet.embark_cooldown = 0.28;
+                player.seated = false;
+                player.seat = None;
+                input.interact = false;
+            }
         }
     }
     fleet.set_peer_control(LOCAL_OFFLINE_PEER_ID, VehicleControl::from_input(input, player.yaw, player.pitch));
     let impacts = fleet.step_all(world, scale, dt);
     let seated = match fleet.find_occupant(LOCAL_OFFLINE_PEER_ID) {
         Some((vi, si)) => {
+            fleet.vehicles[vi].step_camera(world, scale, dt, player.yaw, player.pitch);
             let v = &fleet.vehicles[vi];
             let seat = v.seat_world_pos(si, scale);
             player.pos = seat;
