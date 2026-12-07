@@ -5601,7 +5601,11 @@ fn main() -> Result<()> {
                                 UiAction::None
                             } else { action };
                             let action = if exit_pending { UiAction::None } else if let UiAction::LocalChat(ref line) = action {
-                                if !network_mode && let Some(w) = world.as_mut() {
+                                if !network_mode && line.trim().eq_ignore_ascii_case("/perfreport") {
+                                    perf_report_pending = true;
+                                    local_social.push_text(engine_net::protocol::ChatKind::System, "Recording 10 s of play; perf-report.txt is written when done".to_string());
+                                    UiAction::None
+                                } else if !network_mode && let Some(w) = world.as_mut() {
                                     local_commands::execute(line, &mut local_social, w, &mut player, &mut day_night)
                                 } else { UiAction::None }
                             } else { action };
@@ -7630,6 +7634,7 @@ fn main() -> Result<()> {
                                     }
                                     nearby_torches.insert(0, TorchLight { temperature_c: crate::fire_style::fallback_temperature(), flame: false, position: pos, radius: 6.5, color, strength, moving: true });
                                 }
+                                vehicle::append_headlights(world, world_scale, &mut nearby_torches, MAX_TORCH_LIGHTS);
                                 cpu_stats.torch_ms =
                                     torch_start.elapsed().as_secs_f32() * 1000.0;
                                 push_cast_light(
@@ -7915,6 +7920,7 @@ fn main() -> Result<()> {
                                     }
                                     nearby_torches.insert(0, TorchLight { temperature_c: crate::fire_style::fallback_temperature(), flame: false, position: pos, radius: 6.5, color, strength, moving: true });
                                 }
+                                vehicle::append_headlights(world, world_scale, &mut nearby_torches, MAX_TORCH_LIGHTS);
                                 cpu_stats.torch_ms =
                                     torch_start.elapsed().as_secs_f32() * 1000.0;
                                 push_cast_light(

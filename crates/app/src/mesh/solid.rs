@@ -212,7 +212,7 @@ impl SolidPlan {
         // flattens the outer crown shell and halves palm frond leaflets.
         let canopy_halved = super::memory::far_canopy_halved(chunk);
         let flat_crowns = super::crown_surface::flatten_far(chunk, far_foliage || canopy_halved);
-        let smooth_natural_on = super::smooth_terrain::enabled() && lod <= 1;
+        let smooth_natural_on = super::smooth_terrain::enabled() && lod <= 2;
         let mut has_smooth_natural = false;
         let mut fitting_boxes = 0;
         let mut water_faces = 0;
@@ -662,7 +662,8 @@ impl SolidPlan {
             super::fire::append(&mut mesh, chunk, cell, project);
         }
         super::hedron::append(&mut mesh, chunk, &self.hedron_cubes, project);
-        self.smooth_terrain.append(&mut mesh, project);
+        let emit_meadow = lod == 0 && super::ground_detail() != super::GroundDetail::Off;
+        self.smooth_terrain.append(&mut mesh, emit_meadow, project);
         for &cell in &self.palm_leaves {
             palm::append(&mut mesh, chunk, cell, project);
         }

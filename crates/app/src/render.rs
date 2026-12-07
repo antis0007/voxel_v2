@@ -190,7 +190,9 @@ const DEFAULT_LOD_LEVELS: u32 = 3;
 static VIEW_DISTANCE_CHUNKS_ATOMIC: AtomicI32 = AtomicI32::new(DEFAULT_VIEW_DISTANCE_CHUNKS);
 static LOD_START_CHUNKS_ATOMIC: AtomicI32 = AtomicI32::new(DEFAULT_LOD_START_CHUNKS);
 static LOD_LEVELS_ATOMIC: AtomicU32 = AtomicU32::new(DEFAULT_LOD_LEVELS);
-static STYLIZED_SHADING_ATOMIC: AtomicBool = AtomicBool::new(true);
+// Photoreal filmic grade is the default target (reference-photo bar); the
+// Concept Art preset re-enables the stylized BOTW/TOTK grade at runtime.
+static STYLIZED_SHADING_ATOMIC: AtomicBool = AtomicBool::new(false);
 
 pub fn stylized_shading_enabled() -> bool {
     STYLIZED_SHADING_ATOMIC.load(Ordering::Relaxed)
@@ -6475,10 +6477,16 @@ impl Gpu {
                     shadow_timestamp_queries[pass_index as usize] = Some((begin, end));
                 }
             }
+            let scene_casters = (self.scene_vertices > 0)
+                .then(|| self.scene_stream.as_ref().map(|s| (s.slice::<Vertex3>(self.scene_vertices), self.scene_vertices as u32)))
+                .flatten();
+            let posed_casters = self.posed_assets.as_ref().and_then(|p| p.vertices());
             self.shadow_renderer.render(
                 &mut encoder,
                 chunk_cache,
                 self.horizon.mesh.as_ref(),
+                scene_casters,
+                posed_casters,
                 gpu_query_set.as_ref(),
                 &shadow_timestamp_queries,
                 draw_offsets,
@@ -7596,6 +7604,11 @@ impl Gpu {
                 sublime[0], sublime[1], sublime[2], sublime[3],
                 sublime[4], sublime[5], sublime[6], sublime[7],
                 sublime[8], sublime[9], sublime[10], sublime[11],
+                // flags: x = stylized shading (Concept Art preset), yzw reserved.
+                if stylized_shading_enabled() { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+                0.0,
             ],
             allocate_pass_timestamp_writes(
                 gpu_query_set.as_ref(), &mut gpu_query_count, &mut gpu_pass_queries,

@@ -499,7 +499,8 @@ fn stylise_cloud(premul: vec3<f32>, alpha: f32) -> vec4<f32> {
     // Marched colour survives wherever it is doing real work.
     // A light hand: at 0.62 the fixed palette replaced the marched light and
     // flattened every cloud to the same two tones.
-    let strength = smoothstep(0.10, 0.50, day) * (1.0 - twilight * 0.88) * (1.0 - storm * 0.92) * 0.30;
+    let stylized = (light.effects.w & 256u) != 0u;
+    let strength = select(0.0, smoothstep(0.10, 0.50, day) * (1.0 - twilight * 0.88) * (1.0 - storm * 0.92) * 0.30, stylized);
     let graded = mix(c, recoloured, strength);
     // Colour direction must not reshape optical coverage. In particular, a
     // passing station should reveal the same thin veil as the adjacent sky.

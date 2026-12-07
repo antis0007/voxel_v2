@@ -20,7 +20,7 @@ pub(super) struct PostProcess {
     resolve_build: (wgpu::PipelineLayout, super::pipeline_cache::LazyShaderModule),
     reference_resolve: bool,
     params: wgpu::Buffer,
-    last_settings: Option<[f32; 44]>,
+    last_settings: Option<[f32; 48]>,
     // Scene and depth views share the resize lifetime. Uniform writes do not
     // change their bindings, nor does the acquired swapchain target.
     inputs: Option<wgpu::BindGroup>,
@@ -112,7 +112,7 @@ impl Meter {
     /// Below the horizon the gain range closes to 1 so night and blue hour keep
     /// the analytic exposure.
     fn run(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView, depth: &wgpu::TextureView, settings: &[f32; 44], enabled: bool) {
+        scene: &wgpu::TextureView, depth: &wgpu::TextureView, settings: &[f32; 48], enabled: bool) {
         if !enabled {
             if self.active {
                 let unit = [1.0f32, 0.0, 0.0, 0.0];
@@ -467,8 +467,8 @@ impl PostProcess {
         let resolve_build = (pipeline_layout, shader);
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("HDR resolve exposure saturation AA debug + pixel style + magic"),
-            // 44 f32: ResolveParams in postprocess.wgsl (eleven vec4s).
-            size: 176,
+            // 48 f32: ResolveParams in postprocess.wgsl (twelve vec4s).
+            size: 192,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -695,7 +695,7 @@ impl PostProcess {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         depth: &wgpu::TextureView,
-        mut settings: [f32; 44],
+        mut settings: [f32; 48],
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let debug = settings[3] > 0.5;

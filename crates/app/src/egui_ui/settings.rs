@@ -310,7 +310,44 @@ pub(super) fn graphics_settings(ui: &mut egui::Ui, state: &mut RenderUiState, vo
                 }
             });
         ui.separator();
-        ui.label("Modernization (A/B vs Legacy)");
+        ui.label("Universe Style Presets (Modular Engine Switchboard)");
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Photoreal / Halo / Titanfall")
+                .on_hover_text("Smooth natural terrain, PBR lighting, clean volumetric clouds, 6-DOF Halo vehicles")
+                .clicked()
+            {
+                crate::render::set_stylized_shading_enabled(false);
+                crate::mesh::set_smooth_terrain_enabled(true);
+                crate::vehicle::set_modern_vehicle_physics_enabled(true);
+                crate::simulation::noita_liquids::set_enabled(true);
+                state.fxaa_enabled = true;
+            }
+            if ui
+                .button("Concept Art / Stylized")
+                .on_hover_text("Painterly BOTW/TOTK lighting & dramatic clouds on smooth natural terrain")
+                .clicked()
+            {
+                crate::render::set_stylized_shading_enabled(true);
+                crate::mesh::set_smooth_terrain_enabled(true);
+                crate::vehicle::set_modern_vehicle_physics_enabled(true);
+                crate::simulation::noita_liquids::set_enabled(true);
+                state.fxaa_enabled = true;
+            }
+            if ui
+                .button("Blocky Voxel + Noita")
+                .on_hover_text("Crisp Minecraft-style blocky terrain, 3D Noita reactive liquids, full 1-block climb vehicles")
+                .clicked()
+            {
+                crate::render::set_stylized_shading_enabled(false);
+                crate::mesh::set_smooth_terrain_enabled(false);
+                crate::vehicle::set_modern_vehicle_physics_enabled(true);
+                crate::simulation::noita_liquids::set_enabled(true);
+                state.fxaa_enabled = true;
+            }
+        });
+        ui.separator();
+        ui.label("Modular Subsystems");
         let mut smooth_terrain = crate::mesh::smooth_terrain_enabled();
         if ui
             .checkbox(&mut smooth_terrain, "Smooth natural terrain (Surface Nets)")
@@ -320,7 +357,7 @@ pub(super) fn graphics_settings(ui: &mut egui::Ui, state: &mut RenderUiState, vo
         }
         let mut modern_vehicles = crate::vehicle::modern_vehicle_physics_enabled();
         if ui
-            .checkbox(&mut modern_vehicles, "Modern vehicle physics (XPBD + SDF)")
+            .checkbox(&mut modern_vehicles, "6-DOF Halo vehicle physics & ramp climb")
             .changed()
         {
             crate::vehicle::set_modern_vehicle_physics_enabled(modern_vehicles);

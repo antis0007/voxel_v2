@@ -312,7 +312,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let dark = max(vacuum, 1.0 - day);
         let cosmos_view = i32(light.torch_meta.w);
         var back = vec3<f32>(0.0);
-        if cosmos_view != SKY_DEBUG_GALAXY { back = star_field(dir, dark, 0.0, air, vacuum) * (1.0 + vacuum * 0.75); }
+        // Gate daytime mid-altitude stars just like galaxy dust lanes so they stay clean until night or high orbit.
+        let star_vis = mix(smoothstep(1800.0, 4600.0, altitude), 1.0, 1.0 - day);
+        if cosmos_view != SKY_DEBUG_GALAXY { back = star_field(dir, dark, 0.0, air, vacuum) * (1.0 + vacuum * 0.75) * star_vis; }
         // Keep daytime mid-altitude skies clean; fade galaxy dust lanes in at night or high orbit.
         let galaxy_vis = dark * (1.0 - day * air) * mix(smoothstep(2400.0, 5200.0, altitude), 1.0, 1.0 - day);
         if cosmos_view != SKY_DEBUG_STARS && galaxy_vis > 1e-3 { back += cel_galaxy(sky_fixed(dir)) * galaxy_vis * (1.0 + vacuum * 0.65); }
@@ -360,8 +362,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let peak = max(limb.inscatter.r, max(limb.inscatter.g, limb.inscatter.b));
             let soften = 0.12 * smoothstep(CEL_AIR_TOP_M, 3.0 * CEL_AIR_TOP_M, altitude)
                 * smoothstep(0.12, 0.65, peak);
+            // Cross-fade forward solar Mie energy between ground LUT and orbital limb
+            // in the 150..4500 m band so both Mie lobes never stack into a white-cyan glare blob.
+            let sun_fwd = smoothstep(0.35, 0.96, max(dot(dir, sun), 0.0));
+            let mie_overlap = air * vacuum * day * sun_fwd;
+            let limb_inscatter = limb.inscatter * (1.0 - soften) * (1.0 - 0.68 * mie_overlap);
             color = color * mix(vec3<f32>(1.0), limb.transmittance, vacuum)
-                + (limb.inscatter * (1.0 - soften) + limb.airglow) * vacuum;
+                + (limb_inscatter + limb.airglow) * vacuum;
         }
         // The same raised curtains cross the disc and limb, in the same body
         // frame. Clip against the planet when viewing the sky from its surface.

@@ -1861,7 +1861,13 @@ fn cloud_with_aerial_perspective(cloud: CloudSample, dir: vec3<f32>, sky_color: 
     if cloud.transmittance >= 0.9999 { return cloud; }
     var result = cloud;
     let ap = aerial_perspective(dir, cloud.mean_distance, cam.world_params.x, sky_color);
-    result.radiance = martin_cloud(cloud.radiance, 1.0 - cloud.transmittance, dir, sky_color) * ap.a + ap.rgb * (1.0 - cloud.transmittance);
+    let stylized = (light.effects.w & 256u) != 0u;
+    let base_radiance = select(
+        cloud.radiance,
+        martin_cloud(cloud.radiance, 1.0 - cloud.transmittance, dir, sky_color),
+        stylized,
+    );
+    result.radiance = base_radiance * ap.a + ap.rgb * (1.0 - cloud.transmittance);
     return result;
 }
 

@@ -3642,6 +3642,8 @@ impl ShadowRenderer {
         encoder: &mut wgpu::CommandEncoder,
         cache: &'a ChunkCache,
         horizon: Option<&'a GpuMesh>,
+        scene_casters: Option<(wgpu::BufferSlice<'a>, u32)>,
+        posed_casters: Option<(wgpu::BufferSlice<'a>, u32)>,
         timestamp_query_set: Option<&'a wgpu::QuerySet>,
         timestamp_queries: &[Option<(u32, u32)>; CASCADE_COUNT],
         draw_offsets: &wgpu::Buffer,
@@ -3760,6 +3762,23 @@ impl ShadowRenderer {
             {
                 pass.set_pipeline(parent);
                 draw_parents(&mut pass, horizon, &self.parent_draw_lists[i]);
+            }
+            // Cast real directional shadows from vehicles, Spartans, and posed assets in near/mid cascades.
+            if i < 2 && let Some(child) = pipes.child_pipeline() {
+                let mut bound_entity_pipe = false;
+                if let Some((slice, count)) = scene_casters && count > 0 {
+                    pass.set_pipeline(child);
+                    bound_entity_pipe = true;
+                    pass.set_vertex_buffer(0, slice);
+                    pass.draw(0..count, crate::render::ABSOLUTE_SLOT..crate::render::ABSOLUTE_SLOT + 1);
+                }
+                if let Some((slice, count)) = posed_casters && count > 0 {
+                    if !bound_entity_pipe {
+                        pass.set_pipeline(child);
+                    }
+                    pass.set_vertex_buffer(0, slice);
+                    pass.draw(0..count, crate::render::ABSOLUTE_SLOT..crate::render::ABSOLUTE_SLOT + 1);
+                }
             }
         }
         self.render_patches(encoder, cache, horizon, timestamp_query_set, timestamp_queries, draw_offsets, &mut marks);
