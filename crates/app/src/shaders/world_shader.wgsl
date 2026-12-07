@@ -4265,6 +4265,11 @@ fn fs_main(in: VsOut) -> WorldOutput {
     let is_viewmodel = (in.camera_relative & 1u) != 0u;
     // Family 39 is shared by authored models and generic voxel surfaces.
     let authored_model = kind == 39 && block == 0u;
+    // Vehicle/Spartan PBR parts pack roughness in x, a dielectric F0 in y and
+    // zero energy in w. They must not inherit the generic authored-model finish
+    // (which lets the low-resolution sky probe paint blocky world-space patches
+    // onto hulls as the vehicle moves).
+    let vehicle_pbr = authored_model && abs(in.surface.y - 0.04) < 0.001 && abs(in.surface.w) < 0.001;
     // Celestial bodies are projected from f64 planet-centred ephemerides into
     // the observer tangent frame. They do not belong to terrain coverage or
     // ground shadow cascades. Positive AO >= 4 carries their eclipse fraction.
@@ -4446,7 +4451,13 @@ fn fs_main(in: VsOut) -> WorldOutput {
     if cut_crystal { roughness = select(0.24, 0.84, kind == 57); reflectance = 0.5; }
     if resonant_crystal { roughness = 0.66; reflectance = 0.34; }
     if kind == 58 { roughness = 0.82; reflectance = 0.24; }
-    if authored_model { roughness = 0.82; reflectance = 0.35; }
+    if authored_model && !vehicle_pbr { roughness = 0.82; reflectance = 0.35; }
+    if vehicle_pbr {
+        // Matte military finish: honour the part's authored roughness and keep
+        // the environment lobe near dielectric so reflections cannot slide.
+        roughness = clamp(in.surface.x, 0.62, 0.96);
+        reflectance = 0.12;
+    }
     if creature_material { roughness = 0.92; reflectance = 0.24; }
     if enemy_metal { roughness = select(0.68, 0.46, kind == 60); reflectance = 0.38; }
     // First-person skin/leather and wand wood are deliberately matte. Their
@@ -4744,7 +4755,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // The shared dither is a fallback for surfaces without an authored finish.
     if kind != 8 && kind != 9 && kind != 40 && kind != 42 && !is_torch_material && !is_viewmodel
         && !is_natural && !architecture_material && kind != 5 && kind != 6 && kind != 45
-        && kind != 34 && kind != 35 && !authored_finish && !resonant_crystal {
+        && kind != 34 && kind != 35 && !authored_finish && !vehicle_pbr && !resonant_crystal {
         albedo = terrain_pixel_albedo(albedo, pattern_pos, geometric_normal, fp_m);
     }
     // Diagnostic albedo excludes cached roof visibility and lighting-derived
@@ -4831,7 +4842,8 @@ fn fs_main(in: VsOut) -> WorldOutput {
     // Natural ground already has the shared far-field relief. Built and mined
     // materials previously had no normal detail at all; natural cave surfaces
     // get an additional pass only below the skylight threshold.
-    let relief_strength = select(
+    let relief_far_fade = select(1.0, 1.0 - smoothstep(32.0, 48.0, macro_dist), LEAN_SHADING && !is_backdrop && !is_viewmodel);
+    let relief_strength = relief_far_fade * select(
         mix(0.44, 0.92, cave_amount),
         0.62 * cave_amount,
         is_natural,
@@ -6469,7 +6481,7 @@ fn fs_main(in: VsOut) -> WorldOutput {
             let ts_sum = ts.diffuse + ts.fill + ts.spec;
             if max(ts_sum.x, max(ts_sum.y, ts_sum.z)) <= 1e-6 { continue; }
             var reach = 1.0;
-            if !is_viewmodel {
+            if !is_viewmodel && !(LEAN_SHADING && macro_dist > 48.0) {
                 // Outer tail of the light's reach (past ~85% of its radius the
                 // light is under ~1/8 of its unshadowed falloff): a three-ray
                 // edge there cannot be told from the dithered single ray, which
@@ -6590,6 +6602,10 @@ fn fs_main(in: VsOut) -> WorldOutput {
         + fill_albedo * diffuse_energy * (botw_ambient + (sun_fill + moon_fill) * cavity) * ambient_sky
         + sun_albedo * sun_radiance * sun_diffuse_energy * sun_diffuse * 0.318309886
         + albedo * moon_radiance * moon_diffuse_energy * moon_diffuse * 0.318309886 * sky_access;
+    if vehicle_pbr {
+        // Hemispheric fill keeps shaded hull sides readable instead of black.
+        lit += albedo * (0.10 * ambient_sky * cavity);
+    }
     // Open-air masonry and timber pick up a little blue night sky. Keep the
     // contribution diffuse and gated by sky access so openings and eaves
     // retain depth, and enclosed interiors still need a lamp.

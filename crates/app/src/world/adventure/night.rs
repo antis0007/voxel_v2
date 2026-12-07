@@ -72,7 +72,19 @@ pub(super) fn fall(adv: &mut Adventure, world: &mut World) {
         if e.attack == mobs::ATTACK_SPENT && e.kind == mobs::CREEPER { continue; }
         super::sound(&mut adv.sounds, super::Cue::Defeat, Some(e.center()), 0.65);
         if adv.remains.len() < 24 {
-            adv.remains.push(super::Remains { pos: e.center(), kind: e.kind, life: 0.65, yaw: e.yaw });
+            adv.remains.push(super::Remains {
+                pos: e.center(),
+                kind: e.kind,
+                life: 1.4,
+                yaw: e.yaw,
+                vel: e.knock,
+                spin: glam::Vec3::new(0.0, 0.6, 2.4),
+                pitch: 0.0,
+                roll: 0.0,
+                age: 0.0,
+                settled: false,
+                floor: e.pos.y,
+            });
         }
         let Some(species) = bestiary::species(e.kind) else { continue };
         let looting = looting_ranks(adv, world);

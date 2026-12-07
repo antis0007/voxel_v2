@@ -252,6 +252,10 @@ pub fn boss_music_phase(enemies: &[Enemy], eye: Vec3, range_m: f32) -> Option<u8
             engine_content::adventure_defs::boss_phase(frac)
         })
 }
+/// Boss music cue stamped with the authoritative tick, so phase feedback is tied to one event.
+pub fn boss_music_cue(enemies: &[Enemy], eye: Vec3, range_m: f32, tick: u64) -> Option<(u8, u64)> {
+    boss_music_phase(enemies, eye, range_m).map(|p| (p, tick))
+}
 /// Kinds still authored in code (no bestiary row yet); named so no function matches bare numbers.
 const DEFAULT_ENEMY_HEALTH: f32 = 35.0;
 pub(crate) fn enemy_health(kind: u32) -> f32 {
@@ -763,30 +767,48 @@ pub struct Remains {
     pub life: f32,
     #[cfg_attr(feature = "multiplayer", serde(default))]
     pub yaw: f32,
+    /// Ragdoll launch velocity in blocks/s (vehicle impacts carry real momentum).
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub vel: Vec3,
+    /// Ragdoll tumble rate (pitch, yaw, roll) in rad/s.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub spin: Vec3,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub pitch: f32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub roll: f32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub age: f32,
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub settled: bool,
+    /// Terrain height under the body, in blocks.
+    #[cfg_attr(feature = "multiplayer", serde(default))]
+    pub floor: f32,
 }
 impl Remains {
-    /// A body falls before it fades. Remains never carry collision or AI state.
+    /// A body tumbles and settles before it fades. Remains never carry collision or AI state.
     pub(crate) fn model(&self, m: &mut Model, time: f32) -> bool {
         if !bestiary::has_body(self.kind) && !matches!(self.kind, 2 | 3 | 9) { return false; }
         let center = bestiary::species(self.kind).map_or(0.7, |s| s.center_height);
         let feet = self.pos - Vec3::Y * center;
         let e = Enemy::new(IVec3::ZERO, 0, self.kind, feet, 0);
         let mark = m.mark();
+        // Limbs go limp: slow the gait while tumbling and freeze it once settled.
+        let body_time = if self.settled { 0.0 } else { time * 0.35 };
         if bestiary::has_body(self.kind) {
-            bestiary::draw_body(&e, m, time, 0.0, [0.42, 0.35, 0.29]);
-        } else { enemy_presentation::fallback(&e, m, time, 0.0, [0.42, 0.35, 0.29]); }
-        let age = (0.65 - self.life).max(0.0);
-        let t = (age / 0.32).clamp(0.0, 1.0);
-        let angle = t * t * (3.0 - 2.0 * t) * 1.35;
-        m.rotate_since(mark, feet, Quat::from_rotation_y(self.yaw) * Quat::from_rotation_z(angle));
-        // Keep the falling body on the actual floor before the brief fade.
-        let scale = m.scale_meters();
-        let low = m.vertices[mark..].iter().map(|v| v.pos[1] * scale).fold(feet.y, f32::min);
-        let fade = (self.life / 0.18).clamp(0.0, 1.0);
+            bestiary::draw_body(&e, m, body_time, 0.0, [0.42, 0.35, 0.29]);
+        } else { enemy_presentation::fallback(&e, m, body_time, 0.0, [0.42, 0.35, 0.29]); }
+        // Physical ragdoll orientation: yaw plus the tumble accumulated while the
+        // body was airborne, settling into a flat side pose on the ground.
+        let rot = Quat::from_euler(glam::EulerRot::YXZ, self.yaw, self.pitch, self.roll);
+        m.rotate_since(mark, self.pos, rot);
+        // Keep the fallen body on the actual floor while it fades.
+        let low = m.vertices[mark..].iter().map(|v| v.pos[1]).fold(self.floor, f32::min);
+        let fade = (self.life / 0.4).clamp(0.0, 1.0);
+        let pivot = Vec3::new(self.pos.x, self.floor, self.pos.z);
         for v in &mut m.vertices[mark..] {
-            v.pos[1] += (feet.y - low) / scale;
+            v.pos[1] += self.floor - low;
             // Contract into the floor only at the end; the fall stays full size.
-            let pivot = feet / scale;
             v.pos = (pivot + (Vec3::from_array(v.pos) - pivot) * fade).to_array();
         }
         true
@@ -1702,6 +1724,62 @@ impl Adventure {
                 .is_none_or(|biome| biome == engine_worldgen::nether::Biome::AshBarrens)
             && self.hell_ashfall(world.seed)
     }
+    /// Vehicles plough through living enemies: speed-scaled damage, a knockback
+    /// impulse (which becomes the ragdoll launch on death) and a stagger that
+    /// prevents multi-hits within one pass.
+    fn vehicle_run_overs(&mut self, world: &mut World) {
+        let scale = world.voxel_scale.meters();
+        if scale <= 0.0 { return; }
+        let m_to_b = 1.0 / scale;
+        for v in &mut world.vehicles.vehicles {
+            if v.drop_active { continue; }
+            let speed_m = v.vel.length() * scale;
+            if speed_m < 5.0 { continue; }
+            let reach = v.kind.collision_radius_m() + 0.9;
+            let center = v.pos + Vec3::Y * (0.65 * m_to_b);
+            let dir = v.vel.normalize_or_zero();
+            let mut hit_any = false;
+            for e in &mut self.enemies {
+                if e.health <= 0.0 || e.stagger > 0.0 { continue; }
+                let ec = e.center();
+                let d = ec - center;
+                if d.y.abs() > 1.7 || d.x.hypot(d.z) > reach { continue; }
+                let mass = if is_boss(e.kind) { 0.12 } else { 1.0 };
+                let damage = (speed_m * 8.0).clamp(14.0, 240.0) * mass;
+                e.knock = dir * (speed_m * 0.85) + Vec3::Y * (2.2 + speed_m * 0.05);
+                e.stagger = 0.9;
+                e.hurt(damage);
+                hit_any = true;
+                // Blood + dust burst so the hit reads in the world, not just on the HUD.
+                if self.effects.len() < 96 {
+                    self.effects.push(Effect {
+                        pos: ec,
+                        color: [0.52, 0.16, 0.12],
+                        radius: 0.7,
+                        life: 0.35,
+                        total: 0.35,
+                        impact_normal: Some(Vec3::Y),
+                        family: magic_fx::Family::Plain,
+                    });
+                    self.effects.push(Effect {
+                        pos: ec - Vec3::Y * 0.3,
+                        color: [0.58, 0.50, 0.36],
+                        radius: 1.1,
+                        life: 0.5,
+                        total: 0.5,
+                        impact_normal: Some(Vec3::Y),
+                        family: magic_fx::Family::Plain,
+                    });
+                }
+            }
+            if hit_any {
+                // Momentum transfer: heavy bodies slow the vehicle a little.
+                v.vel *= 0.97;
+                sound(&mut self.sounds, Cue::Impact, Some(center), 0.7);
+            }
+        }
+    }
+
     fn update(
         &mut self,
         world: &mut World,
@@ -1722,6 +1800,7 @@ impl Adventure {
         self.step_tick = self.step_tick.saturating_add(1);
         let mut update_trace = crate::gameplay_trace::Trace::new();
         let alive = self.death.is_none();
+        self.vehicle_run_overs(world);
         self.update_recall(world, alive, cast);
         let holding_cast = cast;
         if !holding_cast || !alive || cycle || self.hurt > 0.0 {
@@ -1823,6 +1902,44 @@ impl Adventure {
         }
         for remains in &mut self.remains {
             remains.life -= dt;
+            remains.age += dt;
+            if remains.settled {
+                continue;
+            }
+            if remains.vel.length_squared() > 0.0004 {
+                remains.vel.y -= 24.0 * dt;
+                remains.pos += remains.vel * dt;
+                remains.yaw += remains.spin.y * dt;
+                remains.pitch += remains.spin.x * dt;
+                remains.roll += remains.spin.z * dt;
+            }
+            if let Some((gy, _, _)) =
+                crate::mesh::smooth_terrain::sample_smooth_ground(world, remains.pos + Vec3::Y * 0.6, 5.0)
+            {
+                remains.floor = gy;
+                if remains.pos.y <= gy + 0.32 {
+                    remains.pos.y = gy + 0.32;
+                    if remains.vel.y < -1.5 {
+                        // Bounce once, bleed horizontal momentum, keep some tumble.
+                        remains.vel.y = -remains.vel.y * 0.32;
+                        remains.vel.x *= 0.62;
+                        remains.vel.z *= 0.62;
+                        remains.spin *= 0.55;
+                    } else {
+                        remains.vel.x *= (1.0 - 8.0 * dt).max(0.0);
+                        remains.vel.z *= (1.0 - 8.0 * dt).max(0.0);
+                        remains.vel.y = 0.0;
+                        remains.spin *= (1.0 - 10.0 * dt).max(0.0);
+                        if remains.vel.length_squared() < 0.02 && remains.spin.length_squared() < 0.04 {
+                            remains.settled = true;
+                            // Settle into a stable side pose instead of freezing mid-tumble.
+                            remains.pitch = remains.pitch.clamp(-1.2, 1.2) * 0.15
+                                + std::f32::consts::FRAC_PI_2 * 0.92;
+                            remains.roll *= 0.15;
+                        }
+                    }
+                }
+            }
         }
         self.remains.retain(|r| r.life > 0.0);
         for arc in &mut self.arcs {
@@ -3873,11 +3990,32 @@ impl Adventure {
                 }
                 sound(&mut self.sounds, Cue::Defeat, Some(e.center()), 0.7);
                 if self.remains.len() < 24 {
+                    // Vehicle impacts leave momentum in `knock`; turn it into a
+                    // real ragdoll launch, otherwise tip the body over on the spot.
+                    let launch = e.knock;
+                    let thrown = launch.length_squared() > 1.0;
+                    let seed = e.id.wrapping_mul(2_654_435_761) ^ e.kind.wrapping_mul(40_503);
+                    let spin = if thrown {
+                        Vec3::new(
+                            ((seed & 0xff) as f32 / 255.0 - 0.5) * 10.0,
+                            (((seed >> 8) & 0xff) as f32 / 255.0 - 0.5) * 12.0,
+                            (((seed >> 16) & 0xff) as f32 / 255.0 - 0.5) * 10.0,
+                        )
+                    } else {
+                        Vec3::new(0.0, 0.6, 2.4)
+                    };
                     self.remains.push(Remains {
                         pos: e.center(),
                         kind: e.kind,
-                        life: 0.65,
+                        life: if thrown { 7.0 } else { 1.6 },
                         yaw: e.yaw,
+                        vel: if thrown { launch } else { Vec3::ZERO },
+                        spin,
+                        pitch: 0.0,
+                        roll: 0.0,
+                        age: 0.0,
+                        settled: false,
+                        floor: e.pos.y,
                     });
                 }
                 if self.discoveries & (1 << 7) != 0 && self.health > 0.0 {

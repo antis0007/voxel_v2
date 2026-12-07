@@ -1562,15 +1562,16 @@ impl Vehicle {
             return;
         }
 
-        let ground_y = sample_ground_y(world, self.pos + Vec3::Y * (1.5 * m_to_b), 3.2 * m_to_b);
+        let ground_y = sample_smooth_ground(world, self.pos + Vec3::Y * (1.5 * m_to_b), 3.2 * m_to_b)
+            .map(|(gy, _, _)| gy);
         let grounded = ground_y.is_some_and(|gy| self.pos.y - gy <= 0.35 * m_to_b);
         self.wheel_grounded = [grounded; 4];
 
         if let Some(c) = driver {
             let desired_world_yaw = std::f32::consts::PI - c.aim_yaw;
-            // Pelvis turns smoothly toward movement/look, upper torso tracks aim immediately!
+            // Pelvis turns quickly toward movement/look, upper torso tracks aim immediately.
             let yaw_diff = wrap_angle(desired_world_yaw - self.yaw);
-            self.yaw = wrap_angle(self.yaw + yaw_diff * (6.5 * dt).min(1.0));
+            self.yaw = wrap_angle(self.yaw + yaw_diff * (10.0 * dt).min(1.0));
             self.turret_yaw = wrap_angle(desired_world_yaw - self.yaw).clamp(-1.1, 1.1);
             self.turret_pitch = (-c.aim_pitch).clamp(-0.65, 0.65);
 
@@ -1588,17 +1589,17 @@ impl Vehicle {
                 self.dash_charges -= 1.0;
                 self.dash_cooldown = 0.42;
                 self.boosting = true;
-                self.vel.x = dash_dir.x * (29.0 * m_to_b);
-                self.vel.z = dash_dir.z * (29.0 * m_to_b);
+                self.vel.x = dash_dir.x * (34.0 * m_to_b);
+                self.vel.z = dash_dir.z * (34.0 * m_to_b);
             } else if self.dash_cooldown <= 0.1 {
                 self.boosting = false;
             }
 
-            let walk_speed = 13.5;
+            let walk_speed = 16.5;
             if !self.boosting {
                 let target_vx = wish_dir.x * (walk_speed * m_to_b);
                 let target_vz = wish_dir.z * (walk_speed * m_to_b);
-                let accel = if grounded { 12.0 } else { 4.5 };
+                let accel = if grounded { 20.0 } else { 9.0 };
                 self.vel.x += (target_vx - self.vel.x) * (accel * dt).min(1.0);
                 self.vel.z += (target_vz - self.vel.z) * (accel * dt).min(1.0);
             }
@@ -1606,7 +1607,7 @@ impl Vehicle {
             // VTOL Jump Jets (`Space`)
             if c.jump && self.boost_energy > 0.05 {
                 self.boost_energy = (self.boost_energy - 0.45 * dt).max(0.0);
-                self.vel.y = (self.vel.y + 38.0 * m_to_b * dt).min(11.5 * m_to_b);
+                self.vel.y = (self.vel.y + 46.0 * m_to_b * dt).min(13.0 * m_to_b);
             } else if grounded {
                 self.boost_energy = (self.boost_energy + 0.40 * dt).min(1.0);
             }
@@ -1899,7 +1900,9 @@ impl VehicleFleet {
             VehicleKind::Titan => 5.5,
             _ => 4.8,
         };
-        let drop_height_m = if kind == VehicleKind::Titan { 42.0 } else { 1.6 };
+        // Titans arrive by orbital drop; every other vehicle spawns just above
+        // the surface and is snapped to the ground by the caller.
+        let drop_height_m = if kind == VehicleKind::Titan { 42.0 } else { 0.25 };
         let pos = player_pos + player_fwd * (dist_m * m_to_b) + Vec3::new(0.0, drop_height_m * m_to_b, 0.0);
         // Align vehicle +Z with player_fwd -> yaw = PI - player_yaw
         let veh_yaw = wrap_angle(std::f32::consts::PI - player_yaw);
@@ -2018,8 +2021,26 @@ impl VehicleFleet {
         }
         let mut impacts = Vec::new();
         let mut newly_spawned = Vec::new();
+        let m_to_b = 1.0 / scale.max(0.01);
 
         for v in &mut self.vehicles {
+            // A loaded or legacy spawn can sit above the surface with no wheel
+            // contact. Settle it onto the terrain once instead of hovering forever.
+            if !v.drop_active && v.kind != VehicleKind::Banshee
+                && v.vel.length_squared() < 0.04
+                && !v.wheel_grounded.iter().any(|&g| g)
+            {
+                let probe = v.pos + Vec3::Y * (2.5 * m_to_b);
+                if let Some((gy, _, _)) = sample_smooth_ground(world, probe, 8.0 * m_to_b) {
+                    let rest = gy + 0.55 * m_to_b;
+                    if v.pos.y > rest + 1.2 * m_to_b {
+                        v.pos.y = rest;
+                        v.precise_pos = v.pos.as_dvec3();
+                        v.vel = Vec3::ZERO;
+                        v.snapshot_prev();
+                    }
+                }
+            }
             // Sleep parked, unoccupied, grounded vehicles to avoid running 4-substep SDF queries
             // on every idle vehicle in the world at 120 Hz.
             let any_grounded = v.wheel_grounded.iter().any(|&g| g);
@@ -2050,7 +2071,6 @@ impl VehicleFleet {
         self.projectiles.append(&mut newly_spawned);
 
         // Pairwise elastic momentum collisions between vehicles!
-        let m_to_b = 1.0 / scale.max(0.01);
         let n = self.vehicles.len();
         for i in 0..n {
             for j in (i + 1)..n {
@@ -2574,6 +2594,20 @@ pub fn append_headlights(world: &World, scale: f32, out: &mut Vec<crate::render:
 
 const FLEET_FULL_MSG: &str = "Fleet full: every vehicle is occupied. Get out of one first.";
 
+/// Place a freshly spawned vehicle on the terrain surface so it never hovers.
+pub fn snap_to_ground(world: &mut World, id: u64, scale: f32) {
+    let m_to_b = 1.0 / scale.max(0.01);
+    let Some(vi) = world.vehicles.vehicles.iter().position(|v| v.id == id) else { return; };
+    let probe = world.vehicles.vehicles[vi].pos + Vec3::Y * (2.5 * m_to_b);
+    let Some((gy, _, _)) = sample_smooth_ground(world, probe, 6.0 * m_to_b) else { return; };
+    let v = &mut world.vehicles.vehicles[vi];
+    v.pos.y = gy + 0.55 * m_to_b;
+    v.precise_pos = v.pos.as_dvec3();
+    v.vel = Vec3::ZERO;
+    v.wheel_grounded = [false; 4];
+    v.snapshot_prev();
+}
+
 /// Summon `kind` in front of the player. Returns the line to show the player.
 pub fn summon(world: &mut World, player: &Player, kind: VehicleKind) -> String {
     if !world.vehicles.has_room() {
@@ -2581,7 +2615,11 @@ pub fn summon(world: &mut World, player: &Player, kind: VehicleKind) -> String {
     }
     let scale = world.voxel_scale.meters();
     world.vehicles.selected_kind = kind;
-    world.vehicles.spawn_in_front(kind, player.pos, player.yaw, scale, LOCAL_OFFLINE_PEER_ID & 0xFFF);
+    let id = world.vehicles.spawn_in_front(kind, player.pos, player.yaw, scale, LOCAL_OFFLINE_PEER_ID & 0xFFF);
+    // Titans keep their orbital drop; ground vehicles start planted on the surface.
+    if kind != VehicleKind::Titan {
+        snap_to_ground(world, id, scale);
+    }
     format!("Summoned {}. Interact to board.", kind.label())
 }
 
